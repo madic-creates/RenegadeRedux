@@ -216,6 +216,8 @@ private:
 /*
 ** Vulkan instance + physical device, shared by the interface and the device.
 */
+class Device;
+
 struct Context
 {
 	VkInstance Instance = VK_NULL_HANDLE;
@@ -223,6 +225,9 @@ struct Context
 	VkPhysicalDevice Physical = VK_NULL_HANDLE;
 	VkPhysicalDeviceProperties Properties = {};
 	uint32_t QueueFamily = 0;
+	// Devices created on this instance that are still alive. A device lives as long as any texture or
+	// surface holds a reference to it, so a leaked resource keeps it (and its VkDevice) alive.
+	std::vector<Device *> Devices;
 
 	bool Create(void);
 	void Destroy(void);
@@ -238,6 +243,7 @@ public:
 
 	ULONG AddRef(void) override { return ++Refs; }
 	ULONG Release(void) override;
+	ULONG Ref_Count(void) const { return Refs; }
 
 	HRESULT TestCooperativeLevel(void) override { return D3D_OK; }
 	HRESULT Reset(D3DPRESENT_PARAMETERS *params) override;

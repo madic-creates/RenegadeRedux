@@ -257,6 +257,18 @@ bool Context::Create(void)
 
 void Context::Destroy(void)
 {
+	if (!Devices.empty()) {
+		// Destroying the instance while a VkDevice (with its swapchain and surface) still exists is invalid
+		// usage; the NVIDIA driver under Proton crashes in vkDestroyInstance with a double free. A device
+		// still alive here means textures or surfaces were leaked, so leave everything to process exit.
+		ULONG refs = 0;
+		for (const Device *device : Devices) {
+			refs += device->Ref_Count();
+		}
+		Log("Vulkan: %u device(s) still alive at shutdown (%u references, leaked textures or surfaces); "
+			"the instance is not destroyed\n", unsigned(Devices.size()), unsigned(refs));
+		return;
+	}
 	Dlss_Shutdown();
 	if (Messenger != VK_NULL_HANDLE) {
 		vkDestroyDebugUtilsMessengerEXT(Instance, Messenger, nullptr);
@@ -370,6 +382,7 @@ Device::Device(Context *context, HWND window, D3DPRESENT_PARAMETERS *params, HRE
 #ifdef _WIN32
 	MainThread = GetCurrentThreadId();
 #endif
+	Ctx->Devices.push_back(this);
 	Set_Default_State();
 	*result = Create_Device_Objects() ? D3D_OK : D3DERR_NOTAVAILABLE;
 	if (SUCCEEDED(*result)) {
@@ -582,6 +595,7 @@ Device::~Device()
 	if (WindowSurface != VK_NULL_HANDLE) {
 		vkDestroySurfaceKHR(Ctx->Instance, WindowSurface, nullptr);
 	}
+	Ctx->Devices.erase(std::remove(Ctx->Devices.begin(), Ctx->Devices.end(), this), Ctx->Devices.end());
 }
 
 ULONG Device::Release(void)
