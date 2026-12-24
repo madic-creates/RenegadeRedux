@@ -1236,6 +1236,26 @@ nothing is saved, sent or used by the game.
 - Tests: `OPENW3D_CAPTURE_RAIN=<density>`, `OPENW3D_CAPTURE_CLOUDS="cover gloom"`, `OPENW3D_WEATHER_LOG=1` (`_weather.log`),
   `OPENW3D_WEATHER_DEBUG=1` (red cloud shadow, green wet, blue puddle).
 
+## Cheaper glowing-surface lights (2026-12-24)
+
+The dynamic and emissive lights pass (`rt_dynlight.comp`, profile mark "lights") was the largest ray traced pass even
+without fighting: on C&C_Field's spawn point at 3440x1440 (RTX 5060 Ti) it took 4.0 ms of a 10 ms GPU frame, 1.8 ms at
+DLSS's 2293x960. Measured with the recipe in `docs/BENCHMARK.md`.
+
+- **Where the time went:** every pixel already skips lights out of its reach, so culling lights per tile would save
+  little. The cost is `surface_visible`: four jittered shadow rays per glowing surface (one per quarter, so a screen set
+  back in its frame gets a soft edge), for up to 24 surfaces (`RT_MAX_EMISSIVE_LIGHTS`).
+- **Change:** the two diagonal quarters (0 and 3) are traced first. When they agree, the pixel counts as fully lit or fully
+  shadowed by that surface and the other two rays are skipped; only penumbra pixels trace all four. Push constant
+  `params.y` selects it; `OPENW3D_RT_LIGHT_RAYS=4` always traces four (the old behaviour, for comparison).
+- **Result:** "lights" 4.00 -> 2.26 ms, frame 10.0 -> 8.3 ms (native, no upscaler, other RT features off; same build with
+  and without `OPENW3D_RT_LIGHT_RAYS=4`).
+- **Image:** captures of C&C_Field (8 views) against four rays: about 1.4 % of the pixels change, by at most 5 of 255
+  (penumbra pixels whose diagonal quarters agree but the others did not). Mean error at most 0.012, the same as between two
+  runs of the same build (animated objects).
+- Built and measured with the Linux cross build (`docs/LINUX_CROSS_BUILD.md`); with four rays it matches the MSVC release
+  (10.0 vs 10.2 ms, "lights" 4.00 vs 4.06 ms).
+
 ## Verification
 
 `tests/render/rendiff.py` against `captures/baseline_d3d9_v2/<map>` (5 maps × 8 views).

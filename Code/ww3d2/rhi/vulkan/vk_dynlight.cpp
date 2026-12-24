@@ -29,6 +29,7 @@
 #include "vk_device.h"
 #include "rt_dynlight_comp.h"
 
+#include <cstdlib>
 #include <cstring>
 
 namespace vkrhi {
@@ -70,6 +71,9 @@ void Device::Rt_Dynamic_Light_Pass(VkCommandBuffer cmd)
 	}
 	Init_Layout(cmd, RtOutput);
 	constants.params[0] = DynamicLightStrength;
+	// OPENW3D_RT_LIGHT_RAYS=4: always four shadow rays per glowing surface (default: two, the other two only in its penumbra).
+	static const bool all_rays = getenv("OPENW3D_RT_LIGHT_RAYS") != nullptr && atoi(getenv("OPENW3D_RT_LIGHT_RAYS")) >= 4;
+	constants.params[1] = all_rays ? 0.0f : 1.0f;
 	constants.eye[3] = Temporal_Active() ? float(RtFrameCounter & 1023) : 0.0f;
 	GpuImage &relief = Rocks != nullptr && Object_Motion_Attached() ? ObjectMotion : DummyTexture;
 	if (Rt_In_Place()) {

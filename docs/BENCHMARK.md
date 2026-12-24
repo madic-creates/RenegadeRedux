@@ -44,3 +44,17 @@ Findings:
 - GPU-bound in every run; the CPU needs about 2.8 ms per frame.
 - The `lights` pass (dynamic and emissive lights, `rt_dynlight.comp`) is the largest single pass even with no fighting: 1.8-2.0 ms at 2293x960, 4.06 ms native, about 40 % of the native GPU frame. Its cost is the four shadow rays per glowing surface (up to 24 surfaces).
 - `relight rays` still runs with relighting off: that is the surface detail (bump maps on prelit geometry), which shares the pass; the shader returns before any ray at strength 0.
+
+## Adaptive shadow rays for glowing surfaces (2026-12-24)
+
+`rt_dynlight.comp` now traces two diagonal rays per glowing surface first and the other two only where they disagree (penumbra); `OPENW3D_RT_LIGHT_RAYS=4` restores four rays always. Same hardware and spot, native 3440x1440, no upscaler, RT features off, Linux cross build (docs/LINUX_CROSS_BUILD.md), Reflex not active (no DLSS):
+
+| Run | Frame | fps | p99 | Fence wait | `lights` |
+|---|---:|---:|---:|---:|---:|
+| Release 0.2.0 (MSVC) | 10.2 ms | 98 | 11.1 ms | 7.3 ms | 4.06 ms |
+| Cross build, `OPENW3D_RT_LIGHT_RAYS=4` | 10.0 ms | 100 | 10.8 ms | 7.5 ms | 4.00 ms |
+| Cross build, adaptive (default) | 8.3 ms | 120 | 9.0 ms | 5.9 ms | 2.26 ms |
+
+The cross build matches the MSVC release with four rays, so the gain is the change itself: the pass costs 44 % less, the frame about 20 % less at this resolution.
+
+Image check: `rendiff.py` of C&C_Field captures (8 views, same settings) against `OPENW3D_RT_LIGHT_RAYS=4`: about 1.4 % of the pixels change, by at most 5 of 255; mean error at most 0.012, which two runs of the same build also show (animated objects).
