@@ -59,3 +59,46 @@ STEAM_COMPAT_CLIENT_INSTALL_PATH=~/.local/share/Steam SteamAppId=<appid> SteamGa
 `<proton dir>` is the Proton the prefix was made with (its `version` file names it). Environment overrides such as `OPENW3D_RT_LIGHT_RAYS` go in front, like the others.
 
 For measuring, see [BENCHMARK.md](BENCHMARK.md).
+
+## Self-test tool (`tools/linux/rrtest.py`)
+
+`tools/linux/rrtest.py` scripts the steps above plus benchmark and image check, so nobody has to type the shell lines by hand. Python standard library only, run it with `python -I`; `--help` on the tool and on each subcommand lists all options.
+
+```
+python -I tools/linux/rrtest.py config      # resolved settings and where each came from
+python -I tools/linux/rrtest.py build       # configure (first time) and build build/xwin/game of this checkout
+python -I tools/linux/rrtest.py deploy      # copy renegade.exe (+ binkw32/mss32 stubs) into the game folder
+python -I tools/linux/rrtest.py undeploy    # remove this checkout's exe from the game folder again
+```
+
+- It works on the checkout it lives in: the main tree or any git worktree. `build` uses `<checkout>/build/xwin/game` but the **shared** vcpkg installed dir of the main tree (`<main tree>/build/xwin/vcpkg_installed`, step 1 above, done once), so worktrees do not reinstall anything.
+- `deploy` copies under a name per checkout: `renegade_xwin.exe` for the main tree, `renegade_<worktree folder>.exe` for a worktree, so parallel agents do not overwrite each other's build. `--exe <name>` picks another name. It refuses to write `renegade.exe`, `scripts.dll`, `bandtest.dll`, `openw3d.ini` and other files of the install; only the stub DLLs are added when missing or different.
+- Every game start (and `deploy`) holds an exclusive `flock` on `/tmp/renegade-test.lock`: a second invocation prints who holds it and waits. Manual runs can join with `flock /tmp/renegade-test.lock <command>`.
+- Results (play.log, `vulkan.log`, captures, `summary.json`) go to `<main tree>/build/rrtest/<run name>/`, shared by all checkouts; prefix run names with your issue id. The game's own `_vulkan.log` is moved there after each run; one left over from a manual run is kept as `_vulkan.log.before-rrtest`.
+
+### Machine settings
+
+Nothing machine-specific is committed. Each setting comes from an environment variable, else from the INI file `$RRTEST_CONFIG` or `~/.config/renegade-redux/rrtest.ini` (section `[rrtest]`, key in the second column), else from discovery:
+
+| Variable | INI key | Default / discovery |
+|---|---|---|
+| `RRTEST_STEAM_ROOT` | `steam_root` | `~/.local/share/Steam` |
+| `RRTEST_APPID` | `app_id` | `2229890` (the Steam shortcut the game was added as; check `steamapps/compatdata/`) |
+| `RRTEST_COMPAT_DATA` | `compat_data` | `<steam_root>/steamapps/compatdata/<app_id>` |
+| `RRTEST_GAME_DIR` | `game_dir` | `<compat_data>/pfx/drive_c/users/steamuser/AppData/Local/Programs/OpenW3D Renegade` |
+| `RRTEST_PROTON` | `proton` | the Proton the prefix was made with, read from `<compat_data>/config_info` |
+| `RRTEST_VCPKG_ROOT` | `vcpkg_root` | `$VCPKG_ROOT`, else `~/vcpkg` |
+| `RRTEST_VCPKG_INSTALLED` | `vcpkg_installed` | `<main tree>/build/xwin/vcpkg_installed` |
+| `RRTEST_XWIN_DIR` | `xwin_dir` | `$XWIN_DIR`, else `~/.xwin` |
+| `RRTEST_RESULTS` | `results_dir` | `<main tree>/build/rrtest` |
+| `RRTEST_LOCK` | `lock_file` | `/tmp/renegade-test.lock` |
+
+Example `~/.config/renegade-redux/rrtest.ini`:
+
+```
+[rrtest]
+app_id = 1234567890
+proton = ~/.steam/root/compatibilitytools.d/GE-Proton10-1/proton
+```
+
+Benchmark and capture commands: [BENCHMARK.md](BENCHMARK.md#with-the-self-test-tool).

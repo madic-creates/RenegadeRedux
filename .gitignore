@@ -71,3 +71,6 @@ IDL_*.loc
 # td-orchestrator
 .worktrees/
 /.claude/
+
+# Python bytecode (tests import the tools)
+__pycache__/

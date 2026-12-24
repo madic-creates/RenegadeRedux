@@ -74,3 +74,13 @@ endif()
 if(TARGET w3dview_qt_widgets)
     include(cmake/W3DViewQtTests.cmake)
 endif()
+
+# Python tools (stdlib only, run with -I like the tools themselves).
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME rendiff_tests COMMAND Python3::Interpreter -I "${CMAKE_CURRENT_SOURCE_DIR}/render/test_rendiff.py")
+    if(NOT WIN32)
+        # tools/linux/rrtest.py uses flock and Proton: Linux only.
+        add_test(NAME rrtest_tests COMMAND Python3::Interpreter -I "${CMAKE_CURRENT_SOURCE_DIR}/linux/test_rrtest.py")
+    endif()
+endif()

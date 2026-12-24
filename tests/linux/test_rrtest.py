@@ -1,0 +1,192 @@
+#!/usr/bin/env python3
+"""Unit tests for tools/linux/rrtest.py (parsing and safety checks, no game start).
+
+Run: python -I tests/linux/test_rrtest.py
+"""
+import importlib.util
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def load(name, rel):
+    spec = importlib.util.spec_from_file_location(name, ROOT / rel)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+rr = load("rrtest", "tools/linux/rrtest.py")
+
+
+def play_line(i, frame_s, focus=1, combat=1):
+    return f"{i * frame_s:.4f} {i * frame_s:.4f} {frame_s:.4f} {focus} {combat} {1000 + i}"
+
+
+VULKAN_LOG = """Vulkan device: NVIDIA GeForce RTX 5060 Ti (API 1.4.357)
+Swapchain 3440x1440, present mode 0 (0 immediate, 1 mailbox, 2 fifo)
+World pass targets: 2293x960 (render scale 0.667 of 3440x1440)
+World pass targets: 3440x1440 (render scale 1.000 of 3440x1440)
+RT profile (ms): lights 9.00, scene 9.00, total 18.00 (3440x1440)
+perf: frame 16.00 ms, waits: fence 1.00 acquire 0.01 submit 0.02 present 0.17
+RT profile (ms): lights 2.00, scene 0.20, total 2.20 (3440x1440)
+perf: frame 8.00 ms, waits: fence 5.00 acquire 0.01 submit 0.02 present 0.13
+RT profile (ms): lights 2.50, scene 0.30, total 2.80 (3440x1440)
+perf: frame 9.00 ms, waits: fence 6.00 acquire 0.01 submit 0.02 present 0.12
+"""
+
+
+class PlayLogTests(unittest.TestCase):
+    def test_parse_skips_blank_and_malformed_lines(self):
+        rows = rr.parse_play_log("0.1 0.1 0.0100 1 1 5\n\nbad line\n0.2 0.2 0.0200 0 1 6\n")
+        self.assertEqual(rows, [(0.1, 0.1, 0.01, 1, 1), (0.2, 0.2, 0.02, 0, 1)])
+
+    def test_stats_use_in_game_frames_after_skip(self):
+        lines = [play_line(i, 0.003, focus=1, combat=0) for i in range(10)]  # menu/loading
+        lines += [play_line(i, 0.050) for i in range(60)]                     # skipped warm-up
+        lines += [play_line(i, 0.008) for i in range(98)]
+        lines += [play_line(i, 0.010) for i in range(2)]
+        stats = rr.play_stats(rr.parse_play_log("\n".join(lines)), skip=60)
+        self.assertEqual(stats["frames"], 100)
+        self.assertAlmostEqual(stats["avg_ms"], 8.04, places=3)
+        self.assertAlmostEqual(stats["p50_ms"], 8.0, places=3)
+        self.assertAlmostEqual(stats["p99_ms"], 10.0, places=3)
+        self.assertAlmostEqual(stats["fps"], 1000 / 8.04, places=2)
+        self.assertFalse(stats["focus_lost"])
+
+    def test_focus_loss_after_combat_start_is_detected(self):
+        lines = [play_line(i, 0.003, combat=0) for i in range(5)]
+        lines += [play_line(i, 0.008) for i in range(100)]
+        lines += [play_line(i, 0.002, focus=0, combat=0) for i in range(20)]
+        lines += [play_line(i, 0.008) for i in range(100)]
+        self.assertTrue(rr.focus_lost(rr.parse_play_log("\n".join(lines))))
+
+    def test_no_focus_loss_for_menu_before_combat(self):
+        lines = [play_line(i, 0.003, focus=0, combat=0) for i in range(5)]
+        lines += [play_line(i, 0.008) for i in range(100)]
+        self.assertFalse(rr.focus_lost(rr.parse_play_log("\n".join(lines))))
+
+    def test_stats_without_in_game_frames(self):
+        stats = rr.play_stats(rr.parse_play_log(play_line(1, 0.003, combat=0)), skip=60)
+        self.assertEqual(stats["frames"], 0)
+        self.assertIsNone(stats["avg_ms"])
+
+
+class VulkanLogTests(unittest.TestCase):
+    def test_last_two_thirds_of_perf_and_rt_profile(self):
+        s = rr.parse_vulkan_log(VULKAN_LOG)
+        self.assertAlmostEqual(s["perf_frame_ms"], 8.5)
+        self.assertAlmostEqual(s["fence_ms"], 5.5)
+        self.assertAlmostEqual(s["rt_passes"]["lights"], 2.25)
+        self.assertAlmostEqual(s["rt_passes"]["scene"], 0.25)
+        self.assertAlmostEqual(s["rt_total_ms"], 2.5)
+        self.assertEqual(s["render_resolution"], "3440x1440")
+        self.assertAlmostEqual(s["render_scale"], 1.0)
+        self.assertEqual(s["output_resolution"], "3440x1440")
+        self.assertEqual(s["perf_samples"], 2)
+        self.assertEqual(s["rt_samples"], 2)
+
+    def test_empty_log(self):
+        s = rr.parse_vulkan_log("")
+        self.assertIsNone(s["fence_ms"])
+        self.assertEqual(s["rt_passes"], {})
+        self.assertIsNone(s["render_resolution"])
+
+
+class HelperTests(unittest.TestCase):
+    def test_percentile_nearest_rank(self):
+        self.assertEqual(rr.percentile([1, 2, 3, 4], 50), 2)
+        self.assertEqual(rr.percentile(list(range(1, 101)), 99), 99)
+        self.assertEqual(rr.percentile([5], 99), 5)
+
+    def test_proton_from_config_info(self):
+        text = ("11.0-100\n/usr/share/steam/compatibilitytools.d/proton-x/files/share/fonts/\n"
+                "/usr/share/steam/compatibilitytools.d/proton-x/files/lib/\n")
+        self.assertEqual(rr.proton_from_config_info(text), Path("/usr/share/steam/compatibilitytools.d/proton-x/proton"))
+        self.assertIsNone(rr.proton_from_config_info("11.0-100\n"))
+
+    def test_parse_env(self):
+        self.assertEqual(rr.parse_env(["A=1", "B=x=y"]), {"A": "1", "B": "x=y"})
+        with self.assertRaises(rr.ToolError):
+            rr.parse_env(["NOEQUALS"])
+
+    def test_split_game_args(self):
+        self.assertEqual(rr.split_game_args(["bench", "a", "--", "--upscaler", "none"]),
+                         (["bench", "a"], ["--upscaler", "none"]))
+        self.assertEqual(rr.split_game_args(["bench", "a"]), (["bench", "a"], []))
+
+    def test_exe_name_for_tree(self):
+        main = Path("/repo")
+        self.assertEqual(rr.exe_name_for_tree(main, main), "renegade_xwin.exe")
+        self.assertEqual(rr.exe_name_for_tree(main, Path("/repo/.worktrees/td-ab12")), "renegade_td-ab12.exe")
+        self.assertEqual(rr.exe_name_for_tree(main, Path("/x/we ird&name")), "renegade_we_ird_name.exe")
+
+    def test_protected_exe_names_are_refused(self):
+        for name in ("renegade.exe", "RENEGADE.EXE", "scripts.dll", "bandtest.dll", "openw3d.ini", "../x.exe", "sub/x.exe"):
+            with self.assertRaises(rr.ToolError, msg=name):
+                rr.check_deploy_name(name)
+        rr.check_deploy_name("renegade_xwin.exe")
+        with self.assertRaises(rr.ToolError):
+            rr.check_deploy_name("renegade_xwin.dll")
+
+    def test_check_run_name(self):
+        rr.check_run_name("td-ab12_bench_new")
+        for bad in ("", "a/b", "..", "a b"):
+            with self.assertRaises(rr.ToolError, msg=bad):
+                rr.check_run_name(bad)
+
+    def test_compare_table_lists_both_and_delta(self):
+        a = {"name": "a", "play": {"avg_ms": 10.0, "p50_ms": 9.9, "p99_ms": 11.0, "fps": 100.0, "frames": 1000},
+             "vulkan": {"fence_ms": 7.0, "rt_total_ms": 6.0, "rt_passes": {"lights": 4.0}, "render_resolution": "3440x1440"}}
+        b = {"name": "b", "play": {"avg_ms": 8.0, "p50_ms": 8.0, "p99_ms": 9.0, "fps": 125.0, "frames": 1000},
+             "vulkan": {"fence_ms": 5.0, "rt_total_ms": 4.0, "rt_passes": {"lights": 2.0, "fog": 0.1, "weather": 0.0}, "render_resolution": "3440x1440"}}
+        table = rr.format_compare(a, b)
+        self.assertIn("| frame avg ms | 10.00 | 8.00 | -2.00 | -20.0% |", table)
+        self.assertIn("| lights | 4.00 | 2.00 | -2.00 | -50.0% |", table)
+        self.assertIn("| fog | - | 0.10 | | |", table)
+        self.assertIn("3440x1440", table)
+        self.assertNotIn("weather", table)
+
+
+class LockTests(unittest.TestCase):
+    def test_lock_is_exclusive_and_reports_holder(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "x.lock"
+            with rr.GameLock(path, "first"):
+                self.assertFalse(rr.GameLock(path, "second").try_acquire())
+                self.assertIn("first", path.read_text())
+            second = rr.GameLock(path, "second")
+            self.assertTrue(second.try_acquire())
+            second.release()
+
+
+class DeployTests(unittest.TestCase):
+    def test_deploy_copies_exe_and_stubs_but_never_renegade_exe(self):
+        with tempfile.TemporaryDirectory() as d:
+            build = Path(d) / "build"
+            game = Path(d) / "game"
+            build.mkdir()
+            game.mkdir()
+            (build / "renegade.exe").write_bytes(b"new")
+            (build / "binkw32.dll").write_bytes(b"bink")
+            (build / "mss32.dll").write_bytes(b"mss")
+            (build / "scripts.dll").write_bytes(b"scripts-new")
+            (game / "renegade.exe").write_bytes(b"installed")
+            (game / "scripts.dll").write_bytes(b"scripts-installed")
+            rr.deploy_files(build, game, "renegade_xwin.exe")
+            self.assertEqual((game / "renegade_xwin.exe").read_bytes(), b"new")
+            self.assertEqual((game / "binkw32.dll").read_bytes(), b"bink")
+            self.assertEqual((game / "mss32.dll").read_bytes(), b"mss")
+            self.assertEqual((game / "renegade.exe").read_bytes(), b"installed")
+            self.assertEqual((game / "scripts.dll").read_bytes(), b"scripts-installed")
+            with self.assertRaises(rr.ToolError):
+                rr.deploy_files(build, game, "renegade.exe")
+
+
+if __name__ == "__main__":
+    unittest.main()

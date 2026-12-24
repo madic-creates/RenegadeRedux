@@ -1,0 +1,810 @@
+#!/usr/bin/env python3
+"""Renegade Redux self-test tool for Linux: cross build, deploy, benchmark and image check via Proton.
+
+Subcommands (run with `python -I tools/linux/rrtest.py <command> --help` for details):
+
+  config                      print the resolved machine settings
+  build                       configure (if needed) and build renegade.exe in <tree>/build/xwin/game
+  deploy                      copy this tree's renegade.exe into the game folder under its own name
+  undeploy                    remove this tree's exe from the game folder again
+  bench <name> [-- args]      timed --capture-play run, JSON summary in <results>/<name>/summary.json
+  capture <name> [-- args]    the 8-view render capture into <results>/<name>/
+  diff <a> <b>                rendiff.py of two captures, plus max pixel diff; --noise <c> <d> for a noise reference
+  compare <a> <b>             side-by-side table of two bench summaries
+
+<tree> is the checkout this script lives in (main tree or a git worktree). Every game start holds a global
+lock (flock on /tmp/renegade-test.lock by default), so parallel agents never run two instances. The installed
+renegade.exe, scripts.dll, bandtest.dll and openw3d.ini are never written.
+
+Machine settings come from RRTEST_* environment variables, then from the INI file $RRTEST_CONFIG or
+~/.config/renegade-redux/rrtest.ini (section [rrtest]), then from discovery. See docs/LINUX_CROSS_BUILD.md.
+
+Pure standard library; run it with `python -I`.
+"""
+from __future__ import annotations
+
+import argparse
+import configparser
+import datetime
+import fcntl
+import hashlib
+import json
+import math
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+DEFAULT_APP_ID = "2229890"
+DEFAULT_MAP = "C&C_Field.mix"
+DEFAULT_LOCK = "/tmp/renegade-test.lock"
+GAME_SUBDIR = "pfx/drive_c/users/steamuser/AppData/Local/Programs/OpenW3D Renegade"
+STUB_DLLS = ("binkw32.dll", "mss32.dll")
+# Files of the installed game that the tool must never write or delete (compared case-insensitively).
+PROTECTED = {"renegade.exe", "scripts.dll", "bandtest.dll", "openw3d.ini", "openw3d.ini.bench-backup",
+             "binkw32.dll", "mss32.dll", "game.exe", "launcher.exe"}
+BENCH_ENV = {"OPENW3D_PERF_LOG": "1", "OPENW3D_RT_PROFILE": "2", "OPENW3D_VSYNC": "0"}
+VULKAN_LOG = "_vulkan.log"
+RUN_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+
+# Settings: key -> (env var, description). Defaults are resolved in Config.
+SETTINGS = {
+    "steam_root": ("RRTEST_STEAM_ROOT", "Steam root (default ~/.local/share/Steam)"),
+    "app_id": ("RRTEST_APPID", f"Steam app id of the Proton prefix (default {DEFAULT_APP_ID})"),
+    "compat_data": ("RRTEST_COMPAT_DATA", "Proton prefix (default <steam_root>/steamapps/compatdata/<app_id>)"),
+    "game_dir": ("RRTEST_GAME_DIR", f"installed game folder (default <compat_data>/{GAME_SUBDIR})"),
+    "proton": ("RRTEST_PROTON", "proton script (default: read from <compat_data>/config_info)"),
+    "vcpkg_root": ("RRTEST_VCPKG_ROOT", "vcpkg checkout (default $VCPKG_ROOT, else ~/vcpkg)"),
+    "vcpkg_installed": ("RRTEST_VCPKG_INSTALLED", "shared vcpkg installed dir (default <main tree>/build/xwin/vcpkg_installed)"),
+    "xwin_dir": ("RRTEST_XWIN_DIR", "xwin splat (default $XWIN_DIR, else ~/.xwin)"),
+    "results_dir": ("RRTEST_RESULTS", "where runs are stored (default <main tree>/build/rrtest)"),
+    "lock_file": ("RRTEST_LOCK", f"global game lock (default {DEFAULT_LOCK})"),
+}
+
+
+class ToolError(Exception):
+    pass
+
+
+# ---------------------------------------------------------------------------------------------
+# Parsing (pure functions, unit tested in tests/linux/test_rrtest.py)
+# ---------------------------------------------------------------------------------------------
+
+def parse_play_log(text: str) -> list[tuple[float, float, float, int, int]]:
+    """play.log rows: (wall time s, game time s, frame time s, focus, combat active). Bad lines are skipped."""
+    rows = []
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) < 5:
+            continue
+        try:
+            rows.append((float(parts[0]), float(parts[1]), float(parts[2]), int(parts[3]), int(parts[4])))
+        except ValueError:
+            continue
+    return rows
+
+
+def _in_game(row) -> bool:
+    return row[3] == 1 and row[4] == 1
+
+
+def focus_lost(rows) -> bool:
+    """True if the game left the in-game state (focus loss, menu) between its first and last in-game frame."""
+    idx = [i for i, r in enumerate(rows) if _in_game(r)]
+    if not idx:
+        return False
+    return any(not _in_game(r) for r in rows[idx[0]:idx[-1] + 1])
+
+
+def percentile(values, p: float):
+    """Nearest-rank percentile of a non-empty sequence."""
+    ordered = sorted(values)
+    rank = max(1, math.ceil(p / 100.0 * len(ordered)))
+    return ordered[rank - 1]
+
+
+def play_stats(rows, skip: int = 60) -> dict:
+    frames = [r[2] * 1000.0 for r in rows if _in_game(r)][skip:]
+    stats = {"frames": len(frames), "skipped": skip, "focus_lost": focus_lost(rows),
+             "avg_ms": None, "p50_ms": None, "p99_ms": None, "fps": None}
+    if frames:
+        avg = sum(frames) / len(frames)
+        stats.update(avg_ms=avg, p50_ms=percentile(frames, 50), p99_ms=percentile(frames, 99),
+                     fps=1000.0 / avg if avg > 0 else None)
+    return stats
+
+
+_PERF_RE = re.compile(r"^perf: frame ([\d.]+) ms, waits: fence ([\d.]+)")
+_RT_RE = re.compile(r"^RT profile \(ms\): (.*) \((\d+x\d+)\)\s*$")
+_WORLD_RE = re.compile(r"^World pass targets: (\d+x\d+) \(render scale ([\d.]+) of (\d+x\d+)\)")
+_SWAP_RE = re.compile(r"^Swapchain (\d+x\d+)")
+
+
+def _mean(values):
+    return sum(values) / len(values) if values else None
+
+
+def _last_two_thirds(samples):
+    return samples[len(samples) // 3:]
+
+
+def parse_vulkan_log(text: str) -> dict:
+    """Averages of the `perf:` and `RT profile (ms):` lines over the last two thirds of the run."""
+    perf, rt = [], []
+    world = swap = rt_res = None
+    for line in text.splitlines():
+        m = _PERF_RE.match(line)
+        if m:
+            perf.append((float(m.group(1)), float(m.group(2))))
+            continue
+        m = _RT_RE.match(line)
+        if m:
+            sample = {}
+            for part in m.group(1).split(", "):
+                name, _, value = part.rpartition(" ")
+                try:
+                    sample[name] = float(value)
+                except ValueError:
+                    pass
+            rt.append(sample)
+            rt_res = m.group(2)
+            continue
+        m = _WORLD_RE.match(line)
+        if m:
+            world = m
+            continue
+        m = _SWAP_RE.match(line)
+        if m:
+            swap = m.group(1)
+
+    perf = _last_two_thirds(perf)
+    rt = _last_two_thirds(rt)
+    passes: dict[str, list[float]] = {}
+    totals = []
+    for sample in rt:
+        for name, value in sample.items():
+            if name == "total":
+                totals.append(value)
+            else:
+                passes.setdefault(name, []).append(value)
+    return {
+        "perf_samples": len(perf),
+        "perf_frame_ms": _mean([p[0] for p in perf]),
+        "fence_ms": _mean([p[1] for p in perf]),
+        "rt_samples": len(rt),
+        "rt_total_ms": _mean(totals),
+        "rt_passes": {name: _mean(values) for name, values in sorted(passes.items())},
+        "render_resolution": world.group(1) if world else rt_res,
+        "render_scale": float(world.group(2)) if world else None,
+        "output_resolution": world.group(3) if world else swap,
+    }
+
+
+def proton_from_config_info(text: str) -> Path | None:
+    """The prefix's config_info lists '<proton dir>/files/share/fonts/' among its lines."""
+    for line in text.splitlines():
+        line = line.strip()
+        marker = "/files/share/fonts"
+        if marker in line:
+            return Path(line[:line.index(marker)]) / "proton"
+    return None
+
+
+def parse_env(assignments) -> dict:
+    env = {}
+    for item in assignments or []:
+        key, sep, value = item.partition("=")
+        if not sep or not key:
+            raise ToolError(f"--env expects K=V, got {item!r}")
+        env[key] = value
+    return env
+
+
+def split_game_args(argv):
+    """Split argv at the first '--': (tool args, game args)."""
+    if "--" in argv:
+        i = argv.index("--")
+        return argv[:i], argv[i + 1:]
+    return list(argv), []
+
+
+def exe_name_for_tree(main_root: Path, tree: Path) -> str:
+    """renegade_xwin.exe for the main tree, renegade_<worktree dir>.exe for a worktree."""
+    if Path(tree).resolve() == Path(main_root).resolve():
+        return "renegade_xwin.exe"
+    tag = re.sub(r"[^A-Za-z0-9_-]+", "_", Path(tree).name).strip("_") or "tree"
+    return f"renegade_{tag}.exe"
+
+
+def check_deploy_name(name: str) -> None:
+    if not name or "/" in name or "\\" in name or name.startswith("."):
+        raise ToolError(f"invalid exe name {name!r}: plain file name expected")
+    if name.lower() in PROTECTED:
+        raise ToolError(f"refusing to write {name}: it belongs to the installed game")
+    if not name.lower().endswith(".exe"):
+        raise ToolError(f"exe name must end in .exe: {name!r}")
+
+
+def check_run_name(name: str) -> None:
+    if not RUN_NAME_RE.match(name or "") or name in (".", ".."):
+        raise ToolError(f"invalid run name {name!r}: use letters, digits, '.', '_' and '-' (e.g. td-1234_bench_new)")
+
+
+def _fmt(v):
+    return "-" if v is None else f"{v:.2f}"
+
+
+def _row(label, a, b):
+    if a is None or b is None:
+        return f"| {label} | {_fmt(a)} | {_fmt(b)} | | |"
+    pct = f"{(b - a) / a * 100.0:+.1f}%" if a else ""
+    return f"| {label} | {a:.2f} | {b:.2f} | {b - a:+.2f} | {pct} |"
+
+
+def format_compare(a: dict, b: dict) -> str:
+    pa, pb = a.get("play", {}), b.get("play", {})
+    va, vb = a.get("vulkan", {}), b.get("vulkan", {})
+    lines = [
+        f"a = {a.get('name')}  ({pa.get('frames')} frames, {va.get('render_resolution')})",
+        f"b = {b.get('name')}  ({pb.get('frames')} frames, {vb.get('render_resolution')})",
+        "",
+        f"| metric | {a.get('name')} | {b.get('name')} | delta | delta % |",
+        "|---|---:|---:|---:|---:|",
+    ]
+    for label, key in (("frame avg ms", "avg_ms"), ("frame p50 ms", "p50_ms"), ("frame p99 ms", "p99_ms"), ("fps", "fps")):
+        lines.append(_row(label, pa.get(key), pb.get(key)))
+    lines.append(_row("fence wait ms", va.get("fence_ms"), vb.get("fence_ms")))
+    lines.append(_row("RT total ms", va.get("rt_total_ms"), vb.get("rt_total_ms")))
+    ra, rb = va.get("rt_passes") or {}, vb.get("rt_passes") or {}
+    for name in sorted(set(ra) | set(rb)):
+        if max(ra.get(name) or 0.0, rb.get(name) or 0.0) >= 0.005:  # passes that are off in both runs add nothing
+            lines.append(_row(name, ra.get(name), rb.get(name)))
+    lines.append(f"| render resolution | {va.get('render_resolution')} | {vb.get('render_resolution')} | | |")
+    for label, s in (("a", a), ("b", b)):
+        if s.get("play", {}).get("focus_lost"):
+            lines.append(f"\nWARNING: {label} lost focus during the run; its numbers are unreliable.")
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------------------------
+# Lock and file operations
+# ---------------------------------------------------------------------------------------------
+
+class GameLock:
+    """Exclusive flock on a shared file; compatible with `flock <file> <command>`."""
+
+    def __init__(self, path: Path, owner: str):
+        self.path = Path(path)
+        self.owner = owner
+        self.fd = None
+
+    def _open(self):
+        if self.fd is None:
+            self.fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o666)
+
+    def _write_owner(self):
+        os.ftruncate(self.fd, 0)
+        os.pwrite(self.fd, f"{self.owner}\n".encode(), 0)
+
+    def holder(self) -> str:
+        try:
+            return self.path.read_text().strip() or "unknown"
+        except OSError:
+            return "unknown"
+
+    def try_acquire(self) -> bool:
+        self._open()
+        try:
+            fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+        self._write_owner()
+        return True
+
+    def acquire(self):
+        if self.try_acquire():
+            return
+        start = time.monotonic()
+        print(f"rrtest: waiting for the game lock {self.path}, held by: {self.holder()}", flush=True)
+        fcntl.flock(self.fd, fcntl.LOCK_EX)
+        self._write_owner()
+        print(f"rrtest: got the game lock after {time.monotonic() - start:.0f} s", flush=True)
+
+    def release(self):
+        if self.fd is not None:
+            try:
+                os.ftruncate(self.fd, 0)
+            except OSError:
+                pass
+            fcntl.flock(self.fd, fcntl.LOCK_UN)
+            os.close(self.fd)
+            self.fd = None
+
+    def __enter__(self):
+        self.acquire()
+        return self
+
+    def __exit__(self, *exc):
+        self.release()
+
+
+def _copy_atomic(src: Path, dst: Path):
+    tmp = dst.with_name(dst.name + ".rrtest-tmp")
+    shutil.copy2(src, tmp)
+    os.replace(tmp, dst)
+
+
+def _same_file_content(a: Path, b: Path) -> bool:
+    return a.exists() and b.exists() and a.stat().st_size == b.stat().st_size and sha256(a) == sha256(b)
+
+
+def sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def deploy_files(build_dir: Path, game_dir: Path, exe_name: str) -> list[str]:
+    """Copy build_dir/renegade.exe to game_dir/exe_name plus the stub DLLs. Returns what was written."""
+    check_deploy_name(exe_name)
+    src = Path(build_dir) / "renegade.exe"
+    if not src.exists():
+        raise ToolError(f"{src} not found: run `rrtest.py build` first")
+    written = []
+    _copy_atomic(src, Path(game_dir) / exe_name)
+    written.append(exe_name)
+    for dll in STUB_DLLS:
+        s, d = Path(build_dir) / dll, Path(game_dir) / dll
+        # The stubs are the same for every build of this source; only add or refresh them.
+        if s.exists() and not _same_file_content(s, d):
+            _copy_atomic(s, d)
+            written.append(dll)
+    return written
+
+
+# ---------------------------------------------------------------------------------------------
+# Configuration
+# ---------------------------------------------------------------------------------------------
+
+def _git(tree: Path, *args) -> str:
+    return subprocess.run(["git", "-C", str(tree), *args], check=True, capture_output=True, text=True).stdout.strip()
+
+
+class Config:
+    def __init__(self):
+        self.tree = Path(__file__).resolve().parents[2]
+        try:
+            common = Path(_git(self.tree, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+            self.main_root = common.parent
+        except (subprocess.CalledProcessError, FileNotFoundError):
+            self.main_root = self.tree
+        self.file_values = {}
+        cfg_path = os.environ.get("RRTEST_CONFIG") or str(
+            Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "renegade-redux" / "rrtest.ini")
+        self.config_file = Path(cfg_path).expanduser()
+        if self.config_file.exists():
+            parser = configparser.ConfigParser(interpolation=None)
+            parser.read(self.config_file)
+            if parser.has_section("rrtest"):
+                self.file_values = dict(parser.items("rrtest"))
+        self.sources = {}
+        v = self._resolve
+        self.steam_root = Path(v("steam_root", lambda: str(Path.home() / ".local/share/Steam")))
+        self.app_id = v("app_id", lambda: DEFAULT_APP_ID)
+        self.compat_data = Path(v("compat_data", lambda: str(self.steam_root / "steamapps/compatdata" / self.app_id)))
+        self.game_dir = Path(v("game_dir", lambda: str(self.compat_data / GAME_SUBDIR)))
+        self.proton = v("proton", self._discover_proton)
+        self.vcpkg_root = Path(v("vcpkg_root", lambda: os.environ.get("VCPKG_ROOT") or str(Path.home() / "vcpkg")))
+        self.vcpkg_installed = Path(v("vcpkg_installed", lambda: str(self.main_root / "build/xwin/vcpkg_installed")))
+        self.xwin_dir = Path(v("xwin_dir", lambda: os.environ.get("XWIN_DIR") or str(Path.home() / ".xwin")))
+        self.results_dir = Path(v("results_dir", lambda: str(self.main_root / "build/rrtest")))
+        self.lock_file = Path(v("lock_file", lambda: DEFAULT_LOCK))
+        self.build_dir = self.tree / "build/xwin/game"
+        self.exe_name = exe_name_for_tree(self.main_root, self.tree)
+
+    def _resolve(self, key, default):
+        env = SETTINGS[key][0]
+        if os.environ.get(env):
+            self.sources[key] = env
+            return os.path.expanduser(os.environ[env])
+        if self.file_values.get(key):
+            self.sources[key] = str(self.config_file)
+            return os.path.expanduser(self.file_values[key])
+        self.sources[key] = "default"
+        return default()
+
+    def _discover_proton(self):
+        info = self.compat_data / "config_info"
+        if info.exists():
+            p = proton_from_config_info(info.read_text(errors="replace"))
+            if p:
+                return str(p)
+        return ""
+
+    def require_game(self):
+        if not (self.game_dir / "renegade.exe").exists():
+            raise ToolError(f"no installed game at {self.game_dir} (set RRTEST_GAME_DIR or game_dir in {self.config_file})")
+        if not self.proton or not Path(self.proton).exists():
+            raise ToolError(f"proton not found ({self.proton or 'not discovered'}); set RRTEST_PROTON or proton in {self.config_file}")
+
+    def lock(self, what: str) -> GameLock:
+        owner = f"pid {os.getpid()} {what} from {self.tree} at {datetime.datetime.now().isoformat(timespec='seconds')}"
+        return GameLock(self.lock_file, owner)
+
+
+# ---------------------------------------------------------------------------------------------
+# Commands
+# ---------------------------------------------------------------------------------------------
+
+def cmd_config(cfg: Config, args) -> int:
+    print(f"tree         {cfg.tree}")
+    print(f"main tree    {cfg.main_root}")
+    print(f"config file  {cfg.config_file}{'' if cfg.config_file.exists() else ' (not present)'}")
+    print(f"build dir    {cfg.build_dir}")
+    print(f"exe name     {cfg.exe_name}")
+    for key in SETTINGS:
+        print(f"{key:<16} {getattr(cfg, key)}   [{cfg.sources.get(key)}]")
+    return 0
+
+
+def cmd_build(cfg: Config, args) -> int:
+    toolchain = cfg.vcpkg_root / "scripts/buildsystems/vcpkg.cmake"
+    if not toolchain.exists():
+        raise ToolError(f"{toolchain} not found: set RRTEST_VCPKG_ROOT")
+    if not (cfg.vcpkg_installed / "x64-windows-xwin").exists():
+        raise ToolError(f"{cfg.vcpkg_installed}/x64-windows-xwin missing: install the Vulkan deps once, see docs/LINUX_CROSS_BUILD.md step 1")
+    env = dict(os.environ, XWIN_DIR=str(cfg.xwin_dir))
+    if args.reconfigure or not (cfg.build_dir / "CMakeCache.txt").exists():
+        configure = [
+            "cmake", "-S", str(cfg.tree), "-B", str(cfg.build_dir), "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
+            f"-DCMAKE_TOOLCHAIN_FILE={toolchain}",
+            f"-DVCPKG_CHAINLOAD_TOOLCHAIN_FILE={cfg.tree / 'cmake/toolchains/clang-cl-xwin.cmake'}",
+            "-DVCPKG_TARGET_TRIPLET=x64-windows-xwin", f"-DVCPKG_INSTALLED_DIR={cfg.vcpkg_installed}",
+            f"-DVCPKG_OVERLAY_TRIPLETS={cfg.tree / 'cmake/triplets'}",
+            "-DVCPKG_MANIFEST_MODE=OFF", "-DVCPKG_APPLOCAL_DEPS=OFF", "-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL",
+            "-DW3D_TOOLS=OFF", "-DW3D_FDS=OFF", "-DW3D_BUILD_OPTION_WEBBROWSER=OFF", "-DW3D_BUILD_OPTION_FFMPEG=OFF",
+            "-DW3D_EMBED_GIT_INFO=OFF", "-DBUILD_TESTING=OFF",
+        ] + args.cmake_arg
+        print("rrtest: configuring " + str(cfg.build_dir), flush=True)
+        subprocess.run(configure, check=True, env=env)
+    build = ["cmake", "--build", str(cfg.build_dir), "--target", "renegade"]
+    if args.jobs:
+        build += ["-j", str(args.jobs)]
+    subprocess.run(build, check=True, env=env)
+    print(f"rrtest: built {cfg.build_dir / 'renegade.exe'}")
+    return 0
+
+
+def cmd_deploy(cfg: Config, args) -> int:
+    cfg.require_game()
+    name = args.exe or cfg.exe_name
+    with cfg.lock(f"deploy {name}"):
+        written = deploy_files(cfg.build_dir, cfg.game_dir, name)
+    print(f"rrtest: deployed {', '.join(written)} to {cfg.game_dir}")
+    return 0
+
+
+def cmd_undeploy(cfg: Config, args) -> int:
+    name = args.exe or cfg.exe_name
+    check_deploy_name(name)
+    target = cfg.game_dir / name
+    with cfg.lock(f"undeploy {name}"):
+        if target.exists():
+            target.unlink()
+            print(f"rrtest: removed {target}")
+        else:
+            print(f"rrtest: {target} not present")
+    return 0
+
+
+def _results_path(cfg: Config, name: str, force: bool) -> Path:
+    check_run_name(name)
+    out = cfg.results_dir / name
+    if out.exists():
+        if not force:
+            raise ToolError(f"{out} exists: pick another name or pass --force")
+        shutil.rmtree(out)
+    return out
+
+
+def _resolve_run(cfg: Config, ref: str) -> Path:
+    p = cfg.results_dir / ref
+    if RUN_NAME_RE.match(ref) and p.exists():
+        return p
+    p = Path(ref)
+    if p.exists():
+        return p.parent if p.is_file() else p
+    raise ToolError(f"no run {ref!r} in {cfg.results_dir} and no such path")
+
+
+def _git_state(tree: Path) -> dict:
+    try:
+        return {"commit": _git(tree, "rev-parse", "HEAD"), "dirty": bool(_git(tree, "status", "--porcelain"))}
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        return {"commit": None, "dirty": None}
+
+
+def _check_exe(cfg: Config, name: str) -> Path:
+    check_deploy_name(name)
+    exe = cfg.game_dir / name
+    if not exe.exists():
+        raise ToolError(f"{exe} not deployed: run `rrtest.py deploy` first")
+    built = cfg.build_dir / "renegade.exe"
+    if name == cfg.exe_name and built.exists() and not _same_file_content(built, exe):
+        print(f"rrtest: WARNING: {name} differs from {built}; run deploy to test the current build", flush=True)
+    return exe
+
+
+def run_game(cfg: Config, exe_name: str, game_args, extra_env: dict, out_dir: Path, timeout: float) -> int:
+    """Start exe_name under Proton (caller holds the lock). Moves the game's output dir and _vulkan.log
+    into out_dir. Returns the process exit code."""
+    exe = _check_exe(cfg, exe_name)
+    game_out = cfg.game_dir / f"rrtest_{out_dir.name}"
+    if game_out.exists():
+        shutil.rmtree(game_out)
+    vlog = cfg.game_dir / VULKAN_LOG
+    if vlog.exists():
+        # Not ours (a manual run that was not renamed): keep the latest one instead of losing it.
+        os.replace(vlog, cfg.game_dir / (VULKAN_LOG + ".before-rrtest"))
+    env = dict(os.environ)
+    env.update({
+        "STEAM_COMPAT_DATA_PATH": str(cfg.compat_data),
+        "STEAM_COMPAT_CLIENT_INSTALL_PATH": str(cfg.steam_root),
+        "SteamAppId": cfg.app_id, "SteamGameId": cfg.app_id,
+    })
+    env.update(extra_env)
+    cmd = [cfg.proton, "run", str(exe)] + [a.replace("{out}", game_out.name) for a in game_args]
+    print("rrtest: " + " ".join(f"{k}={v}" for k, v in extra_env.items()) + " " + " ".join(cmd[2:]), flush=True)
+    try:
+        code = subprocess.run(cmd, cwd=cfg.game_dir, env=env, timeout=timeout).returncode
+    except subprocess.TimeoutExpired:
+        raise ToolError(f"game did not exit within {timeout:.0f} s")
+    if code != 0:
+        print(f"rrtest: note: game exit code {code} (the results below are still read)", flush=True)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    if game_out.exists():
+        for item in game_out.iterdir():
+            shutil.move(str(item), str(out_dir / item.name))
+        game_out.rmdir()
+    if vlog.exists():
+        shutil.move(str(vlog), str(out_dir / "vulkan.log"))
+    return code
+
+
+def _game_meta(cfg: Config, args, exe_name: str, env: dict, game_args) -> dict:
+    exe = cfg.game_dir / exe_name
+    return {
+        "name": args.name,
+        "date": datetime.datetime.now().isoformat(timespec="seconds"),
+        "tree": str(cfg.tree), "git": _git_state(cfg.tree),
+        "exe": exe_name, "exe_sha256": sha256(exe)[:16] if exe.exists() else None,
+        "map": args.map, "env": env, "game_args": game_args,
+    }
+
+
+def summarize_bench(out: Path, skip: int) -> dict:
+    play = out / "play.log"
+    vlog = out / "vulkan.log"
+    if not play.exists():
+        raise ToolError(f"{play} missing: the run did not reach --capture-play (see {vlog})")
+    return {
+        "play": play_stats(parse_play_log(play.read_text(errors="replace")), skip=skip),
+        "vulkan": parse_vulkan_log(vlog.read_text(errors="replace")) if vlog.exists() else parse_vulkan_log(""),
+    }
+
+
+def print_bench(summary: dict):
+    p, v = summary["play"], summary["vulkan"]
+    print(f"\n{summary['name']}: {p['frames']} frames, {v['render_resolution']} (output {v['output_resolution']})")
+    print(f"  frame avg {_fmt(p['avg_ms'])} ms  p50 {_fmt(p['p50_ms'])}  p99 {_fmt(p['p99_ms'])}  fps {_fmt(p['fps'])}")
+    print(f"  perf frame {_fmt(v['perf_frame_ms'])} ms  fence wait {_fmt(v['fence_ms'])} ms  RT total {_fmt(v['rt_total_ms'])} ms")
+    if v["rt_passes"]:
+        print("  RT passes: " + ", ".join(f"{k} {val:.2f}" for k, val in v["rt_passes"].items() if val >= 0.005))
+    if p["focus_lost"]:
+        print("  WARNING: focus lost during the run")
+
+
+def cmd_bench(cfg: Config, args) -> int:
+    cfg.require_game()
+    exe_name = args.exe or cfg.exe_name
+    env = dict(BENCH_ENV)
+    env.update(parse_env(args.env))
+    game_args = ["--max-fps", "0", "--reflex", "off", "--capture-map", args.map, "--capture-out", "{out}",
+                 "--capture-play", str(args.seconds)] + args.game_args
+    out = _results_path(cfg, args.name, args.force)
+    attempts = 0
+    with cfg.lock(f"bench {args.name}"):
+        while True:
+            attempts += 1
+            code = run_game(cfg, exe_name, game_args, env, out, timeout=args.seconds + 300)
+            summary = summarize_bench(out, args.skip)
+            if not summary["play"]["focus_lost"] or args.no_retry or attempts >= 2:
+                break
+            print("rrtest: focus lost during the run (play.log), retrying once. Do not touch the game window.", flush=True)
+            shutil.rmtree(out)
+    summary = {**_game_meta(cfg, args, exe_name, env, game_args), "seconds": args.seconds, "attempts": attempts,
+               "exit_code": code, **summary}
+    (out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+    print_bench(summary)
+    print(f"  stored in {out}")
+    return 3 if summary["play"]["focus_lost"] else 0
+
+
+def cmd_capture(cfg: Config, args) -> int:
+    cfg.require_game()
+    exe_name = args.exe or cfg.exe_name
+    env = parse_env(args.env)
+    game_args = ["--capture-map", args.map, "--capture-out", "{out}"] + args.game_args
+    out = _results_path(cfg, args.name, args.force)
+    with cfg.lock(f"capture {args.name}"):
+        code = run_game(cfg, exe_name, game_args, env, out, timeout=600)
+    meta = {**_game_meta(cfg, args, exe_name, env, game_args), "exit_code": code}
+    (out / "summary.json").write_text(json.dumps(meta, indent=2) + "\n")
+    capture_txt = out / "capture.txt"
+    ok = capture_txt.exists() and "result OK" in capture_txt.read_text(errors="replace")
+    views = sorted(p.stem for p in out.glob("*.tga"))
+    print(f"rrtest: capture {args.name}: {'OK' if ok else 'FAILED'}, {len(views)} views in {out}")
+    return 0 if ok else 1
+
+
+def _rendiff(cfg: Config, a: Path, b: Path, out: Path) -> list[dict]:
+    script = cfg.tree / "tests/render/rendiff.py"
+    report = out / "diff.json"
+    proc = subprocess.run([sys.executable, "-I", str(script), str(a), str(b), "--out", str(out), "--json", str(report)],
+                          capture_output=True, text=True)
+    if proc.returncode not in (0, 1) or not report.exists():
+        raise ToolError(f"rendiff.py failed ({proc.returncode}): {proc.stderr.strip()}")
+    return json.loads(report.read_text())["views"]
+
+
+def cmd_diff(cfg: Config, args) -> int:
+    a, b = _resolve_run(cfg, args.a), _resolve_run(cfg, args.b)
+    out = Path(args.out) if args.out else cfg.results_dir / f"diff_{a.name}_vs_{b.name}"
+    print(f"rrtest: comparing {a} with {b} (takes a while, pure Python)", flush=True)
+    views = _rendiff(cfg, a, b, out)
+    noise = None
+    if args.noise:
+        na, nb = (_resolve_run(cfg, r) for r in args.noise)
+        noise_out = cfg.results_dir / f"diff_{na.name}_vs_{nb.name}"
+        print(f"rrtest: noise reference {na} with {nb}", flush=True)
+        noise = {v["view"]: v for v in _rendiff(cfg, na, nb, noise_out)}
+
+    def cells(v):
+        if v.get("mean") is None:
+            return f"{v.get('result')} | | "
+        return f"{v['mean']:.3f} | {v['changed_pct']:.3f} | {v['max_diff']}"
+
+    head = "| view | mean err | > 8/255 % | max diff |"
+    sep = "|---|---:|---:|---:|"
+    if noise:
+        head += " noise mean | noise > 8 % | noise max | within noise |"
+        sep += "---:|---:|---:|---|"
+    lines = [f"diff {a.name} vs {b.name}" + (f" (noise: {args.noise[0]} vs {args.noise[1]})" if noise else ""), "", head, sep]
+    exceeded = False
+    for v in views:
+        line = f"| {v['view']} | {cells(v)} |"
+        if noise:
+            n = noise.get(v["view"], {})
+            within = "?"
+            if v.get("mean") is not None and n.get("mean") is not None:
+                ok = (v["changed_pct"] <= n["changed_pct"] * 1.5 + 0.1 and v["max_diff"] <= max(n["max_diff"], 8)
+                      and v["mean"] <= n["mean"] * 1.5 + 0.01)
+                within = "yes" if ok else "NO"
+                exceeded = exceeded or not ok
+            line += f" {cells(n)} | {within} |"
+        lines.append(line)
+    measured = [v for v in views if v.get("mean") is not None]
+    if measured:
+        lines.append("")
+        lines.append(f"overall: max diff {max(v['max_diff'] for v in measured)}/255, "
+                     f"pixels > 8/255 at most {max(v['changed_pct'] for v in measured):.3f} %, "
+                     f"mean error at most {max(v['mean'] for v in measured):.3f}")
+    text = "\n".join(lines)
+    (out / "summary.md").write_text(text + "\n")
+    print(text)
+    print(f"\nreport and heatmaps: {out}")
+    if len(measured) != len(views):
+        return 1
+    return 1 if exceeded else 0
+
+
+def _load_summary(cfg: Config, ref: str) -> dict:
+    path = _resolve_run(cfg, ref) / "summary.json"
+    if not path.exists():
+        raise ToolError(f"{path} missing")
+    data = json.loads(path.read_text())
+    if "play" not in data:
+        raise ToolError(f"{path} is not a bench summary")
+    return data
+
+
+def cmd_compare(cfg: Config, args) -> int:
+    print(format_compare(_load_summary(cfg, args.a), _load_summary(cfg, args.b)))
+    return 0
+
+
+# ---------------------------------------------------------------------------------------------
+
+def build_parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(prog="rrtest.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="command", required=True, metavar="command")
+
+    sub.add_parser("config", help="print the resolved machine settings").set_defaults(func=cmd_config)
+
+    p = sub.add_parser("build", help="configure (if needed) and build renegade.exe")
+    p.add_argument("--reconfigure", action="store_true", help="run the cmake configure step again")
+    p.add_argument("-j", "--jobs", type=int, help="parallel build jobs")
+    p.add_argument("--cmake-arg", action="append", default=[], help="extra configure argument (repeatable)")
+    p.set_defaults(func=cmd_build)
+
+    for name, func, text in (("deploy", cmd_deploy, "copy this tree's renegade.exe (and stub DLLs) into the game folder"),
+                             ("undeploy", cmd_undeploy, "remove this tree's exe from the game folder")):
+        p = sub.add_parser(name, help=text)
+        p.add_argument("--exe", help="exe name in the game folder (default: renegade_xwin.exe for the main tree, renegade_<worktree>.exe otherwise)")
+        p.set_defaults(func=func)
+
+    def game_opts(p):
+        p.add_argument("name", help="run name, stored as <results>/<name> (prefix it with your issue id)")
+        p.add_argument("--env", action="append", default=[], metavar="K=V", help="extra environment for the game (repeatable)")
+        p.add_argument("--map", default=DEFAULT_MAP, help=f"map (default {DEFAULT_MAP})")
+        p.add_argument("--exe", help="deployed exe to start (default: this tree's)")
+        p.add_argument("--force", action="store_true", help="overwrite an existing run of that name")
+
+    p = sub.add_parser("bench", help="timed capture-play run with JSON summary; game args after --",
+                       description="Runs --max-fps 0 --reflex off --capture-play <seconds> with "
+                                   + " ".join(f"{k}={v}" for k, v in BENCH_ENV.items())
+                                   + ". Frame stats use play.log frames with focus and combat active, minus the first --skip; "
+                                     "perf and RT profile values average the last two thirds of the run. A focus loss is retried once; "
+                                     "if it happens again the exit code is 3. Game arguments go after '--', "
+                                     "e.g. -- --upscaler none --render-scale 1")
+    game_opts(p)
+    p.add_argument("--seconds", type=int, default=60, help="--capture-play duration (default 60)")
+    p.add_argument("--skip", type=int, default=60, help="in-game frames skipped at the start (default 60)")
+    p.add_argument("--no-retry", action="store_true", help="do not retry after a focus loss")
+    p.set_defaults(func=cmd_bench)
+
+    p = sub.add_parser("capture", help="8-view render capture; game args after --")
+    game_opts(p)
+    p.set_defaults(func=cmd_capture)
+
+    p = sub.add_parser("diff", help="image diff of two captures (rendiff.py plus max pixel diff)",
+                       description="Runs tests/render/rendiff.py and adds the per-view max channel difference. "
+                                   "With --noise C D it also diffs two captures of the same build (run-to-run noise, "
+                                   "animated objects) and marks views of A vs B that exceed it; exit code 1 then.")
+    p.add_argument("a", help="baseline run name or capture folder")
+    p.add_argument("b", help="candidate run name or capture folder")
+    p.add_argument("--noise", nargs=2, metavar=("C", "D"), help="two captures of the same build as noise reference")
+    p.add_argument("--out", help="report folder (default <results>/diff_<a>_vs_<b>)")
+    p.set_defaults(func=cmd_diff)
+
+    p = sub.add_parser("compare", help="side-by-side table of two bench summaries")
+    p.add_argument("a")
+    p.add_argument("b")
+    p.set_defaults(func=cmd_compare)
+    return ap
+
+
+def main(argv=None) -> int:
+    tool_args, game_args = split_game_args(sys.argv[1:] if argv is None else argv)
+    args = build_parser().parse_args(tool_args)
+    if game_args and args.command not in ("bench", "capture"):
+        print("rrtest: error: game arguments after '--' only apply to bench and capture", file=sys.stderr)
+        return 2
+    args.game_args = game_args
+    try:
+        return args.func(Config(), args)
+    except ToolError as e:
+        print(f"rrtest: error: {e}", file=sys.stderr)
+        return 2
+    except subprocess.CalledProcessError as e:
+        print(f"rrtest: error: command failed ({e.returncode}): {' '.join(map(str, e.cmd))}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

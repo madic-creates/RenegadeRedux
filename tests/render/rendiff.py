@@ -6,10 +6,12 @@ For every <view>.tga present in the baseline it reports:
   * mean absolute error (0-255 scale, averaged over RGB)
   * percentage of pixels whose largest channel difference exceeds --pixel-threshold
   * PSNR in dB
+  * largest channel difference of any pixel (0-255)
 and writes into --out:
   * <view>_base.png, <view>_cand.png  (viewable copies)
   * <view>_diff.png                     (heatmap, black = identical, red/yellow = different)
   * report.md                           (table + overall PASS/FAIL)
+and with --json <file> the same numbers as JSON.
 
 A view passes when mean error <= --max-mean and changed pixels <= --max-changed-pct.
 Exit code: 0 all pass, 1 any fail/missing, 2 usage error.
@@ -19,6 +21,7 @@ Pure standard library (no Pillow/numpy) so it runs on any Python 3.8+.
 from __future__ import annotations
 
 import argparse
+import json
 import math
 import struct
 import sys
@@ -87,6 +90,7 @@ def compare(base: bytes, cand: bytes, width: int, height: int, threshold: int):
     abs_sum = 0
     sq_sum = 0
     changed = 0
+    max_diff = 0
     heatmap = bytearray(n * 3)
     for i in range(n):
         j = i * 3
@@ -100,11 +104,13 @@ def compare(base: bytes, cand: bytes, width: int, height: int, threshold: int):
             m = d2
         if m > threshold:
             changed += 1
+        if m > max_diff:
+            max_diff = m
         heatmap[j:j + 3] = bytes(HEAT_LUT[m])
     mean = abs_sum / (n * 3)
     mse = sq_sum / (n * 3)
     psnr = float("inf") if mse == 0 else 10.0 * math.log10(255.0 * 255.0 / mse)
-    return mean, 100.0 * changed / n, psnr, bytes(heatmap)
+    return mean, 100.0 * changed / n, psnr, max_diff, bytes(heatmap)
 
 
 def main() -> int:
@@ -115,6 +121,7 @@ def main() -> int:
     ap.add_argument("--pixel-threshold", type=int, default=8, help="per-pixel max channel diff counted as 'changed'")
     ap.add_argument("--max-mean", type=float, default=1.0, help="max mean abs error (0-255) for a pass")
     ap.add_argument("--max-changed-pct", type=float, default=1.0, help="max %% changed pixels for a pass")
+    ap.add_argument("--json", type=Path, default=None, help="also write the results as JSON to this file")
     args = ap.parse_args()
 
     if not args.baseline.is_dir() or not args.candidate.is_dir():
@@ -133,19 +140,19 @@ def main() -> int:
     for view in views:
         cand_path = args.candidate / f"{view}.tga"
         if not cand_path.exists():
-            rows.append((view, None, None, None, "MISSING"))
+            rows.append((view, None, None, None, None, "MISSING"))
             all_ok = False
             continue
         bw, bh, brgb = read_tga(args.baseline / f"{view}.tga")
         cw, ch, crgb = read_tga(cand_path)
         if (bw, bh) != (cw, ch):
-            rows.append((view, None, None, None, f"SIZE {bw}x{bh} vs {cw}x{ch}"))
+            rows.append((view, None, None, None, None, f"SIZE {bw}x{bh} vs {cw}x{ch}"))
             all_ok = False
             continue
-        mean, changed_pct, psnr, heatmap = compare(brgb, crgb, bw, bh, args.pixel_threshold)
+        mean, changed_pct, psnr, max_diff, heatmap = compare(brgb, crgb, bw, bh, args.pixel_threshold)
         ok = mean <= args.max_mean and changed_pct <= args.max_changed_pct
         all_ok = all_ok and ok
-        rows.append((view, mean, changed_pct, psnr, "pass" if ok else "FAIL"))
+        rows.append((view, mean, changed_pct, psnr, max_diff, "pass" if ok else "FAIL"))
         write_png(out / f"{view}_base.png", bw, bh, brgb)
         write_png(out / f"{view}_cand.png", cw, ch, crgb)
         write_png(out / f"{view}_diff.png", bw, bh, heatmap)
@@ -158,18 +165,25 @@ def main() -> int:
         f"- pass if mean error <= {args.max_mean} and changed pixels (> {args.pixel_threshold}/255) <= {args.max_changed_pct}%",
         f"- **overall: {'PASS' if all_ok else 'FAIL'}**",
         "",
-        "| view | mean err | changed % | PSNR dB | result |",
-        "|---|---:|---:|---:|---|",
+        "| view | mean err | changed % | PSNR dB | max diff | result |",
+        "|---|---:|---:|---:|---:|---|",
     ]
-    for view, mean, changed_pct, psnr, result in rows:
+    for view, mean, changed_pct, psnr, max_diff, result in rows:
         if mean is None:
-            lines.append(f"| {view} | | | | {result} |")
+            lines.append(f"| {view} | | | | | {result} |")
         else:
             psnr_s = "inf" if psnr == float("inf") else f"{psnr:.1f}"
-            lines.append(f"| {view} | {mean:.3f} | {changed_pct:.3f} | {psnr_s} | {result} |")
+            lines.append(f"| {view} | {mean:.3f} | {changed_pct:.3f} | {psnr_s} | {max_diff} | {result} |")
     report = "\n".join(lines) + "\n"
     (out / "report.md").write_text(report, encoding="utf-8")
     print(report)
+    if args.json:
+        views_json = [{"view": view, "mean": mean, "changed_pct": changed_pct,
+                       "psnr": None if psnr is None or psnr == float("inf") else psnr,
+                       "max_diff": max_diff, "result": result}
+                      for view, mean, changed_pct, psnr, max_diff, result in rows]
+        args.json.write_text(json.dumps({"pass": all_ok, "pixel_threshold": args.pixel_threshold,
+                                         "views": views_json}, indent=2) + "\n", encoding="utf-8")
     return 0 if all_ok else 1
 
 

@@ -2,6 +2,29 @@
 
 How to measure the renderer's cost reproducibly with the capture harness (`Code/Commando/rendercapture.cpp`). For image comparison, capture the same map twice (`renegade.exe --capture-map <map.mix> --capture-out <dir>`: 8 fixed views as TGAs) and compare them with `python -I tests/render/rendiff.py <baseline_dir> <candidate_dir> --out <report_dir>`, which reports mean error, changed pixels and PSNR per view.
 
+## With the self-test tool
+
+On Linux, `tools/linux/rrtest.py` runs everything below (setup and settings: [LINUX_CROSS_BUILD.md](LINUX_CROSS_BUILD.md#self-test-tool-toolslinuxrrtestpy)). Game arguments go after `--`:
+
+```
+R="python -I tools/linux/rrtest.py"
+$R build && $R deploy
+$R bench td-1234_a -- --upscaler none --render-scale 1 --rt-shadows off --rt-ao off --rt-reflections off --rt-gi off --rt-relight off
+$R bench td-1234_b --env OPENW3D_RT_LIGHT_RAYS=4 -- --upscaler none --render-scale 1 --rt-shadows off --rt-ao off --rt-reflections off --rt-gi off --rt-relight off
+$R compare td-1234_a td-1234_b
+$R capture td-1234_cap_old --exe renegade_xwin.exe    # an exe deployed from another checkout
+$R capture td-1234_cap_new
+$R diff td-1234_cap_old td-1234_cap_new
+```
+
+- `bench <name>` is the run below (`--seconds`, default 60, `--map`, default `C&C_Field.mix`) with the three environment variables set; `--env K=V` adds more. It prints and stores in `summary.json`: average, p50 and p99 frame time over the play.log frames with focus = 1 and combat = 1 minus the first 60 (`--skip`), the `perf:` frame and fence wait and the `RT profile` per-pass averages over the last two thirds of the run, and the render resolution. If play.log shows a focus loss it runs once more; a second loss gives exit code 3.
+- `compare <a> <b>` prints both summaries side by side with deltas (passes that are zero in both runs are left out).
+- `capture <name>` takes the 8 views; `diff <a> <b>` runs `rendiff.py` and adds the largest channel difference per view (rendiff's report also has it now, `--json` writes it machine-readable). `diff <a> <b> --noise <c> <d>` also diffs two captures of the same build and marks views of a vs b that exceed that run-to-run noise (exit code 1 then).
+- Run-to-run noise of two captures of the same build (2026-12-25, cross build, own settings): at most 0.006 % of the pixels above 8/255, mean error at most 0.002, but single pixels up to 83/255 on swaying foliage and grass, so judge a max diff only against the noise reference.
+- The cross build currently ends with exit code 3 (`double free or corruption` at shutdown) after a complete run; the tool notes it and reads the results anyway.
+
+Checked 2026-12-25 with the tool from a worktree, native 3440x1440, RT features off: `lights` 2.13 ms adaptive vs 4.04 ms with `OPENW3D_RT_LIGHT_RAYS=4`, frame 6.46 vs 8.37 ms. The pass matches the table further down. The whole frames are faster than there (8.3 / 10.0 ms), not yet explained (other settings of that run are the likely cause); compare frame times only within runs of the same day and settings.
+
 ## Run
 
 ```
