@@ -60,3 +60,10 @@ IDL_*.loc
 /.vscode
 /.vs
 /build*
+
+# td
+.todos/
+
+# Local tooling
+/CLAUDE.md
+/.codegraph/
