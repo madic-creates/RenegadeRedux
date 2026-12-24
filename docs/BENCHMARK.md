@@ -1,6 +1,6 @@
 # Measuring frame time
 
-How to measure the renderer's cost reproducibly with the capture harness (`Code/Commando/rendercapture.cpp`). For image comparison see the render regression harness in the repo's `CLAUDE.md` / `tests/render/rendiff.py`.
+How to measure the renderer's cost reproducibly with the capture harness (`Code/Commando/rendercapture.cpp`). For image comparison, capture the same map twice (`renegade.exe --capture-map <map.mix> --capture-out <dir>`: 8 fixed views as TGAs) and compare them with `python -I tests/render/rendiff.py <baseline_dir> <candidate_dir> --out <report_dir>`, which reports mean error, changed pixels and PSNR per view.
 
 ## Run
 
