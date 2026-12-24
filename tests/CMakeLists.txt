@@ -5,14 +5,13 @@ add_custom_target(w3d_tests)
 
 set(code_dir "${PROJECT_SOURCE_DIR}/Code")
 
-w3d_add_test(wwaudio_lifetime_tests
-    SOURCES WWAudio/WWAudioLifetimeTests.cpp
-    LIBRARIES wwaudio ww3d2 wwdebug wwlib wwmath wwphys wwsaveload wwcommon)
+# WWAudio links ww3d2, whose sources still use Win32 APIs (process.h, mmsystem.h,
+# window handles), so this test only builds on Windows.
 if(WIN32)
-    target_link_libraries(wwaudio_lifetime_tests PRIVATE version winmm)
-endif()
+    w3d_add_test(wwaudio_lifetime_tests
+        SOURCES WWAudio/WWAudioLifetimeTests.cpp
+        LIBRARIES wwaudio ww3d2 wwdebug wwlib wwmath wwphys wwsaveload wwcommon version winmm)
 
-if(WIN32)
     w3d_add_test(ww3d2_screenshot_api_tests
         SOURCES ww3d2/ScreenshotApiTests.cpp
         LIBRARIES wwcommon wwdebug wwlib wwmath wwsaveload ww3d2 wwaudio)

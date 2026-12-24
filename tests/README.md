@@ -38,10 +38,16 @@ cmake --build build --config Release --target wwlib_msgloop_tests
 ctest --test-dir build -C Release -R '^wwlib_msgloop_tests$' --output-on-failure
 ```
 
-Qt tests are registered when their tool targets exist. Renderer tests retain
-their Windows requirement. The standalone message-loop test can be built on
-Linux with SDL3 without building the rest of `wwlib`; other engine targets still
-have portability limitations, so `w3d_tests` is not a portable-only subset.
+Qt tests are registered when their tool targets exist. Renderer and WWAudio
+tests retain their Windows requirement, because they link `ww3d2`, which still
+uses Win32 APIs. On Linux, `w3d_tests` builds only the portable tests
+(`wwlib_msgloop_tests`, `wwlib_mempool_tests`, plus Qt tests if enabled).
+
+A Linux configure still needs `pkg-config dxvk-d3d9` (the headers-only `.pc`
+from DXVK's `include/native` is enough; no DXVK library is linked) and CMake
+packages for volk and VulkanMemoryAllocator (for example from vcpkg with the
+`x64-linux` triplet, passed via `CMAKE_PREFIX_PATH`), because `ww3d2` is
+defined at configure time even though the tests do not build it.
 
 ## Add a test
 
