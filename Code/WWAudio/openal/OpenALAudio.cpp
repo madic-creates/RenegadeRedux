@@ -187,7 +187,7 @@ WWAudioClass::DRIVER_TYPE_2D OpenALAudioClass::Open_2D_Device(bool stereo, int b
 
 	m_alcDevice = alcOpenDevice(nullptr);
 	if (m_alcDevice == nullptr) {
-		WWDEBUG_SAY(("Failed to open ALC device"));
+		WWRELEASE_SAY(("OpenAL: failed to open the default audio device.\n"));
 		return DRIVER2D_ERROR;
 	}
 	
@@ -196,7 +196,7 @@ WWAudioClass::DRIVER_TYPE_2D OpenALAudioClass::Open_2D_Device(bool stereo, int b
 	m_alcContext = alcCreateContext(m_alcDevice, attributes);
 
 	if (m_alcContext == nullptr) {
-		WWDEBUG_SAY(("Failed to create ALC context"));
+		WWRELEASE_SAY(("OpenAL: failed to create a context.\n"));
 		type = DRIVER2D_ERROR;
 	}
 
@@ -207,6 +207,13 @@ WWAudioClass::DRIVER_TYPE_2D OpenALAudioClass::Open_2D_Device(bool stereo, int b
 
 	// Allocate all the available handles if we were successful
 	if (type != DRIVER2D_ERROR) {
+		const ALCchar *device_name = alcGetString(m_alcDevice, ALC_DEVICE_SPECIFIER);
+		const ALchar *al_version = alGetString(AL_VERSION);
+		ALCint frequency = 0;
+		alcGetIntegerv(m_alcDevice, ALC_FREQUENCY, 1, &frequency);
+		WWRELEASE_SAY(("OpenAL: device \"%s\", %d Hz, %s\n", device_name != nullptr ? device_name : "?",
+			(int)frequency, al_version != nullptr ? al_version : "?"));
+
 		if (alcIsExtensionPresent(m_alcDevice, "ALC_EXT_debug")) {
 			LPALDEBUGMESSAGECALLBACKEXT alDebugMessageCallbackEXT;
 			LOAD_ALC_PROC(alDebugMessageCallbackEXT);

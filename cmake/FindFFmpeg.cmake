@@ -40,7 +40,14 @@ if(NOT FFmpeg_FIND_COMPONENTS)
     endforeach()
 endif()
 
-find_package(PkgConfig QUIET)
+# pkg-config fills in include/library hints and extra link flags. Turn it off when the FFmpeg_<component>_*
+# cache entries are preset (Linux cross build, docs/LINUX_CROSS_BUILD.md): there the host's own FFmpeg .pc
+# files would add Linux link flags to a Windows link.
+option(FFMPEG_USE_PKG_CONFIG "Query pkg-config for FFmpeg" ON)
+mark_as_advanced(FFMPEG_USE_PKG_CONFIG)
+if(FFMPEG_USE_PKG_CONFIG)
+    find_package(PkgConfig QUIET)
+endif()
 
 #
 ### Macro: find_component
@@ -52,7 +59,7 @@ macro(find_component _component _pkgconfig _library _header)
 
     # use pkg-config to get the directories and then use these values
     # in the FIND_PATH() and FIND_LIBRARY() calls
-    if(PKG_CONFIG_FOUND)
+    if(FFMPEG_USE_PKG_CONFIG AND PKG_CONFIG_FOUND)
         pkg_check_modules(PC_${_component} QUIET ${_pkgconfig})
     endif()
 

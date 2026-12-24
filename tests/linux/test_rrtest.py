@@ -188,5 +188,92 @@ class DeployTests(unittest.TestCase):
                 rr.deploy_files(build, game, "renegade.exe")
 
 
+EXPORTS_TEXT = """File: x/swresample-7.dll
+Format: COFF-x86-64
+Export {
+  Ordinal: 1
+  Name: swr_alloc
+  RVA: 0xAEF0
+}
+Export {
+  Ordinal: 2
+  Name: some_table
+  RVA: 0x19010
+}
+"""
+
+SECTIONS_TEXT = """Sections [
+  Section {
+    Number: 1
+    Name: .text (2E 74 65 78 74 00 00 00)
+    VirtualSize: 0x17178
+    VirtualAddress: 0x1000
+    Characteristics [ (0x60000020)
+      IMAGE_SCN_CNT_CODE (0x20)
+      IMAGE_SCN_MEM_EXECUTE (0x20000000)
+      IMAGE_SCN_MEM_READ (0x40000000)
+    ]
+  }
+  Section {
+    Number: 2
+    Name: .rdata (2E 72 64 61 74 61 00 00)
+    VirtualSize: 0x6F00
+    VirtualAddress: 0x19000
+    Characteristics [ (0x40000040)
+      IMAGE_SCN_CNT_INITIALIZED_DATA (0x40)
+      IMAGE_SCN_MEM_READ (0x40000000)
+    ]
+  }
+]
+"""
+
+
+class MediaSdkTests(unittest.TestCase):
+    def test_parse_exports_and_executable_sections(self):
+        self.assertEqual(rr.parse_coff_exports(EXPORTS_TEXT), [("swr_alloc", 0xAEF0), ("some_table", 0x19010)])
+        self.assertEqual(rr.parse_exec_ranges(SECTIONS_TEXT), [(0x1000, 0x1000 + 0x17178)])
+
+    def test_def_file_marks_data_exports(self):
+        text = rr.make_def("swresample-7.dll", rr.parse_coff_exports(EXPORTS_TEXT), rr.parse_exec_ranges(SECTIONS_TEXT))
+        self.assertEqual(text, "LIBRARY swresample-7.dll\nEXPORTS\n    swr_alloc\n    some_table DATA\n")
+
+    def test_media_dlls_match_the_release(self):
+        self.assertEqual(sorted(rr.MEDIA_DLLS.values()), sorted(
+            ["avcodec-63.dll", "avformat-63.dll", "avutil-61.dll", "swresample-7.dll", "swscale-10.dll", "OpenAL32.dll"]))
+
+    def test_cache_script_points_every_component_at_the_sdk(self):
+        sdk = Path("/sdk")
+        text = rr.media_cache_script(sdk)
+        for comp, lib in (("AVCODEC", "avcodec"), ("AVFORMAT", "avformat"), ("AVUTIL", "avutil"),
+                          ("SWSCALE", "swscale"), ("SWRESAMPLE", "swresample")):
+            self.assertIn(f'set(FFmpeg_{comp}_INCLUDE_DIRS "/sdk/include" CACHE PATH "" FORCE)', text)
+            self.assertIn(f'set(FFmpeg_{comp}_LIBRARY "/sdk/lib/{lib}.lib" CACHE FILEPATH "" FORCE)', text)
+        self.assertIn('set(OPENAL_INCLUDE_DIR "/sdk/include" CACHE PATH "" FORCE)', text)
+        self.assertIn('set(OPENAL_LIBRARY "/sdk/lib/OpenAL32.lib" CACHE FILEPATH "" FORCE)', text)
+        self.assertIn('set(FFMPEG_USE_PKG_CONFIG OFF CACHE BOOL "" FORCE)', text)
+
+    def test_configure_command_switches_media_options(self):
+        tree, build, tc, inst = Path("/t"), Path("/t/b"), Path("/v/vcpkg.cmake"), Path("/i")
+        plain = rr.configure_command(tree, build, tc, inst, None)
+        self.assertIn("-DW3D_BUILD_OPTION_FFMPEG=OFF", plain)
+        self.assertNotIn("-C", plain)
+        media = rr.configure_command(tree, build, tc, inst, Path("/sdk"))
+        self.assertNotIn("-DW3D_BUILD_OPTION_FFMPEG=OFF", media)
+        for opt in ("-DW3D_BUILD_OPTION_FFMPEG=ON", "-DW3D_BUILD_OPTION_OPENAL=ON", "-DW3D_BUILD_OPTION_MILES=OFF"):
+            self.assertIn(opt, media)
+        self.assertEqual(media[media.index("-C") + 1], "/sdk/media-sdk.cmake")
+        self.assertLess(media.index("-C"), media.index("-S"))
+
+    def test_cached_media_mode(self):
+        self.assertIsNone(rr.cached_media_mode(None))
+        self.assertTrue(rr.cached_media_mode("X:BOOL=1\nW3D_BUILD_OPTION_FFMPEG:BOOL=ON\n"))
+        self.assertFalse(rr.cached_media_mode("W3D_BUILD_OPTION_FFMPEG:BOOL=OFF\n"))
+
+    def test_generated_ffmpeg_headers(self):
+        self.assertIn("#define AV_HAVE_BIGENDIAN 0", rr.AVCONFIG_H)
+        self.assertIn("#define AV_HAVE_FAST_UNALIGNED 1", rr.AVCONFIG_H)
+        self.assertIn('#define FFMPEG_VERSION "n9.1"', rr.ffversion_h("n9.1"))
+
+
 if __name__ == "__main__":
     unittest.main()
