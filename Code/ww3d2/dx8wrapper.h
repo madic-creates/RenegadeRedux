@@ -501,6 +501,7 @@ protected:
 	static bool	Create_Device(void);
 	static bool Reset_Device(void);
 	static void Release_Device(void);
+	static void Unbind_Device_Textures(void);
 
 	static void Reset_Statistics();
 	static void Enumerate_Devices();

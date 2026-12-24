@@ -261,6 +261,10 @@ void DX8Wrapper::Shutdown(void)
 #endif
 	if (D3DDevice) {
 		Set_Render_Target ((RhiSurface *)nullptr);
+		// OpenW3D: a texture bound to a stage holds a reference to the device, and the device holds one to
+		// the texture, so the device would never be freed (the last text drawn while unloading a level
+		// stays bound). Unbind everything before releasing it.
+		Unbind_Device_Textures();
 
 		// If in full screen, reset device to windowed mode before releasing it. This is an attempt to
 		// fix some random bugs and crashes on some devices.
@@ -494,13 +498,7 @@ bool DX8Wrapper::Reset_Device(void)
 		// texture bound to a stage or a render target set on the device counts. In a level these are
 		// text textures (the stage cache holds a reference); unbind everything (resolution change in game).
 		Set_Render_Target ((RhiSurface *)nullptr);
-		for (unsigned stage = 0; stage < MAX_TEXTURE_STAGES; ++stage) {
-			Set_Texture (stage, nullptr);
-			Set_DX8_Texture (stage, nullptr);	// drops the reference the stage cache holds
-		}
-		for (DWORD stage = MAX_TEXTURE_STAGES; stage < 8; ++stage) {
-			D3DDevice->SetTexture (stage, nullptr);
-		}
+		Unbind_Device_Textures();
 		Set_Vertex_Buffer (nullptr);
 		Set_Index_Buffer (nullptr, 0);
 		DynamicVBAccessClass::_Deinit();
@@ -519,6 +517,18 @@ bool DX8Wrapper::Reset_Device(void)
 	}
 	WWDEBUG_SAY(("Device reset failed\n"));
 	return false;
+}
+
+// Unbinds every texture stage, both the deferred state and the stage cache, so the device holds no texture.
+void DX8Wrapper::Unbind_Device_Textures(void)
+{
+	for (unsigned stage = 0; stage < MAX_TEXTURE_STAGES; ++stage) {
+		Set_Texture (stage, nullptr);
+		Set_DX8_Texture (stage, nullptr);	// drops the reference the stage cache holds
+	}
+	for (DWORD stage = MAX_TEXTURE_STAGES; stage < 8; ++stage) {
+		D3DDevice->SetTexture (stage, nullptr);
+	}
 }
 
 void DX8Wrapper::Release_Device(void)
