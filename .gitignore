@@ -67,3 +67,7 @@ IDL_*.loc
 # Local tooling
 /CLAUDE.md
 /.codegraph/
+
+# td-orchestrator
+.worktrees/
+/.claude/
