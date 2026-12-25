@@ -1147,8 +1147,19 @@ void Device::Rt_End_World(VkCommandBuffer cmd)
 		std::vector<VkAccelerationStructureBuildRangeInfoKHR> ranges(RtPending.size());
 		std::vector<const VkAccelerationStructureBuildRangeInfoKHR *> range_ptrs(RtPending.size());
 		std::vector<VkDeviceSize> scratch_offsets(RtPending.size());
+		std::vector<uint64_t> keys(RtPending.size());
 		VkDeviceSize scratch_total = 0;
 		size_t built = 0;
+		// Out of memory: the entry is removed, so that the scene never refers to geometry that wasn't built and
+		// the next draw tries again.
+		const auto failed = [this](uint64_t key) {
+			static bool logged_failure = false;
+			if (!logged_failure) {
+				logged_failure = true;
+				Log("RT: out of memory for geometry, trying again%c", 10);
+			}
+			RtBlases.erase(key);
+		};
 		for (size_t i = 0; i < RtPending.size(); ++i) {
 			RtPendingBuild &pending = RtPending[i];
 			RtBlas &blas = RtBlases[pending.Key];
@@ -1164,6 +1175,7 @@ void Device::Rt_End_World(VkCommandBuffer cmd)
 			RtBuffer input;
 			if (!Rt_Create_Buffer(normal_offset + normal_bytes + 16,
 					VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true, 16, input)) {
+				failed(pending.Key);
 				continue;
 			}
 			memcpy(input.Mapped, pending.Positions.data(), size_t(position_bytes));
@@ -1206,6 +1218,7 @@ void Device::Rt_End_World(VkCommandBuffer cmd)
 
 			if (!Rt_Create_Buffer(sizes.accelerationStructureSize, VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR, false, 256, blas.Storage)) {
 				Rt_Destroy_Buffer(input, true);
+				failed(pending.Key);
 				continue;
 			}
 			VkAccelerationStructureCreateInfoKHR create = { VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR };
@@ -1215,6 +1228,7 @@ void Device::Rt_End_World(VkCommandBuffer cmd)
 			if (vkCreateAccelerationStructureKHR(Dev, &create, nullptr, &blas.As) != VK_SUCCESS) {
 				Rt_Destroy_Buffer(blas.Storage, false);
 				Rt_Destroy_Buffer(input, true);
+				failed(pending.Key);
 				continue;
 			}
 			VkAccelerationStructureDeviceAddressInfoKHR address = { VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR };
@@ -1231,6 +1245,7 @@ void Device::Rt_End_World(VkCommandBuffer cmd)
 			blas.ColorOffset = color_offset;
 			blas.NormalOffset = normal_offset;
 			RtStats.BuiltTriangles += triangle_count;
+			keys[built] = pending.Key;
 			++built;
 		}
 		if (built > 0) {
@@ -1243,6 +1258,14 @@ void Device::Rt_End_World(VkCommandBuffer cmd)
 				vkCmdBuildAccelerationStructuresKHR(cmd, uint32_t(built), infos.data(), range_ptrs.data());
 				Rt_Destroy_Buffer(scratch, true);
 				RtStats.BuiltBlases += uint32_t(built);
+			} else {
+				for (size_t i = 0; i < built; ++i) {
+					RtBlas &blas = RtBlases[keys[i]];
+					vkDestroyAccelerationStructureKHR(Dev, blas.As, nullptr);		// no command uses it yet
+					Rt_Destroy_Buffer(blas.Storage, false);
+					Rt_Destroy_Buffer(blas.Attributes, true);
+					failed(keys[i]);
+				}
 			}
 		}
 		RtPending.clear();
