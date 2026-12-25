@@ -309,6 +309,7 @@ void Device::SetRenderPhase(RhiRenderPhase phase)
 			Reactive.WrittenByGpu = true;
 		}
 		Begin_World_Frame();
+		Rt_Mark_World(cmd);		// OPENW3D_RT_PROFILE: world raster time
 	} else if (SceneColor.Image != VK_NULL_HANDLE) {
 		Barrier_All(cmd);
 		Rt_End_World(cmd);		// acceleration structures for this frame + ray traced passes

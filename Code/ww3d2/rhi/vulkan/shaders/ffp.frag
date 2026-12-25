@@ -558,7 +558,17 @@ layout(location = 7) in vec4 in_rock_normal;		// smooth (vk_rocks.cpp)
 
 void main()
 {
-	if (fall[0].x > 6.5 && fall[0].x < 7.5) {
+	float kind = fall[0].x;				// special material (vk_draw.cpp): sky, falls, crystal, cracked soil, tiberium ground, sun behind clouds
+	float soft = particle_params.x;		// soft particles
+#ifdef LEAN
+	// Lean build for plain draws (vk_draw.cpp picks it when fall[0].x == 0 and particle_params.x <= 0): the compiler drops the
+	// special-material and soft-particle paths, so the module needs far fewer registers (64 -> 36 on an RTX 5060 Ti).
+	kind = 0.0;
+	soft = 0.0;
+#endif
+	float ground_mode = motion_misc.w;	// ground detail (> 0) or grain (< 0)
+	bool bumped = stage_misc[0].z != 0;	// generated normal map
+	if (kind > 6.5 && kind < 7.5) {
 		out_color = Sky_Clouds();
 		out_motion = vec4(0.0);
 		out_reactive = vec4(0.0);
@@ -566,7 +576,7 @@ void main()
 	}
 	vec4 slope_water = vec4(0.0);
 	float slope = 0.0;			// creeks: how much of the fall's look, by how steep the surface is
-	if (fall[0].x > 1.5 && fall[0].x < 2.5) {
+	if (kind > 1.5 && kind < 2.5) {
 		float up = dot(in_view_normal, vec3(inverse_view[0][2], inverse_view[1][2], inverse_view[2][2])) / max(length(in_view_normal), 1e-4);
 		slope = 1.0 - smoothstep(0.70, 0.93, abs(up));
 		slope_water = Fall_Sheet();
@@ -574,8 +584,8 @@ void main()
 			slope = 0.0;
 			slope_water = vec4(0.0);
 		}
-	} else if (fall[0].x > 0.5 && fall[0].x < 4.5) {
-		vec4 water = fall[0].x < 1.5 ? Fogged(Fall_Sheet()) : fall[0].x < 3.5 ? Fall_Mist() : Fall_Foam();
+	} else if (kind > 0.5 && kind < 4.5) {
+		vec4 water = kind < 1.5 ? Fogged(Fall_Sheet()) : kind < 3.5 ? Fall_Mist() : Fall_Foam();
 		if (any(isnan(water)) || any(isinf(water))) {
 			water = vec4(0.0);
 		}
@@ -591,17 +601,17 @@ void main()
 		return;
 	}
 	// Before any branching: derivatives need the whole quad.
-	float bump = stage_misc[0].z != 0 ? Bump_Factor(Projected(in_tex0, tex_gen[0].z)) : 1.0;
-	bool crystal = fall[0].x > 4.5 && fall[0].x < 5.5;
+	float bump = bumped ? Bump_Factor(Projected(in_tex0, tex_gen[0].z)) : 1.0;
+	bool crystal = kind > 4.5 && kind < 5.5;
 	vec4 crystal_color = crystal ? Crystal_Mesh() : vec4(0.0);
-	float ground = motion_misc.w > 0.0 ? Ground_Detail(Projected(in_tex0, tex_gen[0].z)) :
-		motion_misc.w < 0.0 ? Grain(Projected(in_tex0, tex_gen[0].z)) : 1.0;
+	float ground = ground_mode > 0.0 ? Ground_Detail(Projected(in_tex0, tex_gen[0].z)) :
+		ground_mode < 0.0 ? Grain(Projected(in_tex0, tex_gen[0].z)) : 1.0;
 	g_current = in_diffuse;
 	g_temp = vec4(0.0);
 	vec2 bump_offset = vec2(0.0);
 	float luminance = 1.0;
 
-	bool cracked = fall[0].x > 5.5 && fall[0].x < 6.5 && fall[0].y > 0.5;
+	bool cracked = kind > 5.5 && kind < 6.5 && fall[0].y > 0.5;
 	vec3 soil_glow = vec3(0.0);
 	float soil_field = 0.0;
 	vec3 soil = cracked ? Cracked_Soil(soil_glow, soil_field) : vec3(0.0);
@@ -623,7 +633,7 @@ void main()
 			g_texture = stage == 0 ? texture(tex0, uv) : texture(tex1, uv);
 			if (stage == 0 && cracked) {
 				g_texture.rgb = soil;
-			} else if (stage == 0 && motion_misc.w != 0.0) {
+			} else if (stage == 0 && ground_mode != 0.0) {
 				g_texture.rgb *= ground;
 			}
 #ifdef ROCK
@@ -671,9 +681,9 @@ void main()
 		color.rgb = mix(color.rgb, crystal_color.rgb, crystal_color.a);
 	} else if (cracked) {
 		color.rgb = max(color.rgb, color.rgb + soil_glow * max(vec3(1.0) - color.rgb * 0.85, vec3(0.12)));		// (in the sun there is less room above the ground)
-	} else if (fall[0].x > 7.5) {
+	} else if (kind > 7.5) {
 		color.rgb *= fall[0].y;		// the sun behind clouds (vk_weather.cpp)
-	} else if (fall[0].x > 5.5) {
+	} else if (kind > 5.5) {
 		color.rgb = Tiberium_Ground(color.rgb);
 	}
 	if (ps_flags.y != 0) {
@@ -683,7 +693,7 @@ void main()
 		discard;
 	}
 	// Soft particles: fade where the particle comes close to the geometry behind it.
-	if (particle_params.x > 0.0) {
+	if (soft > 0.0) {
 		float d = texelFetch(particle_depth, ivec2(gl_FragCoord.xy), 0).r;
 		float scene_z = proj[3][2] / max(d - proj[2][2], 1e-6);	// D3D projection: d = p22 + p32 / z
 		float fade = clamp((scene_z - in_view_position.z) / particle_params.x, 0.0, 1.0);

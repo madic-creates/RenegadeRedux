@@ -54,7 +54,7 @@ Variations used so far: RT features with `--rt-shadows|--rt-ao|--rt-reflections|
 
 - `bench_x/play.log`: per-frame wall time. Use only frames with focus = 1 and combat = 1, skip the first ~60.
 - `_vulkan.log`, `perf:` lines (every 300 frames): average frame interval and where the CPU waited. A large `fence` wait means the CPU waits for the GPU (GPU-bound); frame minus fence wait is roughly the CPU's own time.
-- `_vulkan.log`, `RT profile (ms):` lines (every 60 frames): GPU time of each ray traced pass at the render resolution in brackets (`vk_profile.cpp`).
+- `_vulkan.log`, `RT profile (ms):` lines (every 60 frames): GPU time of each ray traced pass at the render resolution in brackets (`vk_profile.cpp`), then after the total the `world raster` (all world draws, from the start of the world phase to the ray traced passes; not part of the total).
 
 ## Baseline (2026-12-24, release 0.2.0)
 
@@ -342,3 +342,32 @@ How does the smoke pass (`rt_smoke.comp`, on by default) scale with the number o
 - The single plume itself varies a lot over a run, 0.35-2.7 ms per 60-frame profile at the same 12 particles: when it drifts over the camera, most pixels march 32 lit samples. That part is the march (td follow-up: half-resolution march for smoke coverage); the floor of about 0.35 ms at 3440x1440 is the full-screen pass plus its image copy (td follow-up: composite in place).
 - Image check (`rrtest.py diff --noise`, 25 plumes, native 3440x1440): culling on vs off within run-to-run noise in all 8 views (at most 0.015 % of the pixels above 8/255, mean error at most 0.008, against noise of up to 33 % in the views full of drifting smoke). The culling only drops particles a ray cannot meet, so any difference is the smoke's run-to-run motion.
 - Proxy limits: AMD and Intel (shared memory atomics, occupancy) not measured; native 1080p stands in for a weaker GPU.
+
+## FFP fragment shader: register count and a lean variant (2026-12-25)
+
+Every world draw used one fragment module (`ffp.frag`) that holds all special materials (sky clouds, waterfalls, crystals, cracked soil, tiberium ground, soft particles) behind uniform branches, so ordinary draws paid for the worst path's register allocation. Measured with the new switches: `OPENW3D_RT_PROFILE` now also logs the `world raster` time (`vk_profile.cpp`), `OPENW3D_PIPELINE_STATS=1` logs the driver's statistics of the fragment stage of each new FFP pipeline (`VK_KHR_pipeline_executable_properties`, works under Proton). Cross build with the tool, C&C_Field spawn, own settings, `--upscaler dlss --render-scale 0.67` (2293x960) unless noted.
+
+Fragment stage statistics (NVIDIA driver, RTX 5060 Ti; same for every FFP pipeline of a module):
+
+| Module | Registers per thread | Local memory |
+|---|---:|---:|
+| Full `ffp.frag` | 64 | 32 bytes (spills) |
+| All special paths and bump/ground detail removed (upper bound, measurement build) | 33 | 0 |
+| Lean: special paths and soft particles removed, bump maps and ground detail kept (`-DLEAN`) | 36 | 0 |
+| Rock (`-DROCK`, unchanged) | 80 | 48-64 bytes |
+
+(The driver reports local memory as a 64-bit value whose upper 32 bits are always 0x10; the numbers are the lower 32 bits.)
+
+The upper-bound build applied to every draw (wrong image for the special draws) took the world raster from 0.92 to 0.55 ms and the frame from 4.65 to 4.41 ms (20 s runs), past the issue's thresholds (0.8 ms raster, fewer registers). So the lean variant landed: draws with `fall[0].x == 0` and no soft fade (`particle_params.x <= 0`) use it, every other draw and rocks keep their module (pipeline key bit; `OPENW3D_FFP_LEAN=0` turns it off). At the spawn 31 of 33 FFP pipelines are lean; the one full pipeline is the sky.
+
+| Run | Frame | p99 | `world raster` | RT total |
+|---|---:|---:|---:|---:|
+| DLSS 67 %, `OPENW3D_FFP_LEAN=0` (3 runs) | 4.63 / 4.48 / 4.61 ms | 5.0 / 4.9 / 5.1 ms | 0.89 / 0.68 / 0.89 ms | 1.46 / 1.46 / 1.42 ms |
+| DLSS 67 %, lean (3 runs) | 4.46 / 4.29 / 4.20 ms | 5.0 / 4.7 / 4.4 ms | 0.65 / 0.56 / 0.52 ms | 1.53 / 1.50 / 1.41 ms |
+| Native 3440x1440, `OPENW3D_FFP_LEAN=0` | 6.10 ms | 6.7 ms | 1.42 ms | 3.99 ms |
+| Native, lean | 5.83 ms | 6.4 ms | 1.16 ms | 4.00 ms |
+
+- Runs alternated off/on; the machine drifted by up to 0.3 ms between runs of the same build, so compare the means: frame 4.57 -> 4.32 ms (-0.25 ms) and world raster 0.82 -> 0.58 ms with DLSS 67 %, frame -0.27 ms natively. A fourth lean run (4.99 ms, p99 7.8 ms, p50 4.50 ms) had a hitch and was repeated; it is left out.
+- Image check: `rrtest.py diff` of captures lean vs off with two captures of the off build as noise reference, C&C_Field and C&C_Complex. Static views are identical (0 difference); the rest differ on swaying trees and grass only, with mean error and changed pixels at or below the noise. Single views exceed the noise reference's max difference by 1-4/255, and which views do changes with the reference capture used (off_a or off_b), so that is run-to-run noise.
+- By eye: the sky with its clouds is identical. Crystals, tiberium ground and the waterfalls are not in the capture views close enough to judge; those draws keep the full module by construction (they set `fall[0].x`, so the lean key bit is never set for them).
+

@@ -480,6 +480,27 @@ bool Device::Create_Device_Objects(void)
 		Log("Ray tracing: %s%c", RayTracingSupported ? "acceleration structures + ray queries" : (wanted ? "not supported" : "off (OPENW3D_RT=0)"), 10);
 	}
 
+	// OPENW3D_PIPELINE_STATS=1: register count etc. of the FFP fragment shader per new pipeline (vk_draw.cpp).
+	VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR exec_features = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_EXECUTABLE_PROPERTIES_FEATURES_KHR };
+	if (const char *stats = getenv("OPENW3D_PIPELINE_STATS")) {
+		uint32_t count = 0;
+		vkEnumerateDeviceExtensionProperties(Ctx->Physical, nullptr, &count, nullptr);
+		std::vector<VkExtensionProperties> available(count);
+		vkEnumerateDeviceExtensionProperties(Ctx->Physical, nullptr, &count, available.data());
+		bool has = false;
+		for (const VkExtensionProperties &e : available) {
+			has = has || strcmp(e.extensionName, VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME) == 0;
+		}
+		PipelineStats = atoi(stats) != 0 && has;
+		if (PipelineStats) {
+			extensions.push_back(VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME);
+			exec_features.pipelineExecutableInfo = VK_TRUE;
+			exec_features.pNext = features.pNext;
+			features.pNext = &exec_features;
+		}
+		Log("Pipeline statistics: %s%c", PipelineStats ? "on" : (has ? "off" : "VK_KHR_pipeline_executable_properties not supported"), 10);
+	}
+
 	VkDeviceCreateInfo device_info = { VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO };
 	device_info.pNext = &features;
 	device_info.queueCreateInfoCount = 1;

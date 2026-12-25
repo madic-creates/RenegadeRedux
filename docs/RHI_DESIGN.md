@@ -1319,6 +1319,16 @@ The main pass of `rt_smoke.comp` tested every pixel's view ray against every smo
 - **Result:** 64 plumes (277 particles) 4.15 -> 1.25 ms natively at 3440x1440, 1.54 -> 0.37 ms at 1080p, 2.10 -> 0.74 ms with DLSS 67 %; one plume unchanged.
 - **Left out** (td follow-ups): composite in place instead of the full-image `Copy_Image` + `Barrier_All`, and the half-resolution march when smoke (not only fire) fills the view; with a plume over the camera the march is now the cost. Not checked: the Khronos validation layer, AMD/Intel GPUs.
 
+## Lean FFP fragment shader for plain draws (2026-12-25)
+
+`ffp.frag` chose its special materials (sky clouds, waterfall sheet/mist/foam, crystal mesh, cracked soil, tiberium ground, sun behind clouds) and soft particles with uniform branches in one module. The NVIDIA driver allocates 64 registers per thread for it and spills 32 bytes; an ordinary textured wall paid for that occupancy. Measured in `docs/BENCHMARK.md` ("FFP fragment shader: register count and a lean variant").
+
+- **Change:** `ffp.frag` is compiled a third time with `-DLEAN` (`ffp_lean_frag`), which sets the material kind and the soft fade distance to 0, so the compiler drops those paths: 36 registers, no spill. Bump maps and ground detail/grain stay in it (common on ordinary surfaces). `Device::DrawIndexedPrimitive` marks a draw lean when its constants have `fall[0].x == 0` and `particle_params.x <= 0`; `Get_Pipeline` keys on that (bit 512) and takes the lean module unless the draw is a rock. For a lean draw both modules run the same code path, so the image is the same.
+- **Switch:** `OPENW3D_FFP_LEAN=0`: every draw uses the full module.
+- **Measurement switches:** `OPENW3D_RT_PROFILE` also logs `world raster` after the total (timestamp after the scene targets are cleared at the start of the world phase, to the first RT mark in `Rt_End_World`; only with RT on). `OPENW3D_PIPELINE_STATS=1` enables `VK_KHR_pipeline_executable_properties`, builds FFP pipelines with `CAPTURE_STATISTICS` and without the pipeline cache, and logs the fragment stage's statistics of each new one (up to 200 lines).
+- **Result:** frame -0.25 ms with DLSS 67 % (world raster 0.82 -> 0.58 ms), -0.27 ms natively at 3440x1440.
+- **Not checked:** crystals, tiberium ground and waterfalls by eye (not in the capture views; they keep the full module by construction), AMD/Intel GPUs, the Khronos validation layer. More pipelines: one lean copy per FFP pipeline key (31 at the Field spawn); the pipeline cache keeps that to first-use builds.
+
 ## Verification
 
 `tests/render/rendiff.py` against `captures/baseline_d3d9_v2/<map>` (5 maps × 8 views).

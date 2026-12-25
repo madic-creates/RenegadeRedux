@@ -91,6 +91,14 @@ class VulkanLogTests(unittest.TestCase):
         self.assertEqual(s["perf_samples"], 2)
         self.assertEqual(s["rt_samples"], 2)
 
+    def test_world_raster_after_total_is_a_pass_not_in_the_total(self):
+        # vk_profile.cpp appends the world raster time after the total.
+        log = "RT profile (ms): lights 0.50, scene 0.20, total 0.70, world raster 0.90 (2293x960)\n" * 3
+        s = rr.parse_vulkan_log(log)
+        self.assertAlmostEqual(s["rt_passes"]["world raster"], 0.90)
+        self.assertAlmostEqual(s["rt_total_ms"], 0.70)
+        self.assertEqual(s["render_resolution"], "2293x960")
+
     def test_empty_log(self):
         s = rr.parse_vulkan_log("")
         self.assertIsNone(s["fence_ms"])

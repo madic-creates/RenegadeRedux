@@ -34,6 +34,7 @@
 
 #include "ffp_vert.h"
 #include "ffp_frag.h"
+#include "ffp_lean_frag.h"
 #include "ffp_pn_tesc.h"
 #include "ffp_pn_tese.h"
 #include "ffp_particle_vert.h"
@@ -488,6 +489,15 @@ bool Device::Create_Draw_Resources(void)
 	module_info.codeSize = sizeof(ffp_frag_spv);
 	module_info.pCode = ffp_frag_spv;
 	vkCreateShaderModule(Dev, &module_info, nullptr, &FragmentShader);
+	// Plain draws (no special material, no soft fade) get ffp.frag built without those paths: far fewer registers.
+	// OPENW3D_FFP_LEAN=0: every draw uses the full module.
+	const char *lean = getenv("OPENW3D_FFP_LEAN");
+	if (lean == nullptr || atoi(lean) != 0) {
+		module_info.codeSize = sizeof(ffp_lean_frag_spv);
+		module_info.pCode = ffp_lean_frag_spv;
+		vkCreateShaderModule(Dev, &module_info, nullptr, &LeanFragmentShader);
+	}
+	Log("FFP fragment shader: %s%c", LeanFragmentShader != VK_NULL_HANDLE ? "lean variant for plain draws" : "full module for every draw (OPENW3D_FFP_LEAN=0)", 10);
 	module_info.codeSize = sizeof(ffp_pn_tesc_spv);
 	module_info.pCode = ffp_pn_tesc_spv;
 	vkCreateShaderModule(Dev, &module_info, nullptr, &PnControlShader);
@@ -648,6 +658,8 @@ void Device::Destroy_Draw_Resources(void)
 	if (VertexShader) vkDestroyShaderModule(Dev, VertexShader, nullptr);
 	Destroy_Rock_Resources();
 	if (FragmentShader) vkDestroyShaderModule(Dev, FragmentShader, nullptr);
+	if (LeanFragmentShader) vkDestroyShaderModule(Dev, LeanFragmentShader, nullptr);
+	LeanFragmentShader = VK_NULL_HANDLE;
 	if (PnControlShader) vkDestroyShaderModule(Dev, PnControlShader, nullptr);
 	if (PnEvalShader) vkDestroyShaderModule(Dev, PnEvalShader, nullptr);
 	PnControlShader = PnEvalShader = VK_NULL_HANDLE;
@@ -685,6 +697,7 @@ VkPipeline Device::Get_Pipeline(D3DPRIMITIVETYPE type)
 	const VkFormat depth_format = depth ? depth->Format : VK_FORMAT_UNDEFINED;
 
 	const bool blend = RenderStates[D3DRS_ALPHABLENDENABLE] != 0;
+	const bool lean = LeanDraw && !RockDrawOn && LeanFragmentShader != VK_NULL_HANDLE;
 	uint64_t key = Hash(0, FVF);
 	key = Hash(key, StreamStride);
 	key = Hash(key, type);
@@ -702,7 +715,7 @@ VkPipeline Device::Get_Pipeline(D3DPRIMITIVETYPE type)
 	const bool writes_motion = object_motion && Writes_Object_Motion();
 	const int reactive = object_motion ? Reactive_Mode() : 0;
 	const bool vertex_motion = object_motion && VertexMotionDraw;
-	key = Hash(key, (object_motion ? 1 : 0) | (writes_motion ? 2 : 0) | (reactive << 2) | (vertex_motion ? 32 : 0) | (PnDraw ? 64 : 0) | (ParticleLitDraw ? 128 : 0) | (RockDrawOn ? 256 : 0));
+	key = Hash(key, (object_motion ? 1 : 0) | (writes_motion ? 2 : 0) | (reactive << 2) | (vertex_motion ? 32 : 0) | (PnDraw ? 64 : 0) | (ParticleLitDraw ? 128 : 0) | (RockDrawOn ? 256 : 0) | (lean ? 512 : 0));
 
 	auto found = Pipelines.find(key);
 	if (found != Pipelines.end()) {
@@ -812,7 +825,8 @@ VkPipeline Device::Get_Pipeline(D3DPRIMITIVETYPE type)
 	VkPipelineShaderStageCreateInfo stages[4] = {};
 	stages[0] = { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT,
 		ParticleLitDraw ? ParticleVertexShader : VertexShader, "main", nullptr };
-	stages[1] = { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT, RockDrawOn ? Rock_Shader() : FragmentShader, "main", nullptr };
+	stages[1] = { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT,
+		RockDrawOn ? Rock_Shader() : (lean ? LeanFragmentShader : FragmentShader), "main", nullptr };
 	stages[2] = { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT, PnControlShader, "main", nullptr };
 	stages[3] = { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT, PnEvalShader, "main", nullptr };
 
@@ -842,14 +856,60 @@ VkPipeline Device::Get_Pipeline(D3DPRIMITIVETYPE type)
 
 	VkPipeline pipeline = VK_NULL_HANDLE;
 	const auto build_start = std::chrono::steady_clock::now();
-	VkResult build_result = vkCreateGraphicsPipelines(Dev, PipelineCache, 1, &info, nullptr, &pipeline);
+	if (PipelineStats) {
+		info.flags |= VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR;
+	}
+	// (No pipeline cache with statistics: a cached pipeline need not carry them.)
+	VkResult build_result = vkCreateGraphicsPipelines(Dev, PipelineStats ? VK_NULL_HANDLE : PipelineCache, 1, &info, nullptr, &pipeline);
 	PipelineBuildMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - build_start).count();
 	PipelineBuilds++;
 	if (build_result != VK_SUCCESS) {
 		Log("vkCreateGraphicsPipelines failed (fvf 0x%lx, stride %u)\n", (unsigned long)FVF, StreamStride);
+	} else if (PipelineStats) {
+		Log_Fragment_Statistics(pipeline, RockDrawOn ? "rock" : (lean ? "ffp lean" : "ffp"), object_motion, blend);
 	}
 	Pipelines.emplace(key, pipeline);
 	return pipeline;
+}
+
+// OPENW3D_PIPELINE_STATS=1: what the driver reports for the fragment stage of a new pipeline (NVIDIA: registers per thread, ...).
+void Device::Log_Fragment_Statistics(VkPipeline pipeline, const char *shader, bool object_motion, bool blend)
+{
+	static unsigned logged = 0;
+	if (logged >= 200) {
+		return;
+	}
+	VkPipelineInfoKHR pipeline_info = { VK_STRUCTURE_TYPE_PIPELINE_INFO_KHR };
+	pipeline_info.pipeline = pipeline;
+	uint32_t count = 0;
+	vkGetPipelineExecutablePropertiesKHR(Dev, &pipeline_info, &count, nullptr);
+	std::vector<VkPipelineExecutablePropertiesKHR> executables(count, { VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_PROPERTIES_KHR });
+	vkGetPipelineExecutablePropertiesKHR(Dev, &pipeline_info, &count, executables.data());
+	for (uint32_t i = 0; i < count; ++i) {
+		if ((executables[i].stages & VK_SHADER_STAGE_FRAGMENT_BIT) == 0) {
+			continue;
+		}
+		VkPipelineExecutableInfoKHR exec_info = { VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_INFO_KHR };
+		exec_info.pipeline = pipeline;
+		exec_info.executableIndex = i;
+		uint32_t stat_count = 0;
+		vkGetPipelineExecutableStatisticsKHR(Dev, &exec_info, &stat_count, nullptr);
+		std::vector<VkPipelineExecutableStatisticKHR> stats(stat_count, { VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_STATISTIC_KHR });
+		vkGetPipelineExecutableStatisticsKHR(Dev, &exec_info, &stat_count, stats.data());
+		std::string line;
+		for (const VkPipelineExecutableStatisticKHR &stat : stats) {
+			char text[160];
+			switch (stat.format) {
+				case VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_BOOL32_KHR: snprintf(text, sizeof(text), "%s=%u; ", stat.name, unsigned(stat.value.b32)); break;
+				case VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_INT64_KHR: snprintf(text, sizeof(text), "%s=%lld; ", stat.name, (long long)stat.value.i64); break;
+				case VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_UINT64_KHR: snprintf(text, sizeof(text), "%s=%llu; ", stat.name, (unsigned long long)stat.value.u64); break;
+				default: snprintf(text, sizeof(text), "%s=%.3f; ", stat.name, stat.value.f64); break;
+			}
+			line += text;
+		}
+		Log("Pipeline stats %s (motion %d, blend %d) %s: %s%c", shader, object_motion ? 1 : 0, blend ? 1 : 0, executables[i].name, line.c_str(), 10);
+		++logged;
+	}
 }
 
 VkSampler Device::Get_Sampler(unsigned stage)
@@ -1365,7 +1425,9 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 	PnDraw = welded != nullptr;
 	ParticleLitDraw = particle_lit;
 	RockDrawOn = rock;
+	LeanDraw = c.fall[0].x == 0.0f && c.particle_params.x <= 0.0f;		// none of ffp.frag's special paths (LEAN)
 	VkPipeline pipeline = Get_Pipeline(type);
+	LeanDraw = false;
 	VertexMotionDraw = false;
 	PnDraw = false;
 	ParticleLitDraw = false;

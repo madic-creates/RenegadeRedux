@@ -956,8 +956,12 @@ private:
 	uint32_t RtFogColor = 0;		// D3DCOLOR of this frame's world fog (reflection misses with no sky on screen)
 	bool RtFogValid = false;
 	void Rt_Mark(VkCommandBuffer cmd, const char *name, bool step = false);	// OPENW3D_RT_PROFILE (vk_profile.cpp)
-	VkQueryPool RtMarkPool = VK_NULL_HANDLE;
+	void Rt_Mark_World(VkCommandBuffer cmd);	// OPENW3D_RT_PROFILE: start of the world raster (its end is Rt_Mark's frame start)
+	bool Rt_Mark_Pool(void);
+	VkQueryPool RtMarkPool = VK_NULL_HANDLE;	// RT_MARKS per frame slot, then one world raster start per slot
 	std::vector<const char *> RtMarks[FRAME_COUNT];
+	bool RtWorldMarked[FRAME_COUNT] = {};		// this slot's world raster start is written in the frame being recorded
+	bool RtWorldReadable[FRAME_COUNT] = {};		// ... and in the slot's previous frame (the one Rt_Mark reads back)
 	VkQueryPool RtQueryPool = VK_NULL_HANDLE;	// GPU timestamps around the RT work, 2 per frame slot
 	bool RtQueryWritten[FRAME_COUNT] = {};
 	float RtTimestampPeriod = 1.0f;		// ns per tick
@@ -1089,6 +1093,7 @@ private:
 	// Space in the current frame's ring. May flush the GPU (and end rendering) if the ring is full.
 	uint8_t *Allocate_Ring(VkDeviceSize size, VkDeviceSize alignment, VkDeviceSize &offset);
 	VkPipeline Get_Pipeline(D3DPRIMITIVETYPE type);
+	void Log_Fragment_Statistics(VkPipeline pipeline, const char *shader, bool object_motion, bool blend);
 	VkSampler Get_Sampler(unsigned stage);
 	void Prepare_Textures(void);
 
@@ -1096,6 +1101,9 @@ private:
 	VkPipelineLayout PipelineLayout = VK_NULL_HANDLE;
 	VkShaderModule VertexShader = VK_NULL_HANDLE;
 	VkShaderModule FragmentShader = VK_NULL_HANDLE;
+	VkShaderModule LeanFragmentShader = VK_NULL_HANDLE;	// ffp.frag -DLEAN for plain draws; null with OPENW3D_FFP_LEAN=0
+	bool LeanDraw = false;			// this draw uses none of ffp.frag's special paths (Get_Pipeline key)
+	bool PipelineStats = false;		// OPENW3D_PIPELINE_STATS=1: log the FFP fragment statistics of new pipelines
 	VkShaderModule PnControlShader = VK_NULL_HANDLE;	// ffp_pn.tesc / .tese: smooth silhouettes
 	VkShaderModule PnEvalShader = VK_NULL_HANDLE;
 	bool SmoothSilhouettes = false;	// --smooth-silhouettes / OPENW3D_PN

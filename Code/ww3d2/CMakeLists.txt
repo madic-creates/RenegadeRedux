@@ -312,6 +312,16 @@ add_custom_command(
     COMMENT "Compiling ffp.frag for rock"
     VERBATIM)
 list(APPEND WW3D2_SHADER_HEADERS "${header}")
+# ffp.frag without the special-material paths, for plain draws (vk_draw.cpp, OPENW3D_FFP_LEAN)
+set(header "${WW3D2_SHADER_OUT}/ffp_lean_frag.h")
+add_custom_command(
+    OUTPUT "${header}"
+    COMMAND "${GLSLANG_VALIDATOR}" -V --target-env vulkan1.3 -DLEAN --vn ffp_lean_frag_spv
+        -I"${WW3D2_SHADER_DIR}" -o "${header}" "${WW3D2_SHADER_DIR}/ffp.frag"
+    DEPENDS "${WW3D2_SHADER_DIR}/ffp.frag" "${WW3D2_SHADER_DIR}/ffp_common.glsl" "${WW3D2_SHADER_DIR}/crystal.glsl" "${WW3D2_SHADER_DIR}/cracks.glsl" "${WW3D2_SHADER_DIR}/sky_clouds.glsl" "${WW3D2_SHADER_DIR}/clouds.glsl"
+    COMMENT "Compiling ffp.frag without special materials"
+    VERBATIM)
+list(APPEND WW3D2_SHADER_HEADERS "${header}")
 list(APPEND WW3D2_VULKAN_SRC ${WW3D2_SHADER_HEADERS} rhi/vulkan/shaders/ffp_common.glsl rhi/vulkan/shaders/rt_common.glsl rhi/vulkan/shaders/rt_relight_finish.glsl rhi/vulkan/shaders/post_common.glsl)
 target_include_directories(ww3d2 PRIVATE "${WW3D2_SHADER_OUT}")
 target_sources(ww3d2 PRIVATE ${WW3D2_VULKAN_SRC})
