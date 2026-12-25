@@ -379,7 +379,8 @@ void main()
 		view_dir = (world - pc.eye.xyz) / max(distance, 1e-4);
 	}
 
-	// The particles the ray passes through (nearest MAX_HITS), from shared-memory chunks.
+	// The particles the ray passes through (nearest MAX_HITS), from shared-memory chunks. In mode 2 only whether
+	// there is one (hits 0 or 1) and the haze.
 	// Two arrays only: they are indexed at run time, so they live in local memory, and each further array cost
 	// about 0.8 ms at 900 particles (3440x1440). hit_key: the entry distance's float bits (>= 0, so they sort
 	// as uints) with the low 11 bits replaced by the particle (10 bits) and whether it is fire (bit 10); the
@@ -485,6 +486,9 @@ void main()
 					haze_size = max(haze_size, s_fire[k].z);
 				}
 			}
+			if (mode == 2 && hits != 0) {
+				continue;		// (only the haze of the rest is needed)
+			}
 			float c = dot(oc, oc) - s.w * s.w;
 			float disc = b * b - c;
 			if (disc <= 0.0) {
@@ -494,6 +498,12 @@ void main()
 			float t0 = max(-b - h, 0.0);
 			float t1 = min(-b + h, distance);
 			if (t1 <= t0) {
+				continue;
+			}
+			if (mode == 2) {
+				// The full resolution pass of the half resolution march only asks whether the ray meets any
+				// particle (else the scene stays as it is): no list, so none of the per-hit arrays in local memory.
+				hits = 1;
 				continue;
 			}
 			// Insert by entry distance; when full the farthest falls off.
