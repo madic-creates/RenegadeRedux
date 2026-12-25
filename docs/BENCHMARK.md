@@ -543,7 +543,7 @@ Change (`rt_smoke.comp`): the hit list keeps two arrays instead of four. The par
 
 - -1.6 ms per frame natively (march -19 %), -0.6 ms with DLSS at fight particle counts.
 - Image check (`rrtest.py diff`, Field, 25 wreck plumes as in "Volumetric smoke against particle count", native): this scene does not repeat exactly between runs. Two captures of the new build differ by a mean error of up to 10 in the spawn views (old vs old happened to match). Where two runs do agree, old and new are the same: `spawn_w` identical (0 pixels differ), `spawn_s` mean error 0.009, overview views like the new-vs-new pair.
-- Not done (td follow-ups): a full resolution pass for the half resolution march that does not rebuild the hit list (done, next section); fewer hit slots or a cheaper hit list (only 16 slots in the hot loop cost about 2.4 ms at this count against 8).
+- Not done (td follow-ups): a full resolution pass for the half resolution march that does not rebuild the hit list (done, next section); fewer hit slots or a cheaper hit list (only 16 slots in the hot loop cost about 2.4 ms at this count against 8; a cheaper list is done, see "Hit list: one array").
 - Proxy limits: one GPU (RTX 5060 Ti). How much local memory costs depends on the GPU's cache; AMD and Intel not measured.
 
 ### Half resolution march: full resolution pass without the hit list (2026-12-25)
@@ -563,6 +563,23 @@ Same fight scene as above (C&C_Islands beach view, `td-62bd17_fight_*` options),
 - The full resolution march is unchanged within the drift of this scene: runs with a hitch (p99 above 20 ms) also march slower, in both builds.
 - What is left of the half resolution march at 3.7 ms: the half resolution pass itself (a quarter of the pixels but 48 samples instead of 32) and the tile list, intersection and haze of the full resolution pass. Not measured separately.
 - Image check: not done; the scene does not repeat between runs (see above), and the pass's output is the same by construction.
+
+### Hit list: one array (2026-12-25)
+
+The hit list of the march (mode 0 and the half resolution pass, mode 1, in `rt_smoke.comp`) kept two per-hit arrays, the packed entry key and the exit distance. Both are indexed at run time, so they live in local memory, and every insertion shifts both. The exit distance array is gone: the end of the march is worked out again from the kept particles after the list is built (same data and arithmetic as the list, one sphere read per kept hit and pixel), and the march tests a fire particle by whether the sample lies in its sphere instead of comparing with its entry and exit distance. Inside the sphere and between the two distances are the same thing here, since the march never passes the scene's depth. The test for smoke particles at night without sun, which also skipped samples outside the interval, is gone: outside its sphere a smoke particle's falloff is 0 and it is skipped a few lines later anyway. 16 slots stay, so the image does not change where many particles overlap.
+
+Same fight scene as above (C&C_Islands beach view, `td-62bd17_fight_*` options), cross build of main a7f41b7, `rrtest.py bench --seconds 30`, native 3440x1440, 893-898 particles (median) in every run, old and new alternating. "Old" is the same build with main's `rt_smoke.comp`. Run names `td-b30c29_*` under `build/rrtest/`.
+
+| Run | `smoke march` | Frame | p99 |
+|---|---:|---:|---:|
+| Full resolution (default), old (2 runs) | 6.27 / 6.29 ms | 9.68 / 9.66 ms | 13.0 / 13.0 ms |
+| Full resolution, new (2 runs) | 5.30 / 5.29 ms | 8.79 / 8.83 ms | 12.6 / 12.4 ms |
+| `OPENW3D_FIRE_HALF=1`, old (2 runs) | 3.64 / 3.75 ms | 7.33 / 7.43 ms | 9.5 / 16.9 ms |
+| `OPENW3D_FIRE_HALF=1`, new (3 runs) | 3.07 / 3.00 / 2.98 ms | 6.83 / 6.80 / 6.76 ms | 14.8 / 14.7 / 9.1 ms |
+
+- The full resolution march gets 1.0 ms cheaper (-16 %), the frame 0.85 ms faster; the half resolution march 0.65 ms (-18 %), its frame 0.6 ms. The p99 of the half resolution runs swings between 9 and 17 ms in both builds (hitches of this scene, see above).
+- Image check (`rrtest.py capture` + `diff`, C&C_Islands, the emitters at (20, -125) as in the fight scene, `--capture-settle 600`, views `close_n 20 -133 2.5 20 -125 1` and `mid_n 20 -150 6 20 -125 3`): four `e_dsp_firebig` wrecks (fire volumes in view) and 25 `e_dsp_smokebig` plumes. The capture does not repeat exactly here either: two old runs differ by a mean error of up to 1.13 (fire) and 1.01 (smoke) in `close_n`. Old against new is of the same size: fire 1.48 / 0.17 (`close_n` / `mid_n`) against 1.13 / 0.45 between two old runs, smoke 0.08 to 1.10 depending on which runs are paired (old3 vs new 0.08 / 0.14, old vs old3 1.01 / 0.16). No difference visible in the images.
+- Not measured: night without sun (the removed smoke test there is equivalent, see above), other GPUs.
 
 ## Draw path: per-draw copy, CPU time and ring memory (2026-12-25)
 

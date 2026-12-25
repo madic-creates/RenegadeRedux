@@ -395,12 +395,13 @@ void main()
 
 	// The particles the ray passes through (nearest MAX_HITS), from shared-memory chunks. In mode 2 only whether
 	// there is one (hits 0 or 1) and the haze.
-	// Two arrays only: they are indexed at run time, so they live in local memory, and each further array cost
+	// One array only: it is indexed at run time, so it lives in local memory, and each further array cost
 	// about 0.8 ms at 900 particles (3440x1440). hit_key: the entry distance's float bits (>= 0, so they sort
 	// as uints) with the low 11 bits replaced by the particle (10 bits) and whether it is fire (bit 10); the
 	// distance is so cut down by at most 2^-12 of itself, which only starts its interval a little earlier.
+	// The exit distances are not kept: the end of the march is worked out again from the kept particles below,
+	// and the march tests a fire particle by whether the sample lies in its sphere.
 	uint hit_key[MAX_HITS];
-	float hit_t1[MAX_HITS];
 	int hits = 0;
 	float haze = 0.0, haze_at = 1e6, haze_size = 0.0;
 	uint local = gl_LocalInvocationIndex;
@@ -534,11 +535,9 @@ void main()
 			}
 			while (at > 0 && hit_key[at - 1] > key) {
 				hit_key[at] = hit_key[at - 1];
-				hit_t1[at] = hit_t1[at - 1];
 				--at;
 			}
 			hit_key[at] = key;
-			hit_t1[at] = t1;
 			hits = min(hits + 1, MAX_HITS);
 		}
 	}
@@ -581,7 +580,12 @@ void main()
 	float t_start = uintBitsToFloat(hit_key[0] & 0x7FFFF800u);
 	float t_end = 0.0;
 	for (int h = 0; h < hits; ++h) {
-		t_end = max(t_end, hit_t1[h]);
+		// Its exit distance, as in the list above (same data, same arithmetic).
+		vec4 s = smoke.particles[hit_key[h] & 0x3FFu].sphere;
+		vec3 oc = pc.eye.xyz - s.xyz;
+		float b = dot(oc, view_dir);
+		float disc = b * b - (dot(oc, oc) - s.w * s.w);
+		t_end = max(t_end, min(-b + sqrt(max(disc, 0.0)), distance));
 	}
 	float time = smoke.info.x;
 	float albedo = smoke.info.z;
@@ -616,11 +620,14 @@ void main()
 			uint key = hit_key[h];
 			int at = int(key & 0x3FFu);
 			bool fire_hit = (key & 0x400u) != 0u;
-			if (FIRE != 0 && (fire_hit || !sun_on) && (t < uintBitsToFloat(key & 0x7FFFF800u) || t > hit_t1[h])) {
-				continue;
-			}
 			vec4 sphere = smoke.particles[at].sphere;
 			if (FIRE != 0 && fire_hit) {
+				// Only inside its sphere, i.e. between its entry and exit distance (the march ends before the
+				// scene's depth). Smoke particles outside theirs fall out below (falloff 0).
+				vec3 e = x - sphere.xyz;
+				if (dot(e, e) > sphere.w * sphere.w) {
+					continue;
+				}
 				float s, temperature;
 				vec3 jet_light = vec3(0.0);
 				float sooty = 0.0;
