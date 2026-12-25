@@ -25,7 +25,7 @@
 // rt_relight_apply rescales the pixel by new / baked.
 // DETAIL_ONLY (relighting off, surface detail on; vk_raytrace.cpp, with an HDR world image): no rays, no denoiser
 // and no apply pass; the bumped and rock pixels are scaled by their detail factor right here, in place ('result'
-// is the world image). The others keep their colour and get no write.
+// is the world image). The others keep their colour and get no write; they leave before their triangle is fetched.
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
@@ -143,14 +143,12 @@ CellLights cell_lights(ivec2 p, vec3 world, vec3 n, vec3 relief, uint first, uin
 	return s;
 }
 
-// The texture's luminance as a height map: the normal bent by its gradient (see the header).
-vec3 bumped_normal(RtMaterial m, uvec3 tri, vec3 w, mat4x3 to_world, vec3 n, vec3 world, float depth, vec2 p)
+// The texture's luminance as a height map: the normal bent by its gradient (see the header). e1, e2: the
+// triangle's edges from its first corner (world).
+vec3 bumped_normal(RtMaterial m, uvec3 tri, vec3 w, vec3 e1, vec3 e2, vec3 n, vec3 world, float depth, vec2 p)
 {
 	RtUvRef uvs = RtUvRef(m.uvs);
 	vec2 uv0 = uvs.v[tri.x], uv1 = uvs.v[tri.y], uv2 = uvs.v[tri.z];
-	vec3 p0 = to_world * vec4(rt_position(m, tri.x), 1.0);
-	vec3 e1 = to_world * vec4(rt_position(m, tri.y), 1.0) - p0;
-	vec3 e2 = to_world * vec4(rt_position(m, tri.z), 1.0) - p0;
 	vec2 d1 = uv1 - uv0, d2 = uv2 - uv0;
 	float det = d1.x * d2.y - d2.x * d1.y;
 	if (abs(det) < 1e-10) {
@@ -228,10 +226,21 @@ void main()
 		none(p);
 		return;
 	}
+	vec4 rock = textureSize(relief, 0).x > 1 && !grass ? texelFetch(relief, p, 0) : vec4(0.0);
+	bool is_rock = rock.w > 1.5;
+	bool is_bumped = !is_rock && BUMP > 0.0 && m.bump_scale > 0.0 && !grass && (m.flags & RT_MATERIAL_UV) != 0u;
+	if (DETAIL_ONLY != 0 && !is_rock && !is_bumped) {
+		return;		// detail 1: unchanged (decided before the triangle is fetched)
+	}
 	uvec3 tri = rt_triangle(m, here.primitive);
 	vec3 w = rt_weights(here.barycentrics);
 	mat4x3 to_world = rt_to_world(m);
-	vec3 geometric = world_normal(to_world, rt_object_normal(m, tri));
+	// The corners once (world) for the geometric normal and the bump's tangents: cross(M e1, M e2) is
+	// det(M) M^-T cross(e1, e2), the same direction as world_normal() up to the sign, which is set below.
+	vec3 p0 = to_world * vec4(rt_position(m, tri.x), 1.0);
+	vec3 e1 = to_world * vec4(rt_position(m, tri.y), 1.0) - p0;
+	vec3 e2 = to_world * vec4(rt_position(m, tri.z), 1.0) - p0;
+	vec3 geometric = normalize(cross(e1, e2));
 	if (dot(geometric, view_dir) > 0.0) {
 		geometric = -geometric;
 	}
@@ -245,19 +254,14 @@ void main()
 			}
 		}
 	}
-	vec3 baked = rt_color(m, tri, w).rgb;
+	// (surface detail only: just rock reads the bake)
+	vec3 baked = DETAIL_ONLY == 0 || is_rock ? rt_color(m, tri, w).rgb : vec3(0.0);
 	vec3 hit_point = pc.eye.xyz + view_dir * t_primary;
 	vec3 origin = hit_point + geometric * (0.02 + distance * 0.001);
 	vec3 sky = unpackUnorm4x8(floatBitsToUint(pc.params.z)).zyx;
 	uint first, last;
 	rt_light_cell(hit_point, first, last);
-	vec4 rock = textureSize(relief, 0).x > 1 && !grass ? texelFetch(relief, p, 0) : vec4(0.0);
-	bool is_rock = rock.w > 1.5;
-	bool is_bumped = !is_rock && BUMP > 0.0 && m.bump_scale > 0.0 && !grass && (m.flags & RT_MATERIAL_UV) != 0u;
-	if (DETAIL_ONLY != 0 && !is_rock && !is_bumped) {
-		return;		// detail 1: unchanged
-	}
-	vec3 bent = is_rock ? rock.xyz : is_bumped ? bumped_normal(m, tri, w, to_world, normal, world, depth, vec2(p)) : normal;
+	vec3 bent = is_rock ? rock.xyz : is_bumped ? bumped_normal(m, tri, w, e1, e2, normal, world, depth, vec2(p)) : normal;
 	CellLights lights = cell_lights(p, hit_point, normal, bent, first, last);
 	float detail = 1.0;
 	if (is_rock) {
