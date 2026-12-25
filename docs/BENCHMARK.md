@@ -25,7 +25,7 @@ $R bench td-1234_rel --exe renegade.exe -- --upscaler dlss --render-scale 0.67  
 - `--wrapper CMD` (bench and capture) puts a command before `proton run ...` like a Steam launch-option wrapper, e.g. `--wrapper "'$HOME/.local/share/goverlay/bgmod/bgmod' env AppId=<shortcut id>"` for the GOverlay profile; it is stored in `summary.json`.
 - `--exe renegade.exe` starts the installed release (it is only read, never written) for a baseline started the same way as the test build.
 - DLSS and Reflex need the Streamline headers at build time (`$R fetch-sdk` once per machine, then `$R build`); without them `--upscaler dlss` falls back like on a machine without DLSS.
-- The cross build currently ends with exit code 3 (`double free or corruption` at shutdown) after a complete run; the tool notes it and reads the results anyway.
+- A complete run exits with code 0. A non-zero game exit code is noted and the results are read anyway. Earlier builds ended with exit code 3: Streamline was shut down after the Vulkan device was destroyed, which crashed in the driver and sometimes left the process hanging (fixed in the device destructor, `vk_device.cpp`).
 
 Checked 2026-12-25 with the tool from a worktree, native 3440x1440, RT features off: `lights` 2.13 ms adaptive vs 4.04 ms with `OPENW3D_RT_LIGHT_RAYS=4`, frame 6.46 vs 8.37 ms. The pass matches the table further down. The whole frames are faster than there (8.3 / 10.0 ms), not yet explained (other settings of that run are the likely cause); compare frame times only within runs of the same day and settings.
 
