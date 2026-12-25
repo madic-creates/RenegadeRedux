@@ -543,8 +543,26 @@ Change (`rt_smoke.comp`): the hit list keeps two arrays instead of four. The par
 
 - -1.6 ms per frame natively (march -19 %), -0.6 ms with DLSS at fight particle counts.
 - Image check (`rrtest.py diff`, Field, 25 wreck plumes as in "Volumetric smoke against particle count", native): this scene does not repeat exactly between runs. Two captures of the new build differ by a mean error of up to 10 in the spawn views (old vs old happened to match). Where two runs do agree, old and new are the same: `spawn_w` identical (0 pixels differ), `spawn_s` mean error 0.009, overview views like the new-vs-new pair.
-- Not done (td follow-ups): a full resolution pass for the half resolution march that does not rebuild the hit list; fewer hit slots or a cheaper hit list (only 16 slots in the hot loop cost about 2.4 ms at this count against 8).
+- Not done (td follow-ups): a full resolution pass for the half resolution march that does not rebuild the hit list (done, next section); fewer hit slots or a cheaper hit list (only 16 slots in the hot loop cost about 2.4 ms at this count against 8).
 - Proxy limits: one GPU (RTX 5060 Ti). How much local memory costs depends on the GPU's cache; AMD and Intel not measured.
+
+### Half resolution march: full resolution pass without the hit list (2026-12-25)
+
+The full resolution pass of the half resolution march (mode 2 in `rt_smoke.comp`) built the whole sorted hit list for every pixel, though it only needs to know whether the ray meets any particle (else the scene stays as it is) and the heat haze. It now has its own loop over the chunk: haze plus a plain sphere test that stops testing after the first hit, no per-hit arrays. The result is the same by construction (the old pass also only asked `hits == 0`). The march of mode 0 keeps its loop as it was: the first try, an extra `mode == 2` test inside that loop, made it about 0.1 ms slower (6.40 / 6.42 ms against 6.29-6.38 ms in runs without a hitch, alternating).
+
+Same fight scene as above (C&C_Islands beach view, `td-62bd17_fight_*` options), cross build of main c93be4e, `rrtest.py bench --seconds 30`, native 3440x1440, 894-898 particles (median) in every run. "Old" is the same build with main's `rt_smoke.comp`. Run names `td-0af616_*` under `build/rrtest/`.
+
+| Run | `smoke march` | Frame | p99 |
+|---|---:|---:|---:|
+| `OPENW3D_FIRE_HALF=1`, old (3 runs) | 4.20 / 4.20 / 4.07 ms | 7.82 / 7.81 / 7.72 ms | 15.6-16.1 ms (10.2 in the third) |
+| `OPENW3D_FIRE_HALF=1`, new (2 runs) | 3.64 / 3.70 ms | 7.39 / 7.39 ms | 8.7-9.5 ms |
+| Full resolution (default), old (6 runs) | 6.29-6.38 ms, 6.75 ms in one | 9.66-9.99 ms | 13.0-13.2 ms, 30.8 in the 6.75 run |
+| Full resolution, new (4 runs) | 6.28 / 6.31 / 6.53 / 6.56 ms | 9.65-9.84 ms | 12.0 / 12.7 ms, 21.0 / 21.5 in the 6.5 runs |
+
+- The half resolution march gets 0.5 ms cheaper (-13 %) and its frame 0.4 ms faster; the hitches of the old build in this mode (p99 16 ms) are gone. It now saves 2.7 ms against the full resolution march instead of 2.2 ms.
+- The full resolution march is unchanged within the drift of this scene: runs with a hitch (p99 above 20 ms) also march slower, in both builds.
+- What is left of the half resolution march at 3.7 ms: the half resolution pass itself (a quarter of the pixels but 48 samples instead of 32) and the tile list, intersection and haze of the full resolution pass. Not measured separately.
+- Image check: not done; the scene does not repeat between runs (see above), and the pass's output is the same by construction.
 
 ## Draw path: per-draw copy, CPU time and ring memory (2026-12-25)
 

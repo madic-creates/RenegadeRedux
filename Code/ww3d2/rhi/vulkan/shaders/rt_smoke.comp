@@ -344,6 +344,20 @@ vec3 shimmer(ivec2 p, vec3 view_dir, float haze, float at, float size, float tim
 	return sum;
 }
 
+// The hot air above and around a fire particle (s_fire[k]: kind, heat, scale) the ray passes through.
+void add_haze(int k, vec3 oc, vec3 view_dir, float distance, inout float haze, inout float haze_at, inout float haze_size)
+{
+	vec4 s = s_sphere[k];
+	vec3 oh = oc - vec3(0.0, 0.0, 0.9 * s.w);
+	float bh = dot(oh, view_dir), rh = 1.9 * s.w;
+	float cross2 = (dot(oh, oh) - bh * bh) / (rh * rh);
+	if (cross2 < 1.0 && -bh > 0.0 && -bh < distance) {
+		haze += (1.0 - cross2) * (1.0 - cross2) * min(s_fire[k].y * 1.6, 1.0);
+		haze_at = min(haze_at, -bh);
+		haze_size = max(haze_size, s_fire[k].z);
+	}
+}
+
 void main()
 {
 	SmokeRef smoke = SmokeRef(uvec2(floatBitsToUint(pc.params.z), floatBitsToUint(pc.params.w)));
@@ -471,23 +485,35 @@ void main()
 		}
 		barrier();
 		int n = min(CHUNK, listed - base);
+		if (mode == 2) {
+			// The full resolution pass of the half resolution march only needs the haze and whether the ray meets
+			// any particle (else the scene stays as it is): no list, so none of the per-hit arrays in local memory.
+			// (Its own loop: the extra test inside the one below cost 0.1 ms in the full resolution march.)
+			for (int k = 0; k < n; ++k) {
+				vec4 s = s_sphere[k];
+				vec3 oc = pc.eye.xyz - s.xyz;
+				if (s_fire[k].x > 0.5 && s_fire[k].x < 3.5) {
+					add_haze(k, oc, view_dir, distance, haze, haze_at, haze_size);
+				}
+				if (hits != 0) {
+					continue;
+				}
+				float b = dot(oc, view_dir);
+				float disc = b * b - (dot(oc, oc) - s.w * s.w);
+				if (disc > 0.0) {
+					float h = sqrt(disc);
+					hits = min(-b + h, distance) > max(-b - h, 0.0) ? 1 : 0;
+				}
+			}
+			continue;
+		}
 		for (int k = 0; k < n; ++k) {
 			vec4 s = s_sphere[k];
 			vec3 oc = pc.eye.xyz - s.xyz;
 			float b = dot(oc, view_dir);
 			if (FIRE != 0 && s_fire[k].x > 0.5 && s_fire[k].x < 3.5) {
 				// The hot air above and around it.
-				vec3 oh = oc - vec3(0.0, 0.0, 0.9 * s.w);
-				float bh = dot(oh, view_dir), rh = 1.9 * s.w;
-				float cross2 = (dot(oh, oh) - bh * bh) / (rh * rh);
-				if (cross2 < 1.0 && -bh > 0.0 && -bh < distance) {
-					haze += (1.0 - cross2) * (1.0 - cross2) * min(s_fire[k].y * 1.6, 1.0);
-					haze_at = min(haze_at, -bh);
-					haze_size = max(haze_size, s_fire[k].z);
-				}
-			}
-			if (mode == 2 && hits != 0) {
-				continue;		// (only the haze of the rest is needed)
+				add_haze(k, oc, view_dir, distance, haze, haze_at, haze_size);
 			}
 			float c = dot(oc, oc) - s.w * s.w;
 			float disc = b * b - c;
@@ -498,12 +524,6 @@ void main()
 			float t0 = max(-b - h, 0.0);
 			float t1 = min(-b + h, distance);
 			if (t1 <= t0) {
-				continue;
-			}
-			if (mode == 2) {
-				// The full resolution pass of the half resolution march only asks whether the ray meets any
-				// particle (else the scene stays as it is): no list, so none of the per-hit arrays in local memory.
-				hits = 1;
 				continue;
 			}
 			// Insert by entry distance; when full the farthest falls off.
