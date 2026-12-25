@@ -41,7 +41,7 @@ VkPipeline Rt_Compute_Pipeline(VkDevice device, VkPipelineLayout layout, const u
 
 namespace {
 
-const uint32_t SMOKE_MAX_PARTICLES = 1024;
+const uint32_t SMOKE_MAX_PARTICLES = 1024;	// rt_smoke.comp MAX_PARTICLES
 const size_t SMOKE_HEADER = 64;			// info, ambient, shape, fire
 const size_t SMOKE_PARTICLE = 80;		// rt_smoke.comp SmokeParticle
 
@@ -62,9 +62,11 @@ bool Device::Create_Smoke_Pipeline(void)
 	const char *steps_text = getenv("OPENW3D_SMOKE_STEPS");
 	const int32_t steps = steps_text != nullptr ? std::min(std::max(atoi(steps_text), 4), 96) : 32;
 	const char *debug_text = getenv("OPENW3D_SMOKE_DEBUG");
-	const int32_t data[3] = { steps, debug_text != nullptr ? atoi(debug_text) : 0, FireOn ? 1 : 0 };
-	const VkSpecializationMapEntry entries[3] = { { 0, 0, 4 }, { 1, 4, 4 }, { 2, 8, 4 } };
-	const VkSpecializationInfo spec = { 3, entries, sizeof(data), data };
+	// OPENW3D_SMOKE_TILE_CULL=0: every pixel tests every particle again (the march's result is the same either way).
+	const char *cull_text = getenv("OPENW3D_SMOKE_TILE_CULL");
+	const int32_t data[4] = { steps, debug_text != nullptr ? atoi(debug_text) : 0, FireOn ? 1 : 0, cull_text != nullptr ? atoi(cull_text) : 1 };
+	const VkSpecializationMapEntry entries[4] = { { 0, 0, 4 }, { 1, 4, 4 }, { 2, 8, 4 }, { 3, 12, 4 } };
+	const VkSpecializationInfo spec = { 4, entries, sizeof(data), data };
 	RtSmokePipeline = Rt_Compute_Pipeline(Dev, RtLayout, rt_smoke_comp_spv, sizeof(rt_smoke_comp_spv), &spec);
 	if (RtSmokePipeline == VK_NULL_HANDLE) {
 		Log("RT: volumetric smoke pipeline creation failed%c", 10);

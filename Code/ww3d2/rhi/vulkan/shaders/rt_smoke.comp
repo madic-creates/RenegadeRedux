@@ -31,8 +31,10 @@ layout(local_size_x = 8, local_size_y = 8) in;
 layout(constant_id = 0) const int STEPS = 32;		// march samples per pixel
 layout(constant_id = 2) const int FIRE = 0;		// fire particles may come (fire.glsl), heat shimmer
 layout(constant_id = 1) const int DEBUG = 0;		// OPENW3D_SMOKE_DEBUG: 1 sun light, 2 sky + lamps, 3 noise
+layout(constant_id = 3) const int TILE_CULL = 1;	// OPENW3D_SMOKE_TILE_CULL: each workgroup first lists the particles its pixels can meet
 const int MAX_HITS = 16;
 const int CHUNK = 64;
+const int MAX_PARTICLES = 1024;	// vk_smoke.cpp SMOKE_MAX_PARTICLES
 const float SHADOW_STEP = 1.5;		// metres towards the sun for the self-shadow sample
 
 layout(set = 0, binding = 0) uniform sampler2D scene_depth;
@@ -73,6 +75,26 @@ const float PI = 3.14159265;
 
 shared vec4 s_sphere[CHUNK];
 shared vec3 s_fire[CHUNK];		// kind, heat, scale
+shared int s_index[CHUNK];		// the particle each chunk entry is
+// Tile culling (TILE_CULL): the particles the workgroup's rays can meet, one bit each, and the number of them
+// before each mask word (the last entry: all of them). Small on purpose: shared memory limits how many
+// workgroups run at once (a list of indices cost 1 ms at 3440x1440 even with the culling off).
+shared uint s_mask[MAX_PARTICLES / 32];
+shared uint s_before[MAX_PARTICLES / 32 + 1];
+shared uint s_min_cos;			// the widest angle of a ray from the tile's axis (cosine, ordered bits)
+shared uint s_far;				// the farthest scene distance of its pixels (float bits)
+
+// A float as a uint that sorts the same way (negative values included), and back.
+uint ordered(float f)
+{
+	uint u = floatBitsToUint(f);
+	return f >= 0.0 ? u ^ 0x80000000u : ~u;
+}
+
+float unordered(uint u)
+{
+	return uintBitsToFloat((u & 0x80000000u) != 0u ? u ^ 0x80000000u : ~u);
+}
 
 vec3 world_at(vec2 p, float depth)
 {
@@ -365,17 +387,87 @@ void main()
 	int hits = 0;
 	float haze = 0.0, haze_at = 1e6, haze_size = 0.0;
 	uint local = gl_LocalInvocationIndex;
-	for (int base = 0; base < count; base += CHUNK) {
+	int listed = count;
+	if (TILE_CULL != 0) {
+		// The workgroup's rays lie in a cone around the ray through its centre and end at the farthest scene
+		// depth among them. A particle is listed when its sphere (with the hot air above a fire: 2.8 radii
+		// hold the 1.9 radii shimmer sphere 0.9 radii up) can meet that cone: what the loop below drops
+		// would not have met any of the rays, so the result stays the same. The list keeps index order.
+		vec2 centre = vec2(gl_WorkGroupID.xy * 8u) + 3.5;
+		if (mode == 1) {
+			centre = centre * 2.0 + vec2(half_offset);
+		}
+		vec3 axis = normalize(world_at(centre, 0.5) - pc.eye.xyz);
+		int words = (min(count, MAX_PARTICLES) + 31) / 32;
+		if (local == 0u) {
+			s_min_cos = ordered(1.0);
+			s_far = 0u;
+		}
+		if (local < uint(words)) {
+			s_mask[local] = 0u;
+		}
 		barrier();
-		if (base + int(local) < count) {
-			s_sphere[local] = smoke.particles[base + int(local)].sphere;
+		atomicMin(s_min_cos, ordered(dot(axis, view_dir)));
+		atomicMax(s_far, floatBitsToUint(distance));
+		barrier();
+		// (2 mrad for the rounding of acos near 1.)
+		float cone = acos(clamp(unordered(s_min_cos), -1.0, 1.0)) + 0.002;
+		float far = uintBitsToFloat(s_far);
+		for (int j = int(local); j < min(count, MAX_PARTICLES); j += CHUNK) {
+			vec4 s = smoke.particles[j].sphere;
+			float r = s.w;
 			if (FIRE != 0) {
-				s_fire[local] = vec3(smoke.particles[base + int(local)].fire.x, smoke.particles[base + int(local)].color.a,
-					smoke.particles[base + int(local)].fire.z);
+				float kind = smoke.particles[j].fire.x;
+				if (kind > 0.5 && kind < 3.5) {
+					r *= 2.8;
+				}
+			}
+			r = r * 1.001 + 0.01;
+			vec3 v = s.xyz - pc.eye.xyz;
+			float d = length(v);
+			bool meets = d <= r;
+			if (!meets && d - r < far) {
+				meets = acos(clamp(dot(axis, v) / d, -1.0, 1.0)) <= cone + asin(r / d);
+			}
+			if (meets) {
+				atomicOr(s_mask[j >> 5], 1u << uint(j & 31));
 			}
 		}
 		barrier();
-		int n = min(CHUNK, count - base);
+		if (local <= uint(words)) {
+			uint before = 0u;
+			for (uint w = 0u; w < local; ++w) {
+				before += uint(bitCount(s_mask[w]));
+			}
+			s_before[local] = before;
+		}
+		barrier();
+		listed = int(s_before[words]);
+	}
+	for (int base = 0; base < listed; base += CHUNK) {
+		barrier();
+		if (base + int(local) < listed) {
+			int j = base + int(local);
+			if (TILE_CULL != 0) {
+				// The j-th listed particle: its mask word, then its bit there.
+				uint w = 0u;
+				while (s_before[w + 1u] <= uint(j)) {
+					++w;
+				}
+				uint bits = s_mask[w];
+				for (uint skip = uint(j) - s_before[w]; skip > 0u; --skip) {
+					bits &= bits - 1u;
+				}
+				j = int(w * 32u + uint(findLSB(bits)));
+			}
+			s_index[local] = j;
+			s_sphere[local] = smoke.particles[j].sphere;
+			if (FIRE != 0) {
+				s_fire[local] = vec3(smoke.particles[j].fire.x, smoke.particles[j].color.a, smoke.particles[j].fire.z);
+			}
+		}
+		barrier();
+		int n = min(CHUNK, listed - base);
 		for (int k = 0; k < n; ++k) {
 			vec4 s = s_sphere[k];
 			vec3 oc = pc.eye.xyz - s.xyz;
@@ -414,7 +506,7 @@ void main()
 				hit_fire[at] = hit_fire[at - 1];
 				--at;
 			}
-			hit_index[at] = base + k;
+			hit_index[at] = s_index[k];
 			hit_t0[at] = t0;
 			hit_t1[at] = t1;
 			hit_fire[at] = FIRE != 0 && s_fire[k].x > 0.5;
