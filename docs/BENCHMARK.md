@@ -163,3 +163,18 @@ Findings:
 - Everything else is below 0.15 ms at both settings and mostly within noise: draw distance, max LOD and HD textures cost nothing measurable on this GPU at this spot.
 - Limits of the spot: neither spawn (Field, Islands) draws any tree (the `OPENW3D_TREES_LOG` line never appears), and at neither is there fire, smoke, water or a fight (dynamic lights). Grass is light here (15 506 tufts, 0.07 ms). So trees, smoke/fire, water and dynamic lights are not measured by this sweep, only shown to cost nothing when absent (follow-up td issue for a scene that has them).
 - No feature lacks an off switch: the ones without a command line option (trees, rock relief, HD textures, fire) have environment overrides.
+
+## One shadow ray per glowing surface with a temporal upscaler (2026-12-25)
+
+`rt_dynlight.comp` traces one ray per glowing surface per pixel and frame while a temporal upscaler is active (docs/RHI_DESIGN.md); `OPENW3D_RT_LIGHT_RAYS=2` forces the adaptive rays for comparison. Same hardware and spot, cross build with DLSS (Streamline headers) via `rrtest.py bench`, player's own settings, render scale 0.67, Reflex off.
+
+| Run | Frame | p99 | RT total | `lights` |
+|---|---:|---:|---:|---:|
+| TAAU 67 % (2305x965), adaptive | 3.63 ms | 3.8 ms | 1.94 ms | 1.00 ms |
+| TAAU 67 %, one ray (default) | 3.17 / 3.15 ms | 4.6 / 3.5 ms | 1.44 ms | 0.50 ms |
+| DLSS 67 % (2293x960), adaptive | 5.08 ms | 5.3 ms | 1.93 ms | 0.99 ms |
+| DLSS 67 %, one ray (default) | 4.60 ms | 5.2 ms | 1.43 ms | 0.50 ms |
+
+- The lights pass halves (-0.50 ms) at both; every other pass is equal. Frame -0.46 / -0.48 ms (13 % / 9.5 %).
+- The 4.6 ms p99 of the first TAAU run is a single burst of slow frames 45-47 s into the run; the repeat run has 3.5 ms.
+- Image check (`rrtest.py diff --noise`, two adaptive captures as noise reference, `--capture-preroll 30`): converged, at most 0.001 % of the pixels above 8/255; static spawn views 1-4/255 off under TAAU, up to 20/255 under DLSS around glowing panels and ceiling lights. Moving camera (`OPENW3D_CAPTURE_DOLLY="0.1 0.05 0"`): up to 46/255 under DLSS, mean error at most 0.018, at most 0.004 % above 8/255. No upscaler: default and `OPENW3D_RT_LIGHT_RAYS=2` are the same mode; the static spawn views are pixel-identical, the rest is the known foliage noise.

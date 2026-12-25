@@ -1266,6 +1266,17 @@ With relighting off but bump maps on (`OPENW3D_RT_RELIGHT_BUMP` > 0), `Rt_Religh
 - **Result:** relight passes 0.48 -> 0.39 ms native, 0.30 -> 0.20 ms with TAAU at 67 %; frame 6.30 -> 6.18 ms native (numbers in `docs/BENCHMARK.md`). The remaining 0.39 ms is the detail itself (surface, material and triangle fetches, four texture taps, the cell's lights), now mostly on bumped terrain.
 - **Image:** captures of C&C_Field match the old path within run-to-run noise (single pixels by 1/255 where nothing animates).
 
+## One shadow ray per glowing surface with a temporal upscaler (2026-12-25)
+
+After the adaptive rays the lights pass still took 1.0 ms at TAAU or DLSS 67 % on C&C_Field's spawn point, almost all of it shadow rays to glowing surfaces.
+
+- **Idea:** with a temporal upscaler (TAAU, DLSS, FSR) `vk_dynlight.cpp` already sets the noise seed (`eye.w`) to the frame counter, so the jittered points change every frame and the upscaler averages them. One ray per glowing surface per pixel and frame is then enough.
+- **Change:** `params.y` of `rt_dynlight.comp` now names the mode: 0 four rays, 1 adaptive, 2 one ray (`LightRayMode` in `vk_light_rays.h`, tested by `tests/ww3d2/LightRayModeTests.cpp`). In the one-ray mode the quarter cycles with the frame from a per-pixel start (a hash of the pixel and light, not of the frame), and the point is jittered inside it. So every pixel hits the same four quarters as the four-ray mode within four frames, and neighbours start on different quarters; this converges faster than one uniformly random point over the whole surface, which is what the issue proposed.
+- **Default:** one ray while a temporal upscaler is active, adaptive otherwise (unchanged, `params.y` = 1 as before). `OPENW3D_RT_LIGHT_RAYS=1|2|4` forces one, adaptive or four for comparison. Forcing one without a temporal upscaler keeps the same points every frame (seed 0): a fixed noise pattern, for comparison only.
+- **Result:** "lights" 1.00 -> 0.50 ms at TAAU 67 % (frame 3.63 -> 3.15 ms) and 0.99 -> 0.50 ms at DLSS 67 % (frame 5.08 -> 4.60 ms), see `docs/BENCHMARK.md`.
+- **Image:** converged captures (`--capture-preroll 30`) against adaptive, with two adaptive captures as noise reference: at most 0.001 % of the pixels above 8/255. The static spawn views shift by 1-4/255 under TAAU (mean error 0.010 vs 0.000 noise), up to 20/255 under DLSS on the edges of the glowing panels and ceiling lights: the residual noise of the averaged single rays. With a moving camera (`OPENW3D_CAPTURE_DOLLY="0.1 0.05 0"`) the same places differ by up to 46/255 (DLSS), mean error at most 0.018, at most 0.004 % of the pixels above 8/255; no ghosting trail was visible in the heatmaps, only faint noise on lit walls near glowing surfaces. Small enough to keep it on by default; `OPENW3D_RT_LIGHT_RAYS=2` brings the old image back.
+- Not measured: FSR (no FidelityFX SDK in the cross build), and fights (muzzle flashes are point lights with one ray each, not affected).
+
 ## Verification
 
 `tests/render/rendiff.py` against `captures/baseline_d3d9_v2/<map>` (5 maps × 8 views).
