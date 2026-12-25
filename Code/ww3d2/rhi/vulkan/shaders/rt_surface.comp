@@ -60,7 +60,7 @@ uint find_surface(ivec2 p)
 		return bits;
 	}
 	float t = rayQueryGetIntersectionTEXT(query, true);
-	if (!grass && abs(t - distance) > distance * 0.02 + 0.05) {
+	if (!grass && abs(t - distance) > rt_primary_tolerance(distance)) {
 		imageStore(surface_out, p, uvec4(0u));		// something the scene does not have
 		return bits;
 	}

@@ -99,11 +99,21 @@ float rt_leaf(ivec2 p)
 // The ray that finds a pixel's surface: from the eye, or for grass (its point moved to the ground) straight
 // down from a little above it. Along the view, whoever stands in front of that ground point would be hit
 // instead: grass around a soldier in the shade kept its old, bright light.
+// The ray from the eye only looks within the depth's tolerance (rt_primary_tolerance) around the surface the
+// rasteriser drew, the only hits rt_surface.comp takes: not walking the way from the eye spares traversal (1.15 ->
+// 1.00 ms at 3440x1440, docs/BENCHMARK.md). Something the scene has in front of the drawn surface but the picture
+// does not (leaves at their unswayed place) no longer hides it; the drawn surface is found instead of none.
 const float RT_GRASS_ABOVE = 0.3;
+float rt_primary_tolerance(float distance)
+{
+	return distance * 0.02 + 0.05;
+}
 #define RT_PRIMARY(query, grass, world, eye, view_dir, distance) \
 	rayQueryInitializeEXT(query, scene, gl_RayFlagsCullBackFacingTrianglesEXT, (grass) ? 1u : RT_SEEN, \
-		(grass) ? (world) + vec3(0.0, 0.0, RT_GRASS_ABOVE) : (eye), 0.01, (grass) ? vec3(0.0, 0.0, -1.0) : (view_dir), \
-		(grass) ? RT_GRASS_ABOVE * 3.0 : (distance) * 1.05 + 0.5)
+		(grass) ? (world) + vec3(0.0, 0.0, RT_GRASS_ABOVE) : (eye), \
+		(grass) ? 0.01 : max((distance) - rt_primary_tolerance(distance), 0.01), \
+		(grass) ? vec3(0.0, 0.0, -1.0) : (view_dir), \
+		(grass) ? RT_GRASS_ABOVE * 3.0 : (distance) + rt_primary_tolerance(distance))
 
 layout(set = 1, binding = 0, std430) readonly buffer RtMaterials { RtMaterial rt_materials[]; };
 layout(set = 1, binding = 1) uniform sampler2D rt_textures[1024];
