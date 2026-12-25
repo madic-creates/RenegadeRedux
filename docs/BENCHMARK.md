@@ -53,7 +53,8 @@ Variations used so far: RT features with `--rt-shadows|--rt-ao|--rt-reflections|
 ## Reading the results
 
 - `bench_x/play.log`: per-frame wall time. Use only frames with focus = 1 and combat = 1, skip the first ~60.
-- `_vulkan.log`, `perf:` lines (every 300 frames): average frame interval and where the CPU waited. A large `fence` wait means the CPU waits for the GPU (GPU-bound); frame minus fence wait is roughly the CPU's own time. The tail gives the highest use of the per-frame ring (vertices, indices, draw constants) and of the staging buffer (uploads) in those 300 frames, and how often a full one forced a mid-frame `Flush_And_Wait` (submit, then wait for the GPU). The first line also covers everything since the start (menu, level load).
+- `_vulkan.log`, `perf:` lines (every 300 frames): average frame interval and where the CPU waited. A large `fence` wait means the CPU waits for the GPU (GPU-bound); frame minus fence wait is roughly the CPU's own time. The tail gives the highest use of the per-frame ring (vertices, indices, draw constants) and of the staging buffer (uploads) in those 300 frames, and how often a full one forced a mid-frame `Flush_And_Wait` (submit, then wait for the GPU). Then per frame: `draws` that copy into the ring, MB `copied` (vertices, indices, draw constants, motion, welded normals), `cpu` ms spent in `DrawIndexedPrimitive` and the part of it in the `copy`. The first line also covers everything since the start (menu, level load).
+- `_vulkan.log`, `Memory:` lines (once at startup): memory type, heap and heap budget of each frame ring and staging buffer, and whether that is device-local host-visible memory (ReBAR/BAR) or host memory. `OPENW3D_RING_MEMORY=host` forces the rings into host memory, a proxy for a PC without Resizable BAR.
 - `_vulkan.log`, `RT profile (ms):` lines (every 60 frames): GPU time of each ray traced pass at the render resolution in brackets (`vk_profile.cpp`), then after the total the `world raster` (all world draws, from the start of the world phase to the ray traced passes; not part of the total).
 
 ## Baseline (2026-12-24, release 0.2.0)
@@ -544,3 +545,30 @@ Change (`rt_smoke.comp`): the hit list keeps two arrays instead of four. The par
 - Image check (`rrtest.py diff`, Field, 25 wreck plumes as in "Volumetric smoke against particle count", native): this scene does not repeat exactly between runs. Two captures of the new build differ by a mean error of up to 10 in the spawn views (old vs old happened to match). Where two runs do agree, old and new are the same: `spawn_w` identical (0 pixels differ), `spawn_s` mean error 0.009, overview views like the new-vs-new pair.
 - Not done (td follow-ups): a full resolution pass for the half resolution march that does not rebuild the hit list; fewer hit slots or a cheaper hit list (only 16 slots in the hot loop cost about 2.4 ms at this count against 8).
 - Proxy limits: one GPU (RTX 5060 Ti). How much local memory costs depends on the GPU's cache; AMD and Intel not measured.
+
+## Draw path: per-draw copy, CPU time and ring memory (2026-12-25)
+
+Question: what does the per-draw copy of vertices and indices into the frame ring (`DrawIndexedPrimitive`, `vk_draw.cpp`) cost, and would caching static geometry in GPU buffers pay, on weak CPUs or on PCs without Resizable BAR where the rings may land in system RAM? New counters (see "Reading the results"): draws, MB copied, CPU ms in `DrawIndexedPrimitive` and in its copies per frame, plus the memory type of the rings. Cross build of main e2cf6e6 plus the counters, `rrtest.py bench --seconds 45`, own INI, `--draw-distance 150`, Reflex off; user settings `--upscaler dlss --render-scale 0.67` (2293x960) and native `--upscaler none --render-scale 1` (3440x1440). Run names `td-b0621a_<map>_<user|native>[_host]` under `build/rrtest/`.
+
+Ring placement on this machine (RTX 5060 Ti, ReBAR on): both rings in memory type 4, `DEVICE_LOCAL|HOST_VISIBLE|HOST_COHERENT`, the 16 GB device-local heap (237 MB used at startup). Staging is in host memory (`HOST_CACHED`), as intended for a transfer source. With `OPENW3D_RING_MEMORY=host` the rings move to type 2, `HOST_VISIBLE|HOST_COHERENT` in the 23 GB host heap.
+
+| Run | Frame avg / p99 | Fence wait | Draws | Copied | CPU in draws | World raster (GPU) |
+|---|---:|---:|---:|---:|---:|---:|
+| Field, user | 4.21 / 4.30 ms | 1.17 ms | 247 | 0.80 MB | 2.33 ms | 0.55 ms |
+| Field, user, rings in host memory | 4.23 / 4.40 ms | 1.19 ms | 246 | 0.79 MB | 2.32 ms | 0.59 ms |
+| Field, native | 5.45 / 6.50 ms | 2.66 ms | 247 | 0.79 MB | 2.03 ms | 0.96 ms |
+| Field, native, rings in host memory | 5.38 / 5.80 ms | 2.55 ms | 249 | 0.79 MB | 2.05 ms | 1.00 ms |
+| City, user | 4.11 / 4.20 ms | 2.86 ms | 57 | 0.24 MB | 0.58 ms | 0.42 ms |
+| City, user, rings in host memory | 4.13 / 4.20 ms | 2.90 ms | 57 | 0.24 MB | 0.57 ms | 0.42 ms |
+| City, native | 5.54 / 5.70 ms | 4.45 ms | 57 | 0.23 MB | 0.51 ms | 0.82 ms |
+| City, native, rings in host memory | 5.62 / 6.40 ms | 4.48 ms | 57 | 0.23 MB | 0.54 ms | 0.84 ms |
+| Islands overview (`beach_n` view of the feature sweep part 2), user, 30 s | 2.99 / 3.20 ms | 0.56 ms | 192 | 0.65 MB | 1.90 ms | |
+
+Where the CPU time in `DrawIndexedPrimitive` goes, per frame at the Field spawn (user settings, about 232 calls), from temporary section timers (not committed): copies into the ring 0.03 ms (0.06 ms with the ring allocation), welded normals 0.14, building `DrawConstants` and the rest up to `Begin_Rendering` 0.63, `Get_Pipeline` 0.31, dynamic state, descriptor push, binds and `vkCmdDrawIndexed` 1.03, everything else under 0.1 ms. On the Islands overview the same split: copies 0.023 ms of 1.90 ms.
+
+Findings:
+- The copy itself is cheap: 0.2-0.8 MB per frame and 0.02-0.03 ms of CPU. A static geometry cache would save at most that on the CPU; it would not touch the other 2 ms. The ring peak stays at 1 MB of 64 MB (as in "Frame ring and staging buffer use").
+- Rings in host memory (the no-ReBAR proxy) cost the GPU 0.04 ms of world raster at Field and 0.01-0.02 ms at City; the frame changes within noise. At under 1 MB per frame the PCIe reads do not matter. Estimate for a PC without ReBAR: this card runs at PCIe 5.0 x8 (about 32 GB/s); the same card on a PCIe 3.0 board gets x8 at about 8 GB/s, a quarter, so about 0.16 ms if the 0.04 ms scaled with bandwidth alone, still below the close rule (an estimate, not measured). Integrated GPUs share memory anyway; the rings there sit in their single device-local heap.
+- But draw submission is most of the CPU frame: 2.0-2.3 ms at Field and 1.9 ms on the Islands overview, against about 2.4-3 ms of CPU time per frame (frame minus fence wait). That is about 9 us per draw on this CPU (Ryzen 7 9800X3D, under Proton). Half of it is the 15-20 Vulkan commands each draw records unconditionally (all dynamic state, the push descriptor, the binds), each one a call through winevulkan under Proton; another third is the constants and the pipeline lookup. A 4-core or laptop CPU at half the single-thread speed would spend an estimated 4-5 ms here, which alone caps the frame rate near 200 fps. Follow-up td issue for skipping redundant state and descriptor commands.
+- Close rule of the issue: the copy (the part a cache would remove) costs 0.03 ms, below 0.3 ms, and the host-memory proxy changes GPU time by 0.04 ms, below 0.2 ms. No static geometry cache.
+- Limits: one machine with ReBAR, so the no-ReBAR and low-end CPU numbers are estimates. City's spawn view sees only 57 draws; the Islands overview and Field are the heavier scenes. Counted only with `OPENW3D_PERF_LOG` (two clock reads per draw, plus two around the copy).

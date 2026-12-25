@@ -1343,6 +1343,14 @@ The main pass of `rt_smoke.comp` tested every pixel's view ray against every smo
 - **Result:** no flush on Field, Islands or City from start to end of play; ring peak 1.0 MB of 64 MB, staging 29.5 MB at the Field level start and about 0.1 MB per frame in play (`docs/BENCHMARK.md`, "Frame ring and staging buffer use"). Buffer sizes unchanged.
 - **Switch:** none needed; the image is unchanged and the counters cost one compare per allocation.
 
+## Draw path counters and ring memory placement (2026-12-25)
+
+The Phase 3 note kept the per-draw vertex/index copy into the frame ring ("no static vertex-buffer caching"), judged on a fast desktop at 720p. Nothing showed what the copy costs, or where VMA put the rings on a PC without Resizable BAR.
+
+- **Change:** with `OPENW3D_PERF_LOG` the `perf:` line appends `draws <n> copied <MB> MB cpu <ms> ms copy <ms> ms` per frame (`DrawPerf` in `vk_draw_perf.h`, filled in `DrawIndexedPrimitive`). At startup a `Memory:` line per frame ring and staging buffer gives the memory type, heap, heap budget and whether that is ReBAR/BAR or host memory (`Log_Memory_Placement`). `OPENW3D_RING_MEMORY=host` creates the rings with `VMA_MEMORY_USAGE_AUTO_PREFER_HOST`, a no-ReBAR proxy; default unchanged. `rrtest.py bench` reports the new columns.
+- **Result:** the copy is 0.2-0.8 MB and 0.02-0.03 ms of CPU per frame; rings in host memory cost 0.04 ms of GPU raster at most (`docs/BENCHMARK.md`, "Draw path: per-draw copy, CPU time and ring memory"). No static geometry cache: it would remove almost nothing. The real cost is elsewhere in `DrawIndexedPrimitive`: 2 ms per frame at Field for about 250 draws, half of it in the dynamic state, descriptor and bind commands recorded for every draw.
+- **Switch:** the counters cost nothing without `OPENW3D_PERF_LOG`; `OPENW3D_RING_MEMORY` is a test switch.
+
 ## Verification
 
 `tests/render/rendiff.py` against `captures/baseline_d3d9_v2/<map>` (5 maps × 8 views).
