@@ -19,15 +19,17 @@
 /*
 ** Sky and weather.
 **
-** Clouds (with the Volumetric Fog option, OPENW3D_CLOUDS=0 turns them off): the engine's sky draws two scrolling
-** pictures ("CloudLayer.tga") on a flat dome. The second of these draws gets a cloud shader instead (sky_clouds.glsl),
-** the first is left out. Clouds and their shadows on the ground (rt_weather.comp) come from one field (clouds.glsl) over
-** a noise picture made here.
+** Clouds (the Clouds option, RhiEnhancement::CLOUDS; OPENW3D_CLOUDS=0/1 overrides it): the engine's sky draws two
+** scrolling pictures ("CloudLayer.tga") on a flat dome. The second of these draws gets a cloud shader instead
+** (sky_clouds.glsl), the first is left out. The clouds are lit by the sun's colour (vk_clouds.h Cloud_Light) and are drawn
+** with or without ray tracing. Clouds and their shadows on the ground (rt_weather.comp, only with the RT scene) come from
+** one field (clouds.glsl) over a noise picture made here.
 ** Wet ground (with the Water option, OPENW3D_WET=0 turns it off): rt_weather.comp, too. How wet it is and where rain
 ** gets comes from the game (Combat/skyweather.cpp, SetWeather).
 */
 
 #include "vk_device.h"
+#include "vk_clouds.h"
 #include "rt_weather_comp.h"
 
 #include <algorithm>
@@ -156,11 +158,38 @@ std::vector<uint8_t> Make_Noise(void)	// B, G, R, A per texel
 
 } // namespace
 
+/*
+** The clouds in the sky: the option (or OPENW3D_CLOUDS) and a sampler for the noise picture, which SetWeather makes. Needs
+** no ray tracing; called before the RT resources, whose weather pass adds the cloud shadows.
+*/
+bool Device::Create_Clouds(void)
+{
+	CloudsOn = Clouds_On(Rhi_Get_Enhancement(RhiEnhancement::CLOUDS), RayTracingSupported);
+	if (const char *clouds = getenv("OPENW3D_CLOUDS")) {
+		CloudsOn = atoi(clouds) != 0;
+	}
+	if (CloudsOn && CloudSampler == VK_NULL_HANDLE) {
+		VkSamplerCreateInfo sampler_info = { VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO };
+		sampler_info.magFilter = VK_FILTER_LINEAR;
+		sampler_info.minFilter = VK_FILTER_LINEAR;
+		sampler_info.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
+		sampler_info.addressModeU = sampler_info.addressModeV = sampler_info.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+		sampler_info.maxLod = VK_LOD_CLAMP_NONE;
+		if (vkCreateSampler(Dev, &sampler_info, nullptr, &CloudSampler) != VK_SUCCESS) {
+			CloudSampler = VK_NULL_HANDLE;
+			CloudsOn = false;
+		}
+	}
+	Log("Clouds: %s (shadows on the ground %s)%c", CloudsOn ? "on" : "off", Cloud_Shadows_On(CloudsOn, RayTracingSupported) ? "with ray tracing" : "off", 10);
+	return CloudsOn;
+}
+
+/*
+** The RT weather pass: cloud shadows on the ground (with the clouds) and wet ground (with the Water option).
+*/
 bool Device::Create_Weather(void)
 {
-	const char *clouds = getenv("OPENW3D_CLOUDS");
 	const char *wet = getenv("OPENW3D_WET");
-	CloudsOn = VolumetricOn && (clouds == nullptr || atoi(clouds) != 0);
 	WetOn = WaterOn && (wet == nullptr || atoi(wet) != 0);
 	if (!CloudsOn && !WetOn) {
 		return true;
@@ -195,14 +224,15 @@ bool Device::Create_Weather(void)
 	for (RtBuffer &buffer : WeatherBuffers) {
 		ok = ok && Rt_Create_Buffer(WEATHER_BUFFER_SIZE, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true, 16, buffer);
 	}
-	Log("RT: weather: clouds %d, wet ground %d%s%c", int(CloudsOn), int(WetOn), ok ? "" : " (creation failed)", 10);
+	Log("RT: weather: cloud shadows %d, wet ground %d%s%c", int(CloudsOn), int(WetOn), ok ? "" : " (creation failed)", 10);
 	if (!ok) {
-		Destroy_Weather();
+		Destroy_Weather_Pass();		// (the clouds in the sky stay)
+		WetOn = false;
 	}
 	return ok;
 }
 
-void Device::Destroy_Weather(void)
+void Device::Destroy_Weather_Pass(void)
 {
 	if (WeatherPipeline) vkDestroyPipeline(Dev, WeatherPipeline, nullptr);
 	if (WeatherLayout) vkDestroyPipelineLayout(Dev, WeatherLayout, nullptr);
@@ -213,7 +243,15 @@ void Device::Destroy_Weather(void)
 	for (RtBuffer &buffer : WeatherBuffers) {
 		Rt_Destroy_Buffer(buffer, false);
 	}
+}
+
+void Device::Destroy_Weather(void)
+{
+	Destroy_Weather_Pass();
 	Destroy_Image_Deferred(CloudNoise);
+	CloudCoarse.clear();
+	if (CloudSampler) vkDestroySampler(Dev, CloudSampler, nullptr);
+	CloudSampler = VK_NULL_HANDLE;
 	CloudsOn = WetOn = false;
 }
 
@@ -228,6 +266,8 @@ void Device::SetWeather(const RhiWeather &weather)
 	// Gloomy levels with a good deal of cloud are overcast: no bright gaps.
 	const float t = std::min(std::max((weather.cloud_cover - 0.3f) / 0.4f, 0.0f), 1.0f);
 	Weather.cloud_cover += (1.0f - weather.cloud_cover) * 0.95f * std::min(std::max(weather.cloud_gloom, 0.0f), 1.0f) * t * t * (3.0f - 2.0f * t);
+	// Night levels: sparser, so the dark dome is not covered by a busy pattern (sky, shadows and the sun's glare alike).
+	Weather.cloud_cover = Cloud_Cover(Weather.cloud_cover, Weather.night);
 	WeatherValid = true;
 	if (CloudsOn && CloudNoise.Image == VK_NULL_HANDLE) {
 		unsigned levels = 1;
@@ -318,8 +358,11 @@ void Device::Weather_Sky_Constants(int kind, const float eye[3], float fall[12],
 	memcpy(fall, first, sizeof(first));
 	memcpy(fall + 4, second, sizeof(second));
 	memcpy(fall + 8, Weather.horizon, sizeof(Weather.horizon));
-	memcpy(toward, Weather.cloud_warm, sizeof(Weather.cloud_warm));
-	memcpy(away, Weather.cloud_cold, sizeof(Weather.cloud_cold));
+	// The lit and the shaded side (vk_clouds.h): the sun's colour on the lit side, the sky's around them. No sun, or the
+	// moon: both the sky colour, so the clouds stay dim.
+	const float elevation = SunValid && !Weather.night ? SunDirection[2] : -1.0f;
+	Cloud_Light(SunColor, elevation, Weather.horizon, toward, away);
+	toward[3] = away[3] = 1.0f;
 }
 
 /*

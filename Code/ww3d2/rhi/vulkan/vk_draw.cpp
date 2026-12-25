@@ -583,6 +583,7 @@ bool Device::Create_Draw_Resources(void)
 	if (const char *soft = getenv("OPENW3D_SOFT_PARTICLES")) {
 		SoftParticles = atoi(soft) != 0;
 	}
+	Create_Clouds();		// (vk_weather.cpp; before the RT resources, whose weather pass casts their shadows)
 	if (!Create_Rt_Resources()) {
 		Log("RT: resources could not be created; ray tracing off%c", 10);
 	}
@@ -1602,7 +1603,7 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 		image_infos[1] = { Get_Sampler(0), tib_soil->View, VK_IMAGE_LAYOUT_GENERAL };
 	}
 	if (sky_draw == 2) {
-		image_infos[1] = { RtTextureSampler, CloudNoise.View, VK_IMAGE_LAYOUT_GENERAL };
+		image_infos[1] = { CloudSampler, CloudNoise.View, VK_IMAGE_LAYOUT_GENERAL };
 	}
 	VkDescriptorImageInfo normal_info = { Get_Sampler(0), DrawNormalMap != nullptr && DrawNormalMap->View != VK_NULL_HANDLE ? DrawNormalMap->View : FlatNormal.View, VK_IMAGE_LAYOUT_GENERAL };
 	if (tib_map) {

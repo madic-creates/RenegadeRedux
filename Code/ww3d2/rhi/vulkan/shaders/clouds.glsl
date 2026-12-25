@@ -33,6 +33,8 @@ float Cloud_Field(vec2 q, float z, float time, float footprint, float fine)
 	float field = smoothstep(0.0, 1.0, a * 0.6 + b * 0.4) + (g - 0.5) * 0.36 + (e - 0.5) * 0.28;
 	if (fine > 0.0) {
 		field += (Cloud_Grain(vec2(0.6 * q.x + 0.8 * q.y - time * 1.1, 0.6 * q.y - 0.8 * q.x), z, 149.0, 22.0, footprint) - 0.5) * 0.20 * fine;
+		// The finest octave: wisps at the edges (fades out by itself where a pixel covers more than its texels).
+		field += (Cloud_Grain(vec2(-0.8 * q.x + 0.6 * q.y, -0.6 * q.x - 0.8 * q.y + time * 1.4), z, 57.0, 11.0, footprint) - 0.5) * 0.12 * fine;
 	}
 	return field;
 }

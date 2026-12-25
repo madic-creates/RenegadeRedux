@@ -901,7 +901,9 @@ private:
 	bool Create_Water_Pipeline(void);
 	void Destroy_Water_Pipeline(void);
 	void Rt_Water_Pass(VkCommandBuffer cmd);
-	// Sky and weather (vk_weather.cpp): clouds with VolumetricOn (OPENW3D_CLOUDS), wet ground with WaterOn (OPENW3D_WET).
+	// Sky and weather (vk_weather.cpp): clouds with the Clouds option (OPENW3D_CLOUDS), with or without ray tracing; their
+	// shadows on the ground and wet ground (WaterOn, OPENW3D_WET) in the RT weather pass.
+	VkSampler CloudSampler = VK_NULL_HANDLE;	// trilinear, repeat: the noise picture in the sky shader
 	VkDescriptorSetLayout WeatherSetLayout = VK_NULL_HANDLE;
 	VkPipelineLayout WeatherLayout = VK_NULL_HANDLE;
 	VkPipeline WeatherPipeline = VK_NULL_HANDLE;
@@ -911,7 +913,9 @@ private:
 	RhiWeather Weather;
 	bool CloudsOn = false, WetOn = false, WeatherValid = false;
 	uint64_t CloudDrawFrame = ~0ull;
+	bool Create_Clouds(void);
 	bool Create_Weather(void);
+	void Destroy_Weather_Pass(void);
 	void Destroy_Weather(void);
 	int Weather_Sky_Draw(const Texture *texture);
 	void Weather_Sky_Constants(int kind, const float eye[3], float fall[12], float toward[4], float away[4]) const;

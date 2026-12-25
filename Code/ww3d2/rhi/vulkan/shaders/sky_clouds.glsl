@@ -1,7 +1,8 @@
 // Clouds in the sky (vk_weather.cpp): drawn instead of the game's two scrolling cloud pictures, on the same flat dome,
 // with the sky colours, cloud cover and gloominess of the level.
 // fall[0] = 7, cover, gloominess, time (s); fall[1] = how far the air has moved (m), z: 1 = moonlight, w: noise seed;
-// fall[2] = colour of the horizon; tfactor = sky light towards the sun, particle_ambient = away from it.
+// fall[2] = colour of the horizon; tfactor = colour of cloud the sun reaches, particle_ambient = cloud in its own shade
+// (vk_clouds.h Cloud_Light: the sun's colour on the lit side, the sky's on the shaded one; both the sky's at night).
 #define CLOUD_NOISE tex1
 #include "clouds.glsl"
 
@@ -24,8 +25,12 @@ vec4 Sky_Clouds(void)
 	float pixel = 2.0 / max(abs(proj[1][1]) * float(stage_misc[1].w), 1.0);		// radians
 
 	float toward = dot(dir, to_sun);
-	vec3 bright = mix(particle_ambient.rgb, tfactor.rgb, clamp(toward, 0.0, 1.0)) * (1.0 - 0.05 * gloom);
-	vec3 dark = mix(bright * mix(0.74, 0.84, gloom), fall[2].rgb * mix(0.92, 1.05, gloom), 0.35);
+	// Lit side: brighter still looking towards the sun (light scattered forward). Shade side: the sky's colour, a little of
+	// the horizon's (no grey-blue blotches on an orange sky). An overcast sky lights both alike.
+	vec3 lit = tfactor.rgb, shade = particle_ambient.rgb;
+	vec3 bright = lit * (0.88 + 0.18 * clamp(toward, 0.0, 1.0)) * (1.0 - 0.05 * gloom);
+	bright = mix(bright, mix(shade, lit, 0.5), 0.6 * gloom * smoothstep(0.5, 1.0, cover));
+	vec3 dark = mix(shade * mix(0.92, 1.0, gloom), fall[2].rgb, 0.2);
 
 	float closed = smoothstep(0.6, 1.0, cover);
 
@@ -42,7 +47,8 @@ vec4 Sky_Clouds(void)
 		vec2 q = eye.xy + along * away - moved;
 		float footprint = max(away / up * pixel / up, stride * length(along) * 0.15);
 		float field = Cloud_Field(q, h * CLOUD_THICK, time, footprint, 1.0) - threshold;
-		float density = clamp((field - h * h * 0.55) / 0.26, 0.0, 1.0) * smoothstep(0.0, 0.12, h);
+		// A soft edge: density rises over a wide band of the field, smoothly, so the outlines are not hard and noisy.
+		float density = smoothstep(0.0, 0.42, field - h * h * 0.55) * smoothstep(0.0, 0.12, h);
 		if (density <= 0.0) {
 			continue;
 		}
