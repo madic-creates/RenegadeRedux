@@ -39,6 +39,14 @@ int main()
 	Check(RT_AO_STRENGTH > 0.0f && RT_AO_STRENGTH <= 1.0f, "RT_AO_STRENGTH in (0, 1]");
 	Check(RT_AO_RADIUS > 0.0f && RT_AO_RADIUS <= 20.0f, "RT_AO_RADIUS in (0, 20] metres");
 
+	// AO rays per pixel: one with a temporal upscaler (its accumulation averages the per-frame noise), four without
+	// (fixed noise pattern, nothing averages it); OPENW3D_RT_AO_SAMPLES (> 0) wins in both cases.
+	Check(Rt_Ao_Samples(true, 0) == RT_AO_SAMPLES_TEMPORAL, "temporal upscaler: RT_AO_SAMPLES_TEMPORAL rays");
+	Check(Rt_Ao_Samples(false, 0) == RT_AO_SAMPLES, "no temporal upscaler: RT_AO_SAMPLES rays");
+	Check(RT_AO_SAMPLES_TEMPORAL == 1 && RT_AO_SAMPLES == 4, "1 ray with a temporal upscaler, 4 without");
+	Check(Rt_Ao_Samples(true, 3) == 3 && Rt_Ao_Samples(false, 2) == 2, "override wins");
+	Check(Rt_Ao_Samples(true, -1) >= 1 && Rt_Ao_Samples(false, -5) >= 1, "never fewer than one ray");
+
 	if (Failures == 0) {
 		std::cout << "RtDefaultsTests: all passed\n";
 	}

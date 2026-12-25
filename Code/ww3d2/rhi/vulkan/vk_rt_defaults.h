@@ -16,6 +16,22 @@ constexpr float RT_AO_RADIUS = 2.0f;
 // an overhang stays visible). rt_lighting.comp gets it as specialization constant AO_FLOOR.
 constexpr float RT_AO_FLOOR = 0.35f;
 
+// AO rays per pixel. Each ray costs the same whatever the radius (about 0.33 ms at Field, 2293 x 960 render pixels, RTX
+// 5060 Ti), so the count is the cost. With a temporal upscaler (TAAU, DLSS, FSR) the noise pattern changes every frame
+// and its accumulation averages it: one ray looks the same as four in a still frame (PSNR 54-61 dB between them).
+// Without one the pattern is fixed and nothing averages it, so four rays stay.
+constexpr int RT_AO_SAMPLES = 4;
+constexpr int RT_AO_SAMPLES_TEMPORAL = 1;
+
+// override_samples: OPENW3D_RT_AO_SAMPLES (0 = not set).
+inline int Rt_Ao_Samples(bool temporal, int override_samples)
+{
+	if (override_samples > 0) {
+		return override_samples;
+	}
+	return temporal ? RT_AO_SAMPLES_TEMPORAL : RT_AO_SAMPLES;
+}
+
 // occlusion: 0 = open, 1 = every AO ray hit right at the surface. Result multiplies the pixel's light.
 inline float Ao_Apply(float occlusion, float strength)
 {

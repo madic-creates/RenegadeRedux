@@ -444,7 +444,7 @@ bool Device::Create_Rt_Resources(void)
 	}
 	RtAoRadius = env_float("OPENW3D_RT_AO_RADIUS", RtAoRadius, 0.1f, 20.0f);
 	RtShadowSamples = env_int("OPENW3D_RT_SHADOW_SAMPLES", RtShadowSamples, 1, 16);
-	RtAoSamples = env_int("OPENW3D_RT_AO_SAMPLES", RtAoSamples, 1, 32);
+	RtAoSamples = env_int("OPENW3D_RT_AO_SAMPLES", 0, 0, 32);	// 0: Rt_Ao_Samples picks by the upscaler
 	RtReflectStrength = Rhi_Get_Ray_Traced_Reflections() ? 1.0f : 0.0f;
 	const char *reflections = getenv("OPENW3D_RT_REFLECTIONS");
 	if (reflections != nullptr) {
@@ -471,10 +471,14 @@ bool Device::Create_Rt_Resources(void)
 	RtDenoisePasses = env_int("OPENW3D_RT_DENOISE", RtDenoisePasses, 0, 5);
 	RtSunAngle = env_float("OPENW3D_RT_SUN_ANGLE", RtSunAngle, 0.0f, 0.2f);
 	// Fixed settings of the lighting pass as specialization constants (ids 0..3; the tile list, id 10, is shared with denoise).
-	struct { int32_t shadow_samples, ao_samples; float sun_angle; int32_t list; float ao_floor; } spec_data = { RtShadowSamples, RtAoSamples, RtSunAngle, RT_TILES_LIGHT, RT_AO_FLOOR };
+	// Two variants that differ in the AO ray count (vk_rt_defaults.h Rt_Ao_Samples): the dispatch picks by Temporal_Active, so
+	// switching the upscaler at run time needs no new pipeline.
+	struct { int32_t shadow_samples, ao_samples; float sun_angle; int32_t list; float ao_floor; } spec_data = { RtShadowSamples, Rt_Ao_Samples(false, RtAoSamples), RtSunAngle, RT_TILES_LIGHT, RT_AO_FLOOR };
 	const VkSpecializationMapEntry spec_entries[5] = { { 0, 0, 4 }, { 1, 4, 4 }, { 2, 8, 4 }, { 10, 12, 4 }, { 3, 16, 4 } };
 	const VkSpecializationInfo spec = { 5, spec_entries, sizeof(spec_data), &spec_data };
 	RtLightingPipeline = Rt_Compute_Pipeline(Dev, RtLayout, rt_lighting_comp_spv, sizeof(rt_lighting_comp_spv), &spec);
+	spec_data.ao_samples = Rt_Ao_Samples(true, RtAoSamples);
+	RtLightingPipelineTemporal = Rt_Compute_Pipeline(Dev, RtLayout, rt_lighting_comp_spv, sizeof(rt_lighting_comp_spv), &spec);
 	const VkSpecializationMapEntry list_entry = { 10, 12, 4 };
 	const VkSpecializationInfo list_spec = { 1, &list_entry, sizeof(spec_data), &spec_data };
 	RtDenoisePipeline = Rt_Compute_Pipeline(Dev, RtLayout, rt_denoise_comp_spv, sizeof(rt_denoise_comp_spv), &list_spec);
@@ -498,7 +502,7 @@ bool Device::Create_Rt_Resources(void)
 		RtRelightDetailInPlace = Rt_Compute_Pipeline(Dev, RtLayout, rt_relight_comp_spv, sizeof(rt_relight_comp_spv), &relight_spec);
 		RtRelightApplyPipeline = Rt_Compute_Pipeline(Dev, RtLayout, rt_relight_apply_comp_spv, sizeof(rt_relight_apply_comp_spv));
 	}
-	if (RtLightingPipeline == VK_NULL_HANDLE || RtDenoisePipeline == VK_NULL_HANDLE || RtCompositePipeline == VK_NULL_HANDLE ||
+	if (RtLightingPipeline == VK_NULL_HANDLE || RtLightingPipelineTemporal == VK_NULL_HANDLE || RtDenoisePipeline == VK_NULL_HANDLE || RtCompositePipeline == VK_NULL_HANDLE ||
 		RtReflectPipeline == VK_NULL_HANDLE || RtGiPipeline == VK_NULL_HANDLE || RtGiDenoisePipeline == VK_NULL_HANDLE || RtGiApplyPipeline == VK_NULL_HANDLE ||
 		RtRelightPipeline == VK_NULL_HANDLE || RtRelightApplyPipeline == VK_NULL_HANDLE || RtRelightDetailInPlace == VK_NULL_HANDLE ||
 		!Create_Surface_Pipelines()) {
@@ -553,8 +557,8 @@ bool Device::Create_Rt_Resources(void)
 		RtIdleSkip = atoi(idle) != 0;
 	}
 	RtEnabled = WaterOn || EmissiveLightsOn || DynamicLightsOn || SoftParticles || VolumetricOn || SmokeOn || RtDebugView != 0 || Rt_Lighting_On() || Rt_Reflections_On() || Rt_Gi_On() || Rt_Relight_On();
-	Log("RT: scene %s; shadows %d (%d rays, strength %.2f, local lights %.2f), AO %.2f (%d rays, %.1f m), denoise %d, reflections %.2f, indirect %.2f (%d rays, %.0f m)%c", RtEnabled ? "on" : "off (no ray traced pass enabled)",
-		RtShadowMode, RtShadowSamples, RtShadowStrength, RtShadowMode != 0 ? RtLocalShadowStrength : 0.0f, RtAoStrength, RtAoSamples, RtAoRadius, RtDenoisePasses, RtReflectStrength, RtGiStrength, RtGiSamples, RtGiRange, 10);
+	Log("RT: scene %s; shadows %d (%d rays, strength %.2f, local lights %.2f), AO %.2f (%d rays, %d with a temporal upscaler, %.1f m), denoise %d, reflections %.2f, indirect %.2f (%d rays, %.0f m)%c", RtEnabled ? "on" : "off (no ray traced pass enabled)",
+		RtShadowMode, RtShadowSamples, RtShadowStrength, RtShadowMode != 0 ? RtLocalShadowStrength : 0.0f, RtAoStrength, Rt_Ao_Samples(false, RtAoSamples), Rt_Ao_Samples(true, RtAoSamples), RtAoRadius, RtDenoisePasses, RtReflectStrength, RtGiStrength, RtGiSamples, RtGiRange, 10);
 	Log("RT: level relighting %.2f (%d bounce rays, surface detail %.1f)%c", RtRelightStrength, RtRelightSamples, RtRelightBump, 10);
 	return true;
 }
@@ -602,7 +606,7 @@ void Device::Destroy_Rt_Resources(void)
 		Rt_Destroy_Buffer(frame.Smoke, false);
 	}
 	RtQueryPool = VK_NULL_HANDLE;
-	for (VkPipeline *pipeline : { &RtLightingPipeline, &RtDenoisePipeline, &RtCompositePipeline, &RtReflectPipeline, &RtGiPipeline, &RtGiDenoisePipeline, &RtGiApplyPipeline, &RtRelightPipeline, &RtRelightApplyPipeline, &RtRelightDetailInPlace }) {
+	for (VkPipeline *pipeline : { &RtLightingPipeline, &RtLightingPipelineTemporal, &RtDenoisePipeline, &RtCompositePipeline, &RtReflectPipeline, &RtGiPipeline, &RtGiDenoisePipeline, &RtGiApplyPipeline, &RtRelightPipeline, &RtRelightApplyPipeline, &RtRelightDetailInPlace }) {
 		if (*pipeline) vkDestroyPipeline(Dev, *pipeline, nullptr);
 		*pipeline = VK_NULL_HANDLE;
 	}
@@ -2194,7 +2198,8 @@ void Device::Rt_Debug_Pass(VkCommandBuffer cmd)
 **   rt_denoise    depth-aware a-trous passes (steps 1, 2, 4, ...) ping-ponging RtMask[0] / [1]
 **   rt_composite  world colour x mask -> RtOutput, copied over the world image
 ** The rays' noise pattern changes every frame only when a temporal upscaler (TAAU, DLSS, FSR) runs:
-** its accumulation then averages the remaining noise. Without one it stays fixed (no flicker).
+** its accumulation then averages the remaining noise. Without one it stays fixed (no flicker). The same test picks the
+** lighting pipeline: one AO ray per pixel with a temporal upscaler, four without (vk_rt_defaults.h Rt_Ao_Samples).
 */
 void Device::Rt_Lighting_Passes(VkCommandBuffer cmd)
 {
@@ -2213,7 +2218,7 @@ void Device::Rt_Lighting_Passes(VkCommandBuffer cmd)
 	// Local light reservoirs: last frame's in (binding 4), this frame's out (binding 5).
 	const unsigned previous = RtReservoirIndex;
 	RtReservoirIndex ^= 1;
-	Rt_Dispatch(cmd, RtLightingPipeline, &constants, RtMask[0], SceneColor, RtReservoir[previous], &RtReservoir[RtReservoirIndex], RT_TILES_LIGHT);
+	Rt_Dispatch(cmd, temporal ? RtLightingPipelineTemporal : RtLightingPipeline, &constants, RtMask[0], SceneColor, RtReservoir[previous], &RtReservoir[RtReservoirIndex], RT_TILES_LIGHT);
 	Rt_Mark(cmd, "shadows rays", true);
 	RtReservoirValid = true;
 	int current = 0;

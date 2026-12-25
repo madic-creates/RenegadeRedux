@@ -591,6 +591,7 @@ private:
 	VkPipelineLayout RtLayout = VK_NULL_HANDLE;
 	VkPipeline RtDebugPipeline = VK_NULL_HANDLE;
 	VkPipeline RtLightingPipeline = VK_NULL_HANDLE;	// rt_lighting.comp: shadow + AO rays -> RtMask[0]
+	VkPipeline RtLightingPipelineTemporal = VK_NULL_HANDLE;	// the same with the AO ray count for a temporal upscaler
 	VkPipeline RtDenoisePipeline = VK_NULL_HANDLE;	// rt_denoise.comp: depth-aware a-trous filter of the mask
 	VkPipeline RtCompositePipeline = VK_NULL_HANDLE;	// rt_composite.comp: world colour x mask
 	VkDescriptorSetLayout RtMaterialSetLayout = VK_NULL_HANDLE;	// set 1: materials + alpha textures
@@ -991,7 +992,7 @@ private:
 	float RtAoStrength = 0.0f;		// OPENW3D_RT_AO: how much an occluded pixel darkens (0 = AO off)
 	float RtAoRadius = RT_AO_RADIUS;	// OPENW3D_RT_AO_RADIUS (metres)
 	int RtShadowSamples = 1;		// OPENW3D_RT_SHADOW_SAMPLES: shadow rays per pixel (sun disc)
-	int RtAoSamples = 4;			// OPENW3D_RT_AO_SAMPLES: AO rays per pixel
+	int RtAoSamples = 0;			// OPENW3D_RT_AO_SAMPLES: AO rays per pixel (0 = Rt_Ao_Samples: 1 with a temporal upscaler, 4 without)
 	int RtDenoisePasses = 3;		// OPENW3D_RT_DENOISE: a-trous passes (0 = raw)
 	float RtSunAngle = 0.02f;		// OPENW3D_RT_SUN_ANGLE: angular radius of the sun disc (radians): penumbra width
 	int RtShadowMode = 0;			// OPENW3D_RT_SHADOWS: 0 off, 1 sun shadows (prelit receivers: dynamic casters only), 2 all casters on all
