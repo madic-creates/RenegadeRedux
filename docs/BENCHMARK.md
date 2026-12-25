@@ -64,10 +64,10 @@ RTX 5060 Ti, 3440x1440, Proton, C&C_Field spawn point, no fighting.
 |---|---:|---:|---:|---:|---:|
 | Own settings, DLSS 67 %, Reflex on | 10.1 ms | 99 | 10.5 ms | hidden | 2.8 ms |
 | Same, Reflex off | 8.0 ms | 125 | 8.7 ms | 5.2 ms | 3.2 ms |
-
-These runs were started from Steam through the bgmod wrapper; its vkPost effects (+1.7 ms) and low-latency layer (+3.1 ms with Reflex on) are in the numbers. Direct through Proton the first two rows are 6.0 / 6.0 ms ("Launch path and Reflex under Proton").
 | All RT features on, DLSS 67 %, Reflex on | 11.9 ms | 84 | 13.0 ms | hidden | 5.4 ms |
 | Native, no upscaler, RT features off | 10.2 ms | 98 | 11.1 ms | 7.3 ms | 6.0 ms |
+
+All four rows were started from Steam through the bgmod wrapper; its vkPost effects (+1.7 ms measured) and, in the Reflex on rows, its low-latency layer (+3.1 ms measured on the first row) are in the numbers. Only the first two rows were measured again directly through Proton: 6.0 / 6.0 ms ("Launch path and Reflex under Proton").
 
 Findings:
 - GPU-bound in every run; the CPU needs about 2.8 ms per frame.
