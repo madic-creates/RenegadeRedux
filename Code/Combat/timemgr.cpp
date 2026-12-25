@@ -147,6 +147,13 @@ int	TimeManager::SystemTicks()
 	return TIMEGETTIME();
 }
 
+void TimeManager::Set_Capture_Clock( unsigned int milliseconds )
+{
+	TotalSeconds = float( milliseconds ) / TICKS_PER_SECOND;
+	WW3D::Sync( milliseconds );
+	WW3D::Sync( milliseconds );	// previous sync time too: no frame delta across the jump
+}
+
 void TimeManager::Reset(void)
 {
 	FrameTicks = 0;

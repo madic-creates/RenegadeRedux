@@ -955,6 +955,8 @@ void RenderCaptureClass::Think(void)
 		std::error_code ec;
 		std::filesystem::create_directories(OutDir, ec);
 		srand(12345);
+		// Ahead of any start-up time, so the clocks only move forward (particles and animations take deltas).
+		TimeManager::Set_Capture_Clock(std::max(600000u, WW3D::Get_Sync_Time() + 1000u));
 		Input::Set_Ignore_User_Input(true);		// the user's mouse/keyboard must not change the captured scene
 		TimeManager::Set_Fixed_Frame_Ticks(STEP_TICKS);
 		StartSeconds = TimeManager::Get_Seconds();
@@ -1048,6 +1050,8 @@ void RenderCaptureClass::Think(void)
 				if (RhiDevice *device = DX8Wrapper::_Get_D3D_Device8()) {
 					device->RestartFrameSequence();	// noise and jitter of frame N the same in every run
 				}
+				Manifest.push_back("settle sync_time " + std::to_string(WW3D::Get_Sync_Time()) +
+					" total_seconds " + std::to_string(TimeManager::Get_Total_Seconds()));
 				Set_State(CaptureState::SETTLE);
 			}
 			break;

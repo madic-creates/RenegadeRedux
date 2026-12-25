@@ -106,6 +106,9 @@ public:
 	// Forces every frame to advance game time by exactly 'ticks' (0 freezes time).
 	// Pass a negative value to return to real-time stepping. Used by the render capture harness.
 	static	void	Set_Fixed_Frame_Ticks( int ticks )					{ FixedFrameTicks = ticks; }
+	// Render capture: game clock (and WW3D sync time) set to a fixed value, so the frames that ran in real
+	// time before it (start-up, intro) do not shift texture animation and flame noise from run to run.
+	static	void	Set_Capture_Clock( unsigned int milliseconds );
 	static	int	Get_Fixed_Frame_Ticks( void )							{ return FixedFrameTicks; }
 	static	void	Reset(void);
 
