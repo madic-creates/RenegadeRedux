@@ -1,0 +1,69 @@
+// Draw-path counters of OPENW3D_PERF_LOG and the memory-type description logged for the frame rings (vk_draw_perf.h).
+
+#include "vk_draw_perf.h"
+
+#include <cmath>
+#include <iostream>
+#include <string>
+
+namespace {
+
+int Failures = 0;
+
+void Expect(bool ok, const char *what)
+{
+	if (!ok) {
+		std::cerr << "failed: " << what << "\n";
+		++Failures;
+	}
+}
+
+void Expect_Text(const std::string &got, const char *expected)
+{
+	if (got != expected) {
+		std::cerr << "got \"" << got << "\", expected \"" << expected << "\"\n";
+		++Failures;
+	}
+}
+
+} // namespace
+
+int main()
+{
+	// Per-frame averages over the frames since the last reset.
+	vkrhi::DrawPerf perf;
+	perf.Add_Draw(1000);
+	perf.Add_Draw(3000);
+	perf.Add_Time(0.5);
+	perf.Add_Draw(2u << 20);
+	perf.Add_Time(1.5);
+	perf.Add_Copy_Time(0.25);
+	vkrhi::DrawPerfAverages avg = perf.Averages(2);
+	Expect(std::fabs(avg.Draws - 1.5) < 1e-9, "draws per frame");
+	Expect(std::fabs(avg.MegaBytes - (4000.0 + double(2u << 20)) / 2.0 / (1024.0 * 1024.0)) < 1e-9, "MB per frame");
+	Expect(std::fabs(avg.Ms - 1.0) < 1e-9, "ms per frame");
+	Expect(std::fabs(avg.CopyMs - 0.125) < 1e-9, "copy ms per frame");
+	perf.Reset();
+	avg = perf.Averages(2);
+	Expect(avg.Draws == 0.0 && avg.MegaBytes == 0.0 && avg.Ms == 0.0 && avg.CopyMs == 0.0, "reset");
+	avg = perf.Averages(0);
+	Expect(avg.Draws == 0.0 && avg.MegaBytes == 0.0 && avg.Ms == 0.0 && avg.CopyMs == 0.0, "no frames");
+
+	// Memory placement (VkMemoryPropertyFlags / VkMemoryHeapFlags bits).
+	Expect_Text(vkrhi::Memory_Placement(0x1 | 0x2 | 0x4, 0x1), "device-local, host-visible (ReBAR/BAR)");
+	Expect_Text(vkrhi::Memory_Placement(0x2 | 0x4 | 0x8, 0x0), "host memory (GPU reads over PCIe)");
+	Expect_Text(vkrhi::Memory_Placement(0x2 | 0x4, 0x0), "host memory (GPU reads over PCIe)");
+	Expect_Text(vkrhi::Memory_Placement(0x1, 0x1), "device-local, not host-visible");
+	// Integrated GPUs: one device-local heap that is system RAM anyway.
+	Expect_Text(vkrhi::Memory_Placement(0x1 | 0x2 | 0x4 | 0x8, 0x1), "device-local, host-visible (ReBAR/BAR)");
+	Expect_Text(vkrhi::Memory_Flags(0x1 | 0x2 | 0x4 | 0x8), "DEVICE_LOCAL|HOST_VISIBLE|HOST_COHERENT|HOST_CACHED");
+	Expect_Text(vkrhi::Memory_Flags(0), "none");
+
+	// OPENW3D_RING_MEMORY: "host" forces the rings into host memory (no-ReBAR proxy), anything else keeps the default.
+	Expect(vkrhi::Ring_Prefer_Host("host"), "host");
+	Expect(vkrhi::Ring_Prefer_Host("HOST"), "HOST");
+	Expect(!vkrhi::Ring_Prefer_Host("device"), "device");
+	Expect(!vkrhi::Ring_Prefer_Host(""), "empty");
+	Expect(!vkrhi::Ring_Prefer_Host(nullptr), "unset");
+	return Failures == 0 ? 0 : 1;
+}

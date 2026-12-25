@@ -19,6 +19,7 @@
 #pragma once
 
 #include "vk_common.h"
+#include "vk_draw_perf.h"
 
 #include <chrono>
 #include <mutex>
@@ -387,6 +388,11 @@ private:
 	VkDeviceSize PerfStagingPeak = 0;
 	unsigned PerfRingFlushes = 0;
 	unsigned PerfStagingFlushes = 0;
+	// Draws that copy into the frame ring, the bytes they copy (vertices, indices, constants, motion, normals) and the
+	// CPU time spent in DrawIndexedPrimitive, since the last OPENW3D_PERF_LOG line (counted only with that log on).
+	DrawPerf PerfDraw;
+	// The memory type VMA picked for a buffer, with its heap and that heap's budget, logged once at startup.
+	void Log_Memory_Placement(const char *what, VmaAllocation allocation);
 
 	void Begin_Rendering(void);
 	void End_Rendering(void);

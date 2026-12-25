@@ -544,13 +544,15 @@ bool Device::Create_Draw_Resources(void)
 		vmaFlushAllocation(Allocator, DefaultAttributesAllocation, 0, VK_WHOLE_SIZE);
 	}
 
-	// Per-frame rings
+	// Per-frame rings. OPENW3D_RING_MEMORY=host puts them in host memory, where a PC without Resizable BAR may
+	// end up once the small BAR heap is full (a proxy for measuring that case).
+	const bool ring_host = Ring_Prefer_Host(getenv("OPENW3D_RING_MEMORY"));
 	for (Frame &frame : Frames) {
 		VkBufferCreateInfo buffer_info = { VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO };
 		buffer_info.size = RING_SIZE;
 		buffer_info.usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
 		VmaAllocationCreateInfo alloc = {};
-		alloc.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+		alloc.usage = ring_host ? VMA_MEMORY_USAGE_AUTO_PREFER_HOST : VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
 		alloc.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
 		VmaAllocationInfo info;
 		if (vmaCreateBuffer(Allocator, &buffer_info, &alloc, &frame.Ring, &frame.RingAllocation, &info) != VK_SUCCESS) {
@@ -600,7 +602,18 @@ bool Device::Create_Draw_Resources(void)
 	if (!Create_Hdr_Resources()) {
 		return false;
 	}
-	return Create_Post_Resources();
+	if (!Create_Post_Resources()) {
+		return false;
+	}
+	// Where the rings and staging buffers landed, with the heap budgets after the feature resources above.
+	for (unsigned i = 0; i < FRAME_COUNT; ++i) {
+		char what[32];
+		snprintf(what, sizeof(what), "frame ring %u", i);
+		Log_Memory_Placement(what, Frames[i].RingAllocation);
+		snprintf(what, sizeof(what), "staging %u", i);
+		Log_Memory_Placement(what, Frames[i].StagingAllocation);
+	}
+	return true;
 }
 
 void Device::Destroy_Draw_Resources(void)
@@ -1010,6 +1023,13 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 		return D3D_OK;
 	}
 	++DrawCalls;
+	struct PerfTimer
+	{
+		DrawPerf *Perf;
+		double Start;
+		explicit PerfTimer(DrawPerf &perf) : Perf(Perf_Log_On() ? &perf : nullptr), Start(Perf ? Perf_Now() : 0.0) {}
+		~PerfTimer() { if (Perf) Perf->Add_Time(Perf_Now() - Start); }
+	} perf_timer(PerfDraw);
 
 	// Gather data first: ring allocation may flush the GPU, which ends rendering.
 	const UINT index_size = Indices->Desc.Format == D3DFMT_INDEX32 ? 4 : 2;
@@ -1201,6 +1221,7 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 	if (!vertex_ptr || !index_ptr || !constants_ptr || (vertex_motion && !motion_ptr) || ((welded || rock) && !welded_ptr)) {
 		return D3DERR_OUTOFVIDEOMEMORY;
 	}
+	const double copy_start = perf_timer.Perf ? Perf_Now() : 0.0;
 	if (welded_ptr) {
 		memcpy(welded_ptr, rock ? Rock_Normals(vertex_begin, num_vertices, min_index, index_begin, index_size, index_count) :
 			welded + (vertex_begin / StreamStride) * 4, size_t(num_vertices) * 16);
@@ -1212,6 +1233,11 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 	// ring is large enough that this only matters in theory, but keep the data consistent.
 	memcpy(vertex_ptr, Stream->Storage.Data.data() + vertex_begin, vertex_bytes);
 	memcpy(index_ptr, Indices->Storage.Data.data() + index_begin, index_bytes);
+	if (perf_timer.Perf) {
+		PerfDraw.Add_Copy_Time(Perf_Now() - copy_start);
+		PerfDraw.Add_Draw(uint64_t(vertex_bytes) + index_bytes + sizeof(DrawConstants) + (motion_ptr ? size_t(num_vertices) * 12 : 0) +
+			(welded_ptr ? size_t(num_vertices) * 16 : 0));
+	}
 
 	/*
 	** Constants

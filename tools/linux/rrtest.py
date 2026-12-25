@@ -165,6 +165,7 @@ def play_stats(rows, skip: int = 60) -> dict:
 
 _PERF_RE = re.compile(r"^perf: frame ([\d.]+) ms, waits: fence ([\d.]+)")
 _RING_RE = re.compile(r", ring peak ([\d.]+) MB flushes (\d+), staging peak ([\d.]+) MB flushes (\d+)")
+_DRAWS_RE = re.compile(r", draws ([\d.]+) copied ([\d.]+) MB cpu ([\d.]+) ms(?: copy ([\d.]+) ms)?")
 _RT_RE = re.compile(r"^RT profile \(ms\): (.*) \((\d+x\d+)\)\s*$")
 _WORLD_RE = re.compile(r"^World pass targets: (\d+x\d+) \(render scale ([\d.]+) of (\d+x\d+)\)")
 _SWAP_RE = re.compile(r"^Swapchain (\d+x\d+)")
@@ -183,9 +184,12 @@ def parse_vulkan_log(text: str) -> dict:
 
     `perf:` lines before the first `World pass targets` line come from the menu (release builds log them there,
     uncapped) and are dropped; a log without that line keeps all of them. The frame ring / staging columns
-    (peak MB, mid-frame flushes) are taken over all remaining lines: a flush at level start counts too.
+    (peak MB, mid-frame flushes) are taken over all remaining lines: a flush at level start counts too. The draw
+    columns (draws per frame, MB copied into the ring per frame, CPU ms in DrawIndexedPrimitive per frame and the part
+    of it spent in the copies) average
+    over the last two thirds like the frame time.
     """
-    perf, rt, ring = [], [], []
+    perf, rt, ring, draws = [], [], [], []
     world = swap = rt_res = None
     for line in text.splitlines():
         m = _PERF_RE.match(line)
@@ -194,6 +198,10 @@ def parse_vulkan_log(text: str) -> dict:
             r = _RING_RE.search(line)
             if r:
                 ring.append((float(r.group(1)), int(r.group(2)), float(r.group(3)), int(r.group(4))))
+            d = _DRAWS_RE.search(line)
+            if d:
+                draws.append((float(d.group(1)), float(d.group(2)), float(d.group(3)),
+                              float(d.group(4)) if d.group(4) is not None else None))
             continue
         m = _RT_RE.match(line)
         if m:
@@ -212,6 +220,7 @@ def parse_vulkan_log(text: str) -> dict:
             if world is None:
                 perf.clear()
                 ring.clear()
+                draws.clear()
             world = m
             continue
         m = _SWAP_RE.match(line)
@@ -220,6 +229,7 @@ def parse_vulkan_log(text: str) -> dict:
 
     perf = _last_two_thirds(perf)
     rt = _last_two_thirds(rt)
+    draws = _last_two_thirds(draws)
     passes: dict[str, list[float]] = {}
     totals = []
     for sample in rt:
@@ -236,6 +246,10 @@ def parse_vulkan_log(text: str) -> dict:
         "ring_flushes": sum(r[1] for r in ring) if ring else None,
         "staging_peak_mb": max(r[2] for r in ring) if ring else None,
         "staging_flushes": sum(r[3] for r in ring) if ring else None,
+        "draws_per_frame": _mean([d[0] for d in draws]),
+        "copied_mb_per_frame": _mean([d[1] for d in draws]),
+        "draw_cpu_ms": _mean([d[2] for d in draws]),
+        "draw_copy_ms": _mean([d[3] for d in draws if d[3] is not None]),
         "rt_samples": len(rt),
         "rt_total_ms": _mean(totals),
         "rt_passes": {name: _mean(values) for name, values in sorted(passes.items())},
@@ -400,6 +414,10 @@ def format_compare(a: dict, b: dict) -> str:
         lines.append(_row(label, pa.get(key), pb.get(key)))
     lines.append(_row("fence wait ms", va.get("fence_ms"), vb.get("fence_ms")))
     lines.append(_row("RT total ms", va.get("rt_total_ms"), vb.get("rt_total_ms")))
+    for label, key in (("draws/frame", "draws_per_frame"), ("copied MB/frame", "copied_mb_per_frame"), ("CPU in draws ms", "draw_cpu_ms"),
+                       ("CPU in copies ms", "draw_copy_ms")):
+        if va.get(key) is not None or vb.get(key) is not None:
+            lines.append(_row(label, va.get(key), vb.get(key)))
     ra, rb = va.get("rt_passes") or {}, vb.get("rt_passes") or {}
     for name in sorted(set(ra) | set(rb)):
         if max(ra.get(name) or 0.0, rb.get(name) or 0.0) >= 0.005:  # passes that are off in both runs add nothing
@@ -1143,6 +1161,10 @@ def print_bench(summary: dict):
     if v.get("ring_peak_mb") is not None:
         print(f"  frame ring peak {v['ring_peak_mb']:.1f} MB, {v['ring_flushes']} flushes; "
               f"staging peak {v['staging_peak_mb']:.1f} MB, {v['staging_flushes']} flushes")
+    if v.get("draws_per_frame") is not None:
+        print(f"  draws {v['draws_per_frame']:.0f}/frame, copied {v['copied_mb_per_frame']:.2f} MB/frame, "
+              f"CPU in draws {v['draw_cpu_ms']:.3f} ms/frame"
+              + (f" (copies {v['draw_copy_ms']:.3f})" if v.get("draw_copy_ms") is not None else ""))
     if v["rt_passes"]:
         print("  RT passes: " + ", ".join(f"{k} {val:.2f}" for k, val in v["rt_passes"].items() if val >= 0.005))
     if p["focus_lost"]:

@@ -42,12 +42,17 @@ namespace vkrhi {
 
 // OPENW3D_PERF_LOG=1: every 300 frames, the average frame interval and the time Present spends
 // waiting (fence, acquire, present) in ms, plus the peak frame ring / staging use and the mid-frame
-// flushes a full ring or staging buffer caused.
-static double Perf_Now(void)
+// flushes a full ring or staging buffer caused, and per frame the draws that copy into the ring, the
+// bytes they copy and the CPU time spent in DrawIndexedPrimitive, of that in the copies.
+double Perf_Now(void)
 {
 	return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 static const bool PerfLog = getenv("OPENW3D_PERF_LOG") != nullptr && getenv("OPENW3D_PERF_LOG")[0] != '0';
+bool Perf_Log_On(void)
+{
+	return PerfLog;
+}
 static double PerfLast = 0.0, PerfInterval = 0.0, PerfFence = 0.0, PerfAcquire = 0.0, PerfPresent = 0.0, PerfSubmit = 0.0;
 static unsigned PerfFrames = 0;
 
@@ -1313,10 +1318,12 @@ HRESULT Device::Present(const RECT *, const RECT *, HWND, const RGNDATA *)
 		PerfLast = now;
 		if (PerfFrames == 300) {
 			const double mb = 1.0 / (1024.0 * 1024.0);
+			const DrawPerfAverages draws = PerfDraw.Averages(PerfFrames);
 			Log("perf: frame %.2f ms, waits: fence %.2f acquire %.2f submit %.2f present %.2f, ring peak %.1f MB flushes %u, "
-				"staging peak %.1f MB flushes %u%c", PerfInterval / PerfFrames, PerfFence / PerfFrames, PerfAcquire / PerfFrames,
-				PerfSubmit / PerfFrames, PerfPresent / PerfFrames, double(PerfRingPeak) * mb, PerfRingFlushes,
-				double(PerfStagingPeak) * mb, PerfStagingFlushes, 10);
+				"staging peak %.1f MB flushes %u, draws %.0f copied %.2f MB cpu %.3f ms copy %.3f ms%c", PerfInterval / PerfFrames, PerfFence / PerfFrames,
+				PerfAcquire / PerfFrames, PerfSubmit / PerfFrames, PerfPresent / PerfFrames, double(PerfRingPeak) * mb, PerfRingFlushes,
+				double(PerfStagingPeak) * mb, PerfStagingFlushes, draws.Draws, draws.MegaBytes, draws.Ms, draws.CopyMs, 10);
+			PerfDraw.Reset();
 			PerfInterval = PerfFence = PerfAcquire = PerfPresent = PerfSubmit = 0.0;
 			PerfFrames = 0;
 			PerfRingPeak = PerfStagingPeak = 0;
@@ -1332,6 +1339,26 @@ HRESULT Device::Present(const RECT *, const RECT *, HWND, const RGNDATA *)
 	++FrameNumber;
 	Begin_Frame();
 	return D3D_OK;
+}
+
+void Device::Log_Memory_Placement(const char *what, VmaAllocation allocation)
+{
+	if (allocation == nullptr) {
+		return;
+	}
+	VmaAllocationInfo info;
+	vmaGetAllocationInfo(Allocator, allocation, &info);
+	const VkPhysicalDeviceMemoryProperties *props = nullptr;
+	vmaGetMemoryProperties(Allocator, &props);
+	const VkMemoryType &type = props->memoryTypes[info.memoryType];
+	const VkMemoryHeap &heap = props->memoryHeaps[type.heapIndex];
+	VmaBudget budgets[VK_MAX_MEMORY_HEAPS];
+	vmaGetHeapBudgets(Allocator, budgets);
+	const double mb = 1.0 / (1024.0 * 1024.0);
+	Log("Memory: %s (%.0f MB): type %u %s, heap %u (%.0f MB, %s, usage %.0f of %.0f MB budget): %s%c", what, double(info.size) * mb,
+		info.memoryType, Memory_Flags(type.propertyFlags).c_str(), type.heapIndex, double(heap.size) * mb,
+		(heap.flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) ? "device-local" : "host", double(budgets[type.heapIndex].usage) * mb,
+		double(budgets[type.heapIndex].budget) * mb, Memory_Placement(type.propertyFlags, heap.flags), 10);
 }
 
 /*

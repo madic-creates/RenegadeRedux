@@ -123,5 +123,8 @@ struct GpuImage
 ** Logging
 */
 void Log(const char *format, ...);
+// OPENW3D_PERF_LOG set (and not "0"), and a millisecond clock for its timers (vk_device.cpp).
+bool Perf_Log_On(void);
+double Perf_Now(void);
 
 } // namespace vkrhi

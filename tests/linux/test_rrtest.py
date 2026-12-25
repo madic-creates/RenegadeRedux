@@ -128,6 +128,33 @@ class VulkanLogTests(unittest.TestCase):
         self.assertIsNone(s["staging_peak_mb"])
         self.assertIsNone(s["staging_flushes"])
 
+    def test_draw_columns_average_like_the_frame_time(self):
+        # vk_device.cpp appends per frame: draws that copy into the ring, MB copied and CPU ms in DrawIndexedPrimitive.
+        tail = ", ring peak 1.0 MB flushes 0, staging peak 0.1 MB flushes 0, draws {d} copied {mb:.2f} MB cpu {ms:.3f} ms\n"
+        line = "perf: frame 6.00 ms, waits: fence 3.00 acquire 0.01 submit 0.02 present 0.10"
+        log = (line + tail.format(d=9000, mb=50.0, ms=9.0)
+               + line + tail.format(d=1000, mb=0.50, ms=0.250)
+               + line + tail.format(d=3000, mb=1.50, ms=0.750))
+        s = rr.parse_vulkan_log(log)
+        self.assertAlmostEqual(s["draws_per_frame"], 2000.0)
+        self.assertAlmostEqual(s["copied_mb_per_frame"], 1.0)
+        self.assertAlmostEqual(s["draw_cpu_ms"], 0.5)
+        self.assertIsNone(s["draw_copy_ms"])
+
+    def test_draw_copy_column_averages_too(self):
+        line = ("perf: frame 6.00 ms, waits: fence 3.00, ring peak 1.0 MB flushes 0, staging peak 0.1 MB flushes 0, "
+                "draws 250 copied 0.80 MB cpu 2.000 ms copy {c:.3f} ms\n")
+        s = rr.parse_vulkan_log(line.format(c=5.0) + line.format(c=0.1) + line.format(c=0.3))
+        self.assertAlmostEqual(s["draw_cpu_ms"], 2.0)
+        self.assertAlmostEqual(s["draw_copy_ms"], 0.2)
+
+    def test_perf_lines_without_draw_columns_leave_them_empty(self):
+        s = rr.parse_vulkan_log("perf: frame 3.00 ms, waits: fence 1.00\n" * 3)
+        self.assertIsNone(s["draws_per_frame"])
+        self.assertIsNone(s["copied_mb_per_frame"])
+        self.assertIsNone(s["draw_cpu_ms"])
+        self.assertIsNone(s["draw_copy_ms"])
+
     def test_perf_lines_without_world_line_are_all_used(self):
         log = "perf: frame 3.00 ms, waits: fence 1.00\n" * 3
         s = rr.parse_vulkan_log(log)
