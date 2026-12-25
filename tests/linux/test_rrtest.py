@@ -607,5 +607,258 @@ class FidelityFXTests(unittest.TestCase):
             self.assertEqual(rr.fidelityfx_dlls(sdk), [])
 
 
+def write_views(path, names):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("# test views\n" + "".join(f"{n} 0 0 10 1 1 0\n" for n in names))
+
+
+class FakeCfg:
+    """Config stand-in: a temp game folder and results folder, the lock in the temp folder too."""
+
+    def __init__(self, root, game_name="game"):
+        self.tree = ROOT
+        self.game_dir = Path(root) / game_name
+        self.game_dir.mkdir(parents=True)
+        self.results_dir = Path(root) / "results"
+        self.lock_file = Path(root) / "x.lock"
+        self.exe_name = "renegade_test.exe"
+        self.locks = []
+
+    def require_game(self):
+        pass
+
+    def lock(self, what):
+        self.locks.append(what)
+        return rr.GameLock(self.lock_file, what)
+
+
+def capture_args(name, **kw):
+    import argparse
+    ns = dict(name=name, env=[], map=rr.DEFAULT_MAP, exe=None, force=False, wrapper=None, game_args=[], views=None)
+    ns.update(kw)
+    return argparse.Namespace(**ns)
+
+
+class VisualSetTests(unittest.TestCase):
+    MANIFEST = ROOT / "tests/render/visual_set/visual_set.json"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.saved_run_game = rr.run_game
+        self.saved_rendiff = rr._rendiff
+        self.runs = []
+
+    def tearDown(self):
+        rr.run_game = self.saved_run_game
+        rr._rendiff = self.saved_rendiff
+        self.tmp.cleanup()
+
+    def fake_run_game(self, fail_maps=(), raise_error=False):
+        def run(cfg, exe_name, game_args, extra_env, out_dir, timeout, wrapper=None):
+            self.runs.append({"args": list(game_args), "env": dict(extra_env), "out": out_dir})
+            views = []
+            if "--capture-views" in game_args:
+                staged = cfg.game_dir / game_args[game_args.index("--capture-views") + 1]
+                self.runs[-1]["staged_text"] = staged.read_text()
+                views = [l.split()[0] for l in staged.read_text().splitlines() if l and not l.startswith("#")]
+            if raise_error:
+                raise rr.ToolError("game did not exit")
+            out_dir.mkdir(parents=True, exist_ok=True)
+            if game_args[game_args.index("--capture-map") + 1] in fail_maps:
+                return 1
+            for v in views:
+                (out_dir / f"{v}.tga").write_bytes(b"x")
+            (out_dir / "capture.txt").write_text("result OK\n")
+            return 0
+        return run
+
+    def write_manifest(self, keys):
+        folder = self.root / "set"
+        entries = []
+        for key in keys:
+            write_views(folder / f"{key}.views", [f"{key}_v{i}" for i in range(6)])
+            entries.append({"key": key, "map": f"C&C_{key}.mix", "views": f"{key}.views", "note": key})
+        folder.mkdir(exist_ok=True)
+        (folder / "visual_set.json").write_text(__import__("json").dumps({"entries": entries}))
+        return folder / "visual_set.json"
+
+    def test_load_visual_set_checked_in_manifest(self):
+        entries = rr.load_visual_set(self.MANIFEST)
+        self.assertEqual([e["key"] for e in entries], ["islands", "field", "snow", "interior", "effects"])
+        for e in entries:
+            n = rr.expected_images(e)
+            self.assertTrue(6 <= n <= 10, f"{e['key']}: {n} images")
+            self.assertTrue(e["map"].endswith(".mix"))
+
+    def test_load_visual_set_rejects_missing_views_file(self):
+        folder = self.root / "set"
+        folder.mkdir()
+        (folder / "visual_set.json").write_text('{"entries": [{"key": "islands", "map": "C&C_Islands.mix", "views": "nope.views"}]}')
+        with self.assertRaises(rr.ToolError):
+            rr.load_visual_set(folder / "visual_set.json")
+
+    def test_load_visual_set_rejects_empty_views_and_unknown_field(self):
+        folder = self.root / "set"
+        folder.mkdir()
+        (folder / "e.views").write_text("# nothing\n")
+        (folder / "visual_set.json").write_text('{"entries": [{"key": "a", "map": "m.mix", "views": "e.views"}]}')
+        with self.assertRaises(rr.ToolError):
+            rr.load_visual_set(folder / "visual_set.json")
+        write_views(folder / "f.views", ["a1"])
+        (folder / "visual_set.json").write_text('{"entries": [{"key": "a", "map": "m.mix", "views": "f.views", "colour": 1}]}')
+        with self.assertRaises(rr.ToolError):
+            rr.load_visual_set(folder / "visual_set.json")
+
+    def test_views_file_staged_in_game_dir(self):
+        cfg = FakeCfg(self.root, "OpenW3D Renegade")
+        src = self.root / "a&b c" / "my views.txt"
+        write_views(src, ["v1", "v2"])
+        name = rr.stage_views_file(cfg, src, "x")
+        self.assertEqual(name, "rrtest_views_x.txt")
+        self.assertNotIn(" ", name)
+        self.assertNotIn("&", name)
+        self.assertEqual((cfg.game_dir / name).read_text(), src.read_text())
+
+    def test_views_file_removed_after_failed_run(self):
+        cfg = FakeCfg(self.root)
+        src = self.root / "v.views"
+        write_views(src, ["fresh"])
+        stale = cfg.game_dir / "rrtest_views_t1.txt"
+        stale.write_text("stale 0 0 0 1 1 1\n")
+        rr.run_game = self.fake_run_game(raise_error=True)
+        with self.assertRaises(rr.ToolError):
+            rr.cmd_capture(cfg, capture_args("t1", views=str(src)))
+        self.assertEqual(self.runs[0]["staged_text"], src.read_text())
+        self.assertFalse(stale.exists())
+
+    def test_capture_views_passes_staged_name(self):
+        cfg = FakeCfg(self.root)
+        src = self.root / "v.views"
+        write_views(src, ["a", "b"])
+        rr.run_game = self.fake_run_game()
+        self.assertEqual(rr.cmd_capture(cfg, capture_args("t2", views=str(src))), 0)
+        args = self.runs[0]["args"]
+        self.assertEqual(args[args.index("--capture-views") + 1], "rrtest_views_t2.txt")
+        self.assertEqual(sorted(p.name for p in (cfg.results_dir / "t2").glob("*.tga")), ["a.tga", "b.tga"])
+        self.assertFalse((cfg.game_dir / "rrtest_views_t2.txt").exists())
+
+    def test_bench_views_adds_capture_views(self):
+        cfg = FakeCfg(self.root)
+        src = self.root / "v.views"
+        write_views(src, ["a"])
+        captured = {}
+
+        def run(cfg_, exe_name, game_args, extra_env, out_dir, timeout, wrapper=None):
+            captured["args"] = list(game_args)
+            captured["staged"] = (cfg_.game_dir / game_args[game_args.index("--capture-views") + 1]).exists()
+            out_dir.mkdir(parents=True, exist_ok=True)
+            (out_dir / "play.log").write_text("\n".join(play_line(i, 0.01) for i in range(200)) + "\n")
+            return 0
+        rr.run_game = run
+        args = capture_args("b1", views=str(src), seconds=5, skip=10, no_retry=True)
+        self.assertEqual(rr.cmd_bench(cfg, args), 0)
+        a = captured["args"]
+        self.assertEqual(a[a.index("--capture-views") + 1], "rrtest_views_b1.txt")
+        self.assertTrue(captured["staged"])
+        self.assertFalse((cfg.game_dir / "rrtest_views_b1.txt").exists())
+
+    def test_capture_set_continues_after_failed_entry(self):
+        cfg = FakeCfg(self.root)
+        manifest = self.write_manifest(["islands", "field", "snow"])
+        rr.run_game = self.fake_run_game(fail_maps=("C&C_field.mix",))
+        code = rr.cmd_capture_set(cfg, capture_args("s1", set=str(manifest), only=None))
+        self.assertEqual(code, 1)
+        self.assertEqual(len(self.runs), 3)
+        data = __import__("json").loads((cfg.results_dir / "s1" / "set.json").read_text())
+        self.assertTrue(data["entries"]["islands"]["ok"])
+        self.assertFalse(data["entries"]["field"]["ok"])
+        self.assertTrue(data["entries"]["snow"]["ok"])
+        self.assertEqual(data["entries"]["snow"]["views"], 6)
+        self.assertEqual(len(list((cfg.results_dir / "s1" / "snow").glob("*.tga"))), 6)
+        self.assertEqual(len(cfg.locks), 3)   # the lock is held per entry, not for the whole set
+
+    def test_capture_set_continues_after_tool_error(self):
+        cfg = FakeCfg(self.root)
+        manifest = self.write_manifest(["islands", "field"])
+        calls = []
+        ok_run = self.fake_run_game()
+
+        def run(*a, **kw):
+            calls.append(1)
+            if len(calls) == 1:
+                raise rr.ToolError("game did not exit within 600 s")
+            return ok_run(*a, **kw)
+        rr.run_game = run
+        self.assertEqual(rr.cmd_capture_set(cfg, capture_args("s3", set=str(manifest), only=None)), 1)
+        data = __import__("json").loads((cfg.results_dir / "s3" / "set.json").read_text())
+        self.assertFalse(data["entries"]["islands"]["ok"])
+        self.assertTrue(data["entries"]["field"]["ok"])
+        self.assertEqual(list(cfg.game_dir.glob("rrtest_views_*")), [])
+
+    def test_capture_set_only(self):
+        cfg = FakeCfg(self.root)
+        manifest = self.write_manifest(["islands", "field", "snow"])
+        rr.run_game = self.fake_run_game()
+        code = rr.cmd_capture_set(cfg, capture_args("s2", set=str(manifest), only=["islands"], env=["A=1"]))
+        self.assertEqual(code, 0)
+        self.assertEqual(len(self.runs), 1)
+        self.assertEqual(self.runs[0]["env"], {"A": "1"})
+        with self.assertRaises(rr.ToolError):
+            rr.cmd_capture_set(cfg, capture_args("s2b", set=str(manifest), only=["nope"]))
+
+    def test_capture_set_entry_env_under_cli_env(self):
+        cfg = FakeCfg(self.root)
+        folder = self.root / "set"
+        write_views(folder / "a.views", ["a1"])
+        (folder / "visual_set.json").write_text(
+            '{"entries": [{"key": "a", "map": "m.mix", "views": "a.views", "env": {"X": "entry", "Y": "entry"}}]}')
+        rr.run_game = self.fake_run_game()
+        rr.cmd_capture_set(cfg, capture_args("s4", set=str(folder / "visual_set.json"), only=None, env=["Y=cli"]))
+        self.assertEqual(self.runs[0]["env"], {"X": "entry", "Y": "cli"})
+
+    def fake_rendiff(self, cfg, a, b, out):
+        out.mkdir(parents=True, exist_ok=True)
+        return [{"view": p.stem, "mean": 0.5, "changed_pct": 1.0, "psnr": 40.0, "max_diff": 20, "result": "pass"}
+                for p in sorted(a.glob("*.tga"))]
+
+    def make_set(self, cfg, name, layout):
+        for key, views in layout.items():
+            d = cfg.results_dir / name / key
+            d.mkdir(parents=True)
+            for v in views:
+                (d / f"{v}.tga").write_bytes(b"x")
+
+    def test_diff_set_reports_missing_entry(self):
+        cfg = FakeCfg(self.root)
+        self.make_set(cfg, "A", {"islands": ["i1", "i2"], "field": ["f1"]})
+        self.make_set(cfg, "B", {"islands": ["i1", "i2"]})
+        rr._rendiff = self.fake_rendiff
+        args = capture_args("unused", a="A", b="B", noise=None, out=None)
+        code = rr.cmd_diff_set(cfg, args)
+        self.assertEqual(code, 1)
+        text = (cfg.results_dir / "diffset_A_vs_B" / "summary.md").read_text()
+        self.assertRegex(text, r"\| field \|[^\n]*missing")
+        self.assertRegex(text, r"\| islands \| i1 \| 0\.500 \|")
+
+    def test_diff_set_reports_view_only_in_candidate(self):
+        cfg = FakeCfg(self.root)
+        self.make_set(cfg, "A", {"islands": ["i1"]})
+        self.make_set(cfg, "B", {"islands": ["i1", "i9"]})
+        rr._rendiff = self.fake_rendiff
+        code = rr.cmd_diff_set(cfg, capture_args("unused", a="A", b="B", noise=None, out=str(self.root / "o")))
+        self.assertEqual(code, 1)
+        self.assertRegex((self.root / "o" / "summary.md").read_text(), r"\| islands \| i9 \|[^\n]*missing")
+
+    def test_diff_set_with_noise(self):
+        cfg = FakeCfg(self.root)
+        for n in ("A", "B", "C", "D"):
+            self.make_set(cfg, n, {"islands": ["i1"]})
+        rr._rendiff = self.fake_rendiff
+        code = rr.cmd_diff_set(cfg, capture_args("unused", a="A", b="B", noise=["C", "D"], out=str(self.root / "o")))
+        self.assertEqual(code, 0)
+        self.assertRegex((self.root / "o" / "summary.md").read_text(), r"\| islands \| i1 \|[^\n]*\| no \|")
+
+
 if __name__ == "__main__":
     unittest.main()

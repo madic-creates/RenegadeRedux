@@ -10,8 +10,10 @@ Subcommands (run with `python -I tools/linux/rrtest.py <command> --help` for det
   deploy                      copy this tree's renegade.exe into the game folder under its own name
   undeploy                    remove this tree's exe from the game folder again
   bench <name> [-- args]      timed --capture-play run, JSON summary in <results>/<name>/summary.json
-  capture <name> [-- args]    the 8-view render capture into <results>/<name>/
+  capture <name> [-- args]    the 8-view render capture into <results>/<name>/ (--views FILE for own views)
+  capture-set <name>          every entry of the visual test set into <results>/<name>/<key>/
   diff <a> <b>                rendiff.py of two captures, plus max pixel diff; --noise <c> <d> for a noise reference
+  diff-set <a> <b>            diff of two capture-set runs, one row per view in <out>/summary.md
   compare <a> <b>             side-by-side table of two bench summaries
 
 <tree> is the checkout this script lives in (main tree or a git worktree). Every game start holds a global
@@ -57,6 +59,9 @@ BENCH_ENV = {"OPENW3D_PERF_LOG": "1", "OPENW3D_RT_PROFILE": "2", "OPENW3D_VSYNC"
 VULKAN_LOG = "_vulkan.log"
 RELEASE_EXE = "renegade.exe"   # may be started (--exe renegade.exe, for a release baseline), never written
 RUN_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+# The fixed visual test set (capture-set, diff-set): manifest relative to the tree.
+VISUAL_SET = "tests/render/visual_set/visual_set.json"
+VISUAL_SET_FIELDS = {"key", "map", "views", "env", "note"}
 # Streamline SDK matching the sl.*.dll the release ships (2.14.16). Only headers are needed at build time; the
 # DLLs are loaded at run time from the game folder. The SDK is not committed (license): fetch-sdk caches it.
 STREAMLINE_VERSION = "2.14.16"
@@ -1171,6 +1176,92 @@ def print_bench(summary: dict):
         print("  WARNING: focus lost during the run")
 
 
+def parse_views_file(path: Path) -> list[str]:
+    """View names of a harness views file (`name eye_x eye_y eye_z target_x target_y target_z`, `#` comments),
+    read like rendercapture.cpp's Load_Views_File does."""
+    names = []
+    for line in path.read_text(errors="replace").splitlines():
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split()
+        if len(parts) >= 7:
+            try:
+                [float(x) for x in parts[1:7]]
+            except ValueError:
+                continue
+            names.append(parts[0])
+    return names
+
+
+def expected_images(entry: dict) -> int:
+    """Images one capture of a set entry gives: one per view, or with OPENW3D_CAPTURE_SEQUENCE="start count step"
+    the sequence count (seq_000.tga ..., the camera at the first view)."""
+    seq = (entry.get("env") or {}).get("OPENW3D_CAPTURE_SEQUENCE")
+    if seq:
+        parts = seq.split()
+        if len(parts) == 3 and parts[1].isdigit():
+            return int(parts[1])
+    return len(parse_views_file(entry["views"]))
+
+
+def load_visual_set(path: Path) -> list[dict]:
+    """Read and check a visual test set manifest: {"entries": [{"key", "map", "views", "env"?, "note"?}]}.
+    `views` is made absolute (relative to the manifest folder)."""
+    path = Path(path)
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError) as e:
+        raise ToolError(f"cannot read visual set {path}: {e}")
+    entries = data.get("entries") if isinstance(data, dict) else None
+    if not isinstance(entries, list) or not entries:
+        raise ToolError(f"{path}: no entries")
+    seen = set()
+    result = []
+    for e in entries:
+        if not isinstance(e, dict):
+            raise ToolError(f"{path}: entry {e!r} is not an object")
+        unknown = set(e) - VISUAL_SET_FIELDS
+        if unknown:
+            raise ToolError(f"{path}: unknown field(s) {', '.join(sorted(unknown))} in entry {e.get('key')!r}")
+        for field in ("key", "map", "views"):
+            if not isinstance(e.get(field), str) or not e[field]:
+                raise ToolError(f"{path}: entry {e.get('key')!r} lacks {field!r}")
+        key = e["key"]
+        if not RUN_NAME_RE.match(key) or key in seen:
+            raise ToolError(f"{path}: bad or duplicate key {key!r}")
+        seen.add(key)
+        env = e.get("env") or {}
+        if not isinstance(env, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in env.items()):
+            raise ToolError(f"{path}: env of {key!r} must map strings to strings")
+        views = (path.parent / e["views"]).resolve()
+        if not views.is_file():
+            raise ToolError(f"{path}: views file of {key!r} missing: {views}")
+        if not parse_views_file(views):
+            raise ToolError(f"{path}: views file of {key!r} has no views: {views}")
+        result.append({"key": key, "map": e["map"], "views": views, "env": dict(env), "note": e.get("note", "")})
+    return result
+
+
+def stage_views_file(cfg: Config, views: Path, run_name: str) -> str:
+    """Copy a views file into the game folder (the game's working directory) and return its bare name, so the
+    game gets a path without spaces, '&' or Wine path mapping. Overwrites a stale copy; the caller removes it."""
+    check_run_name(run_name)
+    views = Path(views)
+    if not views.is_file():
+        raise ToolError(f"views file {views} missing")
+    name = f"rrtest_views_{run_name}.txt"
+    shutil.copyfile(views, cfg.game_dir / name)
+    return name
+
+
+def _unstage(cfg: Config, name: str | None):
+    if name:
+        try:
+            (cfg.game_dir / name).unlink()
+        except FileNotFoundError:
+            pass
+
+
 def cmd_bench(cfg: Config, args) -> int:
     cfg.require_game()
     exe_name = args.exe or cfg.exe_name
@@ -1180,15 +1271,22 @@ def cmd_bench(cfg: Config, args) -> int:
                  "--capture-play", str(args.seconds)] + args.game_args
     out = _results_path(cfg, args.name, args.force)
     attempts = 0
+    staged = None
     with cfg.lock(f"bench {args.name}"):
-        while True:
-            attempts += 1
-            code = run_game(cfg, exe_name, game_args, env, out, timeout=args.seconds + 300, wrapper=args.wrapper)
-            summary = summarize_bench(out, args.skip)
-            if not summary["play"]["focus_lost"] or args.no_retry or attempts >= 2:
-                break
-            print("rrtest: focus lost during the run (play.log), retrying once. Do not touch the game window.", flush=True)
-            shutil.rmtree(out)
+        try:
+            if getattr(args, "views", None):
+                staged = stage_views_file(cfg, Path(args.views), args.name)
+                game_args += ["--capture-views", staged]
+            while True:
+                attempts += 1
+                code = run_game(cfg, exe_name, game_args, env, out, timeout=args.seconds + 300, wrapper=args.wrapper)
+                summary = summarize_bench(out, args.skip)
+                if not summary["play"]["focus_lost"] or args.no_retry or attempts >= 2:
+                    break
+                print("rrtest: focus lost during the run (play.log), retrying once. Do not touch the game window.", flush=True)
+                shutil.rmtree(out)
+        finally:
+            _unstage(cfg, staged)
     summary = {**_game_meta(cfg, args, exe_name, env, game_args), "seconds": args.seconds, "attempts": attempts,
                "exit_code": code, **summary}
     (out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
@@ -1197,21 +1295,76 @@ def cmd_bench(cfg: Config, args) -> int:
     return 3 if summary["play"]["focus_lost"] else 0
 
 
-def cmd_capture(cfg: Config, args) -> int:
-    cfg.require_game()
+def run_capture(cfg: Config, args, out: Path, label: str, map_name: str, env: dict, views: Path | None,
+                stage_name: str) -> tuple[bool, int, int]:
+    """One render capture into out (the only place a capture is started): views file staged for the run and
+    removed afterwards, the game lock held for this one run. Returns (ok, number of images, exit code)."""
     exe_name = args.exe or cfg.exe_name
-    env = parse_env(args.env)
-    game_args = ["--capture-map", args.map, "--capture-out", "{out}"] + args.game_args
-    out = _results_path(cfg, args.name, args.force)
-    with cfg.lock(f"capture {args.name}"):
-        code = run_game(cfg, exe_name, game_args, env, out, timeout=600, wrapper=args.wrapper)
-    meta = {**_game_meta(cfg, args, exe_name, env, game_args), "exit_code": code}
+    game_args = ["--capture-map", map_name, "--capture-out", "{out}"]
+    staged = None
+    with cfg.lock(f"capture {label}"):
+        try:
+            if views is not None:
+                staged = stage_views_file(cfg, views, stage_name)
+                game_args += ["--capture-views", staged]
+            game_args += args.game_args
+            code = run_game(cfg, exe_name, game_args, env, out, timeout=600, wrapper=args.wrapper)
+        finally:
+            _unstage(cfg, staged)
+    meta = {**_game_meta(cfg, args, exe_name, env, game_args), "name": label, "map": map_name, "exit_code": code}
+    if views is not None:
+        meta["views_file"] = str(views)
     (out / "summary.json").write_text(json.dumps(meta, indent=2) + "\n")
     capture_txt = out / "capture.txt"
     ok = capture_txt.exists() and "result OK" in capture_txt.read_text(errors="replace")
-    views = sorted(p.stem for p in out.glob("*.tga"))
-    print(f"rrtest: capture {args.name}: {'OK' if ok else 'FAILED'}, {len(views)} views in {out}")
+    images = len(list(out.glob("*.tga")))
+    print(f"rrtest: capture {label}: {'OK' if ok else 'FAILED'}, {images} views in {out}", flush=True)
+    return ok, images, code
+
+
+def cmd_capture(cfg: Config, args) -> int:
+    cfg.require_game()
+    out = _results_path(cfg, args.name, args.force)
+    views = Path(args.views) if getattr(args, "views", None) else None
+    ok, _, _ = run_capture(cfg, args, out, args.name, args.map, parse_env(args.env), views, args.name)
     return 0 if ok else 1
+
+
+def cmd_capture_set(cfg: Config, args) -> int:
+    cfg.require_game()
+    entries = load_visual_set(Path(args.set) if args.set else cfg.tree / VISUAL_SET)
+    if args.only:
+        unknown = set(args.only) - {e["key"] for e in entries}
+        if unknown:
+            raise ToolError(f"--only: no entry {', '.join(sorted(unknown))} in the set "
+                            f"({', '.join(e['key'] for e in entries)})")
+        entries = [e for e in entries if e["key"] in args.only]
+    root = _results_path(cfg, args.name, args.force)
+    root.mkdir(parents=True)
+    cli_env = parse_env(args.env)
+    results = {}
+    for e in entries:
+        env = {**e["env"], **cli_env}
+        out = root / e["key"]
+        try:
+            ok, images, code = run_capture(cfg, args, out, f"{args.name}/{e['key']}", e["map"], env, e["views"],
+                                           f"{args.name}_{e['key']}")
+            want = expected_images(e)
+            if ok and images != want:
+                print(f"rrtest: {e['key']}: {images} images, expected {want}", flush=True)
+                ok = False
+            results[e["key"]] = {"ok": ok, "views": images, "exit_code": code}
+        except ToolError as err:
+            print(f"rrtest: {e['key']}: FAILED: {err}", flush=True)
+            results[e["key"]] = {"ok": False, "views": 0, "exit_code": None, "error": str(err)}
+    data = {"entries": results, "game_args": args.game_args, "env": cli_env, "exe": args.exe or cfg.exe_name,
+            "date": datetime.datetime.now().isoformat(timespec="seconds"), "git": _git_state(cfg.tree)}
+    (root / "set.json").write_text(json.dumps(data, indent=2) + "\n")
+    print(f"\nrrtest: capture-set {args.name}:")
+    for key, r in results.items():
+        print(f"  {key:10} {'OK' if r['ok'] else 'FAILED'}  {r['views']} views")
+    print(f"  stored in {root}")
+    return 0 if all(r["ok"] for r in results.values()) else 1
 
 
 def _rendiff(cfg: Config, a: Path, b: Path, out: Path) -> list[dict]:
@@ -1222,6 +1375,12 @@ def _rendiff(cfg: Config, a: Path, b: Path, out: Path) -> list[dict]:
     if proc.returncode not in (0, 1) or not report.exists():
         raise ToolError(f"rendiff.py failed ({proc.returncode}): {proc.stderr.strip()}")
     return json.loads(report.read_text())["views"]
+
+
+def within_noise(v: dict, n: dict) -> bool:
+    """A view diff counts as noise if it stays near the same view's diff between two runs of one build."""
+    return (v["changed_pct"] <= n["changed_pct"] * 1.5 + 0.1 and v["max_diff"] <= max(n["max_diff"], 8)
+            and v["mean"] <= n["mean"] * 1.5 + 0.01)
 
 
 def cmd_diff(cfg: Config, args) -> int:
@@ -1254,8 +1413,7 @@ def cmd_diff(cfg: Config, args) -> int:
             n = noise.get(v["view"], {})
             within = "?"
             if v.get("mean") is not None and n.get("mean") is not None:
-                ok = (v["changed_pct"] <= n["changed_pct"] * 1.5 + 0.1 and v["max_diff"] <= max(n["max_diff"], 8)
-                      and v["mean"] <= n["mean"] * 1.5 + 0.01)
+                ok = within_noise(v, n)
                 within = "yes" if ok else "NO"
                 exceeded = exceeded or not ok
             line += f" {cells(n)} | {within} |"
@@ -1273,6 +1431,66 @@ def cmd_diff(cfg: Config, args) -> int:
     if len(measured) != len(views):
         return 1
     return 1 if exceeded else 0
+
+
+def _set_keys(path: Path) -> dict[str, Path]:
+    return {p.name: p for p in sorted(path.iterdir()) if p.is_dir() and any(p.glob("*.tga"))}
+
+
+def cmd_diff_set(cfg: Config, args) -> int:
+    a, b = _resolve_run(cfg, args.a), _resolve_run(cfg, args.b)
+    out = Path(args.out) if args.out else cfg.results_dir / f"diffset_{a.name}_vs_{b.name}"
+    out.mkdir(parents=True, exist_ok=True)
+    ka, kb = _set_keys(a), _set_keys(b)
+    noise_keys = {}
+    if args.noise:
+        na, nb = (_resolve_run(cfg, r) for r in args.noise)
+        noise_keys = {"a": _set_keys(na), "b": _set_keys(nb), "name": f"{na.name}_vs_{nb.name}"}
+    order = list(ka) + [k for k in kb if k not in ka]
+    print(f"rrtest: comparing set {a} with {b}: {', '.join(order)} (takes a while, pure Python)", flush=True)
+
+    def num(x, f):
+        return "" if x is None else format(x, f)
+
+    rows = []
+    bad = False
+    for key in order:
+        if key not in ka or key not in kb:
+            rows.append(f"| {key} | (all) | | | | | | missing in {b.name if key in ka else a.name} |")
+            bad = True
+            continue
+        views = _rendiff(cfg, ka[key], kb[key], out / key)
+        noise = {}
+        if noise_keys and key in noise_keys["a"] and key in noise_keys["b"]:
+            noise = {v["view"]: v for v in _rendiff(cfg, noise_keys["a"][key], noise_keys["b"][key],
+                                                    out / f"noise_{key}")}
+        seen = set()
+        for v in views:
+            seen.add(v["view"])
+            if v.get("mean") is None:
+                rows.append(f"| {key} | {v['view']} | | | | | | {str(v.get('result')).lower()} |")
+                bad = True
+                continue
+            over = ""
+            n = noise.get(v["view"], {})
+            if n.get("mean") is not None:
+                over = "no" if within_noise(v, n) else "YES"
+                bad = bad or over == "YES"
+            psnr = "inf" if v.get("psnr") is None else f"{v['psnr']:.1f}"
+            rows.append(f"| {key} | {v['view']} | {num(v['mean'], '.3f')} | {num(v['changed_pct'], '.3f')} | {psnr} "
+                        f"| {v['max_diff']} | {over} | |")
+        for extra in sorted(p.stem for p in kb[key].glob("*.tga")):
+            if extra not in seen:
+                rows.append(f"| {key} | {extra} | | | | | | missing in {a.name} |")
+                bad = True
+    head = [f"diff-set {a.name} vs {b.name}" + (f" (noise: {args.noise[0]} vs {args.noise[1]})" if args.noise else ""),
+            "", "| key | view | mean err | > 8/255 % | PSNR dB | max diff | over noise | note |",
+            "|---|---|---:|---:|---:|---:|---|---|"]
+    text = "\n".join(head + rows)
+    (out / "summary.md").write_text(text + "\n")
+    print(text)
+    print(f"\nreport and heatmaps: {out}")
+    return 1 if bad else 0
 
 
 def _load_summary(cfg: Config, ref: str) -> dict:
@@ -1357,6 +1575,7 @@ def build_parser() -> argparse.ArgumentParser:
                                      "if it happens again the exit code is 3. Game arguments go after '--', "
                                      "e.g. -- --upscaler none --render-scale 1")
     game_opts(p)
+    p.add_argument("--views", metavar="FILE", help="views file; the play keeps the camera at its first view")
     p.add_argument("--seconds", type=int, default=60, help="--capture-play duration (default 60)")
     p.add_argument("--skip", type=int, default=60, help="in-game frames skipped at the start (default 60)")
     p.add_argument("--no-retry", action="store_true", help="do not retry after a focus loss")
@@ -1364,7 +1583,23 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("capture", help="8-view render capture; game args after --")
     game_opts(p)
+    p.add_argument("--views", metavar="FILE", help="views file (name eye_x eye_y eye_z target_x target_y target_z) "
+                                                   "instead of the generated views; staged into the game folder")
     p.set_defaults(func=cmd_capture)
+
+    p = sub.add_parser("capture-set", help="capture every entry of the visual test set; game args after --",
+                       description=f"One capture per entry of the visual test set ({VISUAL_SET}) into "
+                                   "<results>/<name>/<key>/, with the entry's map, views file and env (--env wins). "
+                                   "The game lock is held per entry. A failed entry does not stop the others; "
+                                   "<results>/<name>/set.json lists every entry, exit code 1 if any failed.")
+    p.add_argument("name", help="run name, stored as <results>/<name> (prefix it with your issue id)")
+    p.add_argument("--only", nargs="+", metavar="KEY", help="capture only these entries")
+    p.add_argument("--set", metavar="FILE", help=f"manifest (default {VISUAL_SET})")
+    p.add_argument("--env", action="append", default=[], metavar="K=V", help="extra environment for every entry (repeatable)")
+    p.add_argument("--exe", help="deployed exe to start (default: this tree's; renegade.exe starts the installed release)")
+    p.add_argument("--force", action="store_true", help="overwrite an existing run of that name")
+    p.add_argument("--wrapper", metavar="CMD", help="command put before `proton run ...` (see capture)")
+    p.set_defaults(func=cmd_capture_set, map=None)
 
     p = sub.add_parser("diff", help="image diff of two captures (rendiff.py plus max pixel diff)",
                        description="Runs tests/render/rendiff.py and adds the per-view max channel difference. "
@@ -1376,6 +1611,16 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--out", help="report folder (default <results>/diff_<a>_vs_<b>)")
     p.set_defaults(func=cmd_diff)
 
+    p = sub.add_parser("diff-set", help="image diff of two capture-set runs, one table row per view",
+                       description="Runs the diff per entry key into <out>/<key>/ and writes <out>/summary.md. "
+                                   "A key or view that exists on one side only is a 'missing' row; with --noise C D "
+                                   "views beyond the noise of C vs D are marked. Exit code 1 for either.")
+    p.add_argument("a", help="baseline set run name or folder")
+    p.add_argument("b", help="candidate set run name or folder")
+    p.add_argument("--noise", nargs=2, metavar=("C", "D"), help="two sets of the same build as noise reference")
+    p.add_argument("--out", help="report folder (default <results>/diffset_<a>_vs_<b>)")
+    p.set_defaults(func=cmd_diff_set)
+
     p = sub.add_parser("compare", help="side-by-side table of two bench summaries")
     p.add_argument("a")
     p.add_argument("b")
@@ -1386,8 +1631,8 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv=None) -> int:
     tool_args, game_args = split_game_args(sys.argv[1:] if argv is None else argv)
     args = build_parser().parse_args(tool_args)
-    if game_args and args.command not in ("bench", "capture"):
-        print("rrtest: error: game arguments after '--' only apply to bench and capture", file=sys.stderr)
+    if game_args and args.command not in ("bench", "capture", "capture-set"):
+        print("rrtest: error: game arguments after '--' only apply to bench, capture and capture-set", file=sys.stderr)
         return 2
     args.game_args = game_args
     try:
