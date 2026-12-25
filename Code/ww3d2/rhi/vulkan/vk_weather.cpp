@@ -354,7 +354,7 @@ void Device::Weather_Sky_Constants(int kind, const float eye[3], float fall[12],
 	}
 	const float first[4] = { 7.0f, Weather.cloud_cover, Weather.cloud_gloom, Weather.cloud_time };
 	const float second[4] = { Weather.cloud_offset[0], Weather.cloud_offset[1], Weather.night ? 1.0f : 0.0f,
-		Temporal_Active() ? float(FrameNumber & 63) : 0.0f };
+		Temporal_Active() ? float(RtFrameCounter & 63) : 0.0f };
 	memcpy(fall, first, sizeof(first));
 	memcpy(fall + 4, second, sizeof(second));
 	memcpy(fall + 8, Weather.horizon, sizeof(Weather.horizon));
