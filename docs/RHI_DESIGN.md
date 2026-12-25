@@ -749,14 +749,16 @@ when the device is created, so a change applies after a restart.
 ## More enhancements (2026-12-09, second set)
 
 All off (or at the original value) by default, so the D3D9 baselines stay pixel-exact and the Vulkan
-ones within tolerance.
+ones within tolerance. Exception since 2026-12-25: HDR is on by default for new installs (an existing
+INI keeps its `HDR` value); it is internal RGBA16F rendering plus tone mapping, not HDR display
+output, so the menu calls it "Internal HDR, bloom".
 
 | Option | Registry | Command line | Environment |
 |---|---|---|---|
 | Weapon lights | `DynamicLights` | `--dynamic-lights` | `OPENW3D_DYNAMIC_LIGHTS`, `_STRENGTH`, `OPENW3D_FLASH_SCALE` |
 | Glowing surfaces | `EmissiveLights` | `--emissive-lights` | `OPENW3D_EMISSIVE_LIGHTS`, `OPENW3D_EMISSIVE_STRENGTH` |
 | RT water | `Water` | `--water` | `OPENW3D_WATER`, `_WAVES` (1), `_CLARITY` (4 m) |
-| HDR and bloom | `Hdr` | `--hdr` | `OPENW3D_HDR`, `OPENW3D_BLOOM` (2), `_THRESHOLD` (0.8), `OPENW3D_HDR_SHOULDER` (0.9), `_EXPOSURE` |
+| Internal HDR, bloom (default on) | `HDR` | `--hdr` | `OPENW3D_HDR`, `OPENW3D_BLOOM` (2), `_THRESHOLD` (0.8), `OPENW3D_HDR_SHOULDER` (0.9), `_EXPOSURE` |
 | Lit decals | `LitDecals` | `--lit-decals` | (both renderers) |
 | Field of view | `FieldOfView` (0) | `--fov DEG` | (both renderers) |
 | HUD scale | `HudScale` (0 = automatic) | `--hud-scale PCT\|auto` | (both renderers) |

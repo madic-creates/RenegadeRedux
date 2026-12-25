@@ -36,7 +36,7 @@ const LocalTextEntry Entries[] =
 	{ U_CHAR("RT water *"),					U_CHAR("RT-Wasser *"),					U_CHAR("Eau RT *") },
 	{ U_CHAR("Weapon lights *"),			U_CHAR("Waffenlicht *"),				U_CHAR("Lueur des armes *") },
 	{ U_CHAR("Glowing surfaces *"),			U_CHAR("Leuchtende Fl\u00E4chen *"),	U_CHAR("Surfaces lumineuses *") },
-	{ U_CHAR("HDR and bloom *"),			U_CHAR("HDR und Bloom *"),				U_CHAR("HDR et bloom *") },
+	{ U_CHAR("Internal HDR, bloom *"),		U_CHAR("Internes HDR, Bloom *"),		U_CHAR("HDR interne, bloom *") },
 	{ U_CHAR("Volumetric smoke *"),			U_CHAR("Volumetr. Rauch *"),			U_CHAR("Fum\u00E9e volum\u00E9trique *") },
 	{ U_CHAR("Soft, lit particles *"),		U_CHAR("Weiche Partikel *"),			U_CHAR("Particules douces *") },
 	{ U_CHAR("HD textures *"),				U_CHAR("HD-Texturen *"),				U_CHAR("Textures HD *") },
