@@ -5,8 +5,10 @@ Run: python -I tests/linux/test_rrtest.py
 """
 import importlib.util
 import os
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -220,6 +222,86 @@ class LockTests(unittest.TestCase):
             second = rr.GameLock(path, "second")
             self.assertTrue(second.try_acquire())
             second.release()
+
+
+def _gone(pid, wait_s=5.0):
+    """True once pid no longer runs (absent or a zombie), polling up to wait_s."""
+    deadline = time.monotonic() + wait_s
+    while time.monotonic() < deadline:
+        try:
+            state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+        except (FileNotFoundError, ProcessLookupError):
+            return True
+        if state in ("Z", "X"):
+            return True
+        time.sleep(0.05)
+    return False
+
+
+class GameProcessTests(unittest.TestCase):
+    def _fake_proton(self, d, sub="files"):
+        """A proton dir whose wineserver records its arguments and WINEPREFIX."""
+        proton = Path(d) / "proton-x" / "proton"
+        bin_dir = proton.parent / sub / "bin"
+        bin_dir.mkdir(parents=True)
+        log = Path(d) / "wineserver.log"
+        ws = bin_dir / "wineserver"
+        ws.write_text(f'#!/bin/sh\necho "$* $WINEPREFIX" >> "{log}"\n')
+        ws.chmod(0o755)
+        return proton, log
+
+    def test_wineserver_for(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertIsNone(rr.wineserver_for(Path(d) / "proton"))
+            proton, _ = self._fake_proton(d, sub="dist")
+            self.assertEqual(rr.wineserver_for(proton), proton.parent / "dist" / "bin" / "wineserver")
+            proton2, _ = self._fake_proton(Path(d) / "b")
+            self.assertEqual(rr.wineserver_for(proton2), proton2.parent / "files" / "bin" / "wineserver")
+
+    def test_exit_code_of_a_game_that_exits(self):
+        with tempfile.TemporaryDirectory() as d:
+            proton, log = self._fake_proton(d)
+            code = rr.run_game_process(["sh", "-c", "exit 3"], d, dict(os.environ), 30, proton, Path(d) / "compat")
+            self.assertEqual(code, 3)
+            self.assertFalse(log.exists())
+
+    def test_timeout_ends_the_launcher_its_children_and_the_prefix(self):
+        with tempfile.TemporaryDirectory() as d:
+            proton, log = self._fake_proton(d)
+            pids = Path(d) / "pids"
+            # The launcher starts a child that ignores SIGTERM, like a Wine process that does not quit.
+            script = f"sh -c 'trap \"\" TERM; echo $$ > {pids}; while :; do sleep 0.1; done' & wait"
+            start = time.monotonic()
+            with self.assertRaises(rr.ToolError) as ctx:
+                rr.run_game_process(["sh", "-c", script], d, dict(os.environ), 1, proton, Path(d) / "compat",
+                                    grace=0.5)
+            self.assertIn("did not exit within 1 s", str(ctx.exception))
+            self.assertLess(time.monotonic() - start, 15)
+            child = int(pids.read_text())
+            self.assertTrue(_gone(child), "the launcher's child still runs")
+            self.assertEqual(log.read_text().split(), ["-k", str(Path(d) / "compat" / "pfx")])
+
+    def test_interrupt_ends_the_game_too(self):
+        with tempfile.TemporaryDirectory() as d:
+            proton, log = self._fake_proton(d)
+            real_wait = subprocess.Popen.wait
+            calls = []
+
+            def interrupted_wait(self, timeout=None):
+                if not calls:
+                    calls.append(self.pid)
+                    raise KeyboardInterrupt
+                return real_wait(self, timeout)
+
+            subprocess.Popen.wait = interrupted_wait
+            try:
+                with self.assertRaises(KeyboardInterrupt):
+                    rr.run_game_process(["sleep", "60"], d, dict(os.environ), 30, proton, Path(d) / "compat",
+                                        grace=0.5)
+            finally:
+                subprocess.Popen.wait = real_wait
+            self.assertTrue(_gone(calls[0]))
+            self.assertTrue(log.exists())
 
 
 class DeployTests(unittest.TestCase):

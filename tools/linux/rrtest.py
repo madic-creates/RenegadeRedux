@@ -36,6 +36,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
@@ -1023,6 +1024,60 @@ def game_command(proton, exe: Path, game_args, out_name: str, wrapper: str | Non
     return (shlex.split(wrapper) if wrapper else []) + cmd
 
 
+def wineserver_for(proton) -> Path | None:
+    """The wineserver that belongs to a proton script: <proton dir>/files/bin (Proton 5+) or dist/bin (older)."""
+    for sub in ("files", "dist"):
+        ws = Path(proton).parent / sub / "bin" / "wineserver"
+        if ws.exists():
+            return ws
+    return None
+
+
+def stop_game(proc: subprocess.Popen, proton, compat_data: Path, grace: float = 10.0):
+    """End a game that has to go: SIGTERM then SIGKILL to the launcher's process group (wrapper, proton,
+    the Wine loader), then `wineserver -k` on the Proton prefix for every Wine process that left the
+    group. Otherwise the game outlives the tool and holds the single instance, so the next run fails."""
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(proc.pid, sig)
+        except ProcessLookupError:
+            break
+        try:
+            proc.wait(timeout=grace)
+            if sig == signal.SIGTERM:
+                # The launcher left; children that ignore SIGTERM may still run in its group.
+                os.killpg(proc.pid, signal.SIGKILL)
+            break
+        except subprocess.TimeoutExpired:
+            continue
+        except ProcessLookupError:
+            break
+    ws = wineserver_for(proton)
+    if ws is None:
+        print(f"rrtest: WARNING: no wineserver next to {proton}; Wine processes of the game may still run", flush=True)
+        return
+    env = dict(os.environ, WINEPREFIX=str(Path(compat_data) / "pfx"))
+    try:
+        subprocess.run([str(ws), "-k"], env=env, timeout=30)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        print(f"rrtest: WARNING: `{ws} -k` failed ({e}); Wine processes of the game may still run", flush=True)
+
+
+def run_game_process(cmd, cwd, env: dict, timeout: float, proton, compat_data: Path, grace: float = 10.0) -> int:
+    """Run the game command in its own session and return its exit code. On timeout (ToolError) or an
+    interrupt such as Ctrl+C the game is ended first (stop_game), so it does not outlive the tool."""
+    proc = subprocess.Popen(cmd, cwd=cwd, env=env, start_new_session=True)
+    try:
+        return proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        print(f"rrtest: game did not exit within {timeout:.0f} s, ending it", flush=True)
+        stop_game(proc, proton, compat_data, grace)
+        raise ToolError(f"game did not exit within {timeout:.0f} s (ended it and the Wine processes of the prefix)")
+    except BaseException:
+        stop_game(proc, proton, compat_data, grace)
+        raise
+
+
 def run_game(cfg: Config, exe_name: str, game_args, extra_env: dict, out_dir: Path, timeout: float,
              wrapper: str | None = None) -> int:
     """Start exe_name under Proton (caller holds the lock). Moves the game's output dir and _vulkan.log
@@ -1045,10 +1100,7 @@ def run_game(cfg: Config, exe_name: str, game_args, extra_env: dict, out_dir: Pa
     cmd = game_command(cfg.proton, exe, game_args, game_out.name, wrapper)
     print("rrtest: " + " ".join(f"{k}={v}" for k, v in extra_env.items()) + (f" [{wrapper}]" if wrapper else "")
           + " " + " ".join(game_command(cfg.proton, exe, game_args, game_out.name)[2:]), flush=True)
-    try:
-        code = subprocess.run(cmd, cwd=cfg.game_dir, env=env, timeout=timeout).returncode
-    except subprocess.TimeoutExpired:
-        raise ToolError(f"game did not exit within {timeout:.0f} s")
+    code = run_game_process(cmd, cfg.game_dir, env, timeout, cfg.proton, cfg.compat_data)
     if code != 0:
         print(f"rrtest: note: game exit code {code} (the results below are still read)", flush=True)
     out_dir.mkdir(parents=True, exist_ok=True)
