@@ -30,6 +30,11 @@
 ** freezes time, then renders a list of fixed camera views and writes one TGA per view plus
 ** a manifest (capture.txt) to <dir>, and exits. Exit code 0 on success, 2 on failure/timeout.
 **
+** Repeatable runs: the game clock starts at a fixed value, the renderer's frame counters (noise patterns,
+** upscaler jitter) restart when the level is up, every fixed-step frame of the level reseeds the effect
+** random generators from its frame number, and a camera fixed by the harness ignores camera shake.
+** What is still not repeatable: the GPU smoke and fire passes (OPENW3D_SMOKE / OPENW3D_FIRE).
+**
 ** views.txt (optional; otherwise views are generated from the level extents and the spawn
 ** point) has one view per line:  name  eye_x eye_y eye_z  target_x target_y target_z
 */

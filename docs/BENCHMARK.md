@@ -682,7 +682,21 @@ Run-to-run noise, `diff-set vu_base_rt vu_base_rt_noise` (largest value per entr
 
 - `islands`, `field`: swaying grass and foliage (the diff images show nothing else). That is far above the 0.006 % noted for plain captures earlier, because the set's views look at much more grass. One noise pair also understates it: `vu_base_rt` against `vu_base_nort` (the same configuration, a third run) reaches 5.4 % of pixels and max 155 on `islands_shadow_wall`, again only grass. A `diff-set --noise` flag on a grass-heavy Islands view needs a look at the diff image before it counts as a change.
 - `snow`, `interior`: practically deterministic; six interior and six snow views are pixel-identical between runs.
-- `effects`: `seq_000` and `seq_001` are close (at most 0.5 %), `seq_002` to `seq_007` differ by 4 to 53 % of the pixels. Same mean brightness, but every edge moves: the blasts shake the camera, and the particles are random. Swapping views does not help, so these frames are compared by eye, and a pixel diff of them says nothing. (td issue: make the effects entry repeatable in the capture harness.)
+- `effects`: `seq_000` and `seq_001` are close (at most 0.5 %), `seq_002` to `seq_007` differ by 4 to 53 % of the pixels. Same mean brightness, but every edge moves: the blasts shake the camera, and the particles are random. Swapping views does not help, so these frames are compared by eye, and a pixel diff of them says nothing. Fixed later, see "Repeatable effects captures" below.
+
+Repeatable effects captures (2026-12-25, after the baseline). The capture harness now keeps a camera it fixes free of camera shake, starts the game clock (WW3D sync time and `TimeManager` total seconds) at a fixed 600 s, restarts the renderer's frame counters (RT noise pattern, upscaler jitter, blast seeds) when the level is up, and reseeds the effect random generators (`rand`, `Vector3Randomizer`, particle tables, random UV mappers, `FreeRandom`) from the frame number in every fixed-step frame of the level. Two runs of the same build, `diff-set td-1b5ed2_full_a td-1b5ed2_full_b` (largest value per entry):
+
+| Entry | Mean error | Pixels > 8/255 | Max diff |
+|---|---:|---:|---:|
+| `islands` | 0.76 | 3.22 % | 139 |
+| `field` | 0.11 | 0.32 % | 111 |
+| `snow` | 0.15 | 0.04 % | 29 |
+| `interior` | 0.18 | 0.03 % | 59 |
+| `effects` | 1.49 | 5.10 % | 223 |
+
+- `effects`: the edges no longer move; what is left sits only inside the fireballs and the smoke (same outline, different inner pattern), at 0.3 to 5 % of the pixels per frame. It is the GPU smoke and fire passes: with `OPENW3D_SMOKE=0 OPENW3D_FIRE=0` the eight frames of two runs differ by at most 0.002 % of the pixels (max diff 41). So a pixel diff of the effects frames now speaks for the sprites, the lights and the blast geometry; changes inside the smoke and fire still need the diff image and a look by eye (td-4f59d8 tracks that). The manifest has a `settle sync_time ... total_seconds ...` line, equal in every run.
+- `islands`, `field`: still the swaying grass, as before (same range as the baseline's noise pairs).
+- Runs and diff reports in `~/renegade-captures/td-1b5ed2/` (`runs/`, `rendiff/`).
 
 ## Visual upgrade budget
 
