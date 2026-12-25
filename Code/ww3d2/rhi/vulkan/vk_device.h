@@ -379,8 +379,14 @@ private:
 	void Flush_And_Wait(void);
 	void Release_Deferred(Frame &frame);
 
-	// Staging memory in the current frame. May flush the GPU if the ring is full.
+	// Staging memory in the current frame. May flush the GPU if the staging buffer is full.
 	uint8_t *Allocate_Staging(VkDeviceSize size, VkBuffer &buffer, VkDeviceSize &offset);
+	// Highest frame ring / staging use and the mid-frame flushes (Flush_And_Wait) a full ring or staging
+	// buffer caused, since the last OPENW3D_PERF_LOG line.
+	VkDeviceSize PerfRingPeak = 0;
+	VkDeviceSize PerfStagingPeak = 0;
+	unsigned PerfRingFlushes = 0;
+	unsigned PerfStagingFlushes = 0;
 
 	void Begin_Rendering(void);
 	void End_Rendering(void);

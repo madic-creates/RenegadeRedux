@@ -41,7 +41,8 @@
 namespace vkrhi {
 
 // OPENW3D_PERF_LOG=1: every 300 frames, the average frame interval and the time Present spends
-// waiting (fence, acquire, present) in ms.
+// waiting (fence, acquire, present) in ms, plus the peak frame ring / staging use and the mid-frame
+// flushes a full ring or staging buffer caused.
 static double Perf_Now(void)
 {
 	return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -913,12 +914,14 @@ uint8_t *Device::Allocate_Staging(VkDeviceSize size, VkBuffer &buffer, VkDeviceS
 	}
 	Frame *frame = &Frames[FrameIndex];
 	if (frame->StagingUsed + size > STAGING_SIZE) {
+		++PerfStagingFlushes;
 		Flush_And_Wait();
 		frame = &Frames[FrameIndex];
 	}
 	buffer = frame->Staging;
 	offset = frame->StagingUsed;
 	frame->StagingUsed += size;
+	if (frame->StagingUsed > PerfStagingPeak) PerfStagingPeak = frame->StagingUsed;
 	return frame->StagingPtr + offset;
 }
 
@@ -1309,10 +1312,15 @@ HRESULT Device::Present(const RECT *, const RECT *, HWND, const RGNDATA *)
 		}
 		PerfLast = now;
 		if (PerfFrames == 300) {
-			Log("perf: frame %.2f ms, waits: fence %.2f acquire %.2f submit %.2f present %.2f%c", PerfInterval / PerfFrames,
-				PerfFence / PerfFrames, PerfAcquire / PerfFrames, PerfSubmit / PerfFrames, PerfPresent / PerfFrames, 10);
+			const double mb = 1.0 / (1024.0 * 1024.0);
+			Log("perf: frame %.2f ms, waits: fence %.2f acquire %.2f submit %.2f present %.2f, ring peak %.1f MB flushes %u, "
+				"staging peak %.1f MB flushes %u%c", PerfInterval / PerfFrames, PerfFence / PerfFrames, PerfAcquire / PerfFrames,
+				PerfSubmit / PerfFrames, PerfPresent / PerfFrames, double(PerfRingPeak) * mb, PerfRingFlushes,
+				double(PerfStagingPeak) * mb, PerfStagingFlushes, 10);
 			PerfInterval = PerfFence = PerfAcquire = PerfPresent = PerfSubmit = 0.0;
 			PerfFrames = 0;
+			PerfRingPeak = PerfStagingPeak = 0;
+			PerfRingFlushes = PerfStagingFlushes = 0;
 		}
 	}
 	if (presented == VK_ERROR_OUT_OF_DATE_KHR || presented == VK_SUBOPTIMAL_KHR) {

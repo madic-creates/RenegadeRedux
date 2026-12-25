@@ -676,6 +676,7 @@ uint8_t *Device::Allocate_Ring(VkDeviceSize size, VkDeviceSize alignment, VkDevi
 		if (size > RING_SIZE) {
 			return nullptr;
 		}
+		++PerfRingFlushes;
 		Flush_And_Wait();
 		frame = &Frames[FrameIndex];
 		frame->RingUsed = 0;
@@ -683,6 +684,7 @@ uint8_t *Device::Allocate_Ring(VkDeviceSize size, VkDeviceSize alignment, VkDevi
 		start = 0;
 	}
 	frame->RingUsed = start + size;
+	if (frame->RingUsed > PerfRingPeak) PerfRingPeak = frame->RingUsed;
 	offset = start;
 	return frame->RingPtr + start;
 }

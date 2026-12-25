@@ -102,6 +102,30 @@ class VulkanLogTests(unittest.TestCase):
         self.assertAlmostEqual(s["perf_frame_ms"], 6.0)
         self.assertAlmostEqual(s["fence_ms"], 3.0)
 
+    def test_ring_and_staging_columns_sum_flushes_and_keep_the_peak_over_all_play_lines(self):
+        # vk_device.cpp appends the frame ring / staging peak (MB) and the mid-frame flushes they caused.
+        tail = ", ring peak {r:.1f} MB flushes {rf}, staging peak {s:.1f} MB flushes {sf}\n"
+        line = "perf: frame 6.00 ms, waits: fence 3.00 acquire 0.01 submit 0.02 present 0.10"
+        menu = line + tail.format(r=50.0, rf=9, s=60.0, sf=9)
+        world = ("World pass targets: 3440x1440 (render scale 1.000 of 3440x1440)\n"
+                 + line + tail.format(r=12.5, rf=1, s=40.0, sf=2)
+                 + line + tail.format(r=20.0, rf=0, s=1.5, sf=0)
+                 + line + tail.format(r=8.0, rf=0, s=0.5, sf=0))
+        s = rr.parse_vulkan_log(menu + world)
+        # The first play line (level start) is outside the averaging window but still counts here.
+        self.assertEqual(s["perf_samples"], 2)
+        self.assertAlmostEqual(s["ring_peak_mb"], 20.0)
+        self.assertEqual(s["ring_flushes"], 1)
+        self.assertAlmostEqual(s["staging_peak_mb"], 40.0)
+        self.assertEqual(s["staging_flushes"], 2)
+
+    def test_perf_lines_without_ring_columns_leave_them_empty(self):
+        s = rr.parse_vulkan_log("perf: frame 3.00 ms, waits: fence 1.00\n" * 3)
+        self.assertIsNone(s["ring_peak_mb"])
+        self.assertIsNone(s["ring_flushes"])
+        self.assertIsNone(s["staging_peak_mb"])
+        self.assertIsNone(s["staging_flushes"])
+
     def test_perf_lines_without_world_line_are_all_used(self):
         log = "perf: frame 3.00 ms, waits: fence 1.00\n" * 3
         s = rr.parse_vulkan_log(log)

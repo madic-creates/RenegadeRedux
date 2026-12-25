@@ -163,6 +163,7 @@ def play_stats(rows, skip: int = 60) -> dict:
 
 
 _PERF_RE = re.compile(r"^perf: frame ([\d.]+) ms, waits: fence ([\d.]+)")
+_RING_RE = re.compile(r", ring peak ([\d.]+) MB flushes (\d+), staging peak ([\d.]+) MB flushes (\d+)")
 _RT_RE = re.compile(r"^RT profile \(ms\): (.*) \((\d+x\d+)\)\s*$")
 _WORLD_RE = re.compile(r"^World pass targets: (\d+x\d+) \(render scale ([\d.]+) of (\d+x\d+)\)")
 _SWAP_RE = re.compile(r"^Swapchain (\d+x\d+)")
@@ -180,14 +181,18 @@ def parse_vulkan_log(text: str) -> dict:
     """Averages of the `perf:` and `RT profile (ms):` lines over the last two thirds of the run.
 
     `perf:` lines before the first `World pass targets` line come from the menu (release builds log them there,
-    uncapped) and are dropped; a log without that line keeps all of them.
+    uncapped) and are dropped; a log without that line keeps all of them. The frame ring / staging columns
+    (peak MB, mid-frame flushes) are taken over all remaining lines: a flush at level start counts too.
     """
-    perf, rt = [], []
+    perf, rt, ring = [], [], []
     world = swap = rt_res = None
     for line in text.splitlines():
         m = _PERF_RE.match(line)
         if m:
             perf.append((float(m.group(1)), float(m.group(2))))
+            r = _RING_RE.search(line)
+            if r:
+                ring.append((float(r.group(1)), int(r.group(2)), float(r.group(3)), int(r.group(4))))
             continue
         m = _RT_RE.match(line)
         if m:
@@ -205,6 +210,7 @@ def parse_vulkan_log(text: str) -> dict:
         if m:
             if world is None:
                 perf.clear()
+                ring.clear()
             world = m
             continue
         m = _SWAP_RE.match(line)
@@ -225,6 +231,10 @@ def parse_vulkan_log(text: str) -> dict:
         "perf_samples": len(perf),
         "perf_frame_ms": _mean([p[0] for p in perf]),
         "fence_ms": _mean([p[1] for p in perf]),
+        "ring_peak_mb": max(r[0] for r in ring) if ring else None,
+        "ring_flushes": sum(r[1] for r in ring) if ring else None,
+        "staging_peak_mb": max(r[2] for r in ring) if ring else None,
+        "staging_flushes": sum(r[3] for r in ring) if ring else None,
         "rt_samples": len(rt),
         "rt_total_ms": _mean(totals),
         "rt_passes": {name: _mean(values) for name, values in sorted(passes.items())},
@@ -1078,6 +1088,9 @@ def print_bench(summary: dict):
     print(f"\n{summary['name']}: {p['frames']} frames, {v['render_resolution']} (output {v['output_resolution']})")
     print(f"  frame avg {_fmt(p['avg_ms'])} ms  p50 {_fmt(p['p50_ms'])}  p99 {_fmt(p['p99_ms'])}  fps {_fmt(p['fps'])}")
     print(f"  perf frame {_fmt(v['perf_frame_ms'])} ms  fence wait {_fmt(v['fence_ms'])} ms  RT total {_fmt(v['rt_total_ms'])} ms")
+    if v.get("ring_peak_mb") is not None:
+        print(f"  frame ring peak {v['ring_peak_mb']:.1f} MB, {v['ring_flushes']} flushes; "
+              f"staging peak {v['staging_peak_mb']:.1f} MB, {v['staging_flushes']} flushes")
     if v["rt_passes"]:
         print("  RT passes: " + ", ".join(f"{k} {val:.2f}" for k, val in v["rt_passes"].items() if val >= 0.005))
     if p["focus_lost"]:
