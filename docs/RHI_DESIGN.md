@@ -1277,6 +1277,18 @@ After the adaptive rays the lights pass still took 1.0 ms at TAAU or DLSS 67 % o
 - **Image:** converged captures (`--capture-preroll 30`) against adaptive, with two adaptive captures as noise reference: at most 0.001 % of the pixels above 8/255. The static spawn views shift by 1-4/255 under TAAU (mean error 0.010 vs 0.000 noise), up to 20/255 under DLSS on the edges of the glowing panels and ceiling lights: the residual noise of the averaged single rays. With a moving camera (`OPENW3D_CAPTURE_DOLLY="0.1 0.05 0"`) the same places differ by up to 46/255 (DLSS), mean error at most 0.018, at most 0.004 % of the pixels above 8/255; no ghosting trail was visible in the heatmaps, only faint noise on lit walls near glowing surfaces. Small enough to keep it on by default; `OPENW3D_RT_LIGHT_RAYS=2` brings the old image back.
 - Not measured: FSR (no FidelityFX SDK in the cross build), and fights (muzzle flashes are point lights with one ray each, not affected).
 
+## RT scene only on frames that trace (2026-12-25)
+
+`RtEnabled` is true as soon as volumetric smoke is on, and smoke is on by default while every other ray traced feature is off. So with the default settings the whole RT scene was built every frame (per-draw recording, BLASes of every skinned mesh with fresh buffers, material table, TLAS: profile mark "scene" 0.21 ms GPU) although the smoke pass, its only reader, returns at once on the many frames without smoke.
+
+- **Change:** `Rt_End_World` asks `Rt_Scene_Wanted()` after `Tree_Trace`. It is true when any pass that traces every frame is on (water, emissive or dynamic lights, soft/lit particles, volumetric fog, debug view, shadows/AO, reflections, GI, relight or surface detail), when this frame has smoke or fire particles (`RtSmokeParticles`, filled during the world pass; the dust of recent blasts is now added there too, `Fire_Add_Dust` moved out of `Rt_Smoke_Pass`), or while fire sparks are alive. Otherwise the frame drops the pending builds of skinned meshes and their BLAS entries, skips the instance list, `Rt_Write_Materials` and the TLAS build, leaves `RtTlasValid` false (so no pass runs), and calls `Fire_Sparks_Pass` only for its bookkeeping (it returns before any work). `RtPersistent` is pruned with the eviction every 64 frames instead.
+- **Kept on idle frames:** `Rt_Record_Draw` still records every draw (persistent prelit instances, BLAS `LastFrame`), `Tree_Trace` keeps the trees' shadow bookkeeping, and BLASes of new static geometry are still built once. So the first frame with smoke has no backlog: it does what every frame did before.
+- **Stale TLAS:** every reader of the TLAS descriptor is a pass in step 5 of `Rt_End_World`, gated by `RtTlasValid`, except lit particles (previous TLAS of the slot through `frame.TlasBuilt`), and soft particles force the scene on. The relit rocks check (`vk_rocks.cpp`) also needs relighting, which forces it on.
+- **Switch:** `OPENW3D_RT_IDLE_SKIP=0` builds the scene every frame as before.
+- **Result** (`docs/BENCHMARK.md`): with default settings at the C&C_Field spawn the frame is CPU-bound on the reference machine; 1.63 -> 1.54 ms at 1920x1080, 1.86 -> 1.72 ms at 3440x1440, now within 0.05 ms of volumetric smoke off. With smoke on screen unchanged. The first traced frame of a session costs about 0.8 ms once (the TLAS, instance and scratch buffers of the frame slots are created then, not at level load).
+- **Image:** captures match the old path within run-to-run noise; smoke is still traced when it appears.
+- **Not checked:** the Khronos validation layer (not installed on the test machine; td follow-up).
+
 ## Verification
 
 `tests/render/rendiff.py` against `captures/baseline_d3d9_v2/<map>` (5 maps × 8 views).

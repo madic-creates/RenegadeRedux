@@ -546,6 +546,7 @@ private:
 	bool RtEnabled = false;
 	int RtDebugView = 0;			// OPENW3D_RT_DEBUG: 1 colour check, 2 numbers
 	bool RtTlasValid = false;
+	bool RtIdleSkip = true;			// OPENW3D_RT_IDLE_SKIP=0: build the TLAS every frame, even when no pass traces
 	uint32_t RtFrameCounter = 0;
 	VkDeviceSize RtScratchAlignment = 256;
 	std::unordered_map<uint64_t, RtBlas> RtBlases;
@@ -1022,6 +1023,7 @@ private:
 	bool Rt_Record_Draw(D3DPRIMITIVETYPE type, INT base_vertex, UINT min_index, UINT num_vertices, UINT start_index, UINT prim_count);
 	void Rt_Begin_Frame(void);
 	void Rt_End_World(VkCommandBuffer cmd);
+	bool Rt_Scene_Wanted(void) const;
 	void Rt_Debug_Pass(VkCommandBuffer cmd);
 	void Rt_Lighting_Passes(VkCommandBuffer cmd);
 	void Rt_Gather_Lights(void);

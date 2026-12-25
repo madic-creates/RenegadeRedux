@@ -108,9 +108,6 @@ void Device::AddVolumeParticles(RhiBaseTexture * /*texture*/, UINT count, const 
 */
 void Device::Rt_Smoke_Pass(VkCommandBuffer cmd)
 {
-	if (FireOn) {
-		Fire_Add_Dust();
-	}
 	if (RtSmokeParticles.empty() || RtSmokePipeline == VK_NULL_HANDLE) {
 		RtSmokeParticles.clear();
 		return;

@@ -549,6 +549,9 @@ bool Device::Create_Rt_Resources(void)
 		WaterOn = false;
 	}
 	Create_Weather();
+	if (const char *idle = getenv("OPENW3D_RT_IDLE_SKIP")) {
+		RtIdleSkip = atoi(idle) != 0;
+	}
 	RtEnabled = WaterOn || EmissiveLightsOn || DynamicLightsOn || SoftParticles || VolumetricOn || SmokeOn || RtDebugView != 0 || Rt_Lighting_On() || Rt_Reflections_On() || Rt_Gi_On() || Rt_Relight_On();
 	Log("RT: scene %s; shadows %d (%d rays, strength %.2f, local lights %.2f), AO %.2f (%d rays, %.1f m), denoise %d, reflections %.2f, indirect %.2f (%d rays, %.0f m)%c", RtEnabled ? "on" : "off (no ray traced pass enabled)",
 		RtShadowMode, RtShadowSamples, RtShadowStrength, RtShadowMode != 0 ? RtLocalShadowStrength : 0.0f, RtAoStrength, RtAoSamples, RtAoRadius, RtDenoisePasses, RtReflectStrength, RtGiStrength, RtGiSamples, RtGiRange, 10);
@@ -1053,6 +1056,25 @@ void Device::Rt_Update_Particle_Set(void)
 }
 
 /*
+** Does a pass trace rays this frame? With only volumetric smoke on (the default settings) the smoke
+** pass is the only one, and most frames have no smoke: then the TLAS, the material table and the
+** BLASes of skinned meshes are not built. Called after the world pass, when this frame's smoke and
+** fire particles (and the dust of recent blasts) are known.
+*/
+bool Device::Rt_Scene_Wanted(void) const
+{
+	if (!RtIdleSkip || WaterOn || EmissiveLightsOn || DynamicLightsOn || SoftParticles || VolumetricOn || RtDebugView != 0 ||
+		Rt_Lighting_On() || Rt_Reflections_On() || Rt_Gi_On() || Rt_Relight_On()) {
+		return true;
+	}
+	if (!RtSmokeParticles.empty()) {
+		return true;
+	}
+	// Fire sparks keep simulating (and mask the upscaler) for a while after a blast.
+	return FireOn && (FireParticles > 0 || !FireBlasts.empty() || FireTime < FireSparksUntil);
+}
+
+/*
 ** End of the world pass: build new BLASes, the TLAS, then run the passes that trace rays.
 */
 void Device::Rt_End_World(VkCommandBuffer cmd)
@@ -1092,6 +1114,22 @@ void Device::Rt_End_World(VkCommandBuffer cmd)
 	Rt_Mark(cmd, nullptr);
 
 	Tree_Trace();
+	if (FireOn) {
+		Fire_Add_Dust();		// (into the smoke list: decides whether this frame traces)
+	}
+	const bool trace = Rt_Scene_Wanted();
+	if (!trace) {
+		// Nothing traces: skinned meshes (new vertices every frame) are not built. Static geometry still
+		// is, once, so the first frame that traces again has no backlog.
+		RtPending.erase(std::remove_if(RtPending.begin(), RtPending.end(), [this](const RtPendingBuild &pending) {
+			const auto found = RtBlases.find(pending.Key);
+			return found == RtBlases.end() || found->second.Transient;
+		}), RtPending.end());
+		for (uint64_t key : RtTransientKeys) {
+			RtBlases.erase(key);		// (never built: nothing to free)
+		}
+		RtTransientKeys.clear();
+	}
 
 	// 1. BLAS builds for new geometry (one batch).
 	if (!RtPending.empty()) {
@@ -1207,7 +1245,8 @@ void Device::Rt_End_World(VkCommandBuffer cmd)
 	}
 
 	// 2. Instances of this frame plus the prelit ones drawn recently (BLASes that failed to build are skipped).
-	for (auto it = RtPersistent.begin(); it != RtPersistent.end();) {
+	RtTlasValid = false;
+	for (auto it = RtPersistent.begin(); trace && it != RtPersistent.end();) {
 		if (RtFrameCounter - it->second.LastFrame > RT_PERSIST_FRAMES) {
 			it = RtPersistent.erase(it);
 			continue;
@@ -1223,10 +1262,12 @@ void Device::Rt_End_World(VkCommandBuffer cmd)
 		++it;
 	}
 	std::vector<uint32_t> material_of_record;
-	Rt_Write_Materials(RtFrameInstances, material_of_record);
 	std::vector<VkAccelerationStructureInstanceKHR> instances;
-	instances.reserve(RtFrameInstances.size());
-	for (size_t r = 0; r < RtFrameInstances.size(); ++r) {
+	if (trace) {
+		Rt_Write_Materials(RtFrameInstances, material_of_record);
+		instances.reserve(RtFrameInstances.size());
+	}
+	for (size_t r = 0; trace && r < RtFrameInstances.size(); ++r) {
 		const RtInstanceRecord &record = RtFrameInstances[r];
 		auto found = RtBlases.find(record.Key);
 		if (found == RtBlases.end() || found->second.Address == 0) {
@@ -1261,7 +1302,6 @@ void Device::Rt_End_World(VkCommandBuffer cmd)
 				t.matrix[2][0], t.matrix[2][1], t.matrix[2][2], t.matrix[2][3], 10);
 		}
 	}
-	RtTlasValid = false;
 	if (!instances.empty()) {
 		const VkDeviceSize instance_bytes = instances.size() * sizeof(VkAccelerationStructureInstanceKHR);
 		if (frame.Instances.Size < instance_bytes) {
@@ -1338,6 +1378,9 @@ void Device::Rt_End_World(VkCommandBuffer cmd)
 	// 4. Evict geometry nobody drew for a while (another level, destroyed objects, relocked buffers).
 	if ((RtFrameCounter & 63) == 0) {
 		Forget_Old_Geometry();
+		for (auto it = RtPersistent.begin(); !trace && it != RtPersistent.end();) {
+			it = RtFrameCounter - it->second.LastFrame > RT_PERSIST_FRAMES ? RtPersistent.erase(it) : std::next(it);	// (step 2 does it when tracing)
+		}
 		for (auto it = RtBlases.begin(); it != RtBlases.end();) {
 			if (RtFrameCounter - it->second.LastFrame > RT_EVICT_FRAMES) {
 				if (it->second.As != VK_NULL_HANDLE) {
@@ -1406,6 +1449,8 @@ void Device::Rt_End_World(VkCommandBuffer cmd)
 		if (RtDebugView != 0) {
 			Rt_Debug_Pass(cmd);
 		}
+	} else if (!trace) {
+		Fire_Sparks_Pass(cmd);		// nothing alive: only clears this frame's fire bookkeeping
 	}
 	if (RtQueryPool != VK_NULL_HANDLE) {
 		vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, RtQueryPool, 2 * FrameIndex + 1);

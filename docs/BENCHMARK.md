@@ -178,3 +178,24 @@ Findings:
 - The lights pass halves (-0.50 ms) at both; every other pass is equal. Frame -0.46 / -0.48 ms (13 % / 9.5 %).
 - The 4.6 ms p99 of the first TAAU run is a single burst of slow frames 45-47 s into the run; the repeat run has 3.5 ms.
 - Image check (`rrtest.py diff --noise`, two adaptive captures as noise reference, `--capture-preroll 30`): converged, at most 0.001 % of the pixels above 8/255; static spawn views 1-4/255 off under TAAU, up to 20/255 under DLSS around glowing panels and ceiling lights. Moving camera (`OPENW3D_CAPTURE_DOLLY="0.1 0.05 0"`): up to 46/255 under DLSS, mean error at most 0.018, at most 0.004 % above 8/255. No upscaler: default and `OPENW3D_RT_LIGHT_RAYS=2` are the same mode; the static spawn views are pixel-identical, the rest is the known foliage noise.
+
+## RT scene with default settings (2026-12-25)
+
+What the RT scene costs on a fresh install, where volumetric smoke is the only ray traced feature (and so switches the scene on), and the change that builds it only on frames that trace (docs/RHI_DESIGN.md "RT scene only on frames that trace"). Cross build with the tool, C&C_Field spawn, `rrtest.py bench` (60 s, Reflex off), `--upscaler none --render-scale 1`. Default settings without touching the player's INI: a temp INI in the game folder with only the window size, language and sound device (`--ini td-f5ed7f_def1080.ini`, `td-f5ed7f_def1440.ini`), so every option takes its default from code (smoke, grass, HD textures on; RT features, lights, bump maps, HDR, soft particles, water, fog off). 1920x1080 is a window, 3440x1440 borderless. "Smoke off" is `OPENW3D_SMOKE=0` (RT scene off). Old = the commit before; the new build with `OPENW3D_RT_IDLE_SKIP=0` gives the same numbers (1.86 ms, scene 0.22 ms at 3440x1440). Run names `td-f5ed7f_<old|new|ctl>_<def|nosmoke|smoke>...` under `build/rrtest/`.
+
+| Run | Frame | p99 | `perf` frame | Fence wait | "scene" GPU |
+|---|---:|---:|---:|---:|---:|
+| 1920x1080, defaults, old | 1.63 ms | 2.0 ms | 1.54 ms | 0.00 ms | 0.21 ms |
+| 1920x1080, defaults, new | 1.54 ms | 1.9 ms | 1.46 ms | 0.00 ms | 0 (not built) |
+| 1920x1080, smoke off (old / new) | 1.51 / 1.50 ms | 1.8 ms | 1.42 / 1.41 ms | 0.00 ms | |
+| 3440x1440, defaults, old | 1.86 ms | 2.2 ms | 1.81 ms | 0.06 ms | 0.22 ms |
+| 3440x1440, defaults, new | 1.72 ms | 2.1 ms | 1.65 ms | 0.01 ms | 0 (not built) |
+| 3440x1440, smoke off (old / new) | 1.67 / 1.67 ms | 2.1 ms | 1.62 ms | 0.02 ms | |
+| 3440x1440, smoke in view, old path | 2.61 ms | 4.2 ms | 2.60 ms | 0.60 ms | 0.22 ms (`smoke+fire` 0.90) |
+| 3440x1440, smoke in view, new | 2.61 ms | 4.2 ms | 2.60 ms | 0.60 ms | 0.22 ms (`smoke+fire` 0.90) |
+
+- With default settings this machine is CPU-bound (fence wait about 0), so the frame time is the CPU's. The RT scene cost 0.12 ms per frame at 1080 and 0.19 ms at 3440x1440 on the CPU (recording, skinned-mesh copies, material table, TLAS instances), plus 0.21-0.22 ms of GPU time that hid behind the CPU here. The new build is within 0.05 ms of smoke off at the spawn; the rest is the per-draw recording that stays (it keeps the static scene current so the first smoky frame has no backlog). On a slower CPU the saving should be larger; on a small GPU the 0.2 ms of builds weigh more.
+- Smoke in view: `OPENW3D_CAPTURE_EFFECTS=Explosion_Barrel_Toxic OPENW3D_CAPTURE_EMITTER=e_dsp_smokebig` (a lasting wreck plume at the spawn), 45 s. Every frame traces, so both builds do the same work. A first pair differed by 0.08 ms (new 2.69 ms, `smoke+fire` 0.99 vs 0.90 ms: the random particles); repeated in the other order, both 2.61 ms.
+- First smoky frame: the same explosion one frame before the logged play starts (`OPENW3D_CAPTURE_EFFECTS_FRAMES=1`, `--skip 0`). The first traced frame takes 2.8 ms and the next 2.3 ms against 2.0 ms around it; that is the frame slots' TLAS, instance and scratch buffers being created on first use (before, at level load). Not a backlog: static BLASes are built while idle. Later smoke onsets cost what a frame of the old path did.
+- In the new build the `RT profile` lines average traced frames only (the "scene" mark is not written on idle frames), so `rrtest.py` summaries show RT totals of smoky frames.
+- Image check: `rrtest.py diff` of captures new vs old path with two old captures as noise reference flagged four views by a few pixels (at most 0.006 % above 8/255), but two captures of the new build differ from each other just as much (0.006 %, max 157/255 on foliage), so all of it is run-to-run noise. Smoke captures (random particles) look the same.
