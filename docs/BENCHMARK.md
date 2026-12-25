@@ -690,6 +690,9 @@ All improvements of the visual upgrade phase 2 (`docs/plans/2026-12-25-visual-up
 
 VU-18 runs inside the HDR tone map pass, which `--visual-defaults` leaves off (HDR defaults to off in code): its benches and captures add `--hdr on`. Runs `vu18_<islands|field>_<on|off>` under `build/rrtest/`, copies in `~/renegade-captures/td-170d18/bench/`. The tone map has no row of its own in the `RT profile`; the few extra ALU per pixel do not show in the frame time.
 
+VU-01 is the first RT item that turns the RT lighting pipeline on by itself: with AO on, the surface pass, the lighting rays and the denoise filter run every frame (`Rt_Lighting_On`), so its cost is the whole pipeline, not only the AO rays. VU-02 (RT sun shadows) runs in the same lighting pass and pays only its extra rays on top. Field costs three times Islands (more geometry in the AO radius at the spawn point, slower rays). A Field run with `OPENW3D_RT_AO_SAMPLES=2` instead of 4 gave 4.47 ms (+1.78 ms, rays 0.67 ms), a follow-up issue weighs that against the noise. Runs `vu01_<islands|field>_<on|off>` (and `vu01_field_on_s2`), copies in `~/renegade-captures/td-59efc6/bench/`.
+
 | Item | Toggle (default) | Islands ms | Field ms | Running total Islands / Field | Date | Build |
 |---|---|---:|---:|---|---|---|
 | VU-18 filmic tone mapping and grading (needs HDR) | `--filmic` (on) | 0.00 (2.49 on / 2.50 off, -0.01, noise) | 0.00 (2.69 / 2.68, +0.00) | 0.00 / 0.00 | 2026-12-25 | `1f787f7a` |
+| VU-01 RT ambient occlusion (needs ray queries) | `--rt-ao` (on) | 0.80 (3.30 on / 2.50 off; RT lighting pass 0.24 + filter 0.18 + surface 0.17) | 2.43 (5.12 / 2.69; rays 1.33 + filter 0.48 + surface 0.47) | 0.80 / 2.43 | 2026-12-25 | `76ea513e` |

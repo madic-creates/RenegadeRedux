@@ -1382,6 +1382,16 @@ VU-18 of the visual upgrade (`docs/visual-audit.md` finding 19): the HDR tone ma
 - **RT / non-RT:** the same; the tone map is a plain compute pass (verified with `OPENW3D_RT=0`).
 - **Result:** every view of the visual set changes over noise (`diff-set vu18_before vu18_after`); by eye the Islands grass is less lime and the sky less orange, the interior green is tamed, Field is cooler with slightly deeper darks, units on `field_shadow_wall` and `int_barracks_e` stay as visible as before. Cost: see `docs/BENCHMARK.md` "Visual upgrade budget". Captures: `~/renegade-captures/td-170d18/`.
 
+## RT ambient occlusion by default (2026-12-25)
+
+VU-01 of the visual upgrade (`docs/visual-audit.md`): ray traced AO existed but defaulted to off, so the interiors kept the flat 2002 look with no contact shadow where walls meet floor and ceiling.
+
+- **Change:** `DEFAULT_RT_AO` = 1 (`useroptions.cpp`, INI `RayTracedAO`). The AO strength and radius come from `Code/ww3d2/rhi/vulkan/vk_rt_defaults.h` (`RT_AO_STRENGTH` 0.6, `RT_AO_RADIUS` 2 m) instead of literals in `vk_raytrace.cpp` / `vk_device.h`. `rt_lighting.comp` clamps the AO factor to a readability floor, `ao = max(1 - strength * occlusion, AO_FLOOR)`; the floor is specialization constant 3 of the lighting pipeline (the push constants are full at 128 bytes), set from `RT_AO_FLOOR` = 0.35. The CPU reference is `Ao_Apply` in the same header, tested by `tests/ww3d2/RtDefaultsTests.cpp`.
+- **Constants:** strength 0.6 and radius 2 m kept from before: judged by eye on `int_ref_corridor`, `int_barracks_e`, `int_barracks_n`, `int_wf_mct`, `islands_shadow_wall`, `snow_overhang_light`, they give visible contact shadows at wall bases, ceiling corners and under overhangs without darkening open ground or crushing a corridor. The floor (35 % of the light kept in a fully occluded spot, so a soldier in a doorway stays visible) only bites above strength 0.65, i.e. for `OPENW3D_RT_AO` overrides up to 1.
+- **Toggle and default:** `--rt-ao on|off`, INI `RayTracedAO`, checkbox on the ray tracing options; default on. Env for tuning: `OPENW3D_RT_AO` (1 = default strength, or the strength 0..1), `OPENW3D_RT_AO_RADIUS`, `OPENW3D_RT_AO_SAMPLES` (4).
+- **RT / non-RT:** the option only acts with ray queries; without them `RtEnabled` stays false, no RT scene is built and the frame is unchanged (`--env OPENW3D_RT=0`: interior views bit for bit identical with the option on and off, `Ray tracing: off (OPENW3D_RT=0)` in `vulkan.log`).
+- **Result:** every RT view changes over noise except `islands_beach_n` (open beach, nothing within 2 m); biggest on `int_wf_mct`, `int_ref_corridor`, `field_shadow_wall`, `islands_shadow_wall`. Cost: AO on alone runs the whole RT lighting pipeline (surface, rays, denoise), +0.80 ms Islands, +2.43 ms Field, see `docs/BENCHMARK.md` "Visual upgrade budget". Captures: `~/renegade-captures/td-59efc6/`.
+
 ## Verification
 
 `tests/render/rendiff.py` against `captures/baseline_d3d9_v2/<map>` (5 maps × 8 views).

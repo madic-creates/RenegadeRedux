@@ -423,7 +423,7 @@ bool Device::Create_Rt_Resources(void)
 	// Video options (Rhi_Set_Ray_Traced_*), overridden by the environment.
 	const char *shadows = getenv("OPENW3D_RT_SHADOWS");
 	RtShadowMode = shadows != nullptr ? atoi(shadows) : (Rhi_Get_Ray_Traced_Shadows() ? 1 : 0);
-	RtAoStrength = Rhi_Get_Ray_Traced_AO() ? 0.6f : 0.0f;
+	RtAoStrength = Rhi_Get_Ray_Traced_AO() ? RT_AO_STRENGTH : 0.0f;
 	RtShadowDebug = getenv("OPENW3D_RT_SHADOW_DEBUG") ? atoi(getenv("OPENW3D_RT_SHADOW_DEBUG")) : 0;
 	auto env_float = [](const char *name, float value, float low, float high) {
 		const char *text = getenv(name);
@@ -440,7 +440,7 @@ bool Device::Create_Rt_Resources(void)
 	if (ao != nullptr) {
 		// 1 = on at the default strength, or the strength itself (0..1)
 		const float value = float(atof(ao));
-		RtAoStrength = value >= 1.0f ? 0.6f : std::max(value, 0.0f);	// 0 = off
+		RtAoStrength = value >= 1.0f ? RT_AO_STRENGTH : std::max(value, 0.0f);	// 0 = off
 	}
 	RtAoRadius = env_float("OPENW3D_RT_AO_RADIUS", RtAoRadius, 0.1f, 20.0f);
 	RtShadowSamples = env_int("OPENW3D_RT_SHADOW_SAMPLES", RtShadowSamples, 1, 16);
@@ -470,10 +470,10 @@ bool Device::Create_Rt_Resources(void)
 	RtRelightDetailOnly = env_int("OPENW3D_RT_RELIGHT_DETAIL_ONLY", 1, 0, 1) != 0;
 	RtDenoisePasses = env_int("OPENW3D_RT_DENOISE", RtDenoisePasses, 0, 5);
 	RtSunAngle = env_float("OPENW3D_RT_SUN_ANGLE", RtSunAngle, 0.0f, 0.2f);
-	// Fixed settings of the lighting pass as specialization constants (ids 0..2).
-	struct { int32_t shadow_samples, ao_samples; float sun_angle; int32_t list; } spec_data = { RtShadowSamples, RtAoSamples, RtSunAngle, RT_TILES_LIGHT };
-	const VkSpecializationMapEntry spec_entries[4] = { { 0, 0, 4 }, { 1, 4, 4 }, { 2, 8, 4 }, { 10, 12, 4 } };
-	const VkSpecializationInfo spec = { 4, spec_entries, sizeof(spec_data), &spec_data };
+	// Fixed settings of the lighting pass as specialization constants (ids 0..3; the tile list, id 10, is shared with denoise).
+	struct { int32_t shadow_samples, ao_samples; float sun_angle; int32_t list; float ao_floor; } spec_data = { RtShadowSamples, RtAoSamples, RtSunAngle, RT_TILES_LIGHT, RT_AO_FLOOR };
+	const VkSpecializationMapEntry spec_entries[5] = { { 0, 0, 4 }, { 1, 4, 4 }, { 2, 8, 4 }, { 10, 12, 4 }, { 3, 16, 4 } };
+	const VkSpecializationInfo spec = { 5, spec_entries, sizeof(spec_data), &spec_data };
 	RtLightingPipeline = Rt_Compute_Pipeline(Dev, RtLayout, rt_lighting_comp_spv, sizeof(rt_lighting_comp_spv), &spec);
 	const VkSpecializationMapEntry list_entry = { 10, 12, 4 };
 	const VkSpecializationInfo list_spec = { 1, &list_entry, sizeof(spec_data), &spec_data };

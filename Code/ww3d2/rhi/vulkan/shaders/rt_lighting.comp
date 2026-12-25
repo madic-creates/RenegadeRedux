@@ -19,7 +19,7 @@
 //     engine lit them with the sun. Prelit surfaces (mode 1) only get shadows of dynamic casters, and only
 //     where no static geometry blocks the sun (there the baked lighting already is the shadow). Mode 2
 //     tests everything everywhere (comparison);
-//   - AO rays (cosine-weighted, AO radius) darken by how close the surroundings are.
+//   - AO rays (cosine-weighted, AO radius) darken by how close the surroundings are, never below AO_FLOOR.
 // Pixels the primary ray does not find are left alone: surfaces missing from the scene (effects) and the
 // first-person weapon (drawn with its own projection, so its depth does not give a world position).
 
@@ -28,6 +28,7 @@ layout(local_size_x = 8, local_size_y = 8) in;
 layout(constant_id = 0) const int SHADOW_SAMPLES = 1;
 layout(constant_id = 1) const int AO_SAMPLES = 4;
 layout(constant_id = 2) const float SUN_ANGLE = 0.02;	// angular radius of the sun disc (radians)
+layout(constant_id = 3) const float AO_FLOOR = 0.35;	// readability floor of the AO factor (vk_rt_defaults.h RT_AO_FLOOR)
 
 layout(set = 0, binding = 0) uniform sampler2D scene_depth;
 layout(set = 0, binding = 1) uniform accelerationStructureEXT scene;
@@ -382,7 +383,7 @@ void main()
 				occlusion += 1.0 - rayQueryGetIntersectionTEXT(query, true) / radius;
 			}
 		}
-		ao = 1.0 - pc.params.z * occlusion / float(AO_SAMPLES);
+		ao = max(1.0 - pc.params.z * occlusion / float(AO_SAMPLES), AO_FLOOR);	// Ao_Apply
 	}
 	imageStore(result, p, vec4(shadow, ao, distance, 1.0));
 }

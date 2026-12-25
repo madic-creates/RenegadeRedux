@@ -93,7 +93,7 @@ cRegistryBool		cUserOptions::DoneClientBandwidthTest(			APPLICATION_SUB_KEY_NAME
 
 // Code defaults of the options outside the enhancement table that --visual-defaults also resets.
 static const int DEFAULT_RT_SHADOWS = 0;
-static const int DEFAULT_RT_AO = 0;
+static const int DEFAULT_RT_AO = 1;	// only acts with ray queries (RtEnabled stays false without them)
 static const int DEFAULT_RT_REFLECTIONS = 0;
 static const int DEFAULT_RT_GI = 0;
 static const int DEFAULT_RT_RELIGHT = 0;

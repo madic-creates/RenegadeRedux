@@ -21,6 +21,7 @@
 #include "vk_common.h"
 #include "vk_draw_perf.h"
 #include "vk_draw_state.h"
+#include "vk_rt_defaults.h"
 
 #include <chrono>
 #include <mutex>
@@ -988,7 +989,7 @@ private:
 	uint32_t RtGpuMsCount = 0;
 	GpuImage RtMask[2];			// render res, RGBA16F: r shadow darkening, g AO factor, b view distance, a surface found
 	float RtAoStrength = 0.0f;		// OPENW3D_RT_AO: how much an occluded pixel darkens (0 = AO off)
-	float RtAoRadius = 2.0f;		// OPENW3D_RT_AO_RADIUS (metres)
+	float RtAoRadius = RT_AO_RADIUS;	// OPENW3D_RT_AO_RADIUS (metres)
 	int RtShadowSamples = 1;		// OPENW3D_RT_SHADOW_SAMPLES: shadow rays per pixel (sun disc)
 	int RtAoSamples = 4;			// OPENW3D_RT_AO_SAMPLES: AO rays per pixel
 	int RtDenoisePasses = 3;		// OPENW3D_RT_DENOISE: a-trous passes (0 = raw)

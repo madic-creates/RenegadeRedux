@@ -66,6 +66,10 @@ w3d_add_test(ww3d2_filmic_tests
     SOURCES ww3d2/FilmicTests.cpp)
 target_include_directories(ww3d2_filmic_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan")
 
+w3d_add_test(ww3d2_rt_defaults_tests
+    SOURCES ww3d2/RtDefaultsTests.cpp)
+target_include_directories(ww3d2_rt_defaults_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan")
+
 # Enhancement options table (portable, no Vulkan).
 w3d_add_test(ww3d2_enhancement_table_tests
     SOURCES ww3d2/EnhancementTableTests.cpp)
