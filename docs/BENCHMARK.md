@@ -18,7 +18,7 @@ $R diff td-1234_cap_old td-1234_cap_new
 $R bench td-1234_rel --exe renegade.exe -- --upscaler dlss --render-scale 0.67   # the installed release, started the same way
 ```
 
-- `bench <name>` is the run below (`--seconds`, default 60, `--map`, default `C&C_Field.mix`) with the three environment variables set; `--env K=V` adds more. It prints and stores in `summary.json`: average, p50 and p99 frame time over the play.log frames with focus = 1 and combat = 1 minus the first 60 (`--skip`), the `perf:` frame and fence wait and the `RT profile` per-pass averages over the last two thirds of the run, and the render resolution. If play.log shows a focus loss it runs once more; a second loss gives exit code 3.
+- `bench <name>` is the run below (`--seconds`, default 60, `--map`, default `C&C_Field.mix`) with the three environment variables set; `--env K=V` adds more. It prints and stores in `summary.json`: average, p50 and p99 frame time over the play.log frames with focus = 1 and combat = 1 minus the first 60 (`--skip`), the `perf:` frame and fence wait and the `RT profile` per-pass averages over the last two thirds of the run, the frame ring and staging peak and flush count over all in-game `perf:` lines, and the render resolution. If play.log shows a focus loss it runs once more; a second loss gives exit code 3.
 - `compare <a> <b>` prints both summaries side by side with deltas (passes that are zero in both runs are left out).
 - `capture <name>` takes the 8 views; `diff <a> <b>` runs `rendiff.py` and adds the largest channel difference per view (rendiff's report also has it now, `--json` writes it machine-readable). `diff <a> <b> --noise <c> <d>` also diffs two captures of the same build and marks views of a vs b that exceed that run-to-run noise (exit code 1 then).
 - Run-to-run noise of two captures of the same build (2026-12-25, cross build, own settings): at most 0.006 % of the pixels above 8/255, mean error at most 0.002, but single pixels up to 83/255 on swaying foliage and grass, so judge a max diff only against the noise reference.
@@ -53,7 +53,7 @@ Variations used so far: RT features with `--rt-shadows|--rt-ao|--rt-reflections|
 ## Reading the results
 
 - `bench_x/play.log`: per-frame wall time. Use only frames with focus = 1 and combat = 1, skip the first ~60.
-- `_vulkan.log`, `perf:` lines (every 300 frames): average frame interval and where the CPU waited. A large `fence` wait means the CPU waits for the GPU (GPU-bound); frame minus fence wait is roughly the CPU's own time.
+- `_vulkan.log`, `perf:` lines (every 300 frames): average frame interval and where the CPU waited. A large `fence` wait means the CPU waits for the GPU (GPU-bound); frame minus fence wait is roughly the CPU's own time. The tail gives the highest use of the per-frame ring (vertices, indices, draw constants) and of the staging buffer (uploads) in those 300 frames, and how often a full one forced a mid-frame `Flush_And_Wait` (submit, then wait for the GPU). The first line also covers everything since the start (menu, level load).
 - `_vulkan.log`, `RT profile (ms):` lines (every 60 frames): GPU time of each ray traced pass at the render resolution in brackets (`vk_profile.cpp`), then after the total the `world raster` (all world draws, from the start of the world phase to the ray traced passes; not part of the total).
 
 ## Baseline (2026-12-24, release 0.2.0)
@@ -433,3 +433,21 @@ So about 0.9 ms is the ray query itself and alpha tests of foliage cost nothing 
 
 - The first DLSS pair ran with the new build in a slower state of every pass (`scene` 0.27, `lights` 0.55 ms against 0.22 / 0.50), so the second pair (old and new back to back) is the one to read: -0.07 ms. Frame times drift between runs; compare the pass.
 - Image check (`rrtest.py diff --noise`, two captures of the old build as reference): within noise except two static spawn views. `spawn_w` changes on the floor at the bottom right next to the held weapon (max 23/255, mean 0.005): an object of the scene in front of the floor that the picture does not show (the player's body or the weapon's scene copy) used to stop the ray before the depth, so the floor there had no surface and no surface detail; now it has. `spawn_n` has single scattered pixels (max 20/255, mean 0.001).
+
+## Frame ring and staging buffer use (2026-12-25)
+
+Question: does any frame hit the mid-frame flush that `Allocate_Ring` (`vk_draw.cpp`) and `Allocate_Staging` (`vk_device.cpp`) do when the 64 MB per-frame ring or the 64 MB staging buffer is full? `Flush_And_Wait` submits the frame and waits on its fence, so the GPU drains and the CPU stalls; it would show up as a p99 spike. The `perf:` line now carries the peak use of both buffers and the number of such flushes per 300 frames (see "Reading the results"); `rrtest.py bench` reports the maximum peak and the summed flushes over all in-game lines.
+
+Cross build (DLSS 67 %, user settings), `rrtest.py bench`, 60 s at the spawn. Runs `td-34256d_<map>` under `build/rrtest/`.
+
+| Map | Frame avg / p99 | Ring peak | Ring flushes | Staging peak, first line (start, menu, load) | Staging peak, play | Staging flushes |
+|---|---:|---:|---:|---:|---:|---:|
+| C&C_Field | 4.20 / 4.30 ms | 1.0 MB | 0 | 29.5 MB | 5.3 MB (second line), else 0.1-0.5 MB | 0 |
+| C&C_Islands | 4.30 / 4.40 ms | 0.4 MB | 0 | 7.8 MB | 5.3 MB (third line), else 0.1 MB | 0 |
+| C&C_City | 4.20 / 4.30 ms | 0.3 MB | 0 | 7.8 MB | 0.1 MB | 0 |
+
+Findings:
+- No mid-frame flush happens anywhere, from the program start through the level load to the end of play, on all three maps. The ring peaks at 1.0 MB, 1.6 % of `RING_SIZE`; the staging buffer at 29.5 MB (46 %) in the window that holds the Field level start, and at 0.1 MB per frame in steady play. That meets the close rule (no flush, ring below 50 %), so neither buffer was resized.
+- The ring is far larger than needed: a frame at the spawn copies under 1 MB of vertices, indices and constants. Shrinking it would save host-visible memory (2 x 64 MB) but not time; not done.
+- The counters stay in: one compare per ring or staging allocation, an increment only on a flush. They are logged only with `OPENW3D_PERF_LOG`.
+- Limits: spawn views only, no fight, no large vehicle battle or many particles in view (the harness cannot produce one). The staging headroom at level start on a map with more or larger textures (HD textures on) is the one place to watch; a flush there would happen during load, where it is acceptable.

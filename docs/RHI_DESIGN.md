@@ -1332,6 +1332,14 @@ The main pass of `rt_smoke.comp` tested every pixel's view ray against every smo
 - **Result:** frame -0.25 ms with DLSS 67 % (world raster 0.82 -> 0.58 ms), -0.27 ms natively at 3440x1440.
 - **Not checked:** crystals, tiberium ground and waterfalls by eye (not in the capture views; they keep the full module by construction), AMD/Intel GPUs, the Khronos validation layer. More pipelines: one lean copy per FFP pipeline key (31 at the Field spawn); the pipeline cache keeps that to first-use builds.
 
+## Frame ring and staging counters in the perf log (2026-12-25)
+
+`Allocate_Ring` and `Allocate_Staging` fall back to `Flush_And_Wait` (submit, wait for the GPU, reopen the frame) when the per-frame ring or staging buffer is full; nothing showed whether that ever happens.
+
+- **Change:** `Device` keeps the peak `RingUsed` / `StagingUsed` and counts the flushes each allocator forces (`PerfRingPeak`, `PerfStagingPeak`, `PerfRingFlushes`, `PerfStagingFlushes`). With `OPENW3D_PERF_LOG` the `perf:` line appends `ring peak <MB> flushes <n>, staging peak <MB> flushes <n>` and resets them; `rrtest.py bench` reports the maximum and the sum.
+- **Result:** no flush on Field, Islands or City from start to end of play; ring peak 1.0 MB of 64 MB, staging 29.5 MB at the Field level start and about 0.1 MB per frame in play (`docs/BENCHMARK.md`, "Frame ring and staging buffer use"). Buffer sizes unchanged.
+- **Switch:** none needed; the image is unchanged and the counters cost one compare per allocation.
+
 ## Verification
 
 `tests/render/rendiff.py` against `captures/baseline_d3d9_v2/<map>` (5 maps × 8 views).
