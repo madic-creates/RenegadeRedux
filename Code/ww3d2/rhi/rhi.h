@@ -425,6 +425,10 @@ void Rhi_Set_Enhancement(RhiEnhancement which, bool on);
 bool Rhi_Get_Enhancement(RhiEnhancement which);
 void Rhi_Set_Volumetric_Fog_Quality(int quality);		// 1 low, 2 medium, 3 high
 int Rhi_Get_Volumetric_Fog_Quality(void);
+// The map file of the level being loaded ("C&C_Islands.mix"): per-level colour grade (RhiEnhancement::FILMIC).
+// Read every frame; "" until a level is loaded.
+void Rhi_Set_Level_Name(const char *map_name);
+const char *Rhi_Get_Level_Name(void);
 
 // Creates the API entry object (Vulkan, the only backend); nullptr without a usable Vulkan 1.3 device.
 RhiInterface *Rhi_Create_Interface(void);

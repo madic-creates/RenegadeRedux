@@ -1691,7 +1691,7 @@ static const DialogResource dialog_IDD_CONFIG_ENHANCEMENTS = {
 // once one checkbox is visible. Worst case, all eight visible: last row bottom 35 + 10 = 45, note 52..62, i.e.
 // dialog y 59 + 62 = 121, far inside the 400x300 options screen and the tab control (59..255).
 static const DialogResourceControl controls_IDD_CONFIG_VISUAL_UPGRADE[] = {
-	{ CONTROL_BUTTON,     4,   0,  84,  10, IDC_FILMIC_CHECK, WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Filmic look *") },
+	{ CONTROL_BUTTON,     4,   0,  84,  10, IDC_FILMIC_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Filmic look *") },
 	{ CONTROL_BUTTON,     4,  12,  84,  10, IDC_CLOUDS_CHECK, WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Sunlit clouds *") },
 	{ CONTROL_BUTTON,     4,  24,  84,  10, IDC_AERIAL_HAZE_CHECK, WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Distance haze *") },
 	{ CONTROL_BUTTON,    92,   0,  84,  10, IDC_SHADOW_MAPS_CHECK, WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Shadow maps *") },

@@ -446,13 +446,19 @@ private:
 	float HdrBloomThreshold = 0.8f;		// OPENW3D_BLOOM_THRESHOLD: light above this blooms
 	float HdrShoulder = 0.9f;			// OPENW3D_HDR_SHOULDER: tone curve is the identity below this
 	float HdrExposure = 1.0f;			// OPENW3D_HDR_EXPOSURE
+	// Filmic tone mapping and per-level grade (vk_filmic.h, RhiEnhancement::FILMIC, OPENW3D_FILMIC): only with HDR.
+	bool FilmicOn = false;
+	float FilmicSaturation = -1.0f, FilmicContrast = -1.0f;	// OPENW3D_GRADE_SATURATION / _CONTRAST, < 0: the level's
+	std::string FilmicLevel;			// map the grade below was picked for
+	float FilmicGrade[4] = {}, FilmicBalance[4] = {}, FilmicExposure = 1.0f;
+	void Update_Filmic_Grade(void);
 	VkPipeline BloomDownPipeline = VK_NULL_HANDLE, BloomUpPipeline = VK_NULL_HANDLE, TonemapPipeline = VK_NULL_HANDLE;
 	GpuImage BloomDown[HDR_BLOOM_LEVELS], BloomUp[HDR_BLOOM_LEVELS], HdrOutput;
 	bool Create_Hdr_Resources(void);
 	void Destroy_Hdr_Resources(void);
 	bool Hdr_Ensure(GpuImage &image, unsigned width, unsigned height);
 	void Hdr_Dispatch(VkCommandBuffer cmd, VkPipeline pipeline, GpuImage &input, VkSampler sampler, GpuImage *second, GpuImage &output,
-		const float size[4], const float params[4]);
+		const float size[4], const float params[4], const float grade[4] = nullptr, const float balance[4] = nullptr);
 	void Hdr_Resolve(VkCommandBuffer cmd);
 	// Motion blur and depth of field (vk_post.cpp, --motion-blur / --depth-of-field).
 	VkPipeline PostFocusPipeline = VK_NULL_HANDLE, PostDofPipeline = VK_NULL_HANDLE, PostBlurPipeline = VK_NULL_HANDLE;

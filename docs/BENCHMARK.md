@@ -688,5 +688,8 @@ Run-to-run noise, `diff-set vu_base_rt vu_base_rt_noise` (largest value per entr
 
 All improvements of the visual upgrade phase 2 (`docs/plans/2026-12-25-visual-upgrade-phase2.md`, VU-01 to VU-20) together may cost at most about 3 ms per frame on the reference machine (RTX 5060 Ti, 3440x1440, DLSS 67 %), counted against row Islands/RT of "Visual upgrade baseline (2026-12-25)" at `islands_beach_n` and against the Field rows the same way. Each item gets one row when it lands: its cost is the frame time with the item on minus off (60 s bench each, `--visual-defaults`, everything else at code defaults) plus its own pass time from the `RT profile`. Items that default to off (VU-04 volumetric fog, VU-20 vignette and grain) and items that only run without ray tracing (VU-07, VU-08, VU-12, VU-17) do not count toward the total on the reference machine; their rows give the cost for a player who turns them on or has no RT. If the running total goes over 3 ms, the item is not committed.
 
+VU-18 runs inside the HDR tone map pass, which `--visual-defaults` leaves off (HDR defaults to off in code): its benches and captures add `--hdr on`. Runs `vu18_<islands|field>_<on|off>` under `build/rrtest/`, copies in `~/renegade-captures/td-170d18/bench/`. The tone map has no row of its own in the `RT profile`; the few extra ALU per pixel do not show in the frame time.
+
 | Item | Toggle (default) | Islands ms | Field ms | Running total Islands / Field | Date | Build |
 |---|---|---:|---:|---|---|---|
+| VU-18 filmic tone mapping and grading (needs HDR) | `--filmic` (on) | 0.00 (2.49 on / 2.50 off, -0.01, noise) | 0.00 (2.69 / 2.68, +0.00) | 0.00 / 0.00 | 2026-12-25 | `1f787f7a` |

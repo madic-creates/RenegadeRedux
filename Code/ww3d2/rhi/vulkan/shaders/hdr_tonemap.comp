@@ -5,6 +5,9 @@
 // up to the shoulder start and then rolls off exponentially towards 1 (C1 at the joint), applied to
 // the brightest channel with the colour scaled along (no hue shift); very bright colours blend towards
 // white like an overexposed film.
+// Filmic (grade.w = 1, RhiEnhancement::FILMIC, vk_filmic.h): an ACES-style curve over the whole range instead of the
+// shoulder (same channel-max scaling), then the level's grade: saturation, contrast around mid-grey 0.18, white
+// balance and a black floor. With grade.w = 0 the output is the old one bit for bit.
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
@@ -16,7 +19,19 @@ layout(push_constant) uniform Constants
 {
 	vec4 size;		// x, y = render size
 	vec4 params;	// x = bloom strength, y = shoulder start, z = exposure, w = white blend
+	vec4 grade;		// x = contrast, y = saturation, z = black floor, w = filmic curve on (1) / off (0)
+	vec4 balance;	// xyz = white balance gains, w = spare
 } pc;
+
+// vk_filmic.h Filmic_Curve: u / (u + E), u = x (x + D); f(0.18) = 0.18, f(1) = 0.8, asymptote 1.
+const float FILMIC_D = 0.179649;
+const float FILMIC_E = 0.294912;
+
+float filmic(float x)
+{
+	float u = x * (x + FILMIC_D);
+	return u / (u + FILMIC_E);
+}
 
 float shoulder(float x)
 {
@@ -46,12 +61,20 @@ void main()
 	vec2 uv = (vec2(p) + 0.5) / pc.size.xy;
 	vec3 hdr = max(c.rgb, vec3(0.0)) * pc.params.z + textureLod(bloom, uv, 0.0).rgb * pc.params.x;
 	float m = max(hdr.r, max(hdr.g, hdr.b));
-	vec3 mapped = m > 1e-5 ? hdr * (shoulder(m) / m) : hdr;
+	bool film = pc.grade.w > 0.5;
+	vec3 mapped = m > 1e-5 ? hdr * ((film ? filmic(m) : shoulder(m)) / m) : hdr;
 	// Overexposure: the excess over 1 pushes towards white.
 	float excess = clamp((m - 1.0) * pc.params.w, 0.0, 1.0);
 	mapped = mix(mapped, vec3(max(mapped.r, max(mapped.g, mapped.b))), excess * 0.6);
 	// White is white: screen-blended light stops at 1 per channel while what is behind it doesn't (the ion
 	// cannon's beam over the sky came out pink).
 	mapped = mix(mapped, vec3(max(mapped.r, max(mapped.g, mapped.b))), smoothstep(0.8, 1.0, min(hdr.r, min(hdr.g, hdr.b))));
+	if (film) {
+		float luma = dot(mapped, vec3(0.2126, 0.7152, 0.0722));
+		mapped = max(mix(vec3(luma), mapped, pc.grade.y), vec3(0.0));
+		mapped = 0.18 * pow(mapped / 0.18, vec3(pc.grade.x));
+		mapped = clamp(mapped * pc.balance.rgb, 0.0, 1.0);
+		mapped = pc.grade.z + (1.0 - pc.grade.z) * mapped;
+	}
 	imageStore(result, p, vec4(clamp(mapped, 0.0, 1.0), c.a));
 }

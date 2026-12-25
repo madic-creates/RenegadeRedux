@@ -462,6 +462,7 @@ void	CombatManager::Load_Level_Threaded( const char * map_name, bool preload_ass
 
 	_preload_assets = preload_assets;
 	_load_map_name = map_name;
+	Rhi_Set_Level_Name(map_name);		// per-level colour grade
 
 	WWASSERT(!thread.Is_Running());
 	thread.Stop();

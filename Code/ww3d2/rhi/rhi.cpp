@@ -105,6 +105,13 @@ bool Rhi_Get_Enhancement(RhiEnhancement which) { return Enhancements[int(which)]
 static int FogQuality = 2;
 void Rhi_Set_Volumetric_Fog_Quality(int quality) { FogQuality = quality < 1 ? 1 : quality > 3 ? 3 : quality; }
 int Rhi_Get_Volumetric_Fog_Quality(void) { return FogQuality; }
+static char LevelName[260] = "";
+void Rhi_Set_Level_Name(const char *map_name)
+{
+	strncpy(LevelName, map_name != nullptr ? map_name : "", sizeof(LevelName) - 1);
+	LevelName[sizeof(LevelName) - 1] = '\0';
+}
+const char *Rhi_Get_Level_Name(void) { return LevelName; }
 
 void Rhi_Set_Upscaler(RhiUpscaler upscaler)
 {

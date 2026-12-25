@@ -28,10 +28,14 @@
 **   tone map: scene x exposure + bloom x strength through a curve that is the identity below the
 **          shoulder (0.9: the original image is unchanged there) and rolls off smoothly to 1
 **          (hdr_tonemap.comp). The result is back in 0..1, so the upscalers see what they always did.
+**   filmic (RhiEnhancement::FILMIC, default on, OPENW3D_FILMIC): the tone map uses an ACES-style curve over the
+**          whole range instead of the shoulder, then the level's colour grade (vk_filmic.h Level_Grade by
+**          Rhi_Get_Level_Name). Off: the old output bit for bit.
 ** Compute passes on the upscaler's push-descriptor layout (ComputeLayout); no ray tracing needed.
 */
 
 #include "vk_device.h"
+#include "vk_filmic.h"
 #include "hdr_bloom_down_comp.h"
 #include "hdr_bloom_up_comp.h"
 #include "hdr_tonemap_comp.h"
@@ -56,6 +60,8 @@ struct HdrConstants
 {
 	float size[4];
 	float params[4];
+	float grade[4];		// tone map: contrast, saturation, black floor, filmic on (1) / off (0)
+	float balance[4];	// tone map: white balance rgb, spare
 };
 
 } // namespace
@@ -73,6 +79,13 @@ bool Device::Create_Hdr_Resources(void)
 	HdrBloomThreshold = Env_Float("OPENW3D_BLOOM_THRESHOLD", HdrBloomThreshold, 0.0f, 8.0f);
 	HdrShoulder = Env_Float("OPENW3D_HDR_SHOULDER", HdrShoulder, 0.0f, 0.99f);
 	HdrExposure = Env_Float("OPENW3D_HDR_EXPOSURE", HdrExposure, 0.1f, 8.0f);
+	FilmicOn = Rhi_Get_Enhancement(RhiEnhancement::FILMIC);
+	if (const char *filmic = getenv("OPENW3D_FILMIC")) {
+		FilmicOn = atoi(filmic) != 0;
+	}
+	FilmicSaturation = Env_Float("OPENW3D_GRADE_SATURATION", -1.0f, -1.0f, 2.0f);
+	FilmicContrast = Env_Float("OPENW3D_GRADE_CONTRAST", -1.0f, -1.0f, 2.0f);
+	FilmicLevel.assign(1, '\x01');		// no level matches: the first frame picks the grade
 	VkFormatProperties props;
 	vkGetPhysicalDeviceFormatProperties(Ctx->Physical, VK_FORMAT_R16G16B16A16_SFLOAT, &props);
 	const VkFormatFeatureFlags needed = VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT | VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT |
@@ -91,7 +104,8 @@ bool Device::Create_Hdr_Resources(void)
 		HdrOn = false;
 		return true;
 	}
-	Log("HDR: on (bloom %.2f above %.2f, shoulder %.2f, exposure %.2f)%c", HdrBloomStrength, HdrBloomThreshold, HdrShoulder, HdrExposure, 10);
+	Log("HDR: on (bloom %.2f above %.2f, shoulder %.2f, exposure %.2f, filmic %s)%c", HdrBloomStrength, HdrBloomThreshold, HdrShoulder,
+		HdrExposure, Filmic_Active(HdrOn, FilmicOn) ? "on" : "off", 10);
 	return true;
 }
 
@@ -123,7 +137,7 @@ bool Device::Hdr_Ensure(GpuImage &image, unsigned width, unsigned height)
 }
 
 void Device::Hdr_Dispatch(VkCommandBuffer cmd, VkPipeline pipeline, GpuImage &input, VkSampler sampler, GpuImage *second, GpuImage &output,
-	const float size[4], const float params[4])
+	const float size[4], const float params[4], const float grade[4], const float balance[4])
 {
 	Init_Layout(cmd, input);
 	Init_Layout(cmd, output);
@@ -143,6 +157,14 @@ void Device::Hdr_Dispatch(VkCommandBuffer cmd, VkPipeline pipeline, GpuImage &in
 	HdrConstants constants;
 	std::copy(size, size + 4, constants.size);
 	std::copy(params, params + 4, constants.params);
+	std::fill(constants.grade, constants.grade + 4, 0.0f);
+	std::fill(constants.balance, constants.balance + 4, 0.0f);
+	if (grade != nullptr) {
+		std::copy(grade, grade + 4, constants.grade);
+	}
+	if (balance != nullptr) {
+		std::copy(balance, balance + 4, constants.balance);
+	}
 	vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
 	vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, ComputeLayout, 0, count, writes);
 	vkCmdPushConstants(cmd, ComputeLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(constants), &constants);
@@ -150,6 +172,28 @@ void Device::Hdr_Dispatch(VkCommandBuffer cmd, VkPipeline pipeline, GpuImage &in
 	output.WrittenByGpu = true;
 	Barrier_All(cmd);
 	Invalidate_Bound_State();
+}
+
+// The grade of the level being played, picked again when the level changes (vk_filmic.h).
+void Device::Update_Filmic_Grade(void)
+{
+	const char *level = Rhi_Get_Level_Name();
+	if (FilmicLevel == level) {
+		return;
+	}
+	FilmicLevel = level;
+	const Grade grade = Level_Grade(level);
+	const float contrast = FilmicContrast >= 0.0f ? FilmicContrast : grade.contrast;
+	const float saturation = FilmicSaturation >= 0.0f ? FilmicSaturation : grade.saturation;
+	FilmicExposure = grade.exposure;
+	FilmicGrade[0] = std::max(contrast, 0.05f);
+	FilmicGrade[1] = saturation;
+	FilmicGrade[2] = grade.black_floor;
+	FilmicGrade[3] = 1.0f;
+	std::copy(grade.white_balance, grade.white_balance + 3, FilmicBalance);
+	FilmicBalance[3] = 0.0f;
+	Log("Filmic: grade for '%s': exposure %.2f, contrast %.2f, saturation %.2f, balance %.2f %.2f %.2f, black floor %.3f%c", level,
+		FilmicExposure, FilmicGrade[0], FilmicGrade[1], FilmicBalance[0], FilmicBalance[1], FilmicBalance[2], FilmicGrade[2], 10);
 }
 
 void Device::Hdr_Resolve(VkCommandBuffer cmd)
@@ -197,8 +241,14 @@ void Device::Hdr_Resolve(VkCommandBuffer cmd)
 	}
 	const float size[4] = { float(SceneColor.Width), float(SceneColor.Height), 0.0f, 0.0f };
 	// Bloom is a sum over the chain's levels (about one level's worth per level): normalized here.
-	const float params[4] = { bloom != nullptr ? HdrBloomStrength / float(HDR_BLOOM_LEVELS) : 0.0f, HdrShoulder, HdrExposure, 0.5f };
-	Hdr_Dispatch(cmd, TonemapPipeline, SceneColor, PointClamp, bloom != nullptr ? bloom : &SceneColor, HdrOutput, size, params);
+	const bool filmic = Filmic_Active(HdrOn, FilmicOn);
+	if (filmic) {
+		Update_Filmic_Grade();
+	}
+	const float params[4] = { bloom != nullptr ? HdrBloomStrength / float(HDR_BLOOM_LEVELS) : 0.0f, HdrShoulder,
+		filmic ? HdrExposure * FilmicExposure : HdrExposure, 0.5f };
+	Hdr_Dispatch(cmd, TonemapPipeline, SceneColor, PointClamp, bloom != nullptr ? bloom : &SceneColor, HdrOutput, size, params,
+		filmic ? FilmicGrade : nullptr, filmic ? FilmicBalance : nullptr);
 	Copy_Image(cmd, HdrOutput, SceneColor);
 	Barrier_All(cmd);
 }
