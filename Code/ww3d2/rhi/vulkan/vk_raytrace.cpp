@@ -470,12 +470,12 @@ bool Device::Create_Rt_Resources(void)
 	RtRelightDetailOnly = env_int("OPENW3D_RT_RELIGHT_DETAIL_ONLY", 1, 0, 1) != 0;
 	RtDenoisePasses = env_int("OPENW3D_RT_DENOISE", RtDenoisePasses, 0, 5);
 	RtSunAngle = env_float("OPENW3D_RT_SUN_ANGLE", RtSunAngle, 0.0f, 0.2f);
-	// Fixed settings of the lighting pass as specialization constants (ids 0..3; the tile list, id 10, is shared with denoise).
+	// Fixed settings of the lighting pass as specialization constants (ids 0..4; the tile list, id 10, is shared with denoise).
 	// Two variants that differ in the AO ray count (vk_rt_defaults.h Rt_Ao_Samples): the dispatch picks by Temporal_Active, so
 	// switching the upscaler at run time needs no new pipeline.
-	struct { int32_t shadow_samples, ao_samples; float sun_angle; int32_t list; float ao_floor; } spec_data = { RtShadowSamples, Rt_Ao_Samples(false, RtAoSamples), RtSunAngle, RT_TILES_LIGHT, RT_AO_FLOOR };
-	const VkSpecializationMapEntry spec_entries[5] = { { 0, 0, 4 }, { 1, 4, 4 }, { 2, 8, 4 }, { 10, 12, 4 }, { 3, 16, 4 } };
-	const VkSpecializationInfo spec = { 5, spec_entries, sizeof(spec_data), &spec_data };
+	struct { int32_t shadow_samples, ao_samples; float sun_angle; int32_t list; float ao_floor, shadow_floor; } spec_data = { RtShadowSamples, Rt_Ao_Samples(false, RtAoSamples), RtSunAngle, RT_TILES_LIGHT, RT_AO_FLOOR, RT_SHADOW_FLOOR };
+	const VkSpecializationMapEntry spec_entries[6] = { { 0, 0, 4 }, { 1, 4, 4 }, { 2, 8, 4 }, { 10, 12, 4 }, { 3, 16, 4 }, { 4, 20, 4 } };
+	const VkSpecializationInfo spec = { 6, spec_entries, sizeof(spec_data), &spec_data };
 	RtLightingPipeline = Rt_Compute_Pipeline(Dev, RtLayout, rt_lighting_comp_spv, sizeof(rt_lighting_comp_spv), &spec);
 	spec_data.ao_samples = Rt_Ao_Samples(true, RtAoSamples);
 	RtLightingPipelineTemporal = Rt_Compute_Pipeline(Dev, RtLayout, rt_lighting_comp_spv, sizeof(rt_lighting_comp_spv), &spec);

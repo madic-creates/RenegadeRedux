@@ -996,7 +996,7 @@ private:
 	int RtDenoisePasses = 3;		// OPENW3D_RT_DENOISE: a-trous passes (0 = raw)
 	float RtSunAngle = 0.02f;		// OPENW3D_RT_SUN_ANGLE: angular radius of the sun disc (radians): penumbra width
 	int RtShadowMode = 0;			// OPENW3D_RT_SHADOWS: 0 off, 1 sun shadows (prelit receivers: dynamic casters only), 2 all casters on all
-	float RtShadowStrength = 0.5f;	// OPENW3D_RT_SHADOW_STRENGTH: how much of the colour a shadow removes
+	float RtShadowStrength = RT_SHADOW_STRENGTH;	// OPENW3D_RT_SHADOW_STRENGTH: how much of the colour a shadow removes
 	float RtLocalShadowStrength = 0.6f;	// OPENW3D_RT_LOCAL_SHADOWS: shadows of dynamic objects from the level's point/spot lights (0 off)
 	struct RtLight		// rt_common.glsl RtLight
 	{

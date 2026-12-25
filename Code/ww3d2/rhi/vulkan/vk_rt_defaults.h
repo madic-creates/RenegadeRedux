@@ -1,7 +1,7 @@
 #pragma once
 
-// Ray tracing defaults (docs/RHI_DESIGN.md "RT ambient occlusion by default"). The CPU reference of what rt_lighting.comp does
-// with the AO term. Portable, no Vulkan: the tests use it.
+// Ray tracing defaults (docs/RHI_DESIGN.md "RT ambient occlusion by default", "RT sun shadows by default"). The CPU reference of
+// what rt_lighting.comp does with the AO and sun shadow terms. Portable, no Vulkan: the tests use it.
 
 #include <algorithm>
 
@@ -36,6 +36,27 @@ inline int Rt_Ao_Samples(bool temporal, int override_samples)
 inline float Ao_Apply(float occlusion, float strength)
 {
 	return std::max(1.0f - strength * occlusion, RT_AO_FLOOR);
+}
+
+// RT sun shadows (RayTracedShadows, on by default; OPENW3D_RT_SHADOW_STRENGTH overrides the strength).
+// Strength: how much of a prelit surface's colour a fully blocked sun removes (the engine's baked lighting does not say how much
+// of it came from the sun, so this is a guess; 0.5 before VU-02 left dynamic shadows on sunlit ground washed out).
+// Dynamically lit surfaces with known lights ignore it: they lose the sun's exact share (rt_lighting.comp).
+constexpr float RT_SHADOW_STRENGTH = 0.7f;
+// Readability floor: deep shade keeps 30 % of the colour, whatever the strength, sun and local light shadows together (an enemy
+// in a building's shadow stays visible). rt_lighting.comp gets it as specialization constant SHADOW_FLOOR.
+constexpr float RT_SHADOW_FLOOR = 0.3f;
+
+// The shader stores the darkening (mask r, composite multiplies by 1 - r); its cap is 1 - floor.
+constexpr float Rt_Shadow_Max()
+{
+	return 1.0f - RT_SHADOW_FLOOR;
+}
+
+// lit_fraction: 0 = every sun ray blocked, 1 = full sun. Result multiplies the pixel's colour.
+inline float Shadow_Apply(float lit_fraction, float strength)
+{
+	return std::max(1.0f - strength * (1.0f - lit_fraction), RT_SHADOW_FLOOR);
 }
 
 } // namespace vkrhi

@@ -18,7 +18,7 @@
 //   - shadow rays go towards the sun disc. Dynamically lit surfaces test every caster, but only when the
 //     engine lit them with the sun. Prelit surfaces (mode 1) only get shadows of dynamic casters, and only
 //     where no static geometry blocks the sun (there the baked lighting already is the shadow). Mode 2
-//     tests everything everywhere (comparison);
+//     tests everything everywhere (comparison). Sun and local shadows together never darken below SHADOW_FLOOR;
 //   - AO rays (cosine-weighted, AO radius) darken by how close the surroundings are, never below AO_FLOOR.
 // Pixels the primary ray does not find are left alone: surfaces missing from the scene (effects) and the
 // first-person weapon (drawn with its own projection, so its depth does not give a world position).
@@ -29,6 +29,7 @@ layout(constant_id = 0) const int SHADOW_SAMPLES = 1;
 layout(constant_id = 1) const int AO_SAMPLES = 4;
 layout(constant_id = 2) const float SUN_ANGLE = 0.02;	// angular radius of the sun disc (radians)
 layout(constant_id = 3) const float AO_FLOOR = 0.35;	// readability floor of the AO factor (vk_rt_defaults.h RT_AO_FLOOR)
+layout(constant_id = 4) const float SHADOW_FLOOR = 0.3;	// readability floor of the shadowed colour (vk_rt_defaults.h RT_SHADOW_FLOOR)
 
 layout(set = 0, binding = 0) uniform sampler2D scene_depth;
 layout(set = 0, binding = 1) uniform accelerationStructureEXT scene;
@@ -275,7 +276,7 @@ void main()
 		float strength = pc.sun.w;
 		if (dynamic_lit && sun_ratio > 0.0) {
 			// Known lights: the sun's share of this pixel's light, removed in full (twice the
-			// strength setting, so the default 0.5 is exact), as the engine lights a shaded object.
+			// strength setting, capped at 1, so any setting from 0.5 up is exact), as the engine lights a shaded object.
 			float sun = facing * sun_ratio;
 			share = sun / (sun + 1.0);
 			strength = min(2.0 * pc.sun.w, 1.0);
@@ -362,7 +363,7 @@ void main()
 			shadow += local_strength * min(lost / (total + other), 1.0);
 		}
 	}
-	shadow = min(shadow, 0.95);
+	shadow = min(shadow, 1.0 - SHADOW_FLOOR);	// Shadow_Apply: deep shade keeps SHADOW_FLOOR of the colour
 
 	// Ambient occlusion: cosine-weighted rays; a hit at distance t occludes by 1 - t / radius.
 	float ao = 1.0;

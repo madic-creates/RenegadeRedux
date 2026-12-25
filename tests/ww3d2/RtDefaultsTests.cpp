@@ -47,6 +47,21 @@ int main()
 	Check(Rt_Ao_Samples(true, 3) == 3 && Rt_Ao_Samples(false, 2) == 2, "override wins");
 	Check(Rt_Ao_Samples(true, -1) >= 1 && Rt_Ao_Samples(false, -5) >= 1, "never fewer than one ray");
 
+	// RT sun shadows (VU-02): stronger than the old 0.5 on prelit geometry, but deep shade keeps at least the floor of the
+	// colour at every strength (an enemy in a building's shadow stays visible).
+	Check(RT_SHADOW_STRENGTH > 0.5f && RT_SHADOW_STRENGTH <= 1.0f, "RT_SHADOW_STRENGTH in (0.5, 1]");
+	Check(RT_SHADOW_FLOOR >= 0.3f, "RT_SHADOW_FLOOR >= 0.3");
+	Check(Shadow_Apply(0.0f, RT_SHADOW_STRENGTH) >= RT_SHADOW_FLOOR, "Shadow_Apply(0, RT_SHADOW_STRENGTH) >= floor");
+	for (int i = 0; i <= 20; ++i) {
+		const float s = float(i) / 20.0f;
+		Check(Shadow_Apply(0.0f, s) >= RT_SHADOW_FLOOR, "Shadow_Apply(0, s) >= floor for s in 0..1");
+		Check(Shadow_Apply(1.0f, s) == 1.0f, "Shadow_Apply(1, s) == 1 (full sun is untouched)");
+		Check(Shadow_Apply(0.25f, s) <= Shadow_Apply(0.75f, s), "less sun is never brighter");
+	}
+	Check(Shadow_Apply(0.5f, 0.5f) == 0.75f, "Shadow_Apply(0.5, 0.5) == 0.75 (linear above the floor)");
+	// The shader keeps the darkening, not the factor: the cap on the mask's shadow term is 1 - floor.
+	Check(Rt_Shadow_Max() == 1.0f - RT_SHADOW_FLOOR, "Rt_Shadow_Max == 1 - RT_SHADOW_FLOOR");
+
 	if (Failures == 0) {
 		std::cout << "RtDefaultsTests: all passed\n";
 	}
