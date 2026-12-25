@@ -4,7 +4,7 @@
 Subcommands (run with `python -I tools/linux/rrtest.py <command> --help` for details):
 
   config                      print the resolved machine settings
-  fetch-sdk                   download the NVIDIA Streamline SDK headers (DLSS, Reflex) into <streamline_dir>
+  fetch-sdk [streamline|fsr]  download the Streamline headers (DLSS, Reflex) and the FidelityFX headers + DLLs (FSR)
   build [--media]             configure (if needed) and build renegade.exe in <tree>/build/xwin/game
   media-sdk                   generate the FFmpeg/OpenAL import libs + headers that build --media links against
   deploy                      copy this tree's renegade.exe into the game folder under its own name
@@ -61,6 +61,32 @@ RUN_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 STREAMLINE_VERSION = "2.14.16"
 STREAMLINE_URL = f"https://codeload.github.com/NVIDIA-RTX/Streamline/tar.gz/refs/tags/v{STREAMLINE_VERSION}"
 STREAMLINE_FILES = ("license.txt", "3rd-party-licenses.md")
+# FidelityFX SDK the setup downloads the FSR DLLs from (setup/installer/OpenW3D.iss, FsrBase). The SDK repo is ~340 MB,
+# so fetch-sdk takes the few files needed from raw.githubusercontent.com, each pinned by sha256. Not committed (license).
+FIDELITYFX_VERSION = "2.4.0"
+FIDELITYFX_BASE = f"https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/v{FIDELITYFX_VERSION}/"
+FIDELITYFX_FILES = (
+    ("Kits/FidelityFX/api/include/ffx_api.h", "4d9dcf243ef5efbf03340a02f16b51a22053243a22e8a9a0b3ce91c26982b4bf"),
+    ("Kits/FidelityFX/api/include/ffx_api.hpp", "af441486342abfeb189c5672f3216a28446b582ad314ec4e754b81e20bb8a840"),
+    ("Kits/FidelityFX/api/include/ffx_api_loader.h", "18d1901dbbc881e8131b91c65ad44bb3b4a1de6c31435d5b75236f16727ba80e"),
+    ("Kits/FidelityFX/api/include/ffx_api_matrix_helpers.h",
+     "f37055b1980562b75295ac0ee3f4b60dd314c8c2f21a41b7d71d9f9070858bd5"),
+    ("Kits/FidelityFX/api/include/ffx_api_matrix_helpers.hpp",
+     "8f671dadf9e1267dd8a51d224e11b27656ddb9da51ef9524a177b89114548737"),
+    ("Kits/FidelityFX/api/include/ffx_api_types.h", "53f07c113a9ba493f297656e4481b6539aed0afc9f3cc8da682aa477d270c46c"),
+    ("Kits/FidelityFX/api/include/vk/ffx_api_vk.h", "09ac1855bc4c2f711243d6982909385072ca3f8d30db44d1a82ee5bd637832ad"),
+    ("Kits/FidelityFX/api/include/vk/ffx_api_vk.hpp", "7757c3ffa6b1e189bca5eec3b8c93aa8f802386642648a0dfeb8c2c52502e5ba"),
+    ("Kits/FidelityFX/upscalers/include/ffx_upscale.h", "13091e7fe5fd9c82b1fb7c044b9f08f664d9653f599d2ea500738709236fca4d"),
+    ("Kits/FidelityFX/upscalers/include/ffx_upscale.hpp",
+     "52066379fd629080ed5c9a2821627cd7a3b972e6592565c7f3fa54a95404bac0"),
+    ("Kits/FidelityFX/docs/license.md", "32357259b965d6a8001e9e508ba60eda6034027c5923a7d226ffbaff813c2bfb"),
+)
+# Signed run-time DLLs (same pins as the setup). fetch-sdk keeps them in <fidelityfx_dir>/bin; deploy adds them to the
+# game folder when the build has FSR and they are missing there (an existing copy, e.g. from the setup, is left alone).
+FIDELITYFX_DLLS = {
+    "amd_fidelityfx_loader_vk.dll": "38a56a01fb3565c0757d9f5c1e4e69de4b65e5f2e5769b323b200dc1f142bab9",
+    "amd_fidelityfx_upscaler_vk.dll": "4a7e895af6e0b615d40a84d59eb8c2b1054ad91cdd0c739567940270d51bdab7",
+}
 
 # Settings: key -> (env var, description). Defaults are resolved in Config.
 SETTINGS = {
@@ -78,6 +104,9 @@ SETTINGS = {
     "streamline_dir": ("RRTEST_STREAMLINE_DIR",
                        f"Streamline SDK root, enables DLSS/Reflex if include/sl.h exists "
                        f"(default ~/.cache/renegade-redux/streamline-{STREAMLINE_VERSION}, filled by fetch-sdk)"),
+    "fidelityfx_dir": ("RRTEST_FIDELITYFX_DIR",
+                       f"FidelityFX SDK root, enables FSR if Kits/FidelityFX/api/include/ffx_api.h exists "
+                       f"(default ~/.cache/renegade-redux/fidelityfx-{FIDELITYFX_VERSION}, filled by fetch-sdk)"),
 }
 
 
@@ -278,6 +307,36 @@ def streamline_cmake_args(sdk: Path) -> list[str]:
     return [f"-DW3D_STREAMLINE_DIR={sdk}"] if (Path(sdk) / "include" / "sl.h").exists() else []
 
 
+def fidelityfx_cmake_args(sdk: Path) -> list[str]:
+    """Configure arguments that enable FSR, or [] when the SDK headers are not there."""
+    return [f"-DW3D_FIDELITYFX_DIR={sdk}"] if (Path(sdk) / FIDELITYFX_FILES[0][0]).exists() else []
+
+
+def fidelityfx_dlls(sdk: Path) -> list[Path]:
+    """The FSR run-time DLLs in <sdk>/bin, sorted by name; [] unless all of them are there."""
+    paths = [Path(sdk) / "bin" / name for name in sorted(FIDELITYFX_DLLS)]
+    return paths if all(p.exists() for p in paths) else []
+
+
+def fetch_fidelityfx(dest: Path, download) -> None:
+    """Fetch the pinned FidelityFX headers, license and DLLs via download(url, sha, path) into a staging folder,
+    then replace dest with it. A failed download leaves dest as it was."""
+    dest = Path(dest)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = Path(tempfile.mkdtemp(prefix=dest.name + ".", dir=dest.parent))
+    try:
+        for rel, sha in FIDELITYFX_FILES:
+            download(FIDELITYFX_BASE + rel, sha, tmp / rel)
+        for name, sha in FIDELITYFX_DLLS.items():
+            download(FIDELITYFX_BASE + "Kits/FidelityFX/signedbin/" + name, sha, tmp / "bin" / name)
+    except BaseException:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise
+    if dest.exists():
+        shutil.rmtree(dest)
+    shutil.move(str(tmp), str(dest))
+
+
 def cmake_cache_value(text: str, key: str) -> str | None:
     """Value of KEY:TYPE=value in a CMakeCache.txt, None if the key is absent."""
     for line in text.splitlines():
@@ -444,9 +503,9 @@ def media_cache_script(sdk: Path) -> str:
 
 
 def configure_command(tree: Path, build_dir: Path, toolchain: Path, vcpkg_installed: Path, media_sdk,
-                      streamline=None) -> list[str]:
+                      streamline=None, fidelityfx=None) -> list[str]:
     """cmake configure line of the cross build; with media_sdk FFmpeg and OpenAL are on, else the stubs are used.
-    With streamline (an SDK root with include/sl.h) DLSS and Reflex are on."""
+    With streamline (an SDK root with include/sl.h) DLSS and Reflex are on, with fidelityfx (a FidelityFX SDK root) FSR."""
     cmd = ["cmake"]
     if media_sdk is not None:
         cmd += ["-C", str(Path(media_sdk) / MEDIA_CACHE_SCRIPT)]
@@ -463,6 +522,7 @@ def configure_command(tree: Path, build_dir: Path, toolchain: Path, vcpkg_instal
     cmd += ["-DW3D_EMBED_GIT_INFO=OFF", "-DBUILD_TESTING=OFF"]
     # Always passed, so an empty value switches DLSS/Reflex off again in an existing cache.
     cmd += [f"-DW3D_STREAMLINE_DIR={streamline}" if streamline is not None else "-DW3D_STREAMLINE_DIR="]
+    cmd += [f"-DW3D_FIDELITYFX_DIR={fidelityfx}" if fidelityfx is not None else "-DW3D_FIDELITYFX_DIR="]
     return cmd
 
 
@@ -554,9 +614,13 @@ def sha256(path: Path) -> str:
     return h.hexdigest()
 
 
-def deploy_files(build_dir: Path, game_dir: Path, exe_name: str) -> list[str]:
-    """Copy build_dir/renegade.exe to game_dir/exe_name plus the stub DLLs. Returns what was written."""
+def deploy_files(build_dir: Path, game_dir: Path, exe_name: str, vendor_dlls=()) -> list[str]:
+    """Copy build_dir/renegade.exe to game_dir/exe_name plus the stub DLLs, and each of vendor_dlls (paths) that the
+    game folder does not have yet (an existing one is never replaced). Returns what was written."""
     check_deploy_name(exe_name)
+    for dll in vendor_dlls:
+        if Path(dll).name.lower() in PROTECTED:
+            raise ToolError(f"refusing to write {Path(dll).name}: it belongs to the installed game")
     src = Path(build_dir) / "renegade.exe"
     if not src.exists():
         raise ToolError(f"{src} not found: run `rrtest.py build` first")
@@ -569,6 +633,11 @@ def deploy_files(build_dir: Path, game_dir: Path, exe_name: str) -> list[str]:
         if s.exists() and not _same_file_content(s, d):
             _copy_atomic(s, d)
             written.append(dll)
+    for s in map(Path, vendor_dlls):
+        d = Path(game_dir) / s.name
+        if not d.exists():
+            _copy_atomic(s, d)
+            written.append(s.name)
     return written
 
 
@@ -731,6 +800,9 @@ class Config:
         self.streamline_dir = Path(v("streamline_dir", lambda: str(
             Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "renegade-redux"
             / f"streamline-{STREAMLINE_VERSION}")))
+        self.fidelityfx_dir = Path(v("fidelityfx_dir", lambda: str(
+            Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "renegade-redux"
+            / f"fidelityfx-{FIDELITYFX_VERSION}")))
         self.build_dir = self.tree / "build/xwin/game"
         self.exe_name = exe_name_for_tree(self.main_root, self.tree)
 
@@ -810,14 +882,20 @@ def cmd_build(cfg: Config, args) -> int:
     if streamline is None and not args.no_dlss:
         print(f"rrtest: no Streamline SDK in {cfg.streamline_dir}: building without DLSS/Reflex "
               "(run `rrtest.py fetch-sdk` to add them)", flush=True)
-    # The SDK appeared, moved or was switched off since the last configure: tell cmake.
-    streamline_changed = cache_text is not None and \
-        (cmake_cache_value(cache_text, "W3D_STREAMLINE_DIR") or "") != (str(streamline) if streamline else "")
-    if args.reconfigure or cached is None or media != cached or streamline_changed:
+    fidelityfx = None if args.no_fsr else (cfg.fidelityfx_dir if fidelityfx_cmake_args(cfg.fidelityfx_dir) else None)
+    if fidelityfx is None and not args.no_fsr:
+        print(f"rrtest: no FidelityFX SDK in {cfg.fidelityfx_dir}: building without FSR "
+              "(run `rrtest.py fetch-sdk fsr` to add it)", flush=True)
+
+    # An SDK appeared, moved or was switched off since the last configure: tell cmake.
+    def sdk_changed(key, sdk):
+        return cache_text is not None and (cmake_cache_value(cache_text, key) or "") != (str(sdk) if sdk else "")
+    sdks_changed = sdk_changed("W3D_STREAMLINE_DIR", streamline) or sdk_changed("W3D_FIDELITYFX_DIR", fidelityfx)
+    if args.reconfigure or cached is None or media != cached or sdks_changed:
         configure = configure_command(cfg.tree, cfg.build_dir, toolchain, cfg.vcpkg_installed,
-                                      cfg.media_sdk if media else None, streamline) + args.cmake_arg
+                                      cfg.media_sdk if media else None, streamline, fidelityfx) + args.cmake_arg
         print(f"rrtest: configuring {cfg.build_dir} ({'FFmpeg + OpenAL' if media else 'no sound/movies, stub DLLs'}, "
-              f"{'DLSS/Reflex' if streamline else 'no DLSS/Reflex'})", flush=True)
+              f"{'DLSS/Reflex' if streamline else 'no DLSS/Reflex'}, {'FSR' if fidelityfx else 'no FSR'})", flush=True)
         subprocess.run(configure, check=True, env=env)
     build = ["cmake", "--build", str(cfg.build_dir), "--target", "renegade"]
     if args.jobs:
@@ -828,10 +906,26 @@ def cmd_build(cfg: Config, args) -> int:
 
 
 def cmd_fetch_sdk(cfg: Config, args) -> int:
+    if args.archive and args.sdk != "streamline":
+        raise ToolError("--archive is a Streamline tag archive: use it with `fetch-sdk streamline`")
+    if args.sdk in ("all", "streamline"):
+        _fetch_streamline(cfg, args)
+    if args.sdk in ("all", "fsr"):
+        dest = cfg.fidelityfx_dir
+        if fidelityfx_cmake_args(dest) and fidelityfx_dlls(dest) and not args.force:
+            print(f"rrtest: FidelityFX SDK already in {dest} (--force to fetch again)")
+        else:
+            fetch_fidelityfx(dest, _download)
+            print(f"rrtest: FidelityFX {FIDELITYFX_VERSION} headers and DLLs in {dest}; `rrtest.py build` now enables "
+                  "FSR and `deploy` adds the DLLs to the game folder if it has none")
+    return 0
+
+
+def _fetch_streamline(cfg: Config, args) -> None:
     dest = cfg.streamline_dir
     if streamline_cmake_args(dest) and not args.force:
         print(f"rrtest: Streamline SDK already in {dest} (--force to fetch again)")
-        return 0
+        return
     dest.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=dest.parent) as d:
         archive = Path(d) / "streamline.tar.gz"
@@ -843,14 +937,20 @@ def cmd_fetch_sdk(cfg: Config, args) -> int:
                 shutil.copyfileobj(r, f)
         extract_streamline(archive, dest)
     print(f"rrtest: Streamline {STREAMLINE_VERSION} headers in {dest}; `rrtest.py build` now enables DLSS and Reflex")
-    return 0
 
 
 def cmd_deploy(cfg: Config, args) -> int:
     cfg.require_game()
     name = args.exe or cfg.exe_name
+    # A build with FSR gets the FidelityFX DLLs from fetch-sdk, if the game folder has none (the release ships none).
+    cache = cfg.build_dir / "CMakeCache.txt"
+    fsr_sdk = cmake_cache_value(cache.read_text(errors="replace"), "W3D_FIDELITYFX_DIR") if cache.exists() else None
+    vendor = fidelityfx_dlls(Path(fsr_sdk)) if fsr_sdk else []
+    if fsr_sdk and not vendor:
+        print(f"rrtest: no FidelityFX DLLs in {fsr_sdk}/bin: --upscaler fsr needs them in the game folder "
+              "(run `rrtest.py fetch-sdk fsr --force`)", flush=True)
     with cfg.lock(f"deploy {name}"):
-        written = deploy_files(cfg.build_dir, cfg.game_dir, name)
+        written = deploy_files(cfg.build_dir, cfg.game_dir, name, vendor)
     print(f"rrtest: deployed {', '.join(written)} to {cfg.game_dir}")
     return 0
 
@@ -1121,14 +1221,21 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--no-media", dest="media", action="store_false",
                    help="build without FFmpeg/OpenAL (binkw32/mss32 stubs). Default: keep the build dir's mode, stubs for a new one")
     p.add_argument("--no-dlss", action="store_true", help="build without the Streamline SDK even if it is there")
+    p.add_argument("--no-fsr", action="store_true", help="build without the FidelityFX SDK even if it is there")
     p.set_defaults(func=cmd_build)
 
-    p = sub.add_parser("fetch-sdk", help=f"download the Streamline {STREAMLINE_VERSION} SDK headers (DLSS, Reflex)",
-                       description=f"Downloads the Streamline v{STREAMLINE_VERSION} tag archive from GitHub and keeps "
-                                   "include/ plus the license files in <streamline_dir> (outside the repo; the SDK "
-                                   "is not committed). The matching DLLs come with the installed game.")
-    p.add_argument("--force", action="store_true", help="fetch again even if the headers are there")
-    p.add_argument("--archive", help="use an already downloaded tag archive (.tar.gz) instead of downloading")
+    p = sub.add_parser("fetch-sdk", help=f"download the Streamline {STREAMLINE_VERSION} headers (DLSS, Reflex) and the "
+                                         f"FidelityFX {FIDELITYFX_VERSION} headers + DLLs (FSR)",
+                       description=f"streamline: downloads the Streamline v{STREAMLINE_VERSION} tag archive from GitHub "
+                                   "and keeps include/ plus the license files in <streamline_dir>; the matching DLLs "
+                                   f"come with the installed game. fsr: downloads the FidelityFX v{FIDELITYFX_VERSION} "
+                                   "headers, license and the two signed Vulkan DLLs (each pinned by sha256) into "
+                                   "<fidelityfx_dir>; the release ships no FSR DLLs, so deploy adds them. Both stay "
+                                   "outside the repo (the SDKs are not committed).")
+    p.add_argument("sdk", nargs="?", choices=("all", "streamline", "fsr"), default="all",
+                   help="which SDK to fetch (default: all)")
+    p.add_argument("--force", action="store_true", help="fetch again even if the files are there")
+    p.add_argument("--archive", help="Streamline only: use an already downloaded tag archive (.tar.gz)")
     p.set_defaults(func=cmd_fetch_sdk)
 
     p = sub.add_parser("media-sdk", help="generate the FFmpeg/OpenAL import libs and headers used by build --media",

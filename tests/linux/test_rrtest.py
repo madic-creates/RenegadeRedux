@@ -220,6 +220,25 @@ class DeployTests(unittest.TestCase):
             with self.assertRaises(rr.ToolError):
                 rr.deploy_files(build, game, "renegade.exe")
 
+    def test_deploy_adds_vendor_dlls_only_when_missing(self):
+        with tempfile.TemporaryDirectory() as d:
+            build, game, sdk = Path(d) / "build", Path(d) / "game", Path(d) / "sdk"
+            for p in (build, game, sdk):
+                p.mkdir()
+            (build / "renegade.exe").write_bytes(b"new")
+            (sdk / "amd_fidelityfx_loader_vk.dll").write_bytes(b"loader")
+            (sdk / "amd_fidelityfx_upscaler_vk.dll").write_bytes(b"upscaler")
+            (game / "amd_fidelityfx_upscaler_vk.dll").write_bytes(b"player's own")
+            written = rr.deploy_files(build, game, "renegade_xwin.exe",
+                                      [sdk / "amd_fidelityfx_loader_vk.dll", sdk / "amd_fidelityfx_upscaler_vk.dll"])
+            self.assertIn("amd_fidelityfx_loader_vk.dll", written)
+            self.assertNotIn("amd_fidelityfx_upscaler_vk.dll", written)
+            self.assertEqual((game / "amd_fidelityfx_loader_vk.dll").read_bytes(), b"loader")
+            self.assertEqual((game / "amd_fidelityfx_upscaler_vk.dll").read_bytes(), b"player's own")
+            (build / "scripts.dll").write_bytes(b"x")
+            with self.assertRaises(rr.ToolError):
+                rr.deploy_files(build, game, "renegade_xwin.exe", [build / "scripts.dll"])
+
 
 EXPORTS_TEXT = """File: x/swresample-7.dll
 Format: COFF-x86-64
@@ -302,6 +321,13 @@ class MediaSdkTests(unittest.TestCase):
         self.assertIn("-DW3D_STREAMLINE_DIR=", rr.configure_command(tree, build, tc, inst, None))
         self.assertIn("-DW3D_STREAMLINE_DIR=/sl", rr.configure_command(tree, build, tc, inst, None, Path("/sl")))
 
+    def test_configure_command_switches_fidelityfx(self):
+        tree, build, tc, inst = Path("/t"), Path("/t/b"), Path("/v/vcpkg.cmake"), Path("/i")
+        self.assertIn("-DW3D_FIDELITYFX_DIR=", rr.configure_command(tree, build, tc, inst, None))
+        cmd = rr.configure_command(tree, build, tc, inst, None, None, Path("/ffx"))
+        self.assertIn("-DW3D_FIDELITYFX_DIR=/ffx", cmd)
+        self.assertIn("-DW3D_STREAMLINE_DIR=", cmd)
+
     def test_cached_media_mode(self):
         self.assertIsNone(rr.cached_media_mode(None))
         self.assertTrue(rr.cached_media_mode("X:BOOL=1\nW3D_BUILD_OPTION_FFMPEG:BOOL=ON\n"))
@@ -383,6 +409,69 @@ class StreamlineTests(unittest.TestCase):
             make_tar(tgz, {"Streamline-2.14.16/README.md": b"x"})
             with self.assertRaises(rr.ToolError):
                 rr.extract_streamline(tgz, Path(d) / "out")
+
+
+
+class FidelityFXTests(unittest.TestCase):
+    def test_cmake_args_only_when_headers_present(self):
+        with tempfile.TemporaryDirectory() as d:
+            sdk = Path(d) / "ffx"
+            self.assertEqual(rr.fidelityfx_cmake_args(sdk), [])
+            inc = sdk / "Kits/FidelityFX/api/include"
+            inc.mkdir(parents=True)
+            (inc / "ffx_api.h").write_text("")
+            self.assertEqual(rr.fidelityfx_cmake_args(sdk), [f"-DW3D_FIDELITYFX_DIR={sdk}"])
+
+    def test_pinned_files_cover_what_vk_fsr_includes(self):
+        rels = {rel for rel, _ in rr.FIDELITYFX_FILES}
+        for rel in ("Kits/FidelityFX/api/include/ffx_api.h", "Kits/FidelityFX/api/include/ffx_api_loader.h",
+                    "Kits/FidelityFX/api/include/ffx_api_types.h", "Kits/FidelityFX/api/include/vk/ffx_api_vk.h",
+                    "Kits/FidelityFX/upscalers/include/ffx_upscale.h", "Kits/FidelityFX/docs/license.md"):
+            self.assertIn(rel, rels)
+        self.assertEqual(set(rr.FIDELITYFX_DLLS), {"amd_fidelityfx_loader_vk.dll", "amd_fidelityfx_upscaler_vk.dll"})
+        for _, sha in list(rr.FIDELITYFX_FILES) + list(rr.FIDELITYFX_DLLS.items()):
+            self.assertRegex(sha, r"^[0-9a-f]{64}$")
+
+    def test_fetch_puts_headers_and_dlls_in_place(self):
+        seen = []
+
+        def fake_download(url, sha, dest):
+            seen.append(url)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text(url)
+            return dest
+
+        with tempfile.TemporaryDirectory() as d:
+            dest = Path(d) / "ffx"
+            (dest / "stale").mkdir(parents=True)
+            rr.fetch_fidelityfx(dest, fake_download)
+            self.assertTrue(rr.fidelityfx_cmake_args(dest))
+            self.assertFalse((dest / "stale").exists())
+            self.assertTrue(all(u.startswith(rr.FIDELITYFX_BASE) for u in seen))
+            self.assertEqual(len(seen), len(rr.FIDELITYFX_FILES) + len(rr.FIDELITYFX_DLLS))
+            self.assertEqual([p.name for p in rr.fidelityfx_dlls(dest)], sorted(rr.FIDELITYFX_DLLS))
+            self.assertTrue(str((dest / "bin" / "amd_fidelityfx_loader_vk.dll").read_text())
+                            .endswith("signedbin/amd_fidelityfx_loader_vk.dll"))
+
+    def test_failed_fetch_keeps_the_old_sdk(self):
+        def failing(url, sha, dest):
+            raise rr.ToolError("sha mismatch")
+
+        with tempfile.TemporaryDirectory() as d:
+            dest = Path(d) / "ffx"
+            dest.mkdir()
+            (dest / "old.h").write_text("old")
+            with self.assertRaises(rr.ToolError):
+                rr.fetch_fidelityfx(dest, failing)
+            self.assertEqual((dest / "old.h").read_text(), "old")
+            self.assertEqual(sorted(p.name for p in Path(d).iterdir()), ["ffx"])
+
+    def test_dlls_only_when_all_present(self):
+        with tempfile.TemporaryDirectory() as d:
+            sdk = Path(d)
+            (sdk / "bin").mkdir()
+            (sdk / "bin" / "amd_fidelityfx_loader_vk.dll").write_bytes(b"x")
+            self.assertEqual(rr.fidelityfx_dlls(sdk), [])
 
 
 if __name__ == "__main__":
