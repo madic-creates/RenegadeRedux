@@ -15,12 +15,15 @@ $R compare td-1234_a td-1234_b
 $R capture td-1234_cap_old --exe renegade_xwin.exe    # an exe deployed from another checkout
 $R capture td-1234_cap_new
 $R diff td-1234_cap_old td-1234_cap_new
+$R bench td-1234_rel --exe renegade.exe -- --upscaler dlss --render-scale 0.67   # the installed release, started the same way
 ```
 
 - `bench <name>` is the run below (`--seconds`, default 60, `--map`, default `C&C_Field.mix`) with the three environment variables set; `--env K=V` adds more. It prints and stores in `summary.json`: average, p50 and p99 frame time over the play.log frames with focus = 1 and combat = 1 minus the first 60 (`--skip`), the `perf:` frame and fence wait and the `RT profile` per-pass averages over the last two thirds of the run, and the render resolution. If play.log shows a focus loss it runs once more; a second loss gives exit code 3.
 - `compare <a> <b>` prints both summaries side by side with deltas (passes that are zero in both runs are left out).
 - `capture <name>` takes the 8 views; `diff <a> <b>` runs `rendiff.py` and adds the largest channel difference per view (rendiff's report also has it now, `--json` writes it machine-readable). `diff <a> <b> --noise <c> <d>` also diffs two captures of the same build and marks views of a vs b that exceed that run-to-run noise (exit code 1 then).
 - Run-to-run noise of two captures of the same build (2026-12-25, cross build, own settings): at most 0.006 % of the pixels above 8/255, mean error at most 0.002, but single pixels up to 83/255 on swaying foliage and grass, so judge a max diff only against the noise reference.
+- `--exe renegade.exe` starts the installed release (it is only read, never written) for a baseline started the same way as the test build.
+- DLSS and Reflex need the Streamline headers at build time (`$R fetch-sdk` once per machine, then `$R build`); without them `--upscaler dlss` falls back like on a machine without DLSS.
 - The cross build currently ends with exit code 3 (`double free or corruption` at shutdown) after a complete run; the tool notes it and reads the results anyway.
 
 Checked 2026-12-25 with the tool from a worktree, native 3440x1440, RT features off: `lights` 2.13 ms adaptive vs 4.04 ms with `OPENW3D_RT_LIGHT_RAYS=4`, frame 6.46 vs 8.37 ms. The pass matches the table further down. The whole frames are faster than there (8.3 / 10.0 ms), not yet explained (other settings of that run are the likely cause); compare frame times only within runs of the same day and settings.
@@ -67,6 +70,20 @@ Findings:
 - GPU-bound in every run; the CPU needs about 2.8 ms per frame.
 - The `lights` pass (dynamic and emissive lights, `rt_dynlight.comp`) is the largest single pass even with no fighting: 1.8-2.0 ms at 2293x960, 4.06 ms native, about 40 % of the native GPU frame. Its cost is the four shadow rays per glowing surface (up to 24 surfaces).
 - `relight rays` still runs with relighting off: that is the surface detail (bump maps on prelit geometry), which shares the pass; the shader returns before any ray at strength 0.
+
+## Cross build with DLSS vs release (2026-12-25)
+
+Cross build with Streamline 2.14.16 headers (`rrtest.py fetch-sdk`), own `openw3d.ini`, `--upscaler dlss --render-scale 0.67`, Reflex off (bench default), started directly through Proton by `rrtest.py bench` (no Steam, no bgmod/MangoHud). The release is `renegade.exe` 0.2.0 of the install, started the same way (`--exe renegade.exe`). Both log `DLSS: mode 3, 2293x960 -> 3440x1440`; the cross build with `--reflex on` logs `Reflex: mode 1 (on)`.
+
+| Run | Frame | fps | p99 | RT passes | `lights` |
+|---|---:|---:|---:|---:|---:|
+| Release 0.2.0 | 5.94 ms | 168 | 6.30 ms | 2.77 ms | 1.79 ms |
+| Cross build, main 2026-12-25 | 5.13 ms | 195 | 5.30 ms | 1.98 ms | 0.99 ms |
+| Same, `OPENW3D_RT_LIGHT_RAYS=4` | 5.95 ms | 168 | 6.30 ms | 2.79 ms | 1.79 ms |
+
+- With the four shadow rays of the release the cross build is within noise of it (+0.01 ms); the 0.8 ms it is faster by default is entirely the adaptive shadow rays below, merged after 0.2.0. Every other pass is equal. So clang-cl + xwin costs nothing against the MSVC release, and DLSS numbers of the cross build stand for the release.
+- Direct through Proton the release takes 5.9 ms at these settings, against the 8.0 ms of the baseline table above (started from Steam with bgmod). That gap is the launch path, not the renderer (td issue "Measure launch path").
+- `rrtest.py` summaries of the release show a wrong `perf frame` and fence wait (2.20 / 1.28 ms): release 0.2.0 also writes `perf:` lines in the menu (0.9 ms frames, uncapped), and those fill most of the averaged last two thirds. Its in-game lines read frame 5.86 ms, fence wait 3.2 ms. Compare release runs by the play.log frame times.
 
 ## Adaptive shadow rays for glowing surfaces (2026-12-24)
 

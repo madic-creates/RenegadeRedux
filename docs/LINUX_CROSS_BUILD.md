@@ -6,7 +6,8 @@ The game only runs on Windows (its only Vulkan surface is Win32), but `renegade.
 
 - Release only: xwin ships no debug CRT (`msvcrtd.lib`).
 - No ATL in xwin, so `W3D_BUILD_OPTION_WEBBROWSER=OFF`.
-- The plain recipe below leaves out FFmpeg, OpenAL and the Streamline/FidelityFX SDKs. That build has **no sound, no movies and no DLSS/FSR**; it falls back to the `binkw32.dll` and `mss32.dll` stubs (built alongside). Good enough for renderer work and benchmarks without an upscaler. [Sound and movies](#sound-and-movies-ffmpeg-and-openal) adds FFmpeg and OpenAL; DLSS/FSR stay out either way.
+- The plain recipe below leaves out FFmpeg, OpenAL and the Streamline/FidelityFX SDKs. That build has **no sound, no movies and no DLSS/FSR**; it falls back to the `binkw32.dll` and `mss32.dll` stubs (built alongside). Good enough for renderer work and benchmarks without an upscaler. [Sound and movies](#sound-and-movies-ffmpeg-and-openal) adds FFmpeg and OpenAL, step 2a (or `rrtest.py fetch-sdk`) DLSS and Reflex.
+- FSR (FidelityFX SDK) is not covered: the installed release has no `amd_fidelityfx_loader_vk.dll`, so `--upscaler fsr` would not run there anyway.
 - Sound and movies link against the DLLs of an **installed release** (import libraries generated from their exports), not against libraries built here. The test build therefore only runs next to that release's `avcodec-63.dll` etc., which is where it runs anyway.
 - The cross-built `renegade.exe` imports `VCRUNTIME140.dll` but not `VCRUNTIME140_1.dll`: clang-cl emits the older C++ exception tables (`__CxxFrameHandler3`), MSVC the FH4 ones that live in `VCRUNTIME140_1.dll`. Both DLLs ship with the release, so this changes nothing at run time.
 - Tools (`W3D_TOOLS`) and the server (`W3D_FDS`) are not covered.
@@ -42,6 +43,15 @@ The toolchain file is `cmake/toolchains/clang-cl-xwin.cmake`, the vcpkg triplet 
    ```
 
    `VCPKG_APPLOCAL_DEPS=OFF` is needed because vcpkg's app-local step calls `powershell.exe`.
+
+2a. DLSS and Reflex (optional): add `-DW3D_STREAMLINE_DIR=<Streamline SDK root>`. Only the headers (`include/sl.h` and friends) are used at build time; `renegade.exe` loads `sl.interposer.dll` at run time, and the `sl.*.dll` plus `nvngx_dlss.dll` of the installed game (Streamline 2.14.16) are used. Take the headers of the same version, from the GitHub tag archive (75 MB, no binaries needed):
+
+   ```
+   curl -L https://codeload.github.com/NVIDIA-RTX/Streamline/tar.gz/refs/tags/v2.14.16 | \
+     tar xz -C ~/.cache --wildcards 'Streamline-2.14.16/include/*' 'Streamline-2.14.16/*license*'
+   ```
+
+   Then `-DW3D_STREAMLINE_DIR=$HOME/.cache/Streamline-2.14.16`. Do not put the SDK into the repo (license). `sl_security.h` includes `<Softpub.h>`, which xwin only splats as `SoftPub.h`/`softpub.h`; the toolchain adds `cmake/toolchains/xwin-case/` with a forwarder for it. The flags of the toolchain are only read on the first configure: after changing the toolchain, configure with `--fresh`.
 
 3. Build: `cmake --build build/xwin/game --target renegade`. Output: `renegade.exe`, `scripts.dll`, `bandtest.dll`, `binkw32.dll`, `mss32.dll` in `build/xwin/game/`.
 
@@ -98,6 +108,7 @@ For measuring, see [BENCHMARK.md](BENCHMARK.md).
 
 ```
 python -I tools/linux/rrtest.py config      # resolved settings and where each came from
+python -I tools/linux/rrtest.py fetch-sdk   # once per machine: Streamline 2.14.16 headers for DLSS and Reflex
 python -I tools/linux/rrtest.py build       # configure (first time) and build build/xwin/game of this checkout
 python -I tools/linux/rrtest.py build --media   # the same with FFmpeg + OpenAL (sound, movies), see above
 python -I tools/linux/rrtest.py media-sdk   # (re)generate the import libs + headers build --media uses
@@ -106,6 +117,7 @@ python -I tools/linux/rrtest.py undeploy    # remove this checkout's exe from th
 ```
 
 - It works on the checkout it lives in: the main tree or any git worktree. `build` uses `<checkout>/build/xwin/game` but the **shared** vcpkg installed dir of the main tree (`<main tree>/build/xwin/vcpkg_installed`, step 1 above, done once), so worktrees do not reinstall anything.
+- `fetch-sdk` downloads the Streamline tag archive and keeps only `include/` and the license files in `streamline_dir` (default `~/.cache/renegade-redux/streamline-2.14.16`, honours `XDG_CACHE_HOME`; `--archive <file.tar.gz>` uses a downloaded one). `build` then passes `-DW3D_STREAMLINE_DIR` and reconfigures by itself when the SDK appears, moves or is switched off (`build --no-dlss`); without the SDK it prints a note and builds without DLSS/Reflex.
 - `deploy` copies under a name per checkout: `renegade_xwin.exe` for the main tree, `renegade_<worktree folder>.exe` for a worktree, so parallel agents do not overwrite each other's build. `--exe <name>` picks another name. It refuses to write `renegade.exe`, `scripts.dll`, `bandtest.dll`, `openw3d.ini` and other files of the install; only the stub DLLs are added when missing or different.
 - Every game start (and `deploy`) holds an exclusive `flock` on `/tmp/renegade-test.lock`: a second invocation prints who holds it and waits. Manual runs can join with `flock /tmp/renegade-test.lock <command>`.
 - Results (play.log, `vulkan.log`, captures, `summary.json`) go to `<main tree>/build/rrtest/<run name>/`, shared by all checkouts; prefix run names with your issue id. The game's own `_vulkan.log` is moved there after each run; one left over from a manual run is kept as `_vulkan.log.before-rrtest`.
@@ -127,6 +139,7 @@ Nothing machine-specific is committed. Each setting comes from an environment va
 | `RRTEST_MEDIA_SDK` | `media_sdk` | `<main tree>/build/xwin/media_sdk` |
 | `RRTEST_RESULTS` | `results_dir` | `<main tree>/build/rrtest` |
 | `RRTEST_LOCK` | `lock_file` | `/tmp/renegade-test.lock` |
+| `RRTEST_STREAMLINE_DIR` | `streamline_dir` | `${XDG_CACHE_HOME:-~/.cache}/renegade-redux/streamline-2.14.16` (filled by `fetch-sdk`) |
 
 Example `~/.config/renegade-redux/rrtest.ini`:
 

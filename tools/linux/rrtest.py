@@ -4,6 +4,7 @@
 Subcommands (run with `python -I tools/linux/rrtest.py <command> --help` for details):
 
   config                      print the resolved machine settings
+  fetch-sdk                   download the NVIDIA Streamline SDK headers (DLSS, Reflex) into <streamline_dir>
   build [--media]             configure (if needed) and build renegade.exe in <tree>/build/xwin/game
   media-sdk                   generate the FFmpeg/OpenAL import libs + headers that build --media links against
   deploy                      copy this tree's renegade.exe into the game folder under its own name
@@ -52,7 +53,13 @@ PROTECTED = {"renegade.exe", "scripts.dll", "bandtest.dll", "openw3d.ini", "open
              "binkw32.dll", "mss32.dll", "game.exe", "launcher.exe"}
 BENCH_ENV = {"OPENW3D_PERF_LOG": "1", "OPENW3D_RT_PROFILE": "2", "OPENW3D_VSYNC": "0"}
 VULKAN_LOG = "_vulkan.log"
+RELEASE_EXE = "renegade.exe"   # may be started (--exe renegade.exe, for a release baseline), never written
 RUN_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+# Streamline SDK matching the sl.*.dll the release ships (2.14.16). Only headers are needed at build time; the
+# DLLs are loaded at run time from the game folder. The SDK is not committed (license): fetch-sdk caches it.
+STREAMLINE_VERSION = "2.14.16"
+STREAMLINE_URL = f"https://codeload.github.com/NVIDIA-RTX/Streamline/tar.gz/refs/tags/v{STREAMLINE_VERSION}"
+STREAMLINE_FILES = ("license.txt", "3rd-party-licenses.md")
 
 # Settings: key -> (env var, description). Defaults are resolved in Config.
 SETTINGS = {
@@ -67,6 +74,9 @@ SETTINGS = {
     "media_sdk": ("RRTEST_MEDIA_SDK", "FFmpeg/OpenAL import libs + headers for build --media (default <main tree>/build/xwin/media_sdk)"),
     "results_dir": ("RRTEST_RESULTS", "where runs are stored (default <main tree>/build/rrtest)"),
     "lock_file": ("RRTEST_LOCK", f"global game lock (default {DEFAULT_LOCK})"),
+    "streamline_dir": ("RRTEST_STREAMLINE_DIR",
+                       f"Streamline SDK root, enables DLSS/Reflex if include/sl.h exists "
+                       f"(default ~/.cache/renegade-redux/streamline-{STREAMLINE_VERSION}, filled by fetch-sdk)"),
 }
 
 
@@ -233,6 +243,13 @@ def check_deploy_name(name: str) -> None:
         raise ToolError(f"exe name must end in .exe: {name!r}")
 
 
+def check_run_exe(name: str) -> None:
+    """An exe bench/capture may start: a deployable name, or the installed release (only read, never written)."""
+    if name.lower() == RELEASE_EXE:
+        return
+    check_deploy_name(name)
+
+
 def check_run_name(name: str) -> None:
     if not RUN_NAME_RE.match(name or "") or name in (".", ".."):
         raise ToolError(f"invalid run name {name!r}: use letters, digits, '.', '_' and '-' (e.g. td-1234_bench_new)")
@@ -247,6 +264,49 @@ def _row(label, a, b):
         return f"| {label} | {_fmt(a)} | {_fmt(b)} | | |"
     pct = f"{(b - a) / a * 100.0:+.1f}%" if a else ""
     return f"| {label} | {a:.2f} | {b:.2f} | {b - a:+.2f} | {pct} |"
+
+
+def streamline_cmake_args(sdk: Path) -> list[str]:
+    """Configure arguments that enable DLSS/Reflex, or [] when the SDK headers are not there."""
+    return [f"-DW3D_STREAMLINE_DIR={sdk}"] if (Path(sdk) / "include" / "sl.h").exists() else []
+
+
+def cmake_cache_value(text: str, key: str) -> str | None:
+    """Value of KEY:TYPE=value in a CMakeCache.txt, None if the key is absent."""
+    for line in text.splitlines():
+        name, sep, value = line.partition("=")
+        if sep and name.split(":", 1)[0] == key and not line.startswith(("//", "#")):
+            return value
+    return None
+
+
+def extract_streamline(tar_path: Path, dest: Path) -> None:
+    """Extract include/ and the license files of a GitHub tag archive (top folder stripped) into dest."""
+    dest = Path(dest)
+    picked = []
+    with tarfile.open(tar_path, "r:*") as tar:
+        for m in tar.getmembers():
+            parts = Path(m.name).parts
+            if len(parts) < 2:
+                continue
+            rel = Path(*parts[1:])
+            if not ((rel.parts[0] == "include" and m.isfile()) or (str(rel) in STREAMLINE_FILES and m.isfile())):
+                continue
+            if ".." in rel.parts or rel.is_absolute():
+                raise ToolError(f"unsafe path in SDK archive: {m.name}")
+            picked.append((m, rel))
+        if not any(str(rel) == "include/sl.h" for _, rel in picked):
+            raise ToolError(f"{tar_path} has no include/sl.h: not a Streamline SDK archive")
+        tmp = Path(tempfile.mkdtemp(prefix=dest.name + ".", dir=dest.parent if dest.parent.exists() else None))
+        for m, rel in picked:
+            out = tmp / rel
+            out.parent.mkdir(parents=True, exist_ok=True)
+            with tar.extractfile(m) as src, open(out, "wb") as f:
+                shutil.copyfileobj(src, f)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if dest.exists():
+        shutil.rmtree(dest)
+    shutil.move(str(tmp), str(dest))
 
 
 def format_compare(a: dict, b: dict) -> str:
@@ -376,8 +436,10 @@ def media_cache_script(sdk: Path) -> str:
     return "\n".join(lines) + "\n"
 
 
-def configure_command(tree: Path, build_dir: Path, toolchain: Path, vcpkg_installed: Path, media_sdk) -> list[str]:
-    """cmake configure line of the cross build; with media_sdk FFmpeg and OpenAL are on, else the stubs are used."""
+def configure_command(tree: Path, build_dir: Path, toolchain: Path, vcpkg_installed: Path, media_sdk,
+                      streamline=None) -> list[str]:
+    """cmake configure line of the cross build; with media_sdk FFmpeg and OpenAL are on, else the stubs are used.
+    With streamline (an SDK root with include/sl.h) DLSS and Reflex are on."""
     cmd = ["cmake"]
     if media_sdk is not None:
         cmd += ["-C", str(Path(media_sdk) / MEDIA_CACHE_SCRIPT)]
@@ -392,6 +454,8 @@ def configure_command(tree: Path, build_dir: Path, toolchain: Path, vcpkg_instal
     ]
     cmd += list(MEDIA_OPTIONS) if media_sdk is not None else ["-DW3D_BUILD_OPTION_FFMPEG=OFF"]
     cmd += ["-DW3D_EMBED_GIT_INFO=OFF", "-DBUILD_TESTING=OFF"]
+    # Always passed, so an empty value switches DLSS/Reflex off again in an existing cache.
+    cmd += [f"-DW3D_STREAMLINE_DIR={streamline}" if streamline is not None else "-DW3D_STREAMLINE_DIR="]
     return cmd
 
 
@@ -657,6 +721,9 @@ class Config:
         self.media_sdk = Path(v("media_sdk", lambda: str(self.main_root / "build/xwin/media_sdk")))
         self.results_dir = Path(v("results_dir", lambda: str(self.main_root / "build/rrtest")))
         self.lock_file = Path(v("lock_file", lambda: DEFAULT_LOCK))
+        self.streamline_dir = Path(v("streamline_dir", lambda: str(
+            Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "renegade-redux"
+            / f"streamline-{STREAMLINE_VERSION}")))
         self.build_dir = self.tree / "build/xwin/game"
         self.exe_name = exe_name_for_tree(self.main_root, self.tree)
 
@@ -726,21 +793,49 @@ def cmd_build(cfg: Config, args) -> int:
         raise ToolError(f"{cfg.vcpkg_installed}/x64-windows-xwin missing: install the Vulkan deps once, see docs/LINUX_CROSS_BUILD.md step 1")
     env = dict(os.environ, XWIN_DIR=str(cfg.xwin_dir))
     cache = cfg.build_dir / "CMakeCache.txt"
-    cached = cached_media_mode(cache.read_text(errors="replace") if cache.exists() else None)
+    cache_text = cache.read_text(errors="replace") if cache.exists() else None
+    cached = cached_media_mode(cache_text)
     # --media / --no-media switch; otherwise keep what the build dir was configured with (stubs for a new one).
     media = args.media if args.media is not None else bool(cached)
     if media:
         ensure_media_sdk(cfg)
-    if args.reconfigure or cached is None or media != cached:
+    streamline = None if args.no_dlss else (cfg.streamline_dir if streamline_cmake_args(cfg.streamline_dir) else None)
+    if streamline is None and not args.no_dlss:
+        print(f"rrtest: no Streamline SDK in {cfg.streamline_dir}: building without DLSS/Reflex "
+              "(run `rrtest.py fetch-sdk` to add them)", flush=True)
+    # The SDK appeared, moved or was switched off since the last configure: tell cmake.
+    streamline_changed = cache_text is not None and \
+        (cmake_cache_value(cache_text, "W3D_STREAMLINE_DIR") or "") != (str(streamline) if streamline else "")
+    if args.reconfigure or cached is None or media != cached or streamline_changed:
         configure = configure_command(cfg.tree, cfg.build_dir, toolchain, cfg.vcpkg_installed,
-                                      cfg.media_sdk if media else None) + args.cmake_arg
-        print(f"rrtest: configuring {cfg.build_dir} ({'FFmpeg + OpenAL' if media else 'no sound/movies, stub DLLs'})", flush=True)
+                                      cfg.media_sdk if media else None, streamline) + args.cmake_arg
+        print(f"rrtest: configuring {cfg.build_dir} ({'FFmpeg + OpenAL' if media else 'no sound/movies, stub DLLs'}, "
+              f"{'DLSS/Reflex' if streamline else 'no DLSS/Reflex'})", flush=True)
         subprocess.run(configure, check=True, env=env)
     build = ["cmake", "--build", str(cfg.build_dir), "--target", "renegade"]
     if args.jobs:
         build += ["-j", str(args.jobs)]
     subprocess.run(build, check=True, env=env)
     print(f"rrtest: built {cfg.build_dir / 'renegade.exe'}")
+    return 0
+
+
+def cmd_fetch_sdk(cfg: Config, args) -> int:
+    dest = cfg.streamline_dir
+    if streamline_cmake_args(dest) and not args.force:
+        print(f"rrtest: Streamline SDK already in {dest} (--force to fetch again)")
+        return 0
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=dest.parent) as d:
+        archive = Path(d) / "streamline.tar.gz"
+        if args.archive:
+            archive = Path(args.archive)
+        else:
+            print(f"rrtest: downloading {STREAMLINE_URL} (~75 MB)", flush=True)
+            with urllib.request.urlopen(STREAMLINE_URL) as r, open(archive, "wb") as f:
+                shutil.copyfileobj(r, f)
+        extract_streamline(archive, dest)
+    print(f"rrtest: Streamline {STREAMLINE_VERSION} headers in {dest}; `rrtest.py build` now enables DLSS and Reflex")
     return 0
 
 
@@ -794,7 +889,7 @@ def _git_state(tree: Path) -> dict:
 
 
 def _check_exe(cfg: Config, name: str) -> Path:
-    check_deploy_name(name)
+    check_run_exe(name)
     exe = cfg.game_dir / name
     if not exe.exists():
         raise ToolError(f"{exe} not deployed: run `rrtest.py deploy` first")
@@ -1009,7 +1104,16 @@ def build_parser() -> argparse.ArgumentParser:
                    help="build with FFmpeg + OpenAL (sound, movies) against the media SDK, generating it if needed")
     g.add_argument("--no-media", dest="media", action="store_false",
                    help="build without FFmpeg/OpenAL (binkw32/mss32 stubs). Default: keep the build dir's mode, stubs for a new one")
+    p.add_argument("--no-dlss", action="store_true", help="build without the Streamline SDK even if it is there")
     p.set_defaults(func=cmd_build)
+
+    p = sub.add_parser("fetch-sdk", help=f"download the Streamline {STREAMLINE_VERSION} SDK headers (DLSS, Reflex)",
+                       description=f"Downloads the Streamline v{STREAMLINE_VERSION} tag archive from GitHub and keeps "
+                                   "include/ plus the license files in <streamline_dir> (outside the repo; the SDK "
+                                   "is not committed). The matching DLLs come with the installed game.")
+    p.add_argument("--force", action="store_true", help="fetch again even if the headers are there")
+    p.add_argument("--archive", help="use an already downloaded tag archive (.tar.gz) instead of downloading")
+    p.set_defaults(func=cmd_fetch_sdk)
 
     p = sub.add_parser("media-sdk", help="generate the FFmpeg/OpenAL import libs and headers used by build --media",
                        description=f"Import libraries are generated with llvm-dlltool from the exports of the installed "
@@ -1029,7 +1133,7 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("name", help="run name, stored as <results>/<name> (prefix it with your issue id)")
         p.add_argument("--env", action="append", default=[], metavar="K=V", help="extra environment for the game (repeatable)")
         p.add_argument("--map", default=DEFAULT_MAP, help=f"map (default {DEFAULT_MAP})")
-        p.add_argument("--exe", help="deployed exe to start (default: this tree's)")
+        p.add_argument("--exe", help="deployed exe to start (default: this tree's; renegade.exe starts the installed release)")
         p.add_argument("--force", action="store_true", help="overwrite an existing run of that name")
 
     p = sub.add_parser("bench", help="timed capture-play run with JSON summary; game args after --",

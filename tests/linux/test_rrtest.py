@@ -264,6 +264,11 @@ class MediaSdkTests(unittest.TestCase):
         self.assertEqual(media[media.index("-C") + 1], "/sdk/media-sdk.cmake")
         self.assertLess(media.index("-C"), media.index("-S"))
 
+    def test_configure_command_switches_streamline(self):
+        tree, build, tc, inst = Path("/t"), Path("/t/b"), Path("/v/vcpkg.cmake"), Path("/i")
+        self.assertIn("-DW3D_STREAMLINE_DIR=", rr.configure_command(tree, build, tc, inst, None))
+        self.assertIn("-DW3D_STREAMLINE_DIR=/sl", rr.configure_command(tree, build, tc, inst, None, Path("/sl")))
+
     def test_cached_media_mode(self):
         self.assertIsNone(rr.cached_media_mode(None))
         self.assertTrue(rr.cached_media_mode("X:BOOL=1\nW3D_BUILD_OPTION_FFMPEG:BOOL=ON\n"))
@@ -273,6 +278,78 @@ class MediaSdkTests(unittest.TestCase):
         self.assertIn("#define AV_HAVE_BIGENDIAN 0", rr.AVCONFIG_H)
         self.assertIn("#define AV_HAVE_FAST_UNALIGNED 1", rr.AVCONFIG_H)
         self.assertIn('#define FFMPEG_VERSION "n9.1"', rr.ffversion_h("n9.1"))
+
+
+def make_tar(path, files):
+    """files: {member name: bytes}; written as a gzip tarball like GitHub's tag archives."""
+    import io
+    import tarfile
+    with tarfile.open(path, "w:gz") as tar:
+        for name, data in files.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+
+
+class RunExeTests(unittest.TestCase):
+    def test_installed_release_may_be_started_but_not_deployed(self):
+        rr.check_run_exe("renegade.exe")
+        rr.check_run_exe("renegade_xwin.exe")
+        for bad in ("scripts.dll", "launcher.exe", "../renegade.exe", "game.exe"):
+            with self.assertRaises(rr.ToolError):
+                rr.check_run_exe(bad)
+        with self.assertRaises(rr.ToolError):
+            rr.check_deploy_name("renegade.exe")
+
+
+class StreamlineTests(unittest.TestCase):
+    def test_cmake_args_only_when_headers_present(self):
+        with tempfile.TemporaryDirectory() as d:
+            sdk = Path(d) / "sl"
+            self.assertEqual(rr.streamline_cmake_args(sdk), [])
+            (sdk / "include").mkdir(parents=True)
+            (sdk / "include" / "sl.h").write_text("")
+            self.assertEqual(rr.streamline_cmake_args(sdk), [f"-DW3D_STREAMLINE_DIR={sdk}"])
+
+    def test_cmake_cache_value(self):
+        text = "// comment\nW3D_STREAMLINE_DIR:PATH=/x/sl\nW3D_FIDELITYFX_DIR:PATH=\nOTHER:BOOL=ON\n"
+        self.assertEqual(rr.cmake_cache_value(text, "W3D_STREAMLINE_DIR"), "/x/sl")
+        self.assertEqual(rr.cmake_cache_value(text, "W3D_FIDELITYFX_DIR"), "")
+        self.assertIsNone(rr.cmake_cache_value(text, "MISSING"))
+
+    def test_extract_keeps_headers_and_licenses_only(self):
+        with tempfile.TemporaryDirectory() as d:
+            tgz = Path(d) / "sl.tgz"
+            make_tar(tgz, {
+                "Streamline-2.14.16/include/sl.h": b"sl",
+                "Streamline-2.14.16/include/sl_dlss.h": b"dlss",
+                "Streamline-2.14.16/license.txt": b"lic",
+                "Streamline-2.14.16/3rd-party-licenses.md": b"3rd",
+                "Streamline-2.14.16/source/core/big.cpp": b"src",
+            })
+            dest = Path(d) / "out"
+            rr.extract_streamline(tgz, dest)
+            self.assertEqual((dest / "include" / "sl.h").read_bytes(), b"sl")
+            self.assertEqual((dest / "include" / "sl_dlss.h").read_bytes(), b"dlss")
+            self.assertEqual((dest / "license.txt").read_bytes(), b"lic")
+            self.assertTrue((dest / "3rd-party-licenses.md").exists())
+            self.assertFalse((dest / "source").exists())
+
+    def test_extract_refuses_path_traversal(self):
+        with tempfile.TemporaryDirectory() as d:
+            tgz = Path(d) / "bad.tgz"
+            make_tar(tgz, {"Streamline-2.14.16/include/../../../evil.h": b"x",
+                           "Streamline-2.14.16/include/sl.h": b"sl"})
+            with self.assertRaises(rr.ToolError):
+                rr.extract_streamline(tgz, Path(d) / "out")
+            self.assertFalse((Path(d) / "evil.h").exists())
+
+    def test_extract_without_sl_h_fails(self):
+        with tempfile.TemporaryDirectory() as d:
+            tgz = Path(d) / "empty.tgz"
+            make_tar(tgz, {"Streamline-2.14.16/README.md": b"x"})
+            with self.assertRaises(rr.ToolError):
+                rr.extract_streamline(tgz, Path(d) / "out")
 
 
 if __name__ == "__main__":
