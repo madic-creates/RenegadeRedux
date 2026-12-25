@@ -1157,6 +1157,7 @@ private:
 	HWND Window;
 	D3DPRESENT_PARAMETERS Params;
 	unsigned long MainThread = 0;
+	bool Created = false;			// CreateDevice succeeded (a failed attempt may be retried with Streamline still needed)
 	std::atomic<ULONG> Refs{1};
 
 	Surface *BackBuffer = nullptr;

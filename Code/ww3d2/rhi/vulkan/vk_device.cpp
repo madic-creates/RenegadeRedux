@@ -269,7 +269,7 @@ void Context::Destroy(void)
 			"the instance is not destroyed\n", unsigned(Devices.size()), unsigned(refs));
 		return;
 	}
-	Dlss_Shutdown();
+	Dlss_Shutdown();	// normally done by ~Device already; here when no device was ever created
 	if (Messenger != VK_NULL_HANDLE) {
 		vkDestroyDebugUtilsMessengerEXT(Instance, Messenger, nullptr);
 		Messenger = VK_NULL_HANDLE;
@@ -387,6 +387,7 @@ Device::Device(Context *context, HWND window, D3DPRESENT_PARAMETERS *params, HRE
 	*result = Create_Device_Objects() ? D3D_OK : D3DERR_NOTAVAILABLE;
 	if (SUCCEEDED(*result)) {
 		*params = Params;	// D3D9 fills in the actual back buffer size
+		Created = true;
 	}
 }
 
@@ -565,6 +566,15 @@ Device::~Device()
 	if (Dev != VK_NULL_HANDLE) {
 		vkDeviceWaitIdle(Dev);
 	}
+	// Streamline (DLSS, Reflex) must be shut down before any Vulkan object it hooks is destroyed:
+	// slShutdown frees its own shader modules and samplers on this device. Run after vkDestroyDevice
+	// (from Context::Destroy) it crashed in the driver, exit code 3, and sometimes left the process hung.
+	// The last device goes only at program exit, so Streamline is not needed afterwards.
+	if (Created && Ctx->Devices.size() == 1 && Ctx->Devices.front() == this) {
+		Dlss_Shutdown();
+	} else {
+		Dlss_Release_Device();
+	}
 	for (RhiBaseTexture *&texture : Textures) {
 		if (texture) { texture->Release(); texture = nullptr; }
 	}
@@ -585,8 +595,7 @@ Device::~Device()
 			vkDestroyCommandPool(Dev, frame.Pool, nullptr);
 		}
 		Destroy_Swapchain();
-		Dlss_Release_Device();	// DLSS / FSR resources live on Dev
-		Fsr_Shutdown();
+		Fsr_Shutdown();	// FSR resources live on Dev (DLSS was released above)
 		if (Allocator) {
 			vmaDestroyAllocator(Allocator);
 		}
