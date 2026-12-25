@@ -625,6 +625,21 @@ Findings:
 - Close rule of the issue: the copy (the part a cache would remove) costs 0.03 ms, below 0.3 ms, and the host-memory proxy changes GPU time by 0.04 ms, below 0.2 ms. No static geometry cache.
 - Limits: one machine with ReBAR, so the no-ReBAR and low-end CPU numbers are estimates. City's spawn view sees only 57 draws; the Islands overview and Field are the heavier scenes. Counted only with `OPENW3D_PERF_LOG` (two clock reads per draw, plus two around the copy).
 
+## Draw path: redundant state skip (2026-12-25)
+
+Question: how much of the 2.3 ms CPU in `DrawIndexedPrimitive` at Field (previous section) goes away when the draw path skips dynamic state commands whose value did not change and binds the ring as index buffer once (`DrawStateShadow`, `vk_draw_state.h`)? Close rule: under 10 % less CPU in draws means document and stop. Cross build of main 1574353 (base) and the branch, `rrtest.py bench --seconds 45 -- --draw-distance 150 --reflex off --upscaler dlss --render-scale 0.67` (2293x960 -> 3440x1440), own INI. Runs `td-f3a8d8_base`, `td-f3a8d8_new`, `td-f3a8d8_new2` under `build/rrtest/`.
+
+| Run | Frame avg / p99 | Fence wait | Draws | CPU in draws |
+|---|---:|---:|---:|---:|
+| Field, base | 4.21 / 4.30 ms | 1.14 ms | 246 | 2.351 ms |
+| Field, state skip | 4.21 / 4.30 ms | 1.22 ms | 247 | 2.278 ms |
+| Field, state skip, second run | 4.21 / 4.30 ms | 1.22 ms | 247 | 2.277 ms |
+
+Findings:
+- 0.07 ms (3 %) less CPU in draws, about 0.3 us per draw. The saved time shows up as fence wait; the frame does not change (GPU-bound here). Below the close rule: no descriptor rework (constants through a dynamic-offset UBO or push constants), no `Get_Pipeline` profiling.
+- So the skipped `vkCmdSet*` calls were cheap; the 1.03 ms section of the previous findings is presumably dominated by what remains per draw: the 5-write `vkCmdPushDescriptorSetKHR`, the vertex binds and `vkCmdDrawIndexed` (each draw's constants and vertices sit at new ring offsets; not timed separately).
+- Images: `capture-set` of base, branch and a second base run; `diff-set` base vs branch is within the base-vs-base noise in every view (interior and snow mostly bit-identical; the views marked over noise differ by grain on rocks and effects with the same max diff as the noise run, no missing or broken geometry). Validation layer not checked (not installed for Proton here).
+
 ## Visual upgrade baseline (2026-12-25)
 
 The look and cost that every visual upgrade (`docs/specs/visual-upgrade.md`) is measured against. Cross build of main `167d0651`, started by `rrtest.py` directly through Proton (no Steam, no bgmod), RTX 5060 Ti, 3440x1440 borderless, `--upscaler dlss --render-scale 0.67` (2293x960 -> 3440x1440), Reflex off, the player's `openw3d.ini`: bump maps, smooth silhouettes, soft particles, volumetric smoke, HD textures, dynamic and emissive lights, grass and HDR on; volumetric fog, water, motion blur, depth of field and every `RayTraced*` feature off.

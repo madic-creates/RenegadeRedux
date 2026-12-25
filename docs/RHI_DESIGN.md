@@ -1351,6 +1351,15 @@ The Phase 3 note kept the per-draw vertex/index copy into the frame ring ("no st
 - **Result:** the copy is 0.2-0.8 MB and 0.02-0.03 ms of CPU per frame; rings in host memory cost 0.04 ms of GPU raster at most (`docs/BENCHMARK.md`, "Draw path: per-draw copy, CPU time and ring memory"). No static geometry cache: it would remove almost nothing. The real cost is elsewhere in `DrawIndexedPrimitive`: 2 ms per frame at Field for about 250 draws, half of it in the dynamic state, descriptor and bind commands recorded for every draw.
 - **Switch:** the counters cost nothing without `OPENW3D_PERF_LOG`; `OPENW3D_RING_MEMORY` is a test switch.
 
+## Redundant dynamic state skipped per draw (2026-12-25)
+
+Every `DrawIndexedPrimitive` recorded the full dynamic state (viewport, scissor, cull, front face, depth test/write/compare, depth bias enable and value, stencil enable, blend constants, plus the stencil state when stencil is on) and the index buffer bind, each a call through winevulkan under Proton, whether or not anything had changed since the previous draw.
+
+- **Change:** `DrawStateShadow` (`vk_draw_state.h`) keeps the values the draw path recorded last; `Set_Viewport_Scissor`, `Set_Raster_State`, `Set_Depth_State`, `Set_Stencil_State`, `Set_Blend_Constants` and the stencil block of `DrawIndexedPrimitive` record a `vkCmdSet*` only when its value differs. The ring stays bound as the index buffer at offset 0 (one bind per ring and index type) and the draw passes `firstIndex = index_offset / index_size` (ring allocations are 16-byte aligned). All draw-path pipelines share one dynamic-state list, so binding another of them keeps the shadow valid. `Invalidate_Bound_State()` replaces every `BoundPipeline = VK_NULL_HANDLE` (new command buffer in `Begin_Frame`, ring flush, and the end of each pass that records its own pipeline and state: grass, trees, fire, traces, post, HDR, weather, RT, upscale, the DLSS/FSR SDK call). `Fall_Draw_Spray` goes through the same setters. The descriptor push and the vertex binds stay per draw: the constants offset and the vertex offsets change with every draw.
+- **Result:** CPU in `DrawIndexedPrimitive` at the Field spawn 2.351 -> 2.278 / 2.277 ms per frame (two runs), -3 %; frame time unchanged at 4.21 ms (`docs/BENCHMARK.md`, "Draw path: redundant state skip"). Below the issue's 10 % close rule, so the descriptor rework (dynamic-offset constants) and the `Get_Pipeline` profiling were not done. Kept anyway: correct, small, and it reduces the command count for weaker CPUs. Images within run-to-run noise on the full visual test set.
+- **Not checked:** the Khronos validation layer (not installed for Proton on the test machine), AMD/Intel GPUs.
+- **Switch:** none; the recorded command stream is equivalent, only shorter.
+
 ## Verification
 
 `tests/render/rendiff.py` against `captures/baseline_d3d9_v2/<map>` (5 maps × 8 views).
