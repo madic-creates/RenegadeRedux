@@ -356,6 +356,11 @@ public:
 	virtual void AddBlast(const RhiBlast & /*blast*/) {}
 	// Game time (s) of the frame being drawn: what AddBlast started, and the flames, move with it.
 	virtual void SetEffectTime(float /*seconds*/) {}
+
+	// Render capture harness: start the frame counters that pick noise patterns and upscaler jitter
+	// (and the blast seeds) from zero, so frame N of a level is drawn the same in every run however
+	// many menu and loading frames came before.
+	virtual void RestartFrameSequence() {}
 };
 
 /*

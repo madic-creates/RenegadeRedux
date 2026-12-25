@@ -328,6 +328,7 @@ public:
 	bool WantsFireParticles(const D3DMATRIX &view) const override;
 	void AddBlast(const RhiBlast &blast) override;
 	void SetEffectTime(float seconds) override;
+	void RestartFrameSequence() override;
 	bool Rt_Lighting_On(void) const { return RtShadowMode != 0 || RtAoStrength > 0.0f; }
 	bool Rt_Reflections_On(void) const { return RtReflectStrength > 0.0f; }
 	bool Rt_Gi_On(void) const { return RtGiStrength > 0.0f; }

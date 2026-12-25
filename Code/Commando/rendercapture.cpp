@@ -58,6 +58,7 @@
 #include "menutour.h"
 #include "mapper.h"
 #include "part_buf.h"
+#include "rhi/rhi.h"
 #include "v3_rnd.h"
 #include "crandom.h"
 #include "hanim.h"
@@ -800,7 +801,7 @@ void Seed_Effect_Randoms(int frame)
 {
 	const unsigned seed = 12345u + unsigned(frame) * 2654435761u;
 	srand(seed);										// WWMath::Random_Float: camera shake, debris, sounds
-	Vector3Randomizer::Randomizer.Seed(seed ^ 0x5bd1e995u);	// emitter positions and velocities
+	Vector3Randomizer::Seed_Random(seed ^ 0x5bd1e995u);	// emitter positions and velocities
 	ParticleBufferClass::Seed_Random(seed ^ 0x27d4eb2fu);		// per-particle color, size, rotation, frame tables
 	RandomTextureMapperClass::Seed_Random(seed ^ 0x165667b1u);	// random UV mappers (fire, smoke)
 	FreeRandom.Seed(seed ^ 0x9e3779b9u);				// blast orientation and other visual-only picks
@@ -1044,6 +1045,9 @@ void RenderCaptureClass::Think(void)
 				!CombatManager::Is_Loading_Level() &&
 				COMBAT_CAMERA != nullptr && COMBAT_STAR != nullptr) {
 				TimeManager::Set_Fixed_Frame_Ticks(NetTest::Wanted() ? -1 : STEP_TICKS);
+				if (RhiDevice *device = DX8Wrapper::_Get_D3D_Device8()) {
+					device->RestartFrameSequence();	// noise and jitter of frame N the same in every run
+				}
 				Set_State(CaptureState::SETTLE);
 			}
 			break;

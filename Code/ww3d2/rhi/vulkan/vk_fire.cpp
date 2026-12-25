@@ -186,6 +186,13 @@ bool Device::WantsFireParticles(const D3DMATRIX &view) const
 		SceneDepth.Image != VK_NULL_HANDLE && memcmp(&view, &WorldView, sizeof(D3DMATRIX)) == 0;
 }
 
+void Device::RestartFrameSequence()
+{
+	RtFrameCounter = 0;
+	JitterIndex = 0;
+	FireSeed = 0;
+}
+
 void Device::SetEffectTime(float seconds)
 {
 	if (seconds < FireTime - 0.5f || seconds > FireTime + 5.0f) {		// another level

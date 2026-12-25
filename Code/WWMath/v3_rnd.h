@@ -86,6 +86,9 @@ class Vector3Randomizer {
 		// Clone the randomizer
 		virtual Vector3Randomizer *	Clone(void) const													= 0;
 
+		// Restart the generator all randomizers share (render capture: the same effects in every run)
+		static void							Seed_Random(unsigned seed)										{ Randomizer.Seed(seed); }
+
 	protected:
 
 		// Derived classes should have protected copy CTors so users use the Clone() function
