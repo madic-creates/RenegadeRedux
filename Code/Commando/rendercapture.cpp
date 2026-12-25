@@ -348,6 +348,25 @@ static void Spawn_Test_Emitter(const Vector3 &where)
 	}
 	emitter->Release_Ref();
 	Manifest.push_back(std::string("emitter ") + emitter_name);
+	// OPENW3D_CAPTURE_EMITTER_COUNT=<n>: n - 1 more of the same emitter, 4 m apart in a row along x
+	// (more smoke particles on screen: measuring the smoke pass against the particle count).
+	const char *count_text = getenv("OPENW3D_CAPTURE_EMITTER_COUNT");
+	const int count = count_text != nullptr ? std::min(std::max(atoi(count_text), 1), 64) : 1;
+	for (int i = 1; i < count; ++i) {
+		RenderObjClass *more = WW3DAssetManager::Get_Instance()->Create_Render_Obj(emitter_name);
+		if (more == nullptr) {
+			break;
+		}
+		more->Set_Position(where + Vector3(4.0f * float((i + 1) / 2) * ((i & 1) != 0 ? 1.0f : -1.0f), 0.0f, 0.0f));
+		COMBAT_SCENE->Add_Render_Object(more);
+		if (more->Class_ID() == RenderObjClass::CLASSID_PARTICLEEMITTER) {
+			static_cast<ParticleEmitterClass *>(more)->Start();
+		}
+		more->Release_Ref();
+	}
+	if (count > 1) {
+		Manifest.push_back("emitter_count " + std::to_string(count));
+	}
 }
 
 // OPENW3D_CAPTURE_DOLLY="dx dy dz": the camera keeps moving by that many metres per frame through the

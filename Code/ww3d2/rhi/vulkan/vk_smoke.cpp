@@ -98,7 +98,10 @@ bool Device::WantsVolumeParticles(const D3DMATRIX &view) const
 
 void Device::AddVolumeParticles(RhiBaseTexture * /*texture*/, UINT count, const RhiVolumeParticle *particles)
 {
-	for (UINT i = 0; i < count && RtSmokeParticles.size() < SMOKE_MAX_PARTICLES; ++i) {
+	// OPENW3D_SMOKE_MAX_PARTICLES: a lower cap per frame (measuring the pass against the particle count).
+	static const size_t cap = getenv("OPENW3D_SMOKE_MAX_PARTICLES") != nullptr ?
+		size_t(std::min(std::max(atoi(getenv("OPENW3D_SMOKE_MAX_PARTICLES")), 1), int(SMOKE_MAX_PARTICLES))) : SMOKE_MAX_PARTICLES;
+	for (UINT i = 0; i < count && RtSmokeParticles.size() < cap; ++i) {
 		RtSmokeParticles.push_back(particles[i]);
 	}
 }
