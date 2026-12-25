@@ -199,3 +199,34 @@ What the RT scene costs on a fresh install, where volumetric smoke is the only r
 - First smoky frame: the same explosion one frame before the logged play starts (`OPENW3D_CAPTURE_EFFECTS_FRAMES=1`, `--skip 0`). The first traced frame takes 2.8 ms and the next 2.3 ms against 2.0 ms around it; that is the frame slots' TLAS, instance and scratch buffers being created on first use (before, at level load). Not a backlog: static BLASes are built while idle. Later smoke onsets cost what a frame of the old path did.
 - In the new build the `RT profile` lines average traced frames only (the "scene" mark is not written on idle frames), so `rrtest.py` summaries show RT totals of smoky frames.
 - Image check: `rrtest.py diff` of captures new vs old path with two old captures as noise reference flagged four views by a few pixels (at most 0.006 % above 8/255), but two captures of the new build differ from each other just as much (0.006 %, max 157/255 on foliage), so all of it is run-to-run noise. Smoke captures (random particles) look the same.
+
+## Bump maps: trimmed surface detail pass (2026-12-25)
+
+Re-measured on main 389af65 (after "Surface detail without relighting"), cross build with DLSS via `rrtest.py bench --seconds 45`, own INI, Reflex off, C&C_Field spawn. Run names `td-d4f14f_*` under `build/rrtest/`.
+
+What the "Bump maps" option costs before this change, split by its environment overrides (user = DLSS 67 %, 2293x960):
+
+| Run | User: frame | Native: frame | `relight rays` user / native |
+|---|---:|---:|---:|
+| Reference (two user runs) | 4.64 / 4.65 ms | 6.24 ms | 0.20 / 0.40 ms |
+| `--bump-maps off` | 4.28 ms (-0.37) | 5.63 ms (-0.61) | 0 |
+| `OPENW3D_RT_RELIGHT_BUMP=0` (RT surface detail only) | 4.45 ms (-0.20) | 5.83 ms (-0.41) | 0 |
+| `OPENW3D_GROUND_DETAIL=0` | 4.58 ms (-0.06) | | 0.19 |
+
+So the RT surface detail pass is 0.20 ms (0.40 native) of it, the raster part about 0.17 ms (0.20 native): ground detail 0.06 ms, the generated normal maps in `ffp.frag` about 0.06 ms (`OPENW3D_BUMP=0` with RT detail, ground detail and traces forced on), traces 0.02 ms (within noise, nothing is trampled at the spawn).
+
+Breakdown of the 0.40 ms native detail pass with temporary shader variants (not committed): finding the receiver (depth, surface, material) 0.07 ms, the cell's lights 0.07 ms, the bumped normal (four texture taps) 0.09 ms, reading and writing the world image 0.06 ms, the rest (triangle, normals, vertex colours, matrix inverses) about 0.11 ms. Most of the screen is bumped terrain, so leaving early helps little.
+
+After (rt_relight.comp DETAIL_ONLY leaves before the triangle fetch, fetches the corners once, reads vertex colours only for rock; docs/RHI_DESIGN.md):
+
+| Run | Frame | p99 | `relight rays` |
+|---|---:|---:|---:|
+| DLSS 67 %, before | 4.64 / 4.65 ms | 4.8 ms | 0.20 ms |
+| DLSS 67 %, after | 4.63 / 4.60 ms | 4.7 ms | 0.18 ms |
+| Native, before | 6.24 ms | 7.4 ms | 0.40 ms |
+| Native, after | 6.17 / 6.06 ms | 6.5 ms | 0.34 / 0.35 ms |
+
+- The pass gains 0.02 ms (user) and 0.05-0.06 ms (native, 14 %); the frame differences are within the `lights` drift described in the sweep (the second native run is in the cheaper `lights` state, 2.11 vs 2.25 ms).
+- Tried and dropped: not writing pixels whose factor is within 1/512 of 1. No measurable gain, and it shifted the static spawn views by 1/255 natively, which DLSS spread to up to 26/255.
+- Image check (`rrtest.py diff --noise`, two captures of the old build as reference): static spawn views pixel-identical to the old build both native and with DLSS; the remaining differences are on a swaying tree and grass in the overview views (mean error at most 0.008, at most 0.021 % of the pixels above 8/255), the known foliage noise.
+- The larger levers (precomputed normal maps for the RT pass, or detail in the raster draw of prelit geometry) change the image and are a follow-up td issue.

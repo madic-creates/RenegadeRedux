@@ -1265,6 +1265,7 @@ With relighting off but bump maps on (`OPENW3D_RT_RELIGHT_BUMP` > 0), `Rt_Religh
 - **Switch:** `OPENW3D_RT_RELIGHT_DETAIL_ONLY=0` goes through the full passes as before. Without HDR (no storage world image) or with `OPENW3D_RT_RELIGHT_DEBUG` the old path runs.
 - **Result:** relight passes 0.48 -> 0.39 ms native, 0.30 -> 0.20 ms with TAAU at 67 %; frame 6.30 -> 6.18 ms native (numbers in `docs/BENCHMARK.md`). The remaining 0.39 ms is the detail itself (surface, material and triangle fetches, four texture taps, the cell's lights), now mostly on bumped terrain.
 - **Image:** captures of C&C_Field match the old path within run-to-run noise (single pixels by 1/255 where nothing animates).
+- **Trim (td-d4f14f):** the pixels that get no detail (no bump, no rock relief, grass) now leave before their triangle is fetched; the triangle's world corners are fetched once and give both the geometric normal (`cross(M e1, M e2)` points along `M^-T cross(e1, e2)`, oriented to the viewer anyway) and the bump's tangents, so one normal matrix is inverted instead of two; the vertex colours are read only for rock. "relight rays" 0.40 -> 0.35 ms native, 0.20 -> 0.18 ms at DLSS 67 %, image unchanged (`docs/BENCHMARK.md`). Skipping the write of factors near 1 was tried and dropped: no gain, and a 1/255 shift that DLSS amplifies.
 
 ## One shadow ray per glowing surface with a temporal upscaler (2026-12-25)
 
