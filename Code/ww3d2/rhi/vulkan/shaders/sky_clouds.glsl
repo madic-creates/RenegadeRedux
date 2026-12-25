@@ -19,6 +19,7 @@ vec4 Sky_Clouds(void)
 		return vec4(0.0);
 	}
 	vec2 moved = fall[1].xy;
+	bool moon = fall[1].z > 0.5;
 	vec3 to_sun = particle_sun.w > 0.5 ? particle_sun.xyz : vec3(0.3, 0.3, 0.9);
 	vec2 slant = Cloud_Slant(to_sun);
 	float threshold = Cloud_Threshold(cover);
@@ -38,9 +39,9 @@ vec4 Sky_Clouds(void)
 	float closed = smoothstep(0.6, 1.0, cover);
 
 	// Low clouds: a few steps through the layer, each with a look towards the sun.
-	// 12 steps, each pixel's start moved by at most half a step: a full step of per-pixel jitter showed as a diagonal hatch
+	// Each pixel's start moved by at most half a step: a full step of per-pixel jitter showed as a diagonal hatch
 	// at the cloud edges (the noise of interleaved gradient noise that the upscaler does not average away on the sky).
-	const int STEPS = 12;
+	const int STEPS = 9;
 	float dither = fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * fall[1].w, vec2(0.06711056, 0.00583715))));
 	float start = 0.5 + (dither - 0.5) * 0.5;
 	float stride = CLOUD_THICK / float(STEPS);
@@ -58,9 +59,10 @@ vec4 Sky_Clouds(void)
 		if (density <= 0.0) {
 			continue;
 		}
-		// What lies between here and the sun.
+		// What lies between here and the sun. Not by moonlight: there the lit and the shaded side have the same colour
+		// (vk_clouds.h), so the three looks would cost most of the shader for nothing.
 		float between = 0.0, sunward = field;
-		for (int k = 1; k <= 3; ++k) {
+		for (int k = 1; k <= (moon ? 0 : 3); ++k) {
 			float rise = float(k * k) * 14.0;
 			float hk = h + rise / CLOUD_THICK;
 			if (hk < 1.0) {
