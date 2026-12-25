@@ -1234,10 +1234,12 @@ the other passes); `OPENW3D_FIRE=0` turns all of it off, `OPENW3D_FIRE_SHIMMER` 
 `vk_weather.cpp` (backend), `Combat/skyweather.cpp` (the game's side: `RhiDevice::SetWeather` once per frame). Only looks:
 nothing is saved, sent or used by the game.
 
-- **Clouds** (Volumetric Fog option, `OPENW3D_CLOUDS=0`): of the engine's two scrolling "CloudLayer.tga" draws the first is
-  left out, the second shaded by `sky_clouds.glsl` (`fall[0].x` = 7): nine steps through a layer 420 m up, each with a look
-  towards the sun, in the level's sky colours, cover and gloominess. Gloomy levels are drawn fully overcast, with banks,
-  dark bellies and lighter gaps. The sun's disc (`fall[0].x` = 8) and its dazzle dim behind clouds (`GetSunThroughClouds`).
+- **Clouds** (Clouds option, `OPENW3D_CLOUDS=0/1`; with or without ray tracing, see "Clouds lit by the sun, own option"): of
+  the engine's two scrolling "CloudLayer.tga" draws the first is left out, the second shaded by `sky_clouds.glsl`
+  (`fall[0].x` = 7): twelve steps through a layer 420 m up, each with a look towards the sun, lit by the sun's colour
+  (`vk_clouds.h`), with the level's cover and gloominess; the gaps get the level's clear-sky tint by day. Gloomy levels are
+  drawn fully overcast, with banks, dark bellies and lighter gaps. The sun's disc (`fall[0].x` = 8) and its dazzle dim
+  behind clouds (`GetSunThroughClouds`).
 - **One cloud field** (`clouds.glsl`, over a 512 x 512 noise picture made at start) serves the sky, the shadows and that CPU
   test: change all three together. It drifts with the level's wind.
 - **`rt_weather.comp`** runs after the lighting passes and before water and reflections, so it does not depend on which of them
@@ -1416,6 +1418,18 @@ VU-02 of the visual upgrade (`docs/visual-audit.md`): ray traced sun shadows exi
 - **Side effects of the option, now on by default:** projected shadows of dynamic objects are off while RT shadows run (`pscene_projectors.cpp`), and objects keep the engine sun while any corner of their box sees it (`phys.cpp`). The first-person weapon is not in the RT mask, so the corner test kept it sunlit in a wall's shade (`field_shadow_wall`); it now uses the centre test alone (`Enable_Sun_Centre_Only` in `weaponview.cpp`).
 - **RT / non-RT:** the option only acts with ray queries; without them no RT scene is built (`Ray tracing: off (OPENW3D_RT=0)` in `vulkan.log`) and the Islands views differ from the option-off run only in the swaying grass, at the level of a repeat run (`diff-set vu02_nort_before vu02_nort_after --noise vu02_nort_after vu02_nort_after2`; walls, sky and weapon identical).
 - **Result:** changes over noise in every Islands and Field view and most interior views, small changes on Snow and none over noise in `int_ref_corridor`, `int_ref_mct`, `snow_distance`, `snow_ground_closeup`, `snow_overhang_light`. Cost +0.09 ms Islands, +0.29 ms Field (only the shadow rays), see `docs/BENCHMARK.md` "Visual upgrade budget". Captures: `~/renegade-captures/td-74dcb8/`.
+
+## Clouds lit by the sun, own option (2026-12-25)
+
+VU-03 of the visual upgrade (`docs/visual-audit.md` finding 5): the generated cloud layer rode on the volumetric fog option (default off, RT only) and, when on, looked worse than the painted dome: dark grey-blue blotches with hard, noisy edges on the orange Islands sunset, a bright busy pattern on the Field night sky.
+
+- **Own option, with or without RT:** `CloudsOn` comes from `RhiEnhancement::CLOUDS` (`Clouds_On` in `Code/ww3d2/rhi/vulkan/vk_clouds.h`), set by `Create_Clouds` in `vk_weather.cpp` before the RT resources, with its own sampler (`CloudSampler`; `RtTextureSampler` exists only with RT). `OPENW3D_CLOUDS=0/1` overrides the option both ways. The noise picture and the sky shader need no RT scene. Cloud shadows on the ground stay in `rt_weather.comp` and so need ray queries (`Cloud_Shadows_On`); if that pass fails to build only the shadows and wet ground go, the sky keeps its clouds. Volumetric fog no longer brings clouds; fog on with clouds off shows the painted dome.
+- **Lit by the sun:** `Cloud_Light` (CPU, once per sky draw) gives the colour of cloud the sun reaches and of cloud in its own shade from the level's sun colour (`SetSunColor`), the sun's elevation and the horizon colour: lit = sky * (1 - 0.75 d) + sun * 0.75 d, shade = sky * (1 - 0.30 d) + sun * 0.08 d, with d = 0 below the horizon rising to 1 at elevation 0.12. By moonlight the elevation is taken as below the horizon, so both sides are the sky colour and the clouds stay dim. `sky_clouds.glsl` shades the steps with these two colours (`tfactor`, `particle_ambient`) instead of the old cloud picture tints.
+- **The grey-blue blotches** were the gaps: of the two old cloud pictures the first is left out, and the bare dome behind it is a flat grey-blue that the pictures tinted orange. By day the gaps now get the old pictures' tints (`cloud_warm` towards the sun, `cloud_cold` away, passed in `bump_matrix[0..1]`, which the sky draw does not use otherwise) over 90 % of the dome (`CLOUD_GAP_FILL`). At night the gaps stay open, so the stars show.
+- **Softer, finer:** density rises over a wider band of the field with a smoothstep (0.42 instead of a linear 0.26), one finer noise octave (57 m tile) adds wisps at the edges and fades by mip level where a pixel is larger. The per-pixel start of the nine steps moves by at most half a step instead of a full one: the full step showed as a diagonal hatch the upscaler did not average away. Twelve steps looked almost the same and cost 0.14 ms more. The dither seed follows `FrameNumber` (it was `RtFrameCounter`, which does not advance without RT).
+- **Night sparser:** `Cloud_Cover` multiplies the level's cover by 0.6 under moonlight (in `SetWeather`, so the sky, the cloud shadows and the sun's glare agree).
+- **Toggle and default:** `--clouds on|off`, INI `Clouds`, checkbox "Sunlit clouds" on the Visual upgrade tab (restart); default on.
+- **Result:** changes over noise in every Islands and Field view and in the Snow views with sky; none in the closed interiors. Non-RT: the clouds now appear without ray tracing (`Clouds: on (shadows on the ground off)` in `vulkan.log`), the same sky as with RT minus the cloud shadows. Cost +0.50 ms Islands, +0.51 ms Field: `weather` 0.11 ms (cloud shadows), the rest the cloud shader on the sky pixels (`world raster` 0.56 vs 0.19 / 0.72 vs 0.33), well above the audit's 0.15 ms estimate, which left out the sky shading. Skipping the three sunward looks per step by moonlight saved nothing measurable on Field (kept: it costs nothing either). Captures: `~/renegade-captures/td-14b41c/`.
 
 ## Verification
 
