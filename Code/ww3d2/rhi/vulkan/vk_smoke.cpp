@@ -29,6 +29,7 @@
 
 #include "vk_device.h"
 #include "rt_smoke_comp.h"
+#include "vk_smoke_time.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -129,7 +130,7 @@ void Device::Rt_Smoke_Pass(VkCommandBuffer cmd)
 	}
 	const uint32_t count = uint32_t(RtSmokeParticles.size());
 	float *header = reinterpret_cast<float *>(frame.Smoke.Mapped);
-	header[0] = Rt_Wave_Time();
+	header[0] = Smoke_Noise_Time(FireTime);		// game time: repeatable, stops in a pause (vk_smoke_time.h)
 	header[1] = SmokeDensity;
 	header[2] = SmokeAlbedo;
 	header[3] = SmokeSunG;
