@@ -512,3 +512,35 @@ Findings:
 - Grass with 20 477 tufts in view: 0.08-0.09 ms, the off run within noise, in line with "Grass pass in grass-heavy views".
 - Water, off for this player, costs 0.33 ms with DLSS and 0.50 ms natively where the sea fills half of the view (`water+reflections` 0.28 / 0.56 ms).
 - Limits: one GPU (this machine), one view. Islands has no glowing surface in this view, so emissive lights were not part of this sweep (measured in the first one).
+
+## Smoke and fire pass at fight particle counts (2026-12-25)
+
+The heavy fight of "Feature cost sweep part 2" (C&C_Islands beach view, a real explosion every 1/15 s, about 890 smoke particles) cost 8.7 ms in `smoke+fire` natively. Same scene and options as there (`td-62bd17_fight_*`), cross build of main e2cf6e6, `rrtest.py bench --seconds 30`, native 3440x1440 unless noted. The profile now has two steps inside the pass (`OPENW3D_RT_PROFILE=2`, `vk_smoke.cpp`): `smoke prepass` (lighting each particle) and `smoke march` (the per-pixel pass: tile list, intersection, march); `smoke+fire` is then the copy and the sparks only. Median 887-896 particles in every run. Run names `td-37f0c6_*` under `build/rrtest/`.
+
+Where the time goes (old shader):
+
+| Run | `smoke march` | `smoke prepass` | rest of `smoke+fire` | Frame |
+|---|---:|---:|---:|---:|
+| Reference (3 runs) | 7.92 / 8.00 / 8.09 ms | 0.38 ms | 0.18 ms | 11.0-11.2 ms |
+| `OPENW3D_SMOKE_STEPS=8` (32 by default) | 3.91 ms | 0.37 ms | 0.18 ms | 7.75 ms |
+| `OPENW3D_FIRE_HALF=1` (the half resolution march of close fire, forced) | 5.43 ms | 0.34 ms | 0.18 ms | 9.01 ms |
+
+- The prepass (sun shadow rays, the O(n^2) plume self-shadowing and fire glow loops) is 0.4 ms at 900 particles: not the problem.
+- From 32 and 8 steps: about 2.6 ms does not depend on the step count (tile list, per-pixel intersection and hit list), about 5.3 ms is the 32 samples.
+- The half resolution march saves only 2.5 ms: its full resolution pass (mode 2) builds the whole hit list again for every pixel before it upsamples.
+- Tried and dropped: skipping, per sample, the particles whose sphere (widened by the self-shadow step) cannot hold the sample. Exact, but it needed two more per-hit arrays and cost +1.6 ms (9.67 / 9.60 against 8.00 / 8.09 ms, alternating runs). So the per-hit arrays themselves are expensive: they are indexed at run time and live in local memory. With 8 hit slots instead of 16 (not kept, it changes the image where more than 8 particles overlap) the march took 4.18 ms.
+
+Change (`rt_smoke.comp`): the hit list keeps two arrays instead of four. The particle index and the fire flag go into the low 11 bits of the entry distance's float bits (one uint that still sorts by distance); the distance loses at most 2^-12 of itself, rounded down, so an interval only starts a little earlier.
+
+| Run | `smoke march` | Frame | p99 |
+|---|---:|---:|---:|
+| Native, old (3 runs) | 7.92 / 8.00 / 8.09 ms | 11.24 / 11.01 / 11.07 ms | 16-19 ms |
+| Native, fire flag packed into the index (3 arrays, intermediate) | 7.16 ms | 10.36 ms | 13.6 ms |
+| Native, new (2 arrays) | 6.58 / 6.38 ms | 9.86 / 9.70 ms | 12.9 / 13.1 ms |
+| DLSS 67 % (2293x960), old | 3.42 ms | 7.49 ms | 9.2 ms |
+| DLSS 67 %, new | 2.83 ms | 6.97 ms | 8.1 ms |
+
+- -1.6 ms per frame natively (march -19 %), -0.6 ms with DLSS at fight particle counts.
+- Image check (`rrtest.py diff`, Field, 25 wreck plumes as in "Volumetric smoke against particle count", native): this scene does not repeat exactly between runs. Two captures of the new build differ by a mean error of up to 10 in the spawn views (old vs old happened to match). Where two runs do agree, old and new are the same: `spawn_w` identical (0 pixels differ), `spawn_s` mean error 0.009, overview views like the new-vs-new pair.
+- Not done (td follow-ups): a full resolution pass for the half resolution march that does not rebuild the hit list; fewer hit slots or a cheaper hit list (only 16 slots in the hot loop cost about 2.4 ms at this count against 8).
+- Proxy limits: one GPU (RTX 5060 Ti). How much local memory costs depends on the GPU's cache; AMD and Intel not measured.
