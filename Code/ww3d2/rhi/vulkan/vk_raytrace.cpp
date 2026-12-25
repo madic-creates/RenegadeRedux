@@ -423,7 +423,7 @@ bool Device::Create_Rt_Resources(void)
 	// Video options (Rhi_Set_Ray_Traced_*), overridden by the environment.
 	const char *shadows = getenv("OPENW3D_RT_SHADOWS");
 	RtShadowMode = shadows != nullptr ? atoi(shadows) : (Rhi_Get_Ray_Traced_Shadows() ? 1 : 0);
-	RtAoStrength = Rhi_Get_Ray_Traced_AO() ? RT_AO_STRENGTH : 0.0f;
+	RtAoStrength = Rhi_Get_Ray_Traced_AO() ? Rt_Ao_Strength(Rhi_Get_Ray_Traced_AO_Strength()) : 0.0f;
 	RtShadowDebug = getenv("OPENW3D_RT_SHADOW_DEBUG") ? atoi(getenv("OPENW3D_RT_SHADOW_DEBUG")) : 0;
 	auto env_float = [](const char *name, float value, float low, float high) {
 		const char *text = getenv(name);
@@ -438,11 +438,16 @@ bool Device::Create_Rt_Resources(void)
 	RtLocalShadowStrength = env_float("OPENW3D_RT_LOCAL_SHADOWS", RtLocalShadowStrength, 0.0f, 1.0f);
 	const char *ao = getenv("OPENW3D_RT_AO");
 	if (ao != nullptr) {
-		// 1 = on at the default strength, or the strength itself (0..1)
+		// 1 = on at the default strength, or the strength itself (0..1); OPENW3D_RT_AO_STRENGTH sets any strength
 		const float value = float(atof(ao));
 		RtAoStrength = value >= 1.0f ? RT_AO_STRENGTH : std::max(value, 0.0f);	// 0 = off
 	}
+	if (RtAoStrength > 0.0f) {
+		RtAoStrength = env_float("OPENW3D_RT_AO_STRENGTH", RtAoStrength, 0.0f, RT_AO_STRENGTH_MAX);
+	}
 	RtAoRadius = env_float("OPENW3D_RT_AO_RADIUS", RtAoRadius, 0.1f, 20.0f);
+	RtAoFloor = env_float("OPENW3D_RT_AO_FLOOR", RtAoFloor, 0.0f, 1.0f);
+	RtAoFalloff = env_float("OPENW3D_RT_AO_FALLOFF", RtAoFalloff, 1.0f, 8.0f);
 	RtShadowSamples = env_int("OPENW3D_RT_SHADOW_SAMPLES", RtShadowSamples, 1, 16);
 	RtAoSamples = env_int("OPENW3D_RT_AO_SAMPLES", 0, 0, 32);	// 0: Rt_Ao_Samples picks by the upscaler
 	RtReflectStrength = Rhi_Get_Ray_Traced_Reflections() ? 1.0f : 0.0f;
@@ -473,9 +478,9 @@ bool Device::Create_Rt_Resources(void)
 	// Fixed settings of the lighting pass as specialization constants (ids 0..4; the tile list, id 10, is shared with denoise).
 	// Two variants that differ in the AO ray count (vk_rt_defaults.h Rt_Ao_Samples): the dispatch picks by Temporal_Active, so
 	// switching the upscaler at run time needs no new pipeline.
-	struct { int32_t shadow_samples, ao_samples; float sun_angle; int32_t list; float ao_floor, shadow_floor; } spec_data = { RtShadowSamples, Rt_Ao_Samples(false, RtAoSamples), RtSunAngle, RT_TILES_LIGHT, RT_AO_FLOOR, RT_SHADOW_FLOOR };
-	const VkSpecializationMapEntry spec_entries[6] = { { 0, 0, 4 }, { 1, 4, 4 }, { 2, 8, 4 }, { 10, 12, 4 }, { 3, 16, 4 }, { 4, 20, 4 } };
-	const VkSpecializationInfo spec = { 6, spec_entries, sizeof(spec_data), &spec_data };
+	struct { int32_t shadow_samples, ao_samples; float sun_angle; int32_t list; float ao_floor, shadow_floor, ao_falloff; } spec_data = { RtShadowSamples, Rt_Ao_Samples(false, RtAoSamples), RtSunAngle, RT_TILES_LIGHT, RtAoFloor, RT_SHADOW_FLOOR, RtAoFalloff };
+	const VkSpecializationMapEntry spec_entries[7] = { { 0, 0, 4 }, { 1, 4, 4 }, { 2, 8, 4 }, { 10, 12, 4 }, { 3, 16, 4 }, { 4, 20, 4 }, { 5, 24, 4 } };
+	const VkSpecializationInfo spec = { 7, spec_entries, sizeof(spec_data), &spec_data };
 	RtLightingPipeline = Rt_Compute_Pipeline(Dev, RtLayout, rt_lighting_comp_spv, sizeof(rt_lighting_comp_spv), &spec);
 	spec_data.ao_samples = Rt_Ao_Samples(true, RtAoSamples);
 	RtLightingPipelineTemporal = Rt_Compute_Pipeline(Dev, RtLayout, rt_lighting_comp_spv, sizeof(rt_lighting_comp_spv), &spec);
@@ -557,8 +562,8 @@ bool Device::Create_Rt_Resources(void)
 		RtIdleSkip = atoi(idle) != 0;
 	}
 	RtEnabled = WaterOn || EmissiveLightsOn || DynamicLightsOn || SoftParticles || VolumetricOn || SmokeOn || RtDebugView != 0 || Rt_Lighting_On() || Rt_Reflections_On() || Rt_Gi_On() || Rt_Relight_On();
-	Log("RT: scene %s; shadows %d (%d rays, strength %.2f, local lights %.2f), AO %.2f (%d rays, %d with a temporal upscaler, %.1f m), denoise %d, reflections %.2f, indirect %.2f (%d rays, %.0f m)%c", RtEnabled ? "on" : "off (no ray traced pass enabled)",
-		RtShadowMode, RtShadowSamples, RtShadowStrength, RtShadowMode != 0 ? RtLocalShadowStrength : 0.0f, RtAoStrength, Rt_Ao_Samples(false, RtAoSamples), Rt_Ao_Samples(true, RtAoSamples), RtAoRadius, RtDenoisePasses, RtReflectStrength, RtGiStrength, RtGiSamples, RtGiRange, 10);
+	Log("RT: scene %s; shadows %d (%d rays, strength %.2f, local lights %.2f), AO %.2f (%d rays, %d with a temporal upscaler, %.1f m, falloff %.1f, floor %.2f), denoise %d, reflections %.2f, indirect %.2f (%d rays, %.0f m)%c", RtEnabled ? "on" : "off (no ray traced pass enabled)",
+		RtShadowMode, RtShadowSamples, RtShadowStrength, RtShadowMode != 0 ? RtLocalShadowStrength : 0.0f, RtAoStrength, Rt_Ao_Samples(false, RtAoSamples), Rt_Ao_Samples(true, RtAoSamples), RtAoRadius, RtAoFalloff, RtAoFloor, RtDenoisePasses, RtReflectStrength, RtGiStrength, RtGiSamples, RtGiRange, 10);
 	Log("RT: level relighting %.2f (%d bounce rays, surface detail %.1f)%c", RtRelightStrength, RtRelightSamples, RtRelightBump, 10);
 	return true;
 }

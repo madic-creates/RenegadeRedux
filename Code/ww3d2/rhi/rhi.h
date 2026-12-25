@@ -412,6 +412,9 @@ void Rhi_Set_Ray_Traced_Shadows(bool on);
 bool Rhi_Get_Ray_Traced_Shadows(void);
 void Rhi_Set_Ray_Traced_AO(bool on);
 bool Rhi_Get_Ray_Traced_AO(void);
+// AO strength in percent of the default (0..100; RayTracedAOStrength): lighter AO for readability.
+void Rhi_Set_Ray_Traced_AO_Strength(int percent);
+int Rhi_Get_Ray_Traced_AO_Strength(void);
 void Rhi_Set_Ray_Traced_Reflections(bool on);
 bool Rhi_Get_Ray_Traced_Reflections(void);
 void Rhi_Set_Ray_Traced_GI(bool on);

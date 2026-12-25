@@ -92,6 +92,9 @@ void Rhi_Set_Ray_Traced_Shadows(bool on) { RayTracedShadows = on; }
 bool Rhi_Get_Ray_Traced_Shadows(void) { return RayTracedShadows; }
 void Rhi_Set_Ray_Traced_AO(bool on) { RayTracedAO = on; }
 bool Rhi_Get_Ray_Traced_AO(void) { return RayTracedAO; }
+static int RayTracedAOStrength = 100;
+void Rhi_Set_Ray_Traced_AO_Strength(int percent) { RayTracedAOStrength = percent; }
+int Rhi_Get_Ray_Traced_AO_Strength(void) { return RayTracedAOStrength; }
 void Rhi_Set_Ray_Traced_Reflections(bool on) { RayTracedReflections = on; }
 bool Rhi_Get_Ray_Traced_Reflections(void) { return RayTracedReflections; }
 void Rhi_Set_Ray_Traced_GI(bool on) { RayTracedGI = on; }

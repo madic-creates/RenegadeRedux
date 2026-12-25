@@ -991,6 +991,8 @@ private:
 	GpuImage RtMask[2];			// render res, RGBA16F: r shadow darkening, g AO factor, b view distance, a surface found
 	float RtAoStrength = 0.0f;		// OPENW3D_RT_AO: how much an occluded pixel darkens (0 = AO off)
 	float RtAoRadius = RT_AO_RADIUS;	// OPENW3D_RT_AO_RADIUS (metres)
+	float RtAoFloor = RT_AO_FLOOR;	// OPENW3D_RT_AO_FLOOR (tuning only; the shipped floor is the constant)
+	float RtAoFalloff = RT_AO_FALLOFF;	// OPENW3D_RT_AO_FALLOFF (tuning)
 	int RtShadowSamples = 1;		// OPENW3D_RT_SHADOW_SAMPLES: shadow rays per pixel (sun disc)
 	int RtAoSamples = 0;			// OPENW3D_RT_AO_SAMPLES: AO rays per pixel (0 = Rt_Ao_Samples: 1 with a temporal upscaler, 4 without)
 	int RtDenoisePasses = 3;		// OPENW3D_RT_DENOISE: a-trous passes (0 = raw)

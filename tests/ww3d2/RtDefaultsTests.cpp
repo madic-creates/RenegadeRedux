@@ -22,11 +22,12 @@ int main()
 {
 	using namespace vkrhi;
 
-	// A fully occluded pixel keeps at least the floor at every strength (a soldier in a doorway stays visible).
-	Check(RT_AO_FLOOR >= 0.35f, "RT_AO_FLOOR >= 0.35");
+	// A fully occluded pixel keeps at least the floor at every strength (a soldier in a doorway stays visible). VU-01b lowered
+	// it from 0.35 so corners read clearly darker; a quarter of the light is the readability limit.
+	Check(RT_AO_FLOOR >= 0.25f && RT_AO_FLOOR < 0.35f, "0.25 <= RT_AO_FLOOR < 0.35");
 	Check(Ao_Apply(1.0f, RT_AO_STRENGTH) >= RT_AO_FLOOR, "Ao_Apply(1, RT_AO_STRENGTH) >= floor");
 	for (int i = 0; i <= 20; ++i) {
-		const float s = float(i) / 20.0f;
+		const float s = RT_AO_STRENGTH_MAX * float(i) / 20.0f;
 		Check(Ao_Apply(1.0f, s) >= RT_AO_FLOOR, "Ao_Apply(1, s) >= floor for s in 0..1");
 		Check(Ao_Apply(0.0f, s) == 1.0f, "Ao_Apply(0, s) == 1 (open sky is untouched)");
 	}
@@ -35,9 +36,27 @@ int main()
 	Check(Ao_Apply(0.5f, 0.6f) == 1.0f - 0.6f * 0.5f, "Ao_Apply(0.5, 0.6) == 0.7");
 	Check(Ao_Apply(0.8f, 0.6f) <= Ao_Apply(0.4f, 0.6f), "more occlusion is never brighter");
 
-	// Sensible tuning ranges.
-	Check(RT_AO_STRENGTH > 0.0f && RT_AO_STRENGTH <= 1.0f, "RT_AO_STRENGTH in (0, 1]");
-	Check(RT_AO_RADIUS > 0.0f && RT_AO_RADIUS <= 20.0f, "RT_AO_RADIUS in (0, 20] metres");
+	// Sensible tuning ranges. VU-01b: the strength amplifies the occlusion (above 1) so corners and wall bases read clearly;
+	// the floor, not the strength, bounds the darkening.
+	Check(RT_AO_STRENGTH > 1.0f && RT_AO_STRENGTH <= RT_AO_STRENGTH_MAX, "RT_AO_STRENGTH in (1, RT_AO_STRENGTH_MAX]");
+	Check(RT_AO_RADIUS > 2.0f && RT_AO_RADIUS <= 20.0f, "RT_AO_RADIUS in (2, 20] metres");
+	Check(RT_AO_FALLOFF >= 1.0f && RT_AO_FALLOFF <= 8.0f, "RT_AO_FALLOFF in [1, 8]");
+
+	// Falloff of one hit: a hit at the surface occludes fully, one at the radius not at all; above 1 the far hits still count
+	// (a wall 2 m away darkens a floor pixel), monotonic in the distance.
+	Check(Ao_Hit(0.0f, RT_AO_RADIUS, RT_AO_FALLOFF) == 1.0f, "Ao_Hit at the surface == 1");
+	Check(Ao_Hit(RT_AO_RADIUS, RT_AO_RADIUS, RT_AO_FALLOFF) == 0.0f, "Ao_Hit at the radius == 0");
+	Check(Ao_Hit(0.5f * RT_AO_RADIUS, RT_AO_RADIUS, RT_AO_FALLOFF) > 0.5f, "Ao_Hit halfway > 0.5 (falloff above linear)");
+	Check(Ao_Hit(0.5f, 2.0f, 1.0f) == 0.75f, "Ao_Hit linear falloff: 1 - t / radius");
+	Check(Ao_Hit(1.0f, 4.0f, 3.0f) >= Ao_Hit(2.0f, 4.0f, 3.0f), "nearer hits never occlude less");
+
+	// Player setting RayTracedAOStrength: percent of the default strength, 0..100 (lighter AO for readability, never stronger).
+	Check(Rt_Ao_Strength(100) == RT_AO_STRENGTH, "Rt_Ao_Strength(100) == RT_AO_STRENGTH");
+	Check(Rt_Ao_Strength(50) == 0.5f * RT_AO_STRENGTH, "Rt_Ao_Strength(50) == half");
+	Check(Rt_Ao_Strength(0) == 0.0f, "Rt_Ao_Strength(0) == 0 (AO off)");
+	Check(Rt_Ao_Strength(250) == RT_AO_STRENGTH, "Rt_Ao_Strength clamps above 100");
+	Check(Rt_Ao_Strength(-20) == 0.0f, "Rt_Ao_Strength clamps below 0");
+	Check(RT_AO_STRENGTH_PERCENT_DEFAULT == 100, "default setting 100 %");
 
 	// AO rays per pixel: one with a temporal upscaler (its accumulation averages the per-frame noise), four without
 	// (fixed noise pattern, nothing averages it); OPENW3D_RT_AO_SAMPLES (> 0) wins in both cases.

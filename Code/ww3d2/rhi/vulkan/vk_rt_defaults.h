@@ -4,17 +4,43 @@
 // what rt_lighting.comp does with the AO and sun shadow terms. Portable, no Vulkan: the tests use it.
 
 #include <algorithm>
+#include <cmath>
 
 namespace vkrhi {
 
-// RT ambient occlusion (RayTracedAO, on by default; OPENW3D_RT_AO / OPENW3D_RT_AO_RADIUS override).
-// Strength: how much a fully occluded pixel darkens before the floor. Radius: how far an AO ray looks (metres); 2 m reaches
-// the walls and ceiling of a Renegade corridor without darkening open courtyards.
-constexpr float RT_AO_STRENGTH = 0.6f;
-constexpr float RT_AO_RADIUS = 2.0f;
-// Readability floor: a fully occluded pixel keeps 35 % of its light, whatever the strength (a soldier in a doorway or under
-// an overhang stays visible). rt_lighting.comp gets it as specialization constant AO_FLOOR.
-constexpr float RT_AO_FLOOR = 0.35f;
+// RT ambient occlusion (RayTracedAO, on by default; RayTracedAOStrength scales it; OPENW3D_RT_AO, OPENW3D_RT_AO_STRENGTH,
+// OPENW3D_RT_AO_RADIUS, OPENW3D_RT_AO_FALLOFF and OPENW3D_RT_AO_FLOOR override for tuning).
+// VU-01b (docs/RHI_DESIGN.md "RT ambient occlusion clearly visible"): with 0.6 / 2 m / linear falloff / 0.35 floor the mean
+// occlusion of a corner pixel was about 0.1, so AO changed the image by a few percent and nobody saw it. Now:
+// Strength: amplifies the mean occlusion of the rays (above 1 on purpose); the floor, not the strength, bounds the darkening.
+// Radius: how far an AO ray looks (metres). 4 m reaches the ceiling and the opposite wall of a Renegade corridor and the
+// wall bases of the barracks hall; open ground stays untouched because nothing is within reach.
+// Falloff: a hit at distance t occludes by 1 - (t / radius)^falloff. Cubic keeps far hits counting (a wall 2 m away still
+// darkens a floor pixel by 7/8 of a near hit) and still fades to nothing at the radius.
+constexpr float RT_AO_STRENGTH = 2.5f;
+constexpr float RT_AO_RADIUS = 4.0f;
+constexpr float RT_AO_FALLOFF = 3.0f;
+// Upper end of OPENW3D_RT_AO_STRENGTH (tuning; the floor still holds).
+constexpr float RT_AO_STRENGTH_MAX = 4.0f;
+// Readability floor: a fully occluded pixel keeps a quarter of its light, whatever the strength (a soldier in a doorway or
+// under an overhang stays visible). rt_lighting.comp gets it as specialization constant AO_FLOOR.
+constexpr float RT_AO_FLOOR = 0.25f;
+
+// Player setting RayTracedAOStrength: percent of RT_AO_STRENGTH, 0..100. Lowers AO for readability; never stronger than the
+// default.
+constexpr int RT_AO_STRENGTH_PERCENT_DEFAULT = 100;
+
+inline float Rt_Ao_Strength(int percent)
+{
+	return RT_AO_STRENGTH * float(std::min(std::max(percent, 0), 100)) / 100.0f;
+}
+
+// Occlusion of one AO ray that hit at distance t (rt_lighting.comp).
+inline float Ao_Hit(float t, float radius, float falloff)
+{
+	const float x = std::min(std::max(t / radius, 0.0f), 1.0f);
+	return 1.0f - std::pow(x, falloff);
+}
 
 // AO rays per pixel. Each ray costs the same whatever the radius (about 0.33 ms at Field, 2293 x 960 render pixels, RTX
 // 5060 Ti), so the count is the cost. With a temporal upscaler (TAAU, DLSS, FSR) the noise pattern changes every frame
@@ -32,7 +58,7 @@ inline int Rt_Ao_Samples(bool temporal, int override_samples)
 	return temporal ? RT_AO_SAMPLES_TEMPORAL : RT_AO_SAMPLES;
 }
 
-// occlusion: 0 = open, 1 = every AO ray hit right at the surface. Result multiplies the pixel's light.
+// occlusion: 0 = open, 1 = every AO ray hit right at the surface (mean of Ao_Hit). Result multiplies the pixel's light.
 inline float Ao_Apply(float occlusion, float strength)
 {
 	return std::max(1.0f - strength * occlusion, RT_AO_FLOOR);

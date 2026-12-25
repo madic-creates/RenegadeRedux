@@ -28,7 +28,8 @@ layout(local_size_x = 8, local_size_y = 8) in;
 layout(constant_id = 0) const int SHADOW_SAMPLES = 1;
 layout(constant_id = 1) const int AO_SAMPLES = 4;
 layout(constant_id = 2) const float SUN_ANGLE = 0.02;	// angular radius of the sun disc (radians)
-layout(constant_id = 3) const float AO_FLOOR = 0.35;	// readability floor of the AO factor (vk_rt_defaults.h RT_AO_FLOOR)
+layout(constant_id = 3) const float AO_FLOOR = 0.25;	// readability floor of the AO factor (vk_rt_defaults.h RT_AO_FLOOR)
+layout(constant_id = 5) const float AO_FALLOFF = 3.0;	// hit at distance t occludes by 1 - (t / radius)^AO_FALLOFF (RT_AO_FALLOFF)
 layout(constant_id = 4) const float SHADOW_FLOOR = 0.3;	// readability floor of the shadowed colour (vk_rt_defaults.h RT_SHADOW_FLOOR)
 
 layout(set = 0, binding = 0) uniform sampler2D scene_depth;
@@ -194,7 +195,7 @@ void main()
 	vec3 origin = world + normal * (0.03 + distance * 0.002);	// off the surface: depth precision drops with distance
 	float facing = dot(normal, pc.sun.xyz);
 
-	if (pc.params.y > 1.5) {
+	if (pc.params.y > 1.5 && pc.params.y < 2.5) {
 		// Local light debug view, exact over all lights (what the sampled estimate converges to):
 		// r = light the local lights send here, g = share removed by dynamic casters, b = the part of
 		// that removed by the player's own body (instance around the camera).
@@ -234,7 +235,7 @@ void main()
 		imageStore(result, p, vec4(c, 1.0));
 		return;
 	}
-	if (pc.params.y > 0.5) {
+	if (pc.params.y > 0.5 && pc.params.y < 2.5) {
 		// Debug view: r dynamically lit (1) / prelit (0.3), g static geometry blocks the sun, b a dynamic
 		// caster does; magenta: dynamically lit without the sun; grey: faces away from the sun.
 		vec3 c = vec3(dynamic_lit ? 1.0 : 0.3, occluded(origin, pc.sun.xyz, MASK_STATIC) ? 1.0 : 0.0,
@@ -381,10 +382,15 @@ void main()
 			rayQueryInitializeEXT(query, scene, gl_RayFlagsNoneEXT, RT_CASTS, origin, 0.01, direction, radius);
 			RT_PROCEED(query)
 			if (rayQueryGetIntersectionTypeEXT(query, true) != gl_RayQueryCommittedIntersectionNoneEXT) {
-				occlusion += 1.0 - rayQueryGetIntersectionTEXT(query, true) / radius;
+				occlusion += 1.0 - pow(rayQueryGetIntersectionTEXT(query, true) / radius, AO_FALLOFF);
 			}
 		}
 		ao = max(1.0 - pc.params.z * occlusion / float(AO_SAMPLES), AO_FLOOR);	// Ao_Apply
+	}
+	if (pc.params.y > 2.5) {
+		// AO debug view (OPENW3D_RT_SHADOW_DEBUG=3): grey = the AO factor; black = no mask (sky, relit, own body).
+		imageStore(result, p, vec4(vec3(ao), 1.0));
+		return;
 	}
 	imageStore(result, p, vec4(shadow, ao, distance, 1.0));
 }

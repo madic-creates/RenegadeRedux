@@ -98,6 +98,7 @@ class cUserOptions
 		// Video options tab: ray traced sun shadows and ambient occlusion (Vulkan); applied at start-up.
 		static cRegistryInt RayTracedShadows;
 		static cRegistryInt RayTracedAO;
+		static cRegistryInt RayTracedAOStrength;
 		static cRegistryInt RayTracedReflections;
 		static cRegistryInt RayTracedGI;
 		static cRegistryInt RayTracedRelight;

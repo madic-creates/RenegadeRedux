@@ -93,6 +93,7 @@ cRegistryBool		cUserOptions::DoneClientBandwidthTest(			APPLICATION_SUB_KEY_NAME
 
 // Code defaults of the options outside the enhancement table that --visual-defaults also resets.
 static const int DEFAULT_RT_SHADOWS = 1;	// only acts with ray queries (RtEnabled stays false without them)
+static const int DEFAULT_RT_AO_STRENGTH = 100;	// percent of the code's AO strength (vk_rt_defaults.h); lower for readability
 static const int DEFAULT_RT_AO = 1;	// only acts with ray queries (RtEnabled stays false without them)
 static const int DEFAULT_RT_REFLECTIONS = 0;
 static const int DEFAULT_RT_GI = 0;
@@ -104,6 +105,7 @@ cRegistryInt cUserOptions::PreferredLanNic(						APPLICATION_SUB_KEY_NAME_NETOPT
 cRegistryInt cUserOptions::Upscaler(								APPLICATION_SUB_KEY_NAME_OPTIONS,	"Upscaler",								0);
 cRegistryInt cUserOptions::RayTracedShadows(					APPLICATION_SUB_KEY_NAME_OPTIONS,	"RayTracedShadows",					DEFAULT_RT_SHADOWS);
 cRegistryInt cUserOptions::RayTracedAO(							APPLICATION_SUB_KEY_NAME_OPTIONS,	"RayTracedAO",						DEFAULT_RT_AO);
+cRegistryInt cUserOptions::RayTracedAOStrength(					APPLICATION_SUB_KEY_NAME_OPTIONS,	"RayTracedAOStrength",				DEFAULT_RT_AO_STRENGTH);
 cRegistryInt cUserOptions::RayTracedReflections(					APPLICATION_SUB_KEY_NAME_OPTIONS,	"RayTracedReflections",				DEFAULT_RT_REFLECTIONS);
 cRegistryInt cUserOptions::RayTracedGI(							APPLICATION_SUB_KEY_NAME_OPTIONS,	"RayTracedGI",						DEFAULT_RT_GI);
 cRegistryInt cUserOptions::RayTracedRelight(							APPLICATION_SUB_KEY_NAME_OPTIONS,	"RayTracedRelight",						DEFAULT_RT_RELIGHT);
@@ -197,6 +199,7 @@ cUserOptions::ParseResult cUserOptions::Parse_Command_Line(int argc, char *argv[
 		const bool visual_defaults = Has_Visual_Defaults_Flag(argc, argv);
 		Rhi_Set_Ray_Traced_Shadows((visual_defaults ? DEFAULT_RT_SHADOWS : RayTracedShadows.Get()) != 0);
 		Rhi_Set_Ray_Traced_AO((visual_defaults ? DEFAULT_RT_AO : RayTracedAO.Get()) != 0);
+		Rhi_Set_Ray_Traced_AO_Strength(visual_defaults ? DEFAULT_RT_AO_STRENGTH : RayTracedAOStrength.Get());
 		Rhi_Set_Ray_Traced_Reflections((visual_defaults ? DEFAULT_RT_REFLECTIONS : RayTracedReflections.Get()) != 0);
 		Rhi_Set_Ray_Traced_GI((visual_defaults ? DEFAULT_RT_GI : RayTracedGI.Get()) != 0);
 		Rhi_Set_Ray_Traced_Relight((visual_defaults ? DEFAULT_RT_RELIGHT : RayTracedRelight.Get()) != 0);
