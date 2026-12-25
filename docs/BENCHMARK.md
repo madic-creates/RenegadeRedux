@@ -317,3 +317,28 @@ Recommendation:
 - Turn vkPost off in the profile (or accept 1.7 ms per frame for its look); MangoHud can stay.
 - Remove `OPENW3D_RT_LIGHT_RAYS=4` (and the other `OPENW3D_*` benchmark variables) from the profile for play.
 - For benchmarks keep starting through `rrtest.py bench` (direct Proton); with `--wrapper` the player's launch path can be reproduced when needed.
+
+## Volumetric smoke against particle count (2026-12-25)
+
+How does the smoke pass (`rt_smoke.comp`, on by default) scale with the number of smoke particles, and what does culling the particles per workgroup gain? Cross build, `rrtest.py bench --seconds 40`, Reflex off, C&C_Field spawn, default settings (`--ini td-f5ed7f_def1080.ini` / `td-f5ed7f_def1440.ini`, see "RT scene with default settings": smoke is the only RT feature). Scene: `OPENW3D_CAPTURE_EFFECTS=Explosion_Barrel_Toxic OPENW3D_CAPTURE_EMITTER=e_dsp_smokebig` plus `OPENW3D_CAPTURE_EMITTER_COUNT=n` (n wreck plumes 4 m apart in a row across the view, about 12 particles each when settled; 64 is the knob's maximum). Particle count = median of the `RT: volumetric smoke, N particles` lines (`OPENW3D_RT_LOG=1`). "Old" = main before the change, "new" = with tile culling; `OPENW3D_SMOKE_TILE_CULL=0` on the new build gives the old cost (3.77 / 5.22 ms in two runs of 64 plumes, the first after removing a shared index list that cost occupancy, see RHI_DESIGN.md). Run names `td-8d4a2b_<1440|1080|1440dlss|1440taau>_n<n>` (old) and `td-8d4a2b_v2_*` (new) under `build/rrtest/`.
+
+| Run | Particles | smoke+fire old | smoke+fire new | Frame old | Frame new |
+|---|---:|---:|---:|---:|---:|
+| Native 3440x1440, 1 plume | 12 | 0.77 ms | 0.72 ms | 2.37 ms | 2.35 ms |
+| Native 3440x1440, 8 plumes | 52 | 1.54 ms | 0.88 ms | 2.97 ms | 2.39 ms |
+| Native 3440x1440, 25 plumes | 136 | 2.25 ms | 0.94 ms | 3.67 ms | 2.43 ms |
+| Native 3440x1440, 64 plumes | 277 | 4.15 ms | 1.25 ms | 5.62 ms | 2.73 ms |
+| Native 1920x1080, 1 plume | 12 | 0.21 ms | 0.16 ms | 1.78 ms | 1.77 ms |
+| Native 1920x1080, 25 plumes | 135 | 0.81 ms | | 1.82 ms | |
+| Native 1920x1080, 64 plumes | 270 | 1.54 ms | 0.37 ms | 2.28 ms | 1.81 ms |
+| DLSS 67 % (2293x960), 1 plume | 12 | 0.39 ms | | 3.15 ms | |
+| DLSS 67 %, 64 plumes | 276 | 2.10 ms | 0.74 ms | 4.85 ms | 3.45 ms |
+| TAAU 67 % (2305x965), 1 plume | 12 | 0.48 ms | | 2.37 ms | |
+| TAAU 67 %, 64 plumes | 277 | 1.90 ms | 0.69 ms | 3.23 ms | 2.41 ms |
+| Native 3440x1440, 64 plumes, smoke off (`OPENW3D_SMOKE=0`) | | | | 2.14 ms | |
+
+- Old: the cost grows about linearly with the particle count (every pixel tested every particle), 4.15 ms at 277 particles natively at 3440x1440 and 1.54 ms at 1080p, so the issue's close rule (below 0.5 ms at 1440p with 300 particles) failed. With `OPENW3D_SMOKE_STEPS=4` instead of 32 the 64-plume run still took 3.56 ms: the intersection loop, not the march, was most of it.
+- New: 64 plumes cost 1.25 ms natively (-2.9 ms per frame, the frame 5.62 -> 2.73 ms), 0.37 ms at 1080p, 0.7 ms with DLSS or TAAU 67 %. One plume is unchanged (its few particles were never the cost).
+- The single plume itself varies a lot over a run, 0.35-2.7 ms per 60-frame profile at the same 12 particles: when it drifts over the camera, most pixels march 32 lit samples. That part is the march (td follow-up: half-resolution march for smoke coverage); the floor of about 0.35 ms at 3440x1440 is the full-screen pass plus its image copy (td follow-up: composite in place).
+- Image check (`rrtest.py diff --noise`, 25 plumes, native 3440x1440): culling on vs off within run-to-run noise in all 8 views (at most 0.015 % of the pixels above 8/255, mean error at most 0.008, against noise of up to 33 % in the views full of drifting smoke). The culling only drops particles a ray cannot meet, so any difference is the smoke's run-to-run motion.
+- Proxy limits: AMD and Intel (shared memory atomics, occupancy) not measured; native 1080p stands in for a weaker GPU.

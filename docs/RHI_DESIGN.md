@@ -1026,11 +1026,14 @@ default on, applies after a restart), `--volumetric-smoke on|off`, `OPENW3D_SMOK
     self-shadowed detail (softened for light-coloured smoke, a cheap multiple-scattering term),
     forward scattering (`_SUN_G` 0.35). Dark smoke colours are lifted a little
     (colour^0.6 x `_ALBEDO` 0.85) so the shading shows. Composite: scene x transmittance + in-scatter.
-  - `OPENW3D_SMOKE_STEPS` (32), `OPENW3D_SMOKE_DEBUG` = 1 sun light, 2 sky + lamps, 3 noise.
+  - `OPENW3D_SMOKE_STEPS` (32), `OPENW3D_SMOKE_DEBUG` = 1 sun light, 2 sky + lamps, 3 noise, `OPENW3D_SMOKE_TILE_CULL=0` no culling per workgroup (see "Volumetric smoke: particles culled per workgroup").
     `OPENW3D_RT_LOG` logs the particle count, mean opacity, radius and colour every 30 frames.
   - Cost at 1280x720 with a wreck plume in view: about 0.1 ms GPU.
 - **Test hook.** `OPENW3D_CAPTURE_EMITTER=<emitter>` (with `OPENW3D_CAPTURE_EFFECTS`) also places that
   emitter (e.g. `e_dsp_smokebig`, the burning wreck smoke of M01) where the effects go, started.
+  `OPENW3D_CAPTURE_EMITTER_COUNT=<n>` (up to 64) places n of them 4 m apart in a row along x, and
+  `OPENW3D_SMOKE_MAX_PARTICLES=<n>` caps the smoke particles per frame below 1024: measuring the pass
+  against the particle count.
 
 - **HD effects atlas** (both renderers, through the HD texture pack). All particle effects share
   `e_master01` (512x512). `hdtex/build_fx.py` writes a 2048x2048 `Data/HD/e_master01.dds`: Lanczos +
@@ -1304,6 +1307,17 @@ Entering the world phase copied the back buffer and depth buffer into `SceneColo
 - **Result** (`docs/BENCHMARK.md`): frame 4.62 -> 4.42 ms at DLSS 67 % (user settings), 6.18 -> 5.88 ms native 3440x1440.
 - **Image:** 8-view captures match the old path within run-to-run noise.
 - **Not checked:** the Khronos validation layer (not installed for Proton on the test machine), and by eye the pause menu over the game, a loading screen and the death camera (the test game process hung at shutdown after a menu-shot capture and blocked further runs; td follow-up). They are covered by the tracking's fallback (any draw before the world means a copy, any later depth use means the copy back), not by a picture.
+
+## Volumetric smoke: particles culled per workgroup (2026-12-25)
+
+The main pass of `rt_smoke.comp` tested every pixel's view ray against every smoke particle of the frame (up to 1024, staged in 64-particle chunks through shared memory) before marching the nearest 16. Measured in `docs/BENCHMARK.md` ("Volumetric smoke against particle count"): 4.15 ms at 277 particles natively at 3440x1440, growing linearly with the count, and still 3.56 ms with the march cut to 4 steps.
+
+- **Change:** before the chunk loop each 8x8 workgroup finds the particles its rays can meet. Its 64 threads put their view rays into a cone around the ray through the workgroup's centre (shared `atomicMin` of the cosine, as an order-preserving uint) and their scene distances into the farthest one (`atomicMax`). Then they share the particles (one in 64 each): a particle is kept when its sphere can meet the cone (angle to the axis at most the cone's half angle + `asin(r / d)` + 2 mrad for rounding; the eye inside the sphere always) and its near side lies before the farthest distance. Fire particles (kinds 1-3) are tested with 2.8 radii, which holds the heat-shimmer sphere (1.9 radii, 0.9 radii up). Kept particles set a bit in a shared 32-word mask; a 33-entry prefix count of the words gives the listed count, and each thread finds its chunk entry as the n-th set bit. The chunk loop then runs over the listed particles only, in index order (`s_index` keeps the real index for the march).
+- **Same image:** the test is conservative and the order is the same, so every ray meets the same particles in the same order as before; the result is unchanged (captures within run-to-run noise).
+- **Shared memory matters:** a first version kept a 1024-entry index list in shared memory (4 KB more per workgroup). It cost 1 ms at 3440x1440 with 64 plumes even with the culling switched off (fewer workgroups resident); the mask plus prefix count need 260 bytes.
+- **Switch:** `OPENW3D_SMOKE_TILE_CULL=0` (specialization constant 3) tests every particle per pixel as before.
+- **Result:** 64 plumes (277 particles) 4.15 -> 1.25 ms natively at 3440x1440, 1.54 -> 0.37 ms at 1080p, 2.10 -> 0.74 ms with DLSS 67 %; one plume unchanged.
+- **Left out** (td follow-ups): composite in place instead of the full-image `Copy_Image` + `Barrier_All`, and the half-resolution march when smoke (not only fire) fills the view; with a plume over the camera the march is now the cost. Not checked: the Khronos validation layer, AMD/Intel GPUs.
 
 ## Verification
 
