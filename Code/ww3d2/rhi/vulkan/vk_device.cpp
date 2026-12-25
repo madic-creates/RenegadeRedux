@@ -833,7 +833,7 @@ void Device::Begin_Frame(void)
 	frame.StagingUsed = 0;
 	frame.RingUsed = 0;
 	frame.HasUploads = false;
-	BoundPipeline = VK_NULL_HANDLE;
+	Invalidate_Bound_State();
 
 	VkCommandBufferBeginInfo begin = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
 	begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;

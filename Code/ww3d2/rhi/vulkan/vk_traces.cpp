@@ -543,7 +543,7 @@ void Device::Traces_Draw(void)
 		vkCmdEndRendering(cmd);
 	}
 	Barrier_All(cmd);
-	BoundPipeline = VK_NULL_HANDLE;
+	Invalidate_Bound_State();
 	if (log) {
 		vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, s.Queries, 2 * FrameIndex + 1);
 		s.QueryWritten[FrameIndex] = true;

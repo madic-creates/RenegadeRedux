@@ -149,7 +149,7 @@ void Device::Hdr_Dispatch(VkCommandBuffer cmd, VkPipeline pipeline, GpuImage &in
 	vkCmdDispatch(cmd, (unsigned(size[0]) + 7) / 8, (unsigned(size[1]) + 7) / 8, 1);
 	output.WrittenByGpu = true;
 	Barrier_All(cmd);
-	BoundPipeline = VK_NULL_HANDLE;
+	Invalidate_Bound_State();
 }
 
 void Device::Hdr_Resolve(VkCommandBuffer cmd)

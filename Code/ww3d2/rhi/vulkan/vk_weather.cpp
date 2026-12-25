@@ -406,7 +406,7 @@ void Device::Rt_Weather_Pass(VkCommandBuffer cmd)
 	vkCmdPushConstants(cmd, WeatherLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(constants), &constants);
 	vkCmdDispatch(cmd, (SceneColor.Width + 7) / 8, (SceneColor.Height + 7) / 8, 1);
 	Barrier_All(cmd);
-	BoundPipeline = VK_NULL_HANDLE;
+	Invalidate_Bound_State();
 	if (!in_place) {
 		Copy_Image(cmd, RtOutput, SceneColor);
 		Barrier_All(cmd);

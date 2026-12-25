@@ -20,6 +20,7 @@
 
 #include "vk_common.h"
 #include "vk_draw_perf.h"
+#include "vk_draw_state.h"
 
 #include <chrono>
 #include <mutex>
@@ -1156,6 +1157,14 @@ private:
 	float BumpStrength = 1.0f;	// OPENW3D_BUMP / --bump: generated normal maps on lit surfaces (0 off)
 	VkDeviceSize UniformAlignment = 256;
 	VkPipeline BoundPipeline = VK_NULL_HANDLE;
+	DrawStateShadow DrawShadow;	// dynamic state and index bind the draw path recorded last (vk_draw_state.h)
+	// Anything that records its own pipeline or state into the main command buffer, or starts a new one, calls this.
+	void Invalidate_Bound_State(void) { BoundPipeline = VK_NULL_HANDLE; DrawShadow.Invalidate(); }
+	void Set_Viewport_Scissor(VkCommandBuffer cmd, const VkViewport &vp, const VkRect2D &scissor);
+	void Set_Raster_State(VkCommandBuffer cmd, VkCullModeFlags cull);
+	void Set_Depth_State(VkCommandBuffer cmd, bool test, bool write, VkCompareOp compare, float bias, float slope);
+	void Set_Stencil_State(VkCommandBuffer cmd, bool test);
+	void Set_Blend_Constants(VkCommandBuffer cmd, float r, float g, float b, float a);
 	unsigned DrawCalls = 0;
 	unsigned DrawSkips[3] = {};	// no buffers / not rendering / no pipeline (diagnostics)
 

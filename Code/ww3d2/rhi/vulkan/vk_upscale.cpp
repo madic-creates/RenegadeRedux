@@ -297,7 +297,7 @@ GpuImage *Device::Apply_Gamma(VkCommandBuffer cmd, GpuImage &back)
 	vkCmdPushConstants(cmd, ComputeLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(constants), &constants);
 	vkCmdDispatch(cmd, (back.Width + 7) / 8, (back.Height + 7) / 8, 1);
 	Barrier_All(cmd);
-	BoundPipeline = VK_NULL_HANDLE;
+	Invalidate_Bound_State();
 	return &GammaOutput;
 }
 
@@ -565,7 +565,7 @@ bool Device::Run_Temporal_Upscaler(VkCommandBuffer cmd)
 		resolved = upscaler == RhiUpscaler::DLSS ? Dlss_Evaluate(frame) : Fsr_Evaluate(frame);
 		if (resolved) {
 			Barrier_All(cmd);
-			BoundPipeline = VK_NULL_HANDLE;		// the SDK leaves its own pipeline/descriptor state bound
+			Invalidate_Bound_State();		// the SDK leaves its own pipeline/descriptor state bound
 		}
 	}
 	// 2b. Built-in temporal resolve into the history

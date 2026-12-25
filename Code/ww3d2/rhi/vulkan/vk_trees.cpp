@@ -1164,7 +1164,7 @@ void Device::Tree_Draw_All(void)
 	}
 	vkCmdEndRendering(cmd);
 	Barrier_All(cmd);
-	BoundPipeline = VK_NULL_HANDLE;
+	Invalidate_Bound_State();
 	if (timed) {
 		vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, TreeQueries, 2 * FrameIndex + 1);
 		TreeQueryWritten[FrameIndex] = true;

@@ -139,7 +139,7 @@ void Device::Post_Dispatch(VkCommandBuffer cmd, VkPipeline pipeline, GpuImage &i
 	vkCmdDispatch(cmd, (width + 7) / 8, (height + 7) / 8, 1);
 	output.WrittenByGpu = true;
 	Barrier_All(cmd);
-	BoundPipeline = VK_NULL_HANDLE;
+	Invalidate_Bound_State();
 }
 
 GpuImage &Device::Post_Process(VkCommandBuffer cmd, GpuImage &input, bool motion_valid)

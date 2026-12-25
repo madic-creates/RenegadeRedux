@@ -482,7 +482,7 @@ void Device::Fire_Sparks_Pass(VkCommandBuffer cmd)
 	}
 	vkCmdEndRendering(cmd);
 	Barrier_All(cmd);
-	BoundPipeline = VK_NULL_HANDLE;
+	Invalidate_Bound_State();
 }
 
 } // namespace vkrhi

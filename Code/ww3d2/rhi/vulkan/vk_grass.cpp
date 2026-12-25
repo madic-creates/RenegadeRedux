@@ -1540,7 +1540,7 @@ void Device::Grass_Draw(void)
 	}
 	vkCmdEndRendering(cmd);
 	Barrier_All(cmd);
-	BoundPipeline = VK_NULL_HANDLE;
+	Invalidate_Bound_State();
 	// Slowly, so that clusters grow and shrink instead of popping.
 	ShardDistance = shard_triangles > SHARD_AIM_TRIANGLES ? std::max(ShardDistance * 0.99f, 7.0f) :
 		shard_triangles < SHARD_AIM_TRIANGLES * 4 / 5 ? std::min(ShardDistance * 1.005f, SHARD_FULL_DISTANCE) : ShardDistance;

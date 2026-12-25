@@ -693,7 +693,7 @@ uint8_t *Device::Allocate_Ring(VkDeviceSize size, VkDeviceSize alignment, VkDevi
 		Flush_And_Wait();
 		frame = &Frames[FrameIndex];
 		frame->RingUsed = 0;
-		BoundPipeline = VK_NULL_HANDLE;
+		Invalidate_Bound_State();
 		start = 0;
 	}
 	frame->RingUsed = start + size;
@@ -1016,6 +1016,66 @@ void Device::Prepare_Textures(void)
 /*
 ** Draw
 */
+/*
+** Dynamic state of the draw path, recorded only where it differs from what the last draw left (DrawShadow,
+** vk_draw_state.h). Bias is the Vulkan constant factor; the clamp is always 0.
+*/
+void Device::Set_Viewport_Scissor(VkCommandBuffer cmd, const VkViewport &vp, const VkRect2D &scissor)
+{
+	if (DrawShadow.Viewport.Update({ Float_Bits(vp.x), Float_Bits(vp.y), Float_Bits(vp.width), Float_Bits(vp.height),
+			Float_Bits(vp.minDepth), Float_Bits(vp.maxDepth) })) {
+		vkCmdSetViewport(cmd, 0, 1, &vp);
+	}
+	if (DrawShadow.Scissor.Update({ uint32_t(scissor.offset.x), uint32_t(scissor.offset.y), scissor.extent.width, scissor.extent.height })) {
+		vkCmdSetScissor(cmd, 0, 1, &scissor);
+	}
+}
+
+void Device::Set_Raster_State(VkCommandBuffer cmd, VkCullModeFlags cull)
+{
+	if (DrawShadow.CullMode.Update({ uint32_t(cull) })) {
+		vkCmdSetCullMode(cmd, cull);
+	}
+	if (DrawShadow.FrontFace.Update({ uint32_t(VK_FRONT_FACE_CLOCKWISE) })) {
+		vkCmdSetFrontFace(cmd, VK_FRONT_FACE_CLOCKWISE);
+	}
+}
+
+void Device::Set_Depth_State(VkCommandBuffer cmd, bool test, bool write, VkCompareOp compare, float bias, float slope)
+{
+	if (DrawShadow.DepthTest.Update({ uint32_t(test) })) {
+		vkCmdSetDepthTestEnable(cmd, test);
+	}
+	if (DrawShadow.DepthWrite.Update({ uint32_t(write) })) {
+		vkCmdSetDepthWriteEnable(cmd, write);
+	}
+	if (DrawShadow.DepthCompare.Update({ uint32_t(compare) })) {
+		vkCmdSetDepthCompareOp(cmd, compare);
+	}
+	const bool bias_on = bias != 0.0f || slope != 0.0f;
+	if (DrawShadow.DepthBiasEnable.Update({ uint32_t(bias_on) })) {
+		vkCmdSetDepthBiasEnable(cmd, bias_on);
+	}
+	if (DrawShadow.DepthBias.Update({ Float_Bits(bias), Float_Bits(0.0f), Float_Bits(slope) })) {
+		vkCmdSetDepthBias(cmd, bias, 0.0f, slope);
+	}
+}
+
+void Device::Set_Stencil_State(VkCommandBuffer cmd, bool test)
+{
+	if (DrawShadow.StencilTest.Update({ uint32_t(test) })) {
+		vkCmdSetStencilTestEnable(cmd, test);
+	}
+}
+
+void Device::Set_Blend_Constants(VkCommandBuffer cmd, float r, float g, float b, float a)
+{
+	if (DrawShadow.BlendConstants.Update({ Float_Bits(r), Float_Bits(g), Float_Bits(b), Float_Bits(a) })) {
+		const float constants[4] = { r, g, b, a };
+		vkCmdSetBlendConstants(cmd, constants);
+	}
+}
+
 HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UINT min_index, UINT num_vertices, UINT start_index, UINT prim_count)
 {
 	if (Stream == nullptr || Indices == nullptr || RenderTarget == nullptr || prim_count == 0 || num_vertices == 0 || StreamStride == 0) {
@@ -1481,21 +1541,15 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 	vp.height = -float(viewport.Height);
 	vp.minDepth = viewport.MinZ;
 	vp.maxDepth = viewport.MaxZ;
-	vkCmdSetViewport(cmd, 0, 1, &vp);
 	VkRect2D scissor = { { 0, 0 }, { target->Width, target->Height } };
-	vkCmdSetScissor(cmd, 0, 1, &scissor);
+	Set_Viewport_Scissor(cmd, vp, scissor);
 
 	const DWORD cull = Debug_Draw() ? D3DCULL_NONE : RenderStates[D3DRS_CULLMODE];
-	vkCmdSetCullMode(cmd, cull == D3DCULL_CCW ? VK_CULL_MODE_BACK_BIT : cull == D3DCULL_CW ? VK_CULL_MODE_FRONT_BIT : VK_CULL_MODE_NONE);
-	vkCmdSetFrontFace(cmd, VK_FRONT_FACE_CLOCKWISE);
+	Set_Raster_State(cmd, cull == D3DCULL_CCW ? VK_CULL_MODE_BACK_BIT : cull == D3DCULL_CW ? VK_CULL_MODE_FRONT_BIT : VK_CULL_MODE_NONE);
 
 	const bool has_depth = DepthStencil != nullptr;
-	vkCmdSetDepthTestEnable(cmd, !Debug_Draw() && has_depth && RenderStates[D3DRS_ZENABLE] != D3DZB_FALSE);
-	vkCmdSetDepthWriteEnable(cmd, has_depth && RenderStates[D3DRS_ZWRITEENABLE] != 0);
-	vkCmdSetDepthCompareOp(cmd, Compare_Op(RenderStates[D3DRS_ZFUNC]));
 	const float bias = As_Float(RenderStates[D3DRS_DEPTHBIAS]);
 	const float slope = As_Float(RenderStates[D3DRS_SLOPESCALEDEPTHBIAS]);
-	vkCmdSetDepthBiasEnable(cmd, bias != 0.0f || slope != 0.0f);
 	// D3D9's bias is in normalized depth; Vulkan's constant factor is in units of the format's
 	// minimum resolvable difference (2^-bits for UNORM; float formats approximated with 2^-23).
 	float bias_scale = 16777216.0f;
@@ -1507,20 +1561,31 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 			bias_scale = 8388608.0f;
 		}
 	}
-	vkCmdSetDepthBias(cmd, bias * bias_scale, 0.0f, slope);
+	Set_Depth_State(cmd, !Debug_Draw() && has_depth && RenderStates[D3DRS_ZENABLE] != D3DZB_FALSE, has_depth && RenderStates[D3DRS_ZWRITEENABLE] != 0,
+		Compare_Op(RenderStates[D3DRS_ZFUNC]), bias * bias_scale, slope);
 
 	const bool stencil = has_depth && RenderStates[D3DRS_STENCILENABLE] != 0;
-	vkCmdSetStencilTestEnable(cmd, stencil);
+	Set_Stencil_State(cmd, stencil);
 	if (stencil) {
-		vkCmdSetStencilOp(cmd, VK_STENCIL_FACE_FRONT_AND_BACK, Stencil_Op(RenderStates[D3DRS_STENCILFAIL]),
-			Stencil_Op(RenderStates[D3DRS_STENCILPASS]), Stencil_Op(RenderStates[D3DRS_STENCILZFAIL]), Compare_Op(RenderStates[D3DRS_STENCILFUNC]));
-		vkCmdSetStencilCompareMask(cmd, VK_STENCIL_FACE_FRONT_AND_BACK, RenderStates[D3DRS_STENCILMASK]);
-		vkCmdSetStencilWriteMask(cmd, VK_STENCIL_FACE_FRONT_AND_BACK, RenderStates[D3DRS_STENCILWRITEMASK]);
-		vkCmdSetStencilReference(cmd, VK_STENCIL_FACE_FRONT_AND_BACK, RenderStates[D3DRS_STENCILREF]);
+		const VkStencilOp fail = Stencil_Op(RenderStates[D3DRS_STENCILFAIL]);
+		const VkStencilOp pass = Stencil_Op(RenderStates[D3DRS_STENCILPASS]);
+		const VkStencilOp depth_fail = Stencil_Op(RenderStates[D3DRS_STENCILZFAIL]);
+		const VkCompareOp compare = Compare_Op(RenderStates[D3DRS_STENCILFUNC]);
+		if (DrawShadow.StencilOp.Update({ uint32_t(fail), uint32_t(pass), uint32_t(depth_fail), uint32_t(compare) })) {
+			vkCmdSetStencilOp(cmd, VK_STENCIL_FACE_FRONT_AND_BACK, fail, pass, depth_fail, compare);
+		}
+		if (DrawShadow.StencilCompareMask.Update({ uint32_t(RenderStates[D3DRS_STENCILMASK]) })) {
+			vkCmdSetStencilCompareMask(cmd, VK_STENCIL_FACE_FRONT_AND_BACK, RenderStates[D3DRS_STENCILMASK]);
+		}
+		if (DrawShadow.StencilWriteMask.Update({ uint32_t(RenderStates[D3DRS_STENCILWRITEMASK]) })) {
+			vkCmdSetStencilWriteMask(cmd, VK_STENCIL_FACE_FRONT_AND_BACK, RenderStates[D3DRS_STENCILWRITEMASK]);
+		}
+		if (DrawShadow.StencilReference.Update({ uint32_t(RenderStates[D3DRS_STENCILREF]) })) {
+			vkCmdSetStencilReference(cmd, VK_STENCIL_FACE_FRONT_AND_BACK, RenderStates[D3DRS_STENCILREF]);
+		}
 	}
 	const Vec4 blend_factor = To_Vec4(D3DCOLOR(RenderStates[D3DRS_BLENDFACTOR]));
-	const float blend_constants[4] = { blend_factor.x, blend_factor.y, blend_factor.z, blend_factor.w };
-	vkCmdSetBlendConstants(cmd, blend_constants);
+	Set_Blend_Constants(cmd, blend_factor.x, blend_factor.y, blend_factor.z, blend_factor.w);
 
 	// Descriptors
 	VkDescriptorBufferInfo constants_info = { ring, constants_offset, sizeof(DrawConstants) };
@@ -1562,9 +1627,15 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 	const VkBuffer vertex_buffers[4] = { ring, DefaultAttributes, vertex_motion ? ring : DefaultAttributes, ring };
 	const VkDeviceSize vertex_offsets[4] = { vertex_offset, 0, vertex_motion ? motion_offset : 0, welded_offset };
 	vkCmdBindVertexBuffers(cmd, 0, welded || rock ? 4 : (vertex_motion ? 3 : 2), vertex_buffers, vertex_offsets);
-	vkCmdBindIndexBuffer(cmd, ring, index_offset, index_size == 4 ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_UINT16);
+	// The ring stays bound as the index buffer at offset 0 (one bind per index type); the draw's indices start at
+	// first_index (Allocate_Ring aligns to 16 bytes, a multiple of either index size).
+	const VkIndexType index_type = index_size == 4 ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_UINT16;
+	if (DrawShadow.IndexBuffer.Update({ uint64_t(ring), uint64_t(index_type) })) {
+		vkCmdBindIndexBuffer(cmd, ring, 0, index_type);
+	}
+	const uint32_t first_index = uint32_t(index_offset / index_size);
 	// Ring vertex 0 is buffer vertex (base_vertex + min_index); index i addresses base_vertex + i.
-	vkCmdDrawIndexed(cmd, index_count, 1, 0, -int32_t(min_index), 0);
+	vkCmdDrawIndexed(cmd, index_count, 1, first_index, -int32_t(min_index), 0);
 	return D3D_OK;
 }
 
@@ -1624,18 +1695,11 @@ void Device::Fall_Draw_Spray(void)
 	const GpuImage *target = Color_Target();
 	const VkViewport vp = { 0.0f, float(target->Height), float(target->Width), -float(target->Height), 0.0f, 1.0f };
 	const VkRect2D scissor = { { 0, 0 }, { target->Width, target->Height } };
-	vkCmdSetViewport(cmd, 0, 1, &vp);
-	vkCmdSetScissor(cmd, 0, 1, &scissor);
-	vkCmdSetCullMode(cmd, VK_CULL_MODE_NONE);
-	vkCmdSetFrontFace(cmd, VK_FRONT_FACE_CLOCKWISE);
-	vkCmdSetDepthTestEnable(cmd, VK_TRUE);
-	vkCmdSetDepthWriteEnable(cmd, VK_FALSE);
-	vkCmdSetDepthCompareOp(cmd, Compare_Op(depth_func));
-	vkCmdSetDepthBiasEnable(cmd, VK_FALSE);
-	vkCmdSetDepthBias(cmd, 0.0f, 0.0f, 0.0f);
-	vkCmdSetStencilTestEnable(cmd, VK_FALSE);
-	const float blend_constants[4] = {};
-	vkCmdSetBlendConstants(cmd, blend_constants);
+	Set_Viewport_Scissor(cmd, vp, scissor);
+	Set_Raster_State(cmd, VK_CULL_MODE_NONE);
+	Set_Depth_State(cmd, true, false, Compare_Op(depth_func), 0.0f, 0.0f);
+	Set_Stencil_State(cmd, false);
+	Set_Blend_Constants(cmd, 0.0f, 0.0f, 0.0f, 0.0f);
 
 	VkDescriptorBufferInfo constants_info = { ring, 0, sizeof(DrawConstants) };
 	const VkDescriptorImageInfo white = { PointClamp, DummyTexture.View, VK_IMAGE_LAYOUT_GENERAL };

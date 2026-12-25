@@ -2172,7 +2172,7 @@ void Device::Rt_Dispatch(VkCommandBuffer cmd, VkPipeline pipeline, const void *c
 		vkCmdDispatch(cmd, (SceneColor.Width + 7) / 8, (SceneColor.Height + 7) / 8, 1);
 	}
 	Barrier_All(cmd);
-	BoundPipeline = VK_NULL_HANDLE;
+	Invalidate_Bound_State();
 }
 
 void Device::Rt_Debug_Pass(VkCommandBuffer cmd)
