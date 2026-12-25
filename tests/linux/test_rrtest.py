@@ -115,6 +115,14 @@ class HelperTests(unittest.TestCase):
         with self.assertRaises(rr.ToolError):
             rr.parse_env(["NOEQUALS"])
 
+    def test_game_command(self):
+        exe = Path("/g/renegade.exe")
+        self.assertEqual(rr.game_command("/p/proton", exe, ["--a", "{out}"], "rrtest_x"),
+                         ["/p/proton", "run", "/g/renegade.exe", "--a", "rrtest_x"])
+        self.assertEqual(rr.game_command("/p/proton", exe, ["--a"], "o", wrapper="'/w dir/bgmod' -v"),
+                         ["/w dir/bgmod", "-v", "/p/proton", "run", "/g/renegade.exe", "--a"])
+        self.assertEqual(rr.game_command("/p/proton", exe, [], "o", wrapper=""), ["/p/proton", "run", "/g/renegade.exe"])
+
     def test_split_game_args(self):
         self.assertEqual(rr.split_game_args(["bench", "a", "--", "--upscaler", "none"]),
                          (["bench", "a"], ["--upscaler", "none"]))

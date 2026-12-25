@@ -34,6 +34,7 @@ import json
 import math
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -899,7 +900,15 @@ def _check_exe(cfg: Config, name: str) -> Path:
     return exe
 
 
-def run_game(cfg: Config, exe_name: str, game_args, extra_env: dict, out_dir: Path, timeout: float) -> int:
+def game_command(proton, exe: Path, game_args, out_name: str, wrapper: str | None = None) -> list:
+    """`proton run <exe> <args>` with {out} replaced, behind the shell-split wrapper command if given
+    (e.g. a Steam launch-option wrapper such as bgmod, which runs the rest of its command line)."""
+    cmd = [str(proton), "run", str(exe)] + [a.replace("{out}", out_name) for a in game_args]
+    return (shlex.split(wrapper) if wrapper else []) + cmd
+
+
+def run_game(cfg: Config, exe_name: str, game_args, extra_env: dict, out_dir: Path, timeout: float,
+             wrapper: str | None = None) -> int:
     """Start exe_name under Proton (caller holds the lock). Moves the game's output dir and _vulkan.log
     into out_dir. Returns the process exit code."""
     exe = _check_exe(cfg, exe_name)
@@ -917,8 +926,9 @@ def run_game(cfg: Config, exe_name: str, game_args, extra_env: dict, out_dir: Pa
         "SteamAppId": cfg.app_id, "SteamGameId": cfg.app_id,
     })
     env.update(extra_env)
-    cmd = [cfg.proton, "run", str(exe)] + [a.replace("{out}", game_out.name) for a in game_args]
-    print("rrtest: " + " ".join(f"{k}={v}" for k, v in extra_env.items()) + " " + " ".join(cmd[2:]), flush=True)
+    cmd = game_command(cfg.proton, exe, game_args, game_out.name, wrapper)
+    print("rrtest: " + " ".join(f"{k}={v}" for k, v in extra_env.items()) + (f" [{wrapper}]" if wrapper else "")
+          + " " + " ".join(game_command(cfg.proton, exe, game_args, game_out.name)[2:]), flush=True)
     try:
         code = subprocess.run(cmd, cwd=cfg.game_dir, env=env, timeout=timeout).returncode
     except subprocess.TimeoutExpired:
@@ -942,7 +952,7 @@ def _game_meta(cfg: Config, args, exe_name: str, env: dict, game_args) -> dict:
         "date": datetime.datetime.now().isoformat(timespec="seconds"),
         "tree": str(cfg.tree), "git": _git_state(cfg.tree),
         "exe": exe_name, "exe_sha256": sha256(exe)[:16] if exe.exists() else None,
-        "map": args.map, "env": env, "game_args": game_args,
+        "map": args.map, "env": env, "game_args": game_args, "wrapper": args.wrapper,
     }
 
 
@@ -980,7 +990,7 @@ def cmd_bench(cfg: Config, args) -> int:
     with cfg.lock(f"bench {args.name}"):
         while True:
             attempts += 1
-            code = run_game(cfg, exe_name, game_args, env, out, timeout=args.seconds + 300)
+            code = run_game(cfg, exe_name, game_args, env, out, timeout=args.seconds + 300, wrapper=args.wrapper)
             summary = summarize_bench(out, args.skip)
             if not summary["play"]["focus_lost"] or args.no_retry or attempts >= 2:
                 break
@@ -1001,7 +1011,7 @@ def cmd_capture(cfg: Config, args) -> int:
     game_args = ["--capture-map", args.map, "--capture-out", "{out}"] + args.game_args
     out = _results_path(cfg, args.name, args.force)
     with cfg.lock(f"capture {args.name}"):
-        code = run_game(cfg, exe_name, game_args, env, out, timeout=600)
+        code = run_game(cfg, exe_name, game_args, env, out, timeout=600, wrapper=args.wrapper)
     meta = {**_game_meta(cfg, args, exe_name, env, game_args), "exit_code": code}
     (out / "summary.json").write_text(json.dumps(meta, indent=2) + "\n")
     capture_txt = out / "capture.txt"
@@ -1135,6 +1145,9 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--map", default=DEFAULT_MAP, help=f"map (default {DEFAULT_MAP})")
         p.add_argument("--exe", help="deployed exe to start (default: this tree's; renegade.exe starts the installed release)")
         p.add_argument("--force", action="store_true", help="overwrite an existing run of that name")
+        p.add_argument("--wrapper", metavar="CMD",
+                       help="command put before `proton run ...` like a Steam launch-option wrapper "
+                            "(shell-split, e.g. a bgmod path); stored in summary.json")
 
     p = sub.add_parser("bench", help="timed capture-play run with JSON summary; game args after --",
                        description="Runs --max-fps 0 --reflex off --capture-play <seconds> with "

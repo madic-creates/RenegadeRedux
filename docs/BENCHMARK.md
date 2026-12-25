@@ -22,6 +22,7 @@ $R bench td-1234_rel --exe renegade.exe -- --upscaler dlss --render-scale 0.67  
 - `compare <a> <b>` prints both summaries side by side with deltas (passes that are zero in both runs are left out).
 - `capture <name>` takes the 8 views; `diff <a> <b>` runs `rendiff.py` and adds the largest channel difference per view (rendiff's report also has it now, `--json` writes it machine-readable). `diff <a> <b> --noise <c> <d>` also diffs two captures of the same build and marks views of a vs b that exceed that run-to-run noise (exit code 1 then).
 - Run-to-run noise of two captures of the same build (2026-12-25, cross build, own settings): at most 0.006 % of the pixels above 8/255, mean error at most 0.002, but single pixels up to 83/255 on swaying foliage and grass, so judge a max diff only against the noise reference.
+- `--wrapper CMD` (bench and capture) puts a command before `proton run ...` like a Steam launch-option wrapper, e.g. `--wrapper "'$HOME/.local/share/goverlay/bgmod/bgmod' env AppId=<shortcut id>"` for the GOverlay profile; it is stored in `summary.json`.
 - `--exe renegade.exe` starts the installed release (it is only read, never written) for a baseline started the same way as the test build.
 - DLSS and Reflex need the Streamline headers at build time (`$R fetch-sdk` once per machine, then `$R build`); without them `--upscaler dlss` falls back like on a machine without DLSS.
 - The cross build currently ends with exit code 3 (`double free or corruption` at shutdown) after a complete run; the tool notes it and reads the results anyway.
@@ -43,7 +44,7 @@ OPENW3D_PERF_LOG=1 OPENW3D_RT_PROFILE=2 OPENW3D_VSYNC=0
 - `--capture-play 60` loads the map, settles, then runs 60 s in real time at the spawn point and exits. User input is ignored on purpose.
 - **Do not touch the game during the run**: a focus loss sends it to the menu, and those frames (2-3 ms) spoil the average. `play.log` shows it (columns: wall time, game time, frame time, focus, combat active).
 - `--max-fps 0` and `OPENW3D_VSYNC=0` remove the limiters, so the frame interval is the real cost.
-- `--reflex off`: Reflex sleeps the CPU before each frame, which hides the GPU wait from the perf log. Measured on Proton it also cost about 20 % fps (see below).
+- `--reflex off`: Reflex sleeps the CPU before each frame, which hides the GPU wait from the perf log. Reflex itself costs no frame time under Proton; the 20 % seen in the baseline below came from a low-latency Vulkan layer of the launch wrapper (see "Launch path and Reflex under Proton").
 - Under Steam launch options, quote the map name: the options go through a shell and `&` would cut the line.
 - Each start overwrites `_vulkan.log`: rename it after every run.
 
@@ -63,6 +64,8 @@ RTX 5060 Ti, 3440x1440, Proton, C&C_Field spawn point, no fighting.
 |---|---:|---:|---:|---:|---:|
 | Own settings, DLSS 67 %, Reflex on | 10.1 ms | 99 | 10.5 ms | hidden | 2.8 ms |
 | Same, Reflex off | 8.0 ms | 125 | 8.7 ms | 5.2 ms | 3.2 ms |
+
+These runs were started from Steam through the bgmod wrapper; its vkPost effects (+1.7 ms) and low-latency layer (+3.1 ms with Reflex on) are in the numbers. Direct through Proton the first two rows are 6.0 / 6.0 ms ("Launch path and Reflex under Proton").
 | All RT features on, DLSS 67 %, Reflex on | 11.9 ms | 84 | 13.0 ms | hidden | 5.4 ms |
 | Native, no upscaler, RT features off | 10.2 ms | 98 | 11.1 ms | 7.3 ms | 6.0 ms |
 
@@ -272,3 +275,45 @@ Frame time, old path = `OPENW3D_VK_BOUNDARY_CLEARS=0` on the same build (identic
 - Gain 0.20-0.23 ms at user settings (all of the measured copy cost), 0.30 ms natively (full-size copies there). The temporary build also counted the paths: entering cleared colour and depth on every frame (300 of 300), and the deferred depth copy back ran on no frame, natively and with DLSS. A first version that counted every draw with `ZENABLE` as a depth use ran the copy back every frame (HUD 2D draws: `ZFUNC ALWAYS`, no writes) and gained only 0.1 ms; `Draw_Uses_Depth` excludes those.
 - Image check (`rrtest.py diff --noise`): new vs old within run-to-run noise in all 8 views when compared against a noise pair of the new build (max 52/255 on foliage, at most 0.012 % of the pixels above 8/255). Against a noise pair of the old build, four views were marginally above (up to 0.049 % vs 0.030 %) on the swaying grass and wire seen through the spawn building's door; with the other pairing they are inside, so it is the known foliage noise.
 
+## Launch path and Reflex under Proton (2026-12-25)
+
+Why the Steam-started baseline (8.0 ms, Reflex on 10.1 ms) was so much slower than direct Proton runs (5.9 ms). C&C_Field spawn, own INI, `--upscaler dlss --render-scale 0.67` (2293x960 -> 3440x1440), `rrtest.py bench --seconds 45`, run names `td-6a0625_*` under `build/rrtest/`. "Release" is the installed `renegade.exe` 0.2.0 (`--exe renegade.exe`), "cross" the cross build of main d54ab23 with Streamline.
+
+The player's Steam launch option is GOverlay's `bgmod` wrapper with the per-game profile `~/.local/share/goverlay/gameconfig/Renegade Redux/`. Its log (`~/.local/share/goverlay/logs/Renegade Redux/bgmod.log`) shows what it turns on: MangoHud, vkPost (effects `PD80_01B_RT_Correct_Color`, `Clarity`, `cas`), the low-latency layer `VK_LAYER_KORTHOS_low_latency` with `LOW_LATENCY_LAYER=1 LOW_LATENCY_LAYER_REFLEX=1`, the wrappers `game-performance`, `kde-inhibit`, `dlss-swapper`, `gamemoderun`, `nvibrant` before/after, and the environment `OPENW3D_RT_LIGHT_RAYS=4` among others. Each layer was measured alone through its own enable variable, then the whole profile with `rrtest.py bench --wrapper "'<bgmod>' env AppId=<shortcut id>"` (the `AppId=` argument makes bgmod pick the per-game profile as under Steam). Steam itself (overlay, reaper) was not reproduced; the player's Steam settings were not touched.
+
+| Run (release, Reflex off) | Frame | fps | p99 |
+|---|---:|---:|---:|
+| Direct Proton (two runs) | 5.98 / 5.96 ms | 167 | 6.30 ms |
+| `MANGOHUD=1` + the profile's MangoHud.conf | 5.99 ms | 167 | 6.30 ms |
+| `ENABLE_VKPOST=1` + the profile's vkPost.conf | 7.68 ms | 130 | 8.00 ms |
+| `LOW_LATENCY_LAYER=1 LOW_LATENCY_LAYER_REFLEX=1` | 5.95 ms | 168 | 6.30 ms |
+| Steam Linux Runtime 4 entry point as wrapper | 5.96 ms | 168 | 6.30 ms |
+| Whole bgmod profile | 7.71 ms | 130 | 8.00 ms |
+
+- vkPost is the whole launch-path cost: +1.7 ms per frame (-22 % fps). Its three effects run at the output resolution (3440x1440) after the game. MangoHud, the low-latency layer on its own, the runtime container and the other wrappers cost nothing measurable. The GPU time of the game's own passes is the same in every run.
+- The profile's `OPENW3D_RT_LIGHT_RAYS=4` does nothing to the release (four rays are its only mode) but costs about 0.8 ms in builds since the adaptive shadow rays (table further up).
+- What is left between the bgmod profile (7.7 ms) and the Steam baseline (8.0 ms) is about 0.3 ms: Steam's overlay and the day-to-day spread, not measured further.
+
+| Run | Frame | fps | p99 | Fence wait |
+|---|---:|---:|---:|---:|
+| Release, `--reflex on` | 5.96 ms | 168 | 6.30 ms | (1) |
+| Release, `--reflex boost` | 5.98 ms | 167 | 6.30 ms | (1) |
+| Release, `--reflex on` + low-latency layer | 9.14 ms | 109 | 10.1 ms | (1) |
+| Cross, Reflex off | 4.60 ms | 217 | 4.70 ms | 1.52 ms |
+| Cross, `--reflex on` | 4.63 ms | 216 | 4.80 ms | 1.49 ms |
+| Cross, `--reflex boost` | 4.60 ms | 218 | 4.80 ms | 1.49 ms |
+| Cross, `--reflex on` + low-latency layer | 7.74 ms | 129 | 8.60 ms | 0.00 ms |
+| Cross native 3440x1440 (no upscaler), Reflex off | 6.19 ms | 162 | 7.50 ms | 3.40 ms |
+| Cross native, `--reflex on` | 6.17 ms | 162 | 6.60 ms | 1.45 ms |
+
+(1) The release's `perf:` lines are dominated by the menu (see "Cross build with DLSS vs release"), so no fence wait for it.
+
+- Reflex itself costs nothing under Proton: on and boost are within noise of off, in the release and in the cross build. Every Reflex run logs `Reflex: supported (0), PCL supported (0)` and `Reflex: mode 1 (on)` / `mode 2`, without the "low latency not available" note, and Streamline loads `NvLowLatencyVk.dll` without errors. At native resolution the sleep is visible: the fence wait drops from 3.40 to 1.45 ms at the same frame time (the CPU waits in `slReflexSleep` instead of on the fence) and p99 gets better. At DLSS 67 % the fence wait stays at 1.5 ms; the latency gain itself was not measured (no PCL/latency tool under Linux).
+- The Reflex cost of the baseline table (10.1 vs 8.0 ms) is the low-latency layer of the bgmod profile working together with the game's Reflex: +3.1 to +3.2 ms per frame (-35 to -40 % fps) at the same GPU pass times, with the fence wait at zero, so the GPU idles each frame. With the layer but Reflex off, or Reflex but no layer, nothing is lost. Most likely `LOW_LATENCY_LAYER_REFLEX=1` makes the layer answer the Reflex calls (`VK_NV_low_latency2`) itself and pace the frames with its own sleep in place of the driver's (not verified inside the layer).
+- Code check of `vk_reflex.cpp`: one frame token and `slReflexSleep` right before input is read (`mainloop.cpp`), simulation markers around the game logic, render submit start at the end of the simulation, render submit end after the frame's single `vkQueueSubmit` (`Device::Submit_Frame`, at Present), present markers around `vkQueuePresentKHR`; `slReflexSetOptions` with `frameLimitUs = 0` and `useMarkersToOptimize = false`. That follows the Streamline Reflex/PCL guides, and driver Reflex shows no cost, so no code-side problem was found. The renderer records the whole frame and submits it once at Present, so a pacer that releases the CPU only just in time (as the layer seems to) leaves the GPU idle while the CPU records; submitting parts of the frame earlier would soften that, but it is not needed for driver Reflex.
+
+Recommendation:
+- Remove `LOW_LATENCY_LAYER=1` and `LOW_LATENCY_LAYER_REFLEX=1` from the bgmod profile on NVIDIA and use the in-game Reflex option (on or boost): same latency mechanism from the driver, no frame time cost. If the layer stays, set Reflex off in the game.
+- Turn vkPost off in the profile (or accept 1.7 ms per frame for its look); MangoHud can stay.
+- Remove `OPENW3D_RT_LIGHT_RAYS=4` (and the other `OPENW3D_*` benchmark variables) from the profile for play.
+- For benchmarks keep starting through `rrtest.py bench` (direct Proton); with `--wrapper` the player's launch path can be reproduced when needed.
