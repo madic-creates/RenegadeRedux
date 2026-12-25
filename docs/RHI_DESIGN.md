@@ -153,8 +153,9 @@ Files in `rhi/vulkan/`:
   - Two frames in flight, each with an upload command buffer and a main command buffer.
   - The back buffer is an offscreen image, blitted to the swapchain on Present.
   - Readbacks (`GetRenderTargetData`, screenshots) use staging plus a flush.
-  - Images stay in `GENERAL` layout and are ordered with full memory barriers. This is simple and correct,
-    but not the fastest option.
+  - Images stay in `GENERAL` layout and are ordered with full memory barriers. This is simple and correct;
+    measured 2026-12-25, the 35-37 full barriers per frame cost at most about 0.1 ms on an RTX 5060 Ti
+    (docs/BENCHMARK.md "Full memory barriers"), so they stay until a GPU shows otherwise.
   - `Set_Default_State` applies D3D9's documented default render, stage and sampler states. **Without it
     nothing renders**: the engine never sets `COLORWRITEENABLE`, so it stays at its default 0xF.
 - `vk_resources.cpp`, `vk_format.cpp`: CPU-backed textures, surfaces and buffers in their D3D9 formats,

@@ -230,3 +230,20 @@ After (rt_relight.comp DETAIL_ONLY leaves before the triangle fetch, fetches the
 - Tried and dropped: not writing pixels whose factor is within 1/512 of 1. No measurable gain, and it shifted the static spawn views by 1/255 natively, which DLSS spread to up to 26/255.
 - Image check (`rrtest.py diff --noise`, two captures of the old build as reference): static spawn views pixel-identical to the old build both native and with DLSS; the remaining differences are on a swaying tree and grass in the overview views (mean error at most 0.008, at most 0.021 % of the pixels above 8/255), the known foliage noise.
 - The larger levers (precomputed normal maps for the RT pass, or detail in the raster draw of prelit geometry) change the image and are a follow-up td issue.
+
+## Full memory barriers (2026-12-25)
+
+Do the full memory barriers (`Device::Barrier_All`, all stages to all stages, after most compute and copy passes) cost measurable GPU time? Measured with a temporary build (not committed) on main d54ab23: `OPENW3D_VK_BARRIER_TEST=1` turned every `Barrier_All` into nothing (only the frame begin and submit barriers stayed), `=2` narrowed them to the shader, attachment and transfer stages, roughly what targeted barriers would give. Skipping them is wrong (races), but it is the ceiling: targeted barriers cannot be cheaper than none. The build also counted the calls: 35-37 per frame at both settings. Cross build with DLSS, `rrtest.py bench --seconds 45`, own INI, Reflex off, C&C_Field spawn. Run names `td-16aaac_*` under `build/rrtest/`.
+
+| Run | Frame | p50 | p99 | Fence wait | RT total | `lights` |
+|---|---:|---:|---:|---:|---:|---:|
+| DLSS 67 %, full barriers (two runs) | 4.62 / 4.60 ms | 4.60 ms | 4.70 ms | 1.53 / 1.51 ms | 1.45 / 1.41 ms | 0.54 / 0.50 ms |
+| DLSS 67 %, no barriers (two runs) | 4.75 / 4.68 ms | 4.50 ms | 5.90 / 5.40 ms | 1.53 / 1.51 ms | 1.53 / 1.52 ms | 0.59 / 0.62 ms |
+| DLSS 67 %, narrowed | 4.58 ms | 4.60 ms | 4.70 ms | 1.45 ms | 1.41 ms | 0.49 ms |
+| Native, full barriers | 6.17 ms | 6.10 ms | 6.50 ms | 3.42 ms | 3.95 ms | 2.25 ms |
+| Native, no barriers | 6.05 ms | 6.00 ms | 6.40 ms | 3.25 ms | 3.91 ms | 2.22 ms |
+| Native, narrowed | 6.06 ms | 6.00 ms | 6.60 ms | 3.24 ms | 3.83 ms | 2.13 ms |
+
+- Ceiling at user settings: the median frame is 0.1 ms faster without any barrier, the average 0.1 ms slower (bursts of slow frames, p99 5.4-5.9 ms, in both runs; the passes race then). Natively it is 0.12 ms with the `lights` pass in the same state (2.22 vs 2.25 ms, see the sweep). Both are under the 0.2 ms that would justify converting the pass chain to targeted (synchronization2) barriers.
+- Narrowed stage masks are within noise of full barriers: 0.02-0.04 ms with DLSS; natively 0.11 ms, of which 0.12 ms is the cheaper `lights` state of that run.
+- Why so little: most of the barriers order passes that really depend on each other (each RT pass reads what the previous one wrote into the world image), so the GPU has to drain there anyway; the extra cache flush of a full barrier apparently costs next to nothing on this GPU. Decision: keep `Barrier_All`. Worth repeating on a GPU where the RT chain is longer (all RT features on) or that handles barriers differently (AMD, Intel) before touching it.
