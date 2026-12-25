@@ -50,6 +50,7 @@
 #include "physcoltest.h"
 #include "lightenvironment.h"
 #include "umbrasupport.h"
+#include "sun_test.h"
 #if (UMBRASUPPORT)
 #include <umbra.hpp>
 #endif
@@ -341,10 +342,11 @@ void PhysClass::Update_Sun_Status(void)
 
 	Inc_Ignore_Counter();
 	bool in_sun = sees_sun(Model->Get_Bounding_Sphere().Center);
-	if (!in_sun && DX8Wrapper::Has_Ray_Traced_Shadows()) {
+	if (!in_sun && Sun_Test_For(DX8Wrapper::Has_Ray_Traced_Shadows(),Is_Sun_Centre_Only()) == SunTest::CENTRE_OR_CORNERS) {
 		// Ray traced shadows remove the sun per pixel. One ray from the centre would switch the whole
 		// object between sunlit and unlit as it crosses a shadow edge (a vehicle half in a building's
 		// shadow flickers while it moves), so it keeps the sun while any corner of its box sees it.
+		// Objects the RT pass cannot shade (the first-person weapon) stay with the centre test.
 		const AABoxClass &box = Model->Get_Bounding_Box();
 		for (int corner = 0; corner < 8 && !in_sun; ++corner) {
 			const Vector3 point(box.Center.X + ((corner & 1) ? 0.8f : -0.8f) * box.Extent.X,

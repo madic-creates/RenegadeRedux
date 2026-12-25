@@ -154,6 +154,7 @@ set(WWPHYS_SRC
     staticanimphys.h
     staticphys.h
     stealtheffect.h
+    sun_test.h
     terrainmaterial.h
     timeddecophys.h
     trackedvehicle.h

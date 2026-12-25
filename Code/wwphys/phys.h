@@ -524,6 +524,13 @@ public:
 	bool								Is_In_The_Sun(void)											{ return Get_Flag(IS_IN_THE_SUN); }
 
 	/*
+	** Sun-Centre-Only.  Decide the sun status from the centre alone even with ray traced shadows (see sun_test.h).
+	** For objects the ray traced lighting pass cannot shade, such as the first-person weapon.
+	*/
+	void								Enable_Sun_Centre_Only(bool onoff)						{ Set_Flag(SUN_CENTRE_ONLY,onoff); }
+	bool								Is_Sun_Centre_Only(void) const							{ return Get_Flag(SUN_CENTRE_ONLY); }
+
+	/*
 	** Is_State_Dirty.  This flag indicates that the physics code has changed the state of
 	** this object.  It will be set whenever an object changes but it is only cleared by the
 	** external user.
@@ -648,6 +655,7 @@ protected:
 		STATIC_LIGHTING_DIRTY =		0x00100000,		// This object's static lighting cache is dirty
 		FRICTION_DISABLED =			0x00200000,		// Friction is disabled for this object (vehicles disable body-friction when their wheels are in contact)
 		SIMULATION_DISABLED =		0x00400000,		// Turn on/off simulation for this object
+		SUN_CENTRE_ONLY =				0x00800000,		// Sun status from the centre only, even with ray traced shadows
 
 		IGNORE_SHIFT =					28,				// shift count for the 'ignore-me' counter
 		IGNORE_MASK =					0xF0000000,		// mask for the 'ignore-me' counter

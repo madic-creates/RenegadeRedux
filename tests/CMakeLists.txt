@@ -88,6 +88,11 @@ w3d_add_test(ww3d2_draw_state_tests
     SOURCES ww3d2/DrawStateTests.cpp)
 target_include_directories(ww3d2_draw_state_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan")
 
+# Sun test choice of PhysClass (header only, portable).
+w3d_add_test(wwphys_sun_test_tests
+    SOURCES wwphys/SunTestTests.cpp)
+target_include_directories(wwphys_sun_test_tests PRIVATE "${code_dir}/wwphys")
+
 if(TARGET wwconfig_qt_widgets OR TARGET wdump_qt_widgets OR TARGET w3dview_qt_widgets)
     find_package(Qt6 ${W3D_QT_MIN_VERSION} COMPONENTS Test REQUIRED)
 endif()
