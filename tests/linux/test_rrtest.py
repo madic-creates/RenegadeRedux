@@ -91,6 +91,23 @@ class VulkanLogTests(unittest.TestCase):
         self.assertEqual(s["perf_samples"], 2)
         self.assertEqual(s["rt_samples"], 2)
 
+    def test_menu_perf_lines_before_the_world_are_ignored(self):
+        # release 0.2.0 logs perf: lines in the uncapped menu before the world starts.
+        menu = "perf: frame 0.90 ms, waits: fence 0.10 acquire 0.01 submit 0.02 present 0.10\n" * 30
+        world = ("World pass targets: 2293x960 (render scale 0.670 of 3440x1440)\n"
+                 + "perf: frame 16.00 ms, waits: fence 9.00 acquire 0.01\n"
+                 + "perf: frame 6.00 ms, waits: fence 3.00 acquire 0.01\n" * 2)
+        s = rr.parse_vulkan_log("Swapchain 3440x1440, present mode 0\n" + menu + world)
+        self.assertEqual(s["perf_samples"], 2)
+        self.assertAlmostEqual(s["perf_frame_ms"], 6.0)
+        self.assertAlmostEqual(s["fence_ms"], 3.0)
+
+    def test_perf_lines_without_world_line_are_all_used(self):
+        log = "perf: frame 3.00 ms, waits: fence 1.00\n" * 3
+        s = rr.parse_vulkan_log(log)
+        self.assertEqual(s["perf_samples"], 2)
+        self.assertAlmostEqual(s["perf_frame_ms"], 3.0)
+
     def test_world_raster_after_total_is_a_pass_not_in_the_total(self):
         # vk_profile.cpp appends the world raster time after the total.
         log = "RT profile (ms): lights 0.50, scene 0.20, total 0.70, world raster 0.90 (2293x960)\n" * 3

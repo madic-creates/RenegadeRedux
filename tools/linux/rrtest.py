@@ -148,7 +148,11 @@ def _last_two_thirds(samples):
 
 
 def parse_vulkan_log(text: str) -> dict:
-    """Averages of the `perf:` and `RT profile (ms):` lines over the last two thirds of the run."""
+    """Averages of the `perf:` and `RT profile (ms):` lines over the last two thirds of the run.
+
+    `perf:` lines before the first `World pass targets` line come from the menu (release builds log them there,
+    uncapped) and are dropped; a log without that line keeps all of them.
+    """
     perf, rt = [], []
     world = swap = rt_res = None
     for line in text.splitlines():
@@ -170,6 +174,8 @@ def parse_vulkan_log(text: str) -> dict:
             continue
         m = _WORLD_RE.match(line)
         if m:
+            if world is None:
+                perf.clear()
             world = m
             continue
         m = _SWAP_RE.match(line)
