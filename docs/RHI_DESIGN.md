@@ -501,6 +501,9 @@ consumes them, both as the vendor-neutral fallback and to validate the inputs.
   instance, triangle, barycentrics and distance to `RtSurface` (RGBA32UI, render resolution; `rt_surface(p)` in `rt_common.glsl`). All
   passes read it instead of each tracing that ray. `RtMaterial` carries the instance's transform for the normals. A pixel is "not found"
   where nothing in the scene matches its depth (2% + 5 cm); grass pixels name the ground below them.
+  - The ray only looks within that tolerance around the depth (`rt_primary_tolerance`), not from the eye: 1.15 -> 1.00 ms at 3440x1440,
+    0.52 -> 0.45 ms at DLSS 67 % (`docs/BENCHMARK.md`). A scene object in front of the drawn surface that the picture does not show no
+    longer leaves that pixel "not found": the floor at the bottom of the first-person view now gets its surface detail.
   - The same pass lists the 8 x 8 tiles with work for the shadow / AO mask (surfaces that are not relit, leaves), indirect light (people,
     vehicles, the held weapon), reflections and water (`RtTiles`, `rt_tiles.glsl`: indirect dispatch arguments, tile positions). Those
     passes, their filters and what applies them run for their tiles only (`TILE_LIST`, specialization constant 10). The mask, reservoir and

@@ -407,3 +407,29 @@ Findings:
 - The cost does not depend on the render resolution: the same views cost 0.22 ms at 3440x1440, 0.20-0.22 ms at 2580x1080 and 0.25 ms at 2293x960. It follows the triangle count (about 0.15 ms per million triangles), so the pass is bound by vertex and setup work, not by pixels. A level of detail by projected blade size would therefore save little on this GPU: at the user's settings it can at most remove part of 0.25 ms in the worst view and nothing at the spawn.
 - Planting is a one-off CPU cost at level start (about 21 ms on Field, 14 ms on Islands), possibly in a single frame; it is not a hitch during play on these maps. Moving it into the level load (td follow-up) would hide that first-frame stall.
 - Proxy limits: only this RTX 5060 Ti measured. GPUs with weaker geometry throughput (iGPUs, older AMD/Intel) may pay more per triangle; that is where a triangle-count LOD (by distance or a density option) would help, not resolution scaling. Occlusion culling was not looked at: the meadow views have few buildings in front of the grass.
+
+## RT surface pass: trace only around the drawn surface (2026-12-25)
+
+The `surface` pass (`rt_surface.comp`, one ray from the eye per pixel for all ray traced passes) cost 1.15 ms native with only surface detail (bump maps, relighting off) and emissive lights needing it. Cross build of main 4fab93c with DLSS via `rrtest.py bench --seconds 45`, own INI, Reflex off, C&C_Field spawn. Run names `td-e05a79_*` under `build/rrtest/`.
+
+Breakdown at 3440x1440 with temporary shader variants (not committed):
+
+| Variant | `surface` |
+|---|---:|
+| Old (ray from the eye to 5 % past the depth) | 1.15 ms |
+| No ray at all (depth, grass, store only) | 0.23 ms |
+| Ray forced opaque (no alpha tests) | 1.08 ms, same as with them |
+| Ray starts at the depth minus the tolerance | 1.08 ms |
+| Ray within depth ± tolerance (committed) | 1.00 / 0.99 ms |
+
+So about 0.9 ms is the ray query itself and alpha tests of foliage cost nothing here; skipping the way from the eye and stopping at the tolerance (the only hits `rt_surface.comp` takes) saves 0.15 ms. The remaining 0.77 ms of traversal over a window of 4 % of the distance suggests the cost is in the TLAS (many overlapping level instances) rather than in ray length; not measured yet (follow-up td issue).
+
+| Run | Frame | p99 | `surface` |
+|---|---:|---:|---:|
+| Native, old | 5.87 ms | 6.8 ms | 1.15 ms |
+| Native, new | 5.67 / 5.52 ms | 6.3 / 6.5 ms | 1.00 / 0.99 ms |
+| DLSS 67 % (2293x960), old | 4.49 / 4.22 ms | 5.0 / 4.4 ms | 0.54 / 0.52 ms |
+| DLSS 67 %, new | 4.46 / 4.16 ms | 4.9 / 4.3 ms | 0.53 / 0.45 ms |
+
+- The first DLSS pair ran with the new build in a slower state of every pass (`scene` 0.27, `lights` 0.55 ms against 0.22 / 0.50), so the second pair (old and new back to back) is the one to read: -0.07 ms. Frame times drift between runs; compare the pass.
+- Image check (`rrtest.py diff --noise`, two captures of the old build as reference): within noise except two static spawn views. `spawn_w` changes on the floor at the bottom right next to the held weapon (max 23/255, mean 0.005): an object of the scene in front of the floor that the picture does not show (the player's body or the weapon's scene copy) used to stop the ray before the depth, so the floor there had no surface and no surface detail; now it has. `spawn_n` has single scattered pixels (max 20/255, mean 0.001).
