@@ -371,3 +371,39 @@ The upper-bound build applied to every draw (wrong image for the special draws) 
 - Image check: `rrtest.py diff` of captures lean vs off with two captures of the off build as noise reference, C&C_Field and C&C_Complex. Static views are identical (0 difference); the rest differ on swaying trees and grass only, with mean error and changed pixels at or below the noise. Single views exceed the noise reference's max difference by 1-4/255, and which views do changes with the reference capture used (off_a or off_b), so that is run-to-run noise.
 - By eye: the sky with its clouds is identical. Crystals, tiberium ground and the waterfalls are not in the capture views close enough to judge; those draws keep the full module by construction (they set `fall[0].x`, so the lean key bit is never set for them).
 
+## Grass pass in grass-heavy views (2026-12-25)
+
+What does the grass pass (`vk_grass.cpp`, on by default at 30 tufts/m² up to 110 m) cost where there is a lot of it, and does it depend on the render resolution? The feature sweep above measured only the Field spawn (15 506 tufts, 0.07 ms). Cross build of main 2026-12-25 (commit 237ddce), own `openw3d.ini`, Reflex off, `OPENW3D_GRASS_LOG=1` (its line every 20 frames gives tufts and triangles drawn and the GPU time of the grass pass). Views: `rrtest.py capture` with `--capture-views` (eye 1.7 m above the two densest grass cells that the planting log reports, looking across the meadows in several directions) and `--capture-preroll 240`, so each view logs the timer 12 times; the table has the highest value per view. Time is frozen in a capture, so these are static views. Three settings: user (`--upscaler dlss --render-scale 0.67`, 2293x960), native (`--upscaler none --render-scale 1`, 3440x1440) and a 1080-line proxy (`--upscaler none --render-scale 0.75`, 2580x1080). Run names `td-0987a1_cap_<user|native|r1080>`, `td-0987a1_user_spawn`, `td-0987a1_islands` under `build/rrtest/`.
+
+Views file (C&C_Field, `name eye target`):
+
+```
+meadowA_e   21 15 33.3   51 15 30.3
+meadowA_se  21 15 33.3   42 -6 30.3
+meadowA_s   21 15 33.3   21 -15 30.3
+meadowA_w   21 15 33.3   -9 15 30.3
+meadowB_e   -9 -159 21.9   21 -159 18.9
+meadowB_w   -9 -159 21.9   -39 -159 18.9
+meadowB_n   -9 -159 21.9   -9 -129 18.9
+meadowB_s   -9 -159 21.9   -9 -189 18.9
+```
+
+| View | Tufts drawn | Triangles drawn | Grass GPU user (2293x960) | native (3440x1440) | 2580x1080 |
+|---|---:|---:|---:|---:|---:|
+| Spawn (bench, 45 s) | 15 506 | 186 640 | 0.07 ms | 0.06 ms | 0.06 ms |
+| meadowA_e | 47 577 | 1 696 584 | 0.25 ms | 0.22 ms | 0.22 ms |
+| meadowA_se | 45 959 | 1 656 808 | 0.25 ms | 0.22 ms | 0.22 ms |
+| meadowA_s | 19 832 | 991 696 | 0.23 ms | 0.20 ms | 0.20 ms |
+| meadowA_w | 13 734 | 680 272 | 0.13 ms | 0.12 ms | 0.12 ms |
+| meadowB_e | 34 778 | 1 276 256 | 0.25 ms | 0.22 ms | 0.20 ms |
+| meadowB_w | 30 907 | 1 060 568 | 0.21 ms | 0.19 ms | 0.17 ms |
+| meadowB_n | 31 016 | 1 077 808 | 0.18 ms | 0.17 ms | 0.16 ms |
+| meadowB_s | 34 054 | 1 321 040 | 0.24 ms | 0.22 ms | 0.20 ms |
+
+Planting (`Grass_Plant`, CPU, once per grassy surface on the frame it is first drawn): C&C_Field 9 areas, 366 885 tufts, 20.7 ms in total (the two large mossrock patches 7.5 and 10.0 ms); C&C_Islands 2 areas, 229 186 tufts, 13.9 ms (12.3 + 1.6 ms). On both maps every area is planted before the first timer line, i.e. within the first 20 frames of the level, and nothing is planted later in the run.
+
+Findings:
+- The grass pass costs at most 0.25 ms at the user's settings even looking across the densest meadow on Field (47 577 tufts, 1.7 M triangles), under the 0.5 ms threshold of the screen-size LOD idea. So the LOD was not built (close rule of the issue).
+- The cost does not depend on the render resolution: the same views cost 0.22 ms at 3440x1440, 0.20-0.22 ms at 2580x1080 and 0.25 ms at 2293x960. It follows the triangle count (about 0.15 ms per million triangles), so the pass is bound by vertex and setup work, not by pixels. A level of detail by projected blade size would therefore save little on this GPU: at the user's settings it can at most remove part of 0.25 ms in the worst view and nothing at the spawn.
+- Planting is a one-off CPU cost at level start (about 21 ms on Field, 14 ms on Islands), possibly in a single frame; it is not a hitch during play on these maps. Moving it into the level load (td follow-up) would hide that first-frame stall.
+- Proxy limits: only this RTX 5060 Ti measured. GPUs with weaker geometry throughput (iGPUs, older AMD/Intel) may pay more per triangle; that is where a triangle-count LOD (by distance or a density option) would help, not resolution scaling. Occlusion culling was not looked at: the meadow views have few buildings in front of the grass.
