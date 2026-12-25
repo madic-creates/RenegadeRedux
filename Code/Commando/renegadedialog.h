@@ -158,6 +158,7 @@ enum class RenegadeDialogID {
     IDD_MENU_SPLASH2 =                256,
     IDD_MULTIPLAY_CONNECTION_REFUSED = 257,
     IDD_CONFIG_ENHANCEMENTS =         258,
+    IDD_CONFIG_VISUAL_UPGRADE =       259,
 };
 #define IDC_INVITE_BUDDY_BUTTON         3
 #define IDC_PAGE_BUTTON                 4

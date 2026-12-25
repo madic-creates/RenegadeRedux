@@ -73,6 +73,9 @@ TechOptionsMenuClass::On_Init_Dialog (void)
 		TABCTRL_ADD_TAB (tab_ctrl, DlgConfigVideoTabClass);
 		TABCTRL_ADD_TAB (tab_ctrl, DlgConfigPerformanceTabClass);
 		TABCTRL_ADD_TAB (tab_ctrl, DlgConfigEnhancementsTabClass);
+		if (DlgConfigVisualUpgradeTabClass::Has_Visible_Options ()) {
+			TABCTRL_ADD_TAB (tab_ctrl, DlgConfigVisualUpgradeTabClass);
+		}
 		// Menu screenshots (render capture): OPENW3D_OPTIONS_TAB=<index> opens that tab.
 		if (getenv ("OPENW3D_OPTIONS_TAB") != nullptr) {
 			tab_ctrl->Set_Curr_Tab (atoi (getenv ("OPENW3D_OPTIONS_TAB")));

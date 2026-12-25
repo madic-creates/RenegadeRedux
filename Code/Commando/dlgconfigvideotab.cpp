@@ -104,8 +104,7 @@ static void Fill_Render_Scale_Combo (ComboBoxCtrlClass *combo, int upscaler, int
 	combo->Set_Curr_Sel (selected);
 }
 
-// FOV (0 = original in its right proportions, 1 = original stretched from 4:3), HUD scale (percent, 0 = automatic) and frame limit (0 = off) choices.
-// Visual upgrade checkboxes (hidden until their effect exists, renegadedialog.cpp) and their table rows.
+// Visual upgrade checkboxes (IDD_CONFIG_VISUAL_UPGRADE, hidden until their effect exists) and their table rows.
 static const struct { int Id; RhiEnhancement Which; } VisualUpgradeChecks[] = {
 	{ IDC_FILMIC_CHECK, RhiEnhancement::FILMIC },
 	{ IDC_CLOUDS_CHECK, RhiEnhancement::CLOUDS },
@@ -117,6 +116,7 @@ static const struct { int Id; RhiEnhancement Which; } VisualUpgradeChecks[] = {
 	{ IDC_LENS_CHECK, RhiEnhancement::LENS },
 };
 
+// FOV (0 = original in its right proportions, 1 = original stretched from 4:3), HUD scale (percent, 0 = automatic) and frame limit (0 = off) choices.
 static const struct { int Value; const unichar_t *Name; } FovChoices[] = {
 	{ 0, U_CHAR("Auto") }, { 1, U_CHAR("Original") }, { 75, U_CHAR("75") }, { 80, U_CHAR("80") }, { 85, U_CHAR("85") }, { 90, U_CHAR("90") },
 	{ 95, U_CHAR("95") }, { 100, U_CHAR("100") }, { 110, U_CHAR("110") },
@@ -677,14 +677,6 @@ DlgConfigEnhancementsTabClass::On_Init_Dialog (void)
 	Check_Dlg_Button (IDC_HEADPHONE_AUDIO_CHECK, cUserOptions::HeadphoneAudio.Get () != 0);
 	Check_Dlg_Button (IDC_REVERB_CHECK, cUserOptions::Reverb.Get () != 0);
 	Check_Dlg_Button (IDC_DEBRIS_CHECK, cUserOptions::Debris.Get () != 0);
-	for (const auto &check : VisualUpgradeChecks) {
-		// wwui shows every control; honour a resource without WS_VISIBLE (effect not built yet).
-		DialogControlClass *ctrl = Get_Dlg_Item (check.Id);
-		if (ctrl != nullptr) {
-			ctrl->Show ((ctrl->Get_Style () & WS_VISIBLE) != 0);
-		}
-		Check_Dlg_Button (check.Id, cUserOptions::Enhancement_Option (check.Which).Get () != 0);
-	}
 	Get_Dlg_Item (IDC_RESTART_NOTE)->Set_Text_Color (Vector3 (1.0F, 1.0F, 1.0F));
 	Fill_Choice_Combo ((ComboBoxCtrlClass *)Get_Dlg_Item (IDC_DRAW_DISTANCE_COMBO), DrawDistanceChoices, cUserOptions::DrawDistance.Get ());
 	Fill_Choice_Combo ((ComboBoxCtrlClass *)Get_Dlg_Item (IDC_FOV_COMBO), FovChoices, cUserOptions::FieldOfView.Get ());
@@ -745,14 +737,6 @@ DlgConfigEnhancementsTabClass::On_Destroy (void)
 	OptionNotes::Set_Restart_Option (cUserOptions::Grass, "Grass", Is_Dlg_Button_Checked (IDC_GRASS_CHECK) ? 1 : 0);
 	OptionNotes::Set_Restart_Option (cUserOptions::Hdr, "Hdr", Is_Dlg_Button_Checked (IDC_HDR_CHECK) ? 1 : 0);
 	OptionNotes::Set_Restart_Option (cUserOptions::LitDecals, "LitDecals", Is_Dlg_Button_Checked (IDC_LIT_DECALS_CHECK) ? 1 : 0);
-	for (const auto &check : VisualUpgradeChecks) {
-		const DialogControlClass *ctrl = Get_Dlg_Item (check.Id);
-		if (ctrl == nullptr || !ctrl->Is_Visible ()) {
-			continue;		// a hidden option keeps its code default and writes nothing to the INI
-		}
-		const RhiEnhancementInfo &info = Rhi_Enhancement_Info (check.Which);
-		OptionNotes::Set_Restart_Option (cUserOptions::Enhancement_Option (check.Which), info.ini_key, Is_Dlg_Button_Checked (check.Id) ? 1 : 0);
-	}
 	// Motion blur and depth of field are read every frame: they apply at once.
 	cUserOptions::MotionBlur.Set (Is_Dlg_Button_Checked (IDC_MOTION_BLUR_CHECK) ? 1 : 0);
 	cUserOptions::DepthOfField.Set (Is_Dlg_Button_Checked (IDC_DEPTH_OF_FIELD_CHECK) ? 1 : 0);
@@ -805,5 +789,59 @@ DlgConfigEnhancementsTabClass::On_Destroy (void)
 	if (Get_Choice ((ComboBoxCtrlClass *)Get_Dlg_Item (IDC_MAX_FPS_COMBO), value)) {
 		cUserOptions::MaxFps.Set (value);
 		TimeManager::Set_Max_Fps (float(value));
+	}
+}
+
+
+
+////////////////////////////////////////////////////////////////
+//
+//	DlgConfigVisualUpgradeTabClass (OpenW3D): the visual upgrade
+// options (rhi_enhancements.h FILMIC .. LENS), all at the next start.
+//
+////////////////////////////////////////////////////////////////
+DlgConfigVisualUpgradeTabClass::DlgConfigVisualUpgradeTabClass (void)	:
+	ChildDialogClass (GetRenegadeDialog(RenegadeDialogID::IDD_CONFIG_VISUAL_UPGRADE))
+{
+}
+
+bool
+DlgConfigVisualUpgradeTabClass::Has_Visible_Options (void)
+{
+	const DialogResource *res = GetRenegadeDialog (RenegadeDialogID::IDD_CONFIG_VISUAL_UPGRADE);
+	for (size_t i = 0; res != nullptr && i < res->count_controls; ++i) {
+		const DialogResourceControl &ctrl = res->controls[i];
+		if (ctrl.id != IDC_RESTART_NOTE && (ctrl.style & WS_VISIBLE) != 0) {
+			return true;
+		}
+	}
+	return false;
+}
+
+void
+DlgConfigVisualUpgradeTabClass::On_Init_Dialog (void)
+{
+	for (const auto &check : VisualUpgradeChecks) {
+		// wwui shows every control; honour a resource without WS_VISIBLE (effect not built yet).
+		DialogControlClass *ctrl = Get_Dlg_Item (check.Id);
+		if (ctrl != nullptr) {
+			ctrl->Show ((ctrl->Get_Style () & WS_VISIBLE) != 0);
+		}
+		Check_Dlg_Button (check.Id, cUserOptions::Enhancement_Option (check.Which).Get () != 0);
+	}
+	Get_Dlg_Item (IDC_RESTART_NOTE)->Set_Text_Color (Vector3 (1.0F, 1.0F, 1.0F));
+	ChildDialogClass::On_Init_Dialog ();
+}
+
+void
+DlgConfigVisualUpgradeTabClass::On_Destroy (void)
+{
+	for (const auto &check : VisualUpgradeChecks) {
+		const DialogControlClass *ctrl = Get_Dlg_Item (check.Id);
+		if (ctrl == nullptr || !ctrl->Is_Visible ()) {
+			continue;		// a hidden option keeps its code default and writes nothing to the INI
+		}
+		const RhiEnhancementInfo &info = Rhi_Enhancement_Info (check.Which);
+		OptionNotes::Set_Restart_Option (cUserOptions::Enhancement_Option (check.Which), info.ini_key, Is_Dlg_Button_Checked (check.Id) ? 1 : 0);
 	}
 }

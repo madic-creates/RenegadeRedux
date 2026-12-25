@@ -149,6 +149,24 @@ public:
 };
 
 
+//////////////////////////////////////////////////////////////////////
+//
+//	DlgConfigVisualUpgradeTabClass (OpenW3D)
+//
+//////////////////////////////////////////////////////////////////////
+class DlgConfigVisualUpgradeTabClass : public ChildDialogClass
+{
+public:
+	DlgConfigVisualUpgradeTabClass (void);
+
+	// True once the resource shows one of its options (an effect exists), i.e. the tab is worth adding.
+	static bool Has_Visible_Options (void);
+
+	void On_Init_Dialog (void) override;
+	void On_Destroy (void) override;
+};
+
+
 inline float DlgConfigVideoTabClass::Gamma_Scale (int level)
 {
 	return (level * 0.01f);

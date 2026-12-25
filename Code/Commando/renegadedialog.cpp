@@ -1676,26 +1676,36 @@ static const DialogResourceControl controls_IDD_CONFIG_ENHANCEMENTS[] = {
 	{ CONTROL_STATIC,   176, 153,  88,  10, -1, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("Input") },
 	{ CONTROL_BUTTON,   180, 164,  84,  10, IDC_RAW_MOUSE_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Raw mouse input *") },
 	{ CONTROL_BUTTON,   180, 176,  84,  10, IDC_REFLEX_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("NVIDIA Reflex *") },
-	// Visual upgrade (rhi_enhancements.h FILMIC .. LENS). Created hidden: the task that builds an effect adds
-	// WS_VISIBLE to its checkbox (and to the separator and group label with the first one), so the menu never
-	// offers an option that does nothing yet.
-	{ CONTROL_STATIC,     0, 212, 265,   1, -1, WS_CHILD|SS_ETCHEDHORZ|WS_GROUP, nullptr },
-	{ CONTROL_STATIC,     0, 215,  88,  10, -1, WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("Visual upgrade") },
-	{ CONTROL_BUTTON,     4, 226,  84,  10, IDC_FILMIC_CHECK, WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Filmic look *") },
-	{ CONTROL_BUTTON,     4, 238,  84,  10, IDC_CLOUDS_CHECK, WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Sunlit clouds *") },
-	{ CONTROL_BUTTON,     4, 250,  84,  10, IDC_AERIAL_HAZE_CHECK, WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Distance haze *") },
-	{ CONTROL_BUTTON,    92, 226,  84,  10, IDC_SHADOW_MAPS_CHECK, WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Shadow maps *") },
-	{ CONTROL_BUTTON,    92, 238,  84,  10, IDC_SSAO_CHECK, WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Screen-space AO *") },
-	{ CONTROL_BUTTON,    92, 250,  84,  10, IDC_MATERIALS_CHECK, WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Surface materials *") },
-	{ CONTROL_BUTTON,   180, 226,  84,  10, IDC_DETAIL_TEXTURES_CHECK, WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Detail textures *") },
-	{ CONTROL_BUTTON,   180, 238,  84,  10, IDC_LENS_CHECK, WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Vignette and grain *") },
-	{ CONTROL_STATIC,     0, 264, 265,  10, IDC_RESTART_NOTE, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("* Takes effect after restarting the game.") },
+	{ CONTROL_STATIC,     0, 212, 265,  10, IDC_RESTART_NOTE, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("* Takes effect after restarting the game.") },
 };
 static const DialogResource dialog_IDD_CONFIG_ENHANCEMENTS = {
 	(int)RenegadeDialogID::IDD_CONFIG_ENHANCEMENTS,
-	  0,   0, 265, 275,
+	  0,   0, 265, 223,
 	U_CHAR("Enhancements"),
 	controls_IDD_CONFIG_ENHANCEMENTS, ARRAYSIZE(controls_IDD_CONFIG_ENHANCEMENTS)
+};
+
+// OpenW3D: visual upgrade options (rhi_enhancements.h FILMIC .. LENS), a tab of its own so the Enhancements
+// page keeps its size. Every checkbox is created hidden: the task that builds an effect adds WS_VISIBLE to its
+// checkbox, so the menu never offers an option that does nothing yet. TechOptionsMenuClass adds this tab only
+// once one checkbox is visible. Worst case, all eight visible: last row bottom 35 + 10 = 45, note 52..62, i.e.
+// dialog y 59 + 62 = 121, far inside the 400x300 options screen and the tab control (59..255).
+static const DialogResourceControl controls_IDD_CONFIG_VISUAL_UPGRADE[] = {
+	{ CONTROL_BUTTON,     4,   0,  84,  10, IDC_FILMIC_CHECK, WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Filmic look *") },
+	{ CONTROL_BUTTON,     4,  12,  84,  10, IDC_CLOUDS_CHECK, WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Sunlit clouds *") },
+	{ CONTROL_BUTTON,     4,  24,  84,  10, IDC_AERIAL_HAZE_CHECK, WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Distance haze *") },
+	{ CONTROL_BUTTON,    92,   0,  84,  10, IDC_SHADOW_MAPS_CHECK, WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Shadow maps *") },
+	{ CONTROL_BUTTON,    92,  12,  84,  10, IDC_SSAO_CHECK, WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Screen-space AO *") },
+	{ CONTROL_BUTTON,    92,  24,  84,  10, IDC_MATERIALS_CHECK, WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Surface materials *") },
+	{ CONTROL_BUTTON,   180,   0,  84,  10, IDC_DETAIL_TEXTURES_CHECK, WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Detail textures *") },
+	{ CONTROL_BUTTON,   180,  12,  84,  10, IDC_LENS_CHECK, WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Vignette and grain *") },
+	{ CONTROL_STATIC,     0,  52, 265,  10, IDC_RESTART_NOTE, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("* Takes effect after restarting the game.") },
+};
+static const DialogResource dialog_IDD_CONFIG_VISUAL_UPGRADE = {
+	(int)RenegadeDialogID::IDD_CONFIG_VISUAL_UPGRADE,
+	  0,   0, 265,  63,
+	U_CHAR("Visual upgrade"),
+	controls_IDD_CONFIG_VISUAL_UPGRADE, ARRAYSIZE(controls_IDD_CONFIG_VISUAL_UPGRADE)
 };
 
 static const DialogResourceControl controls_IDD_CDVERIFY[] = {
@@ -2472,6 +2482,8 @@ const DialogResource * GetRenegadeDialog(RenegadeDialogID id)
 		return &dialog_IDD_CONFIG_VIDEO;
 	case RenegadeDialogID::IDD_CONFIG_ENHANCEMENTS:
 		return &dialog_IDD_CONFIG_ENHANCEMENTS;
+	case RenegadeDialogID::IDD_CONFIG_VISUAL_UPGRADE:
+		return &dialog_IDD_CONFIG_VISUAL_UPGRADE;
 	case RenegadeDialogID::IDD_CDVERIFY:
 		return &dialog_IDD_CDVERIFY;
 	case RenegadeDialogID::IDD_EDIT_WHEELED_VEHICLE:
