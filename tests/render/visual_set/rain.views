@@ -1,0 +1,10 @@
+# Visual test set views: name eye_x eye_y eye_z target_x target_y target_z (rendercapture.cpp --capture-views).
+# C&C_Islands in rain (OPENW3D_CAPTURE_RAIN): wet ground and puddles, rain streaks. Some views repeat islands.views
+# so the dry and the wet picture of one spot can be put side by side.
+rain_foliage 20 -140 4 20 -100 3
+rain_ground_closeup 20 -140 2.5 23 -133 0
+rain_shore_water 20 -150 3 60 -200 0
+rain_cliff_rock -35 -105 8 -35 -56 8
+rain_gdi_ref -62 50 5 -90 70 5
+rain_wf_exterior -45 8 4 -70 18 4
+rain_shadow_wall -80 60 1.7 -88 68 1.6

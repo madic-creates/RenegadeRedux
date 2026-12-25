@@ -65,6 +65,8 @@
 #include "bullet.h"
 #include "staticanimphys.h"
 #include "weaponmanager.h"
+#include "weaponbag.h"
+#include "weapons.h"
 #include "transientlights.h"
 #include "traces.h"
 #include "definitionmgr.h"
@@ -794,6 +796,114 @@ static void Update_Test_Blasts(int frame, bool wrap = false)
 	ExplosionManager::Create_Explosion_At(def->Get_ID(), ground + Vector3(0.0f, 0.0f, 0.2f), nullptr);
 }
 
+/*
+** OPENW3D_CAPTURE_FIRE="first last [weapon [sweep]]" (with OPENW3D_CAPTURE_SEQUENCE and --capture-views): the
+** player stands on the ground under the first view's eye in first person, the camera fixed at that view, and
+** holds the primary trigger from frame 'first' to 'last' (muzzle flashes, tracers, impacts, bullet holes).
+** 'weapon' is a weapon definition name, given and selected 25 frames before (all names go to the manifest if it
+** is unknown; "-" keeps the player's own). 'sweep' moves the aim sideways across that many metres at the target
+** during the burst (a row of holes instead of one cluster). The clip never runs dry, so no reload breaks the
+** burst. Each frame the aim is 0.3 m in front of what the line from the eye hits: the first-person shot only
+** leaves the first-person muzzle when nothing is hit on the way to the aim point (WeaponClass::Fire_Bullet).
+*/
+static Vector3 Fire_Aim_Point(const Vector3 &eye, const Vector3 &toward, bool *hit_something)
+{
+	Vector3 dir = toward - eye;
+	dir.Normalize();
+	CastResultStruct hit;
+	LineSegClass line(eye, eye + dir * 200.0f);
+	PhysRayCollisionTestClass test(line, &hit, BULLET_COLLISION_GROUP, COLLISION_TYPE_PROJECTILE);
+	PhysClass *body = COMBAT_STAR->Peek_Physical_Object();
+	body->Inc_Ignore_Counter();		// the eye is inside the player's own collision box
+	COMBAT_SCENE->Cast_Ray(test);
+	body->Dec_Ignore_Counter();
+	Vector3 at;
+	line.Compute_Point(hit.Fraction, &at);
+	*hit_something = hit.Fraction < 1.0f;
+	return *hit_something ? at - dir * 0.3f : toward;
+}
+
+static void Update_Test_Fire(int frame)
+{
+	static const char *spec = getenv("OPENW3D_CAPTURE_FIRE");
+	if (spec == nullptr || COMBAT_STAR == nullptr || COMBAT_CAMERA == nullptr || COMBAT_SCENE == nullptr) {
+		return;
+	}
+	int first = 0, last = 0;
+	char weapon_name[96] = {};
+	float sweep = 0.0f;
+	const int fields = sscanf(spec, "%d %d %95s %f", &first, &last, weapon_name, &sweep);
+	if (fields < 2 || last < first) {
+		return;
+	}
+	if (frame == first - 25) {
+		if (ViewsFile.empty() || !Load_Views_File() || Views.empty()) {
+			Manifest.push_back("fire: needs a views file");
+			return;
+		}
+		HUDClass::Enable(false);
+		CombatManager::Set_First_Person(true);
+		const CaptureView &view = Views[0];
+		Matrix3D cam(true);
+		cam.Look_At(view.Eye, view.Target, 0.0f);
+		COMBAT_CAMERA->Set_Capture_Override(cam);
+		CastResultStruct result;
+		LineSegClass ray(view.Eye, view.Eye - Vector3(0.0f, 0.0f, 10.0f));
+		PhysRayCollisionTestClass test(ray, &result, TERRAIN_ONLY_COLLISION_GROUP, COLLISION_TYPE_PROJECTILE);
+		COMBAT_SCENE->Cast_Ray(test);
+		Vector3 ground;
+		ray.Compute_Point(result.Fraction, &ground);
+		Matrix3D body(true);
+		body.Rotate_Z(atan2f(view.Target.Y - view.Eye.Y, view.Target.X - view.Eye.X));
+		body.Set_Translation(ground + Vector3(0.0f, 0.0f, 0.05f));
+		COMBAT_STAR->Set_Transform(body);
+		char line[160];
+		snprintf(line, sizeof(line), "fire stand %.2f %.2f %.2f (eye %.2f above)", ground.X, ground.Y, ground.Z, view.Eye.Z - ground.Z);
+		Manifest.push_back(line);
+		if (fields >= 3 && strcmp(weapon_name, "-") != 0) {
+			WeaponBagClass *bag = COMBAT_STAR->Get_Weapon_Bag();
+			if (bag->Add_Weapon(weapon_name, 999) != nullptr) {
+				bag->Select_Weapon_Name(weapon_name);
+			} else {
+				std::string all = std::string("fire weapon ") + weapon_name + " not found; weapons";
+				for (DefinitionClass *def = DefinitionMgrClass::Get_First(CLASSID_DEF_WEAPON); def != nullptr;
+					def = DefinitionMgrClass::Get_Next(def, CLASSID_DEF_WEAPON)) {
+					all += std::string(" ") + def->Get_Name();
+				}
+				Manifest.push_back(all);
+			}
+		}
+	}
+	if (frame < first - 25 || Views.empty()) {
+		return;
+	}
+	// Where the aim is in the burst: -0.5 .. 0.5 of the sweep, sideways at the target.
+	const CaptureView &view = Views[0];
+	const float t = last > first ? std::min(std::max(float(frame - first) / float(last - first), 0.0f), 1.0f) : 0.5f;
+	Vector3 side(view.Eye.Y - view.Target.Y, view.Target.X - view.Eye.X, 0.0f);
+	if (side.Length2() > 0.0f) {
+		side.Normalize();
+	}
+	bool hit_something = false;
+	const Vector3 aim = Fire_Aim_Point(view.Eye, view.Target + side * (sweep * (t - 0.5f)), &hit_something);
+	// The fixed camera does not aim for the star (CCameraClass::Update), so aim here, after the game's think.
+	COMBAT_STAR->Set_Targeting(aim);
+	const bool firing = frame >= first && frame <= last;
+	if (firing) {
+		GameInFocus = true;		// Input::Update only takes the test values with focus (the window is shown without activation)
+		if (WeaponClass *weapon = COMBAT_STAR->Get_Weapon()) {
+			weapon->Set_Clip_Rounds(std::max(weapon->Get_Clip_Rounds(), 2));
+			if (frame == first || frame == last) {
+				char line[200];
+				snprintf(line, sizeof(line), "fire %s frame %d with %s aim %.2f %.2f %.2f%s", frame == first ? "start" : "end", frame,
+					weapon->Get_Name(), aim.X, aim.Y, aim.Z, hit_something ? "" : " (nothing hit)");
+				Manifest.push_back(line);
+			}
+		}
+	}
+	Input::Set_Test_Value(INPUT_FUNCTION_FIRE_WEAPON_PRIMARY, firing ? 1.0f : 0.0f);
+}
+
 // Restarts every generator that explosions, particles and their textures draw from, with seeds made from
 // the frame number. Called each fixed-step frame of the level, so the same frame of two runs gets the same
 // random numbers however many were drawn while the menu and the level loaded (that number varies).
@@ -1086,6 +1196,7 @@ void RenderCaptureClass::Think(void)
 				}
 				Update_Test_Vehicle();
 				Update_Test_Blasts(StateFrames);
+				Update_Test_Fire(StateFrames);
 				int start = 0, count = 0, step = 1;
 				if (sscanf(sequence, "%d %d %d", &start, &count, &step) == 3 && count > 0 && step > 0) {
 					static int taken = 0;

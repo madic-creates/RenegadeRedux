@@ -14,6 +14,18 @@
        "OPENW3D_CAPTURE_SEQUENCE": "35 8 8",
        "OPENW3D_CAPTURE_EFFECTS_AT": "45 -27"
      },
-     "note": "the heavy fight of docs/BENCHMARK.md, one blast every 5 frames from frame 30: explosions, fire, smoke and dynamic lights; 8 frames seq_000..seq_007 (every 8 frames, the last ones after the blasts: smoke and fire) from the camera of effects.views"}
+     "note": "the heavy fight of docs/BENCHMARK.md, one blast every 5 frames from frame 30: explosions, fire, smoke and dynamic lights; 8 frames seq_000..seq_007 (every 8 frames, the last ones after the blasts: smoke and fire) from the camera of effects.views"},
+    {"key": "firing", "map": "C&C_Islands.mix", "views": "firing.views",
+     "env": {
+       "OPENW3D_CAPTURE_FIRE": "40 90 Weapon_Chaingun_Player 3",
+       "OPENW3D_CAPTURE_SEQUENCE": "50 8 8"
+     },
+     "note": "the player fires the chaingun in first person at the GDI base wall from frame 40 to 90, the aim sweeping 3 m sideways: muzzle flashes, tracers, impacts and a row of bullet holes; 8 frames seq_000..seq_007 every 8 frames (the last two after the burst: holes and smoke) from the camera of firing.views"},
+    {"key": "rain", "map": "C&C_Islands.mix", "views": "rain.views",
+     "env": {
+       "OPENW3D_CAPTURE_RAIN": "2",
+       "OPENW3D_WATER": "1"
+     },
+     "note": "Islands in rain: wet ground and puddles; wet ground needs the Water option (off by code default), so the entry turns it on; some views repeat islands.views for dry/wet side by sides"}
   ]
 }

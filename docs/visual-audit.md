@@ -29,7 +29,7 @@ What the game looks like today against the visual target of `docs/specs/visual-u
 10. **Close-up surfaces are blurry, smeared texture.** Gravel (`field/field_ground_closeup.tga`), snow and ice (`snow/snow_ground_closeup.tga`), rock (`islands/islands_cliff_rock.tga`), beach sand (`islands/islands_shore_water.tga`, a flat pale band without grain) and the wet-looking concrete of the GDI refinery wall (`field/field_wf_exterior.tga`). HD textures and generated bump maps help at mid distance (panel seams on `islands/islands_shadow_wall.tga` look good) but at 1 to 3 m the texels are large and soft. Target: detailed surfaces up close.
 11. **Snow and ice read as grey-blue plaster.** No sparkle, no subsurface blue in the shade, no difference between packed snow and ice walls (`snow/snow_ground_closeup.tga`, `snow/snow_nod_ref.tga`, `snow/snow_distance.tga`). Same root as finding 10 (detail and material response), listed separately because it is map-specific.
 12. **Grass is the most modern-looking element, but uniformly bright.** Dense, generated grass covers Islands (`islands/islands_foliage.tga`, `islands/islands_gdi_ref.tga`) and is not darkened by anything (no shadow from buildings, finding 1; no occlusion at wall bases, finding 2). With RT shadows it takes the building shadows (`vu_base_rton` `islands/islands_nod_ref.tga`). No separate item: fixed by the shadow and AO items.
-13. **Wetness.** Wet ground and puddles exist (Water option with rain, RHI_DESIGN "Sky and weather") but no test map has rain, so it is not shown in the set. Not judged.
+13. **Wetness.** Wet ground and puddles exist (Water option with rain, RHI_DESIGN "Sky and weather") but no test map has rain, so it is not shown in the set. Not judged. (Since added: the `rain` entry, `docs/BENCHMARK.md`.)
 
 ### Effects
 
@@ -37,7 +37,7 @@ What the game looks like today against the visual target of `docs/specs/visual-u
 15. **Blasts barely light their surroundings at night.** The gravel in front of the fireball and the building to the left stay night-dark while a fireball several metres wide burns (`effects/seq_003.tga`, `seq_006.tga`). Dynamic lights are on; their strength and radius look too small for heavy explosions. Target: explosions light the scene.
 16. **No lingering smoke after the blasts; no debris.** After the last blast (`effects/seq_007.tga`) the fireball fades with only a thin veil of smoke; there is no dark column rising and nothing thrown. Debris (`Debris` option) is off in the INI and only for destroyed vehicles. Target: dense smoke, debris, sparks (sparks exist: `Combat/blasteffects.cpp`, small in these frames).
 17. **On a GPU without RT, every effect is the original flat sprite.** Smoke and fire volumes, particle lighting and dynamic lights all need the RT scene (RHI_DESIGN "Volumetric smoke", "Fire and explosions"; `RtEnabled` in `vk_raytrace.cpp` is false without ray queries). Not captured in `nort_gpu` (no effects entry), stated from the code.
-18. **Not in the test set: muzzle flashes, tracers, impacts, decals.** The `effects` entry places explosions only; nobody fires. These spec targets cannot be judged from the set (td issue created to add a firing view).
+18. **Not in the test set: muzzle flashes, tracers, impacts, decals.** The `effects` entry places explosions only; nobody fires. These spec targets cannot be judged from the set (td issue created to add a firing view; since added: the `firing` entry, `docs/BENCHMARK.md`).
 
 ### Post
 
