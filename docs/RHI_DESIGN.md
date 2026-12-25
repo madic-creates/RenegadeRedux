@@ -231,8 +231,10 @@ consumes them, both as the vendor-neutral fallback and to validate the inputs.
 - **Render scale** (`vk_scene.cpp`). In the world phase, back-buffer rendering goes to
   `SceneColor`/`SceneDepth` at `--render-scale <0.25..1>` (env `OPENW3D_RENDER_SCALE`).
   - Viewports and clear rects are scaled.
-  - Entering the phase copies the back buffer into the scene targets.
-  - Leaving it composes them back: a bilinear blit, or the temporal upscaler. Depth is copied back too.
+  - Entering the phase copies the back buffer into the scene targets, or clears them if the back buffer
+    holds only a clear (see "World-phase boundaries without copies" below).
+  - Leaving it composes them back: a bilinear blit, or the temporal upscaler. Depth is copied back when
+    something outside the world first uses it.
   - Render-to-texture passes inside the world phase are not redirected.
 - **Temporal upscaler** (`--upscaler none|taau|dlss|fsr`, env `OPENW3D_UPSCALER`; `vk_upscale.cpp`):
   - **Jitter:** Halton(2,3) in 8 phases, in render pixels. It is applied to world draws only, next to
@@ -1290,6 +1292,18 @@ After the adaptive rays the lights pass still took 1.0 ms at TAAU or DLSS 67 % o
 - **Result** (`docs/BENCHMARK.md`): with default settings at the C&C_Field spawn the frame is CPU-bound on the reference machine; 1.63 -> 1.54 ms at 1920x1080, 1.86 -> 1.72 ms at 3440x1440, now within 0.05 ms of volumetric smoke off. With smoke on screen unchanged. The first traced frame of a session costs about 0.8 ms once (the TLAS, instance and scratch buffers of the frame slots are created then, not at level load).
 - **Image:** captures match the old path within run-to-run noise; smoke is still traced when it appears.
 - **Not checked:** the Khronos validation layer (not installed on the test machine; td follow-up).
+
+## World-phase boundaries without copies (2026-12-25)
+
+Entering the world phase copied the back buffer and depth buffer into `SceneColor`/`SceneDepth` (with DLSS 67 % a linear blit 3440x1440 BGRA8 -> 2293x960 RGBA16F and a nearest depth blit), leaving it blitted `SceneDepth` back into the native depth buffer. GPU timestamps (temporary build) at user settings: 0.092 ms for the two entry copies, 0.108 ms for the depth copy back, 0.20 ms per frame together; clears of the same images take 0.011 ms.
+
+- **What the copies moved:** at `Set_Render_Phase(WORLD)` (`combat.cpp`) the back buffer and depth buffer hold only `WW3D::Begin_Render`'s clear, every frame of the bench. Nothing after the world phase (HUD, screen fade, dialogs) depth-tests against the world depth: the HUD's 2D draws keep `ZENABLE` on but with `ZFUNC ALWAYS` and no depth writes.
+- **Entering** (`vk_scene.cpp`): the device remembers whether the back buffer and the depth buffer hold only a full clear (`BackCleared`/`DepthCleared` with the clear values). `Clear` outside the world redirect sets them when the clear covers the whole image (viewport and rects, `Clear_Covers_Image`; for depth with stencil only a depth+stencil clear counts). Anything else that writes the image resets them through `Native_Access`: a draw into the back buffer, a draw that uses depth (`Draw_Uses_Depth`: depth test other than ALWAYS, depth writes or stencil), a partial clear, `StretchRect`, an upload, leaving the world phase. If the flag is set, entering clears the scene target with the same value (`vkCmdClearColorImage`/`vkCmdClearDepthStencilImage`) instead of copying; otherwise it copies as before. So a menu, loading screen or anything else drawn before the world falls back to the copy by construction.
+- **Leaving:** the `SceneDepth` -> depth buffer copy is deferred (`NativeDepthPending`). The first use of the native depth buffer outside the world redirect does it (`Restore_Native_Depth`): a draw that uses depth, a partial depth clear, `StretchRect`/readback/upload of it, or the next world phase if nothing cleared the depth in between (`Ensure_Scene_Targets` may replace `SceneDepth`). A full depth clear drops it. On the bench it never runs: the next frame's clear comes first. Device reset clears all three flags.
+- **Switch:** `OPENW3D_VK_BOUNDARY_CLEARS=0` copies at both boundaries as before. The decisions are header-only (`vk_boundary.h`, tested by `tests/ww3d2/BoundaryClearTests.cpp`).
+- **Result** (`docs/BENCHMARK.md`): frame 4.62 -> 4.42 ms at DLSS 67 % (user settings), 6.18 -> 5.88 ms native 3440x1440.
+- **Image:** 8-view captures match the old path within run-to-run noise.
+- **Not checked:** the Khronos validation layer (not installed for Proton on the test machine), and by eye the pause menu over the game, a loading screen and the death camera (the test game process hung at shutdown after a menu-shot capture and blocked further runs; td follow-up). They are covered by the tracking's fallback (any draw before the world means a copy, any later depth use means the copy back), not by a picture.
 
 ## Verification
 

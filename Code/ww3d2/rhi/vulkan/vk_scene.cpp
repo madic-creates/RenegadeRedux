@@ -27,14 +27,24 @@
 **   enter: back buffer -> scene targets (keeps what was drawn/cleared before, e.g. Begin_Render's clear)
 **   leave: scene targets -> back buffer (the upscale; DLSS/FSR replace this step later)
 **
+** Both boundaries avoid full-resolution copies where they would move nothing (measured 0.2 ms per frame
+** at 3440x1440 with DLSS): if the back buffer or depth buffer holds only a full clear since its last
+** other write, entering clears the scene target to the same value instead of copying. Leaving defers the
+** SceneDepth -> depth buffer copy until something outside the world uses that depth (a draw with depth
+** test or stencil, a partial depth clear, a copy); a full depth clear first drops it. OPENW3D_VK_BOUNDARY_CLEARS=0
+** copies at both boundaries as before.
+**
 ** Render-to-texture passes inside the world phase (other render targets) are not redirected.
 */
 
+#include "vk_boundary.h"
 #include "vk_device.h"
 #include "vk_dlss.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
+#include <vector>
 
 namespace vkrhi {
 
@@ -177,6 +187,84 @@ void Device::Copy_Image(VkCommandBuffer cmd, GpuImage &src, GpuImage &dst)
 		is_depth ? VK_FILTER_NEAREST : VK_FILTER_LINEAR);
 }
 
+static bool Boundary_Clears(void)
+{
+	static const bool on = Boundary_Clears_Enabled(getenv("OPENW3D_VK_BOUNDARY_CLEARS"));
+	return on;
+}
+
+void Device::Reset_Native_Tracking(void)
+{
+	BackCleared = DepthCleared = NativeDepthPending = false;
+}
+
+void Device::Restore_Native_Depth(void)
+{
+	if (!NativeDepthPending) {
+		return;
+	}
+	NativeDepthPending = false;
+	GpuImage *depth = AutoDepth ? AutoDepth->Get_Gpu_Image() : nullptr;
+	if (depth == nullptr || depth->Image == VK_NULL_HANDLE || SceneDepth.Image == VK_NULL_HANDLE) {
+		return;
+	}
+	End_Rendering();
+	VkCommandBuffer cmd = Frames[FrameIndex].Main;
+	Barrier_All(cmd);
+	Copy_Image(cmd, SceneDepth, *depth);
+	depth->WrittenByGpu = true;
+	Barrier_All(cmd);
+}
+
+void Device::Native_Access(const GpuImage *image, bool write)
+{
+	if (image == nullptr) {
+		return;
+	}
+	if (BackBuffer && image == BackBuffer->Get_Gpu_Image() && write) {
+		BackCleared = false;
+	}
+	if (AutoDepth && image == AutoDepth->Get_Gpu_Image()) {
+		Restore_Native_Depth();
+		if (write) {
+			DepthCleared = false;
+		}
+	}
+}
+
+// Before a Clear outside the world redirect: a full clear of the back buffer or depth buffer is
+// remembered (and replaces a pending depth copy); anything partial counts as a write.
+void Device::Track_Clear(DWORD count, const D3DRECT *rects, DWORD flags, const VkClearColorValue &color, float z, DWORD stencil)
+{
+	if (World_Redirect() || RenderTarget == nullptr) {
+		return;
+	}
+	const BoundaryRect viewport = { long(Viewport.X), long(Viewport.Y), long(Viewport.X + Viewport.Width), long(Viewport.Y + Viewport.Height) };
+	std::vector<BoundaryRect> clear_rects;
+	for (DWORD i = 0; rects != nullptr && i < count; ++i) {
+		clear_rects.push_back({ long(rects[i].x1), long(rects[i].y1), long(rects[i].x2), long(rects[i].y2) });
+	}
+	const auto covers = [&](const GpuImage *image) {
+		return Clear_Covers_Image(viewport, clear_rects.size(), clear_rects.data(), image->Width, image->Height);
+	};
+	GpuImage *target = RenderTarget->Get_Gpu_Image();
+	if ((flags & D3DCLEAR_TARGET) && target != nullptr && BackBuffer && target == BackBuffer->Get_Gpu_Image()) {
+		BackCleared = covers(target);
+		BackClearValue = color;
+	}
+	GpuImage *depth = DepthStencil ? DepthStencil->Get_Gpu_Image() : nullptr;
+	if ((flags & (D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL)) && depth != nullptr && AutoDepth && depth == AutoDepth->Get_Gpu_Image()) {
+		const bool all_aspects = (flags & D3DCLEAR_ZBUFFER) && ((flags & D3DCLEAR_STENCIL) || (depth->Aspect & VK_IMAGE_ASPECT_STENCIL_BIT) == 0);
+		if (all_aspects && covers(depth)) {
+			NativeDepthPending = false;		// the clear replaces it
+			DepthCleared = true;
+			DepthClearValue = { z, stencil };
+		} else {
+			Native_Access(depth, true);
+		}
+	}
+}
+
 void Device::SetRenderPhase(RhiRenderPhase phase)
 {
 	if (phase == Phase) {
@@ -189,12 +277,25 @@ void Device::SetRenderPhase(RhiRenderPhase phase)
 	GpuImage *depth = AutoDepth ? AutoDepth->Get_Gpu_Image() : nullptr;
 
 	if (phase == RhiRenderPhase::WORLD) {
+		Restore_Native_Depth();		// last frame's world depth was never used: Ensure_Scene_Targets may replace SceneDepth
 		if (!Ensure_Scene_Targets()) {
 			return;		// stays in DEFAULT: the world renders natively
 		}
-		Copy_Image(cmd, *back, SceneColor);
+		if (Boundary_Clears() && BackCleared) {
+			Init_Layout(cmd, SceneColor);
+			const VkImageSubresourceRange range = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+			vkCmdClearColorImage(cmd, SceneColor.Image, VK_IMAGE_LAYOUT_GENERAL, &BackClearValue, 1, &range);
+		} else {
+			Copy_Image(cmd, *back, SceneColor);
+		}
 		if (depth && SceneDepth.Image) {
-			Copy_Image(cmd, *depth, SceneDepth);
+			if (Boundary_Clears() && DepthCleared) {
+				Init_Layout(cmd, SceneDepth);
+				const VkImageSubresourceRange range = { SceneDepth.Aspect, 0, 1, 0, 1 };
+				vkCmdClearDepthStencilImage(cmd, SceneDepth.Image, VK_IMAGE_LAYOUT_GENERAL, &DepthClearValue, 1, &range);
+			} else {
+				Copy_Image(cmd, *depth, SceneDepth);
+			}
 		}
 		if (ObjectMotion.Image != VK_NULL_HANDLE) {
 			// Pixels no world draw covers (sky, clears) have no object motion.
@@ -216,9 +317,15 @@ void Device::SetRenderPhase(RhiRenderPhase phase)
 			Copy_Image(cmd, Post_Process(cmd, SceneColor, false), *back);	// motion blur / depth of field
 		}
 		if (depth && SceneDepth.Image) {
-			Copy_Image(cmd, SceneDepth, *depth);
+			if (Boundary_Clears()) {
+				NativeDepthPending = true;
+			} else {
+				Copy_Image(cmd, SceneDepth, *depth);
+			}
+			DepthCleared = false;
 		}
 		back->WrittenByGpu = true;
+		BackCleared = false;
 	}
 	Barrier_All(cmd);
 	Phase = phase;

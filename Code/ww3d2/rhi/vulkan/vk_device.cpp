@@ -728,6 +728,7 @@ void Device::Destroy_Swapchain(void)
 
 bool Device::Create_Default_Targets(void)
 {
+	Reset_Native_Tracking();		// new or resized images: contents undefined
 	D3DSURFACE_DESC desc = {};
 	desc.Format = Params.BackBufferFormat;
 	desc.Type = D3DRTYPE_SURFACE;
@@ -1004,6 +1005,7 @@ void Device::Upload_Level(GpuImage &image, unsigned level, D3DFORMAT format, con
 	copy.bufferOffset = offset;
 
 	// Allocate_Staging may have flushed; record into the (possibly reopened) current frame.
+	Native_Access(&image, true);
 	VkCommandBuffer cmd = Frames[FrameIndex].Upload;
 	Init_Layout(cmd, image);
 	vkCmdCopyBufferToImage(cmd, buffer, image.Image, VK_IMAGE_LAYOUT_GENERAL, 1, &copy);
@@ -1093,6 +1095,7 @@ void Device::End_Rendering(void)
 
 HRESULT Device::Clear(DWORD count, const D3DRECT *rects, DWORD flags, D3DCOLOR color, float z, DWORD stencil)
 {
+	Track_Clear(count, rects, flags, To_Clear_Color(color), z, stencil);	// (vk_scene.cpp) before rendering: may copy depth
 	Begin_Rendering();
 	if (!Rendering) {
 		return D3D_OK;
@@ -1305,6 +1308,7 @@ HRESULT Device::Read_Gpu_Surface(Surface *surface, std::vector<uint32_t> &argb)
 	const unsigned level = surface->Get_Gpu_Level();
 	const unsigned width = std::max(1u, image->Width >> level), height = std::max(1u, image->Height >> level);
 
+	Native_Access(image, false);
 	End_Rendering();
 	VkBuffer buffer;
 	VkDeviceSize offset;
@@ -1361,6 +1365,8 @@ HRESULT Device::StretchRect(RhiSurface *src_surface, const RECT *src_rect, RhiSu
 	GpuImage *src_image = src->Get_Gpu_Image();
 	GpuImage *dst_image = dst->Get_Gpu_Image();
 	if (src_image && dst_image) {
+		Native_Access(src_image, false);
+		Native_Access(dst_image, true);
 		End_Rendering();
 		VkCommandBuffer cmd = Frames[FrameIndex].Main;
 		Init_Layout(cmd, *src_image);

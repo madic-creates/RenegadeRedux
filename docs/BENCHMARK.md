@@ -247,3 +247,28 @@ Do the full memory barriers (`Device::Barrier_All`, all stages to all stages, af
 - Ceiling at user settings: the median frame is 0.1 ms faster without any barrier, the average 0.1 ms slower (bursts of slow frames, p99 5.4-5.9 ms, in both runs; the passes race then). Natively it is 0.12 ms with the `lights` pass in the same state (2.22 vs 2.25 ms, see the sweep). Both are under the 0.2 ms that would justify converting the pass chain to targeted (synchronization2) barriers.
 - Narrowed stage masks are within noise of full barriers: 0.02-0.04 ms with DLSS; natively 0.11 ms, of which 0.12 ms is the cheaper `lights` state of that run.
 - Why so little: most of the barriers order passes that really depend on each other (each RT pass reads what the previous one wrote into the world image), so the GPU has to drain there anyway; the extra cache flush of a full barrier apparently costs next to nothing on this GPU. Decision: keep `Barrier_All`. Worth repeating on a GPU where the RT chain is longer (all RT features on) or that handles barriers differently (AMD, Intel) before touching it.
+
+## World-phase boundary copies (2026-12-25)
+
+What do the copies at the world-phase boundaries cost (back buffer and depth buffer into SceneColor/SceneDepth on entering, SceneDepth back into the depth buffer on leaving, `vk_scene.cpp`), and what does replacing them with clears / a deferred copy gain? Cross build with DLSS, `rrtest.py bench --seconds 45`, own INI, Reflex off, C&C_Field spawn. Run names `td-38509b_*` under `build/rrtest/`.
+
+GPU timestamps of a temporary build (not committed; bottom-of-pipe timestamps after a full barrier around each step), averaged over 300 frames at DLSS 67 % (2293x960 -> 3440x1440):
+
+| Step | Copies (old) | Clears instead (ceiling) |
+|---|---:|---:|
+| Entering: colour + depth copy | 0.092 ms | 0.011 ms |
+| Entering: object motion + reactive clears | 0.004 ms | 0.004 ms |
+| Leaving: depth copy back | 0.108 ms | 0 |
+
+Frame time, old path = `OPENW3D_VK_BOUNDARY_CLEARS=0` on the same build (identical to main's code path):
+
+| Run | Frame | p50 | p99 | Fence wait |
+|---|---:|---:|---:|---:|
+| DLSS 67 %, copies (two runs) | 4.62 / 4.63 ms | 4.60 ms | 4.70 ms | 1.54 / 1.55 ms |
+| DLSS 67 %, boundary clears (two runs) | 4.42 / 4.39 ms | 4.40 ms | 4.50 ms | 1.37 / 1.34 ms |
+| Native, copies | 6.18 ms | 6.10 ms | 7.20 ms | 3.38 ms |
+| Native, boundary clears | 5.88 ms | 5.80 ms | 6.90 ms | 3.11 ms |
+
+- Gain 0.20-0.23 ms at user settings (all of the measured copy cost), 0.30 ms natively (full-size copies there). The temporary build also counted the paths: entering cleared colour and depth on every frame (300 of 300), and the deferred depth copy back ran on no frame, natively and with DLSS. A first version that counted every draw with `ZENABLE` as a depth use ran the copy back every frame (HUD 2D draws: `ZFUNC ALWAYS`, no writes) and gained only 0.1 ms; `Draw_Uses_Depth` excludes those.
+- Image check (`rrtest.py diff --noise`): new vs old within run-to-run noise in all 8 views when compared against a noise pair of the new build (max 52/255 on foliage, at most 0.012 % of the pixels above 8/255). Against a noise pair of the old build, four views were marginally above (up to 0.049 % vs 0.030 %) on the swaying grass and wire seen through the spawn building's door; with the other pairing they are inside, so it is the known foliage noise.
+

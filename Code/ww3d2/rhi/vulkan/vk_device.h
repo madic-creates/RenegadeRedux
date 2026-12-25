@@ -399,6 +399,17 @@ private:
 	D3DVIEWPORT9 Effective_Viewport(void) const;
 	bool Ensure_Scene_Targets(void);
 	void Copy_Image(VkCommandBuffer cmd, GpuImage &src, GpuImage &dst);
+	// The phase boundaries skip copies of images that hold only a clear (OPENW3D_VK_BOUNDARY_CLEARS=0: always copy).
+	// Native_Access: 'image' is about to be read or written outside the world redirect (full clears: Track_Clear).
+	void Native_Access(const GpuImage *image, bool write);
+	void Track_Clear(DWORD count, const D3DRECT *rects, DWORD flags, const VkClearColorValue &color, float z, DWORD stencil);
+	void Restore_Native_Depth(void);		// the deferred SceneDepth -> depth buffer copy, if pending
+	void Reset_Native_Tracking(void);
+	bool BackCleared = false;		// the back buffer holds only a full clear to BackClearValue
+	bool DepthCleared = false;		// the depth buffer holds only a full clear to DepthClearValue
+	bool NativeDepthPending = false;	// the depth buffer's content is in SceneDepth (copied back on first use)
+	VkClearColorValue BackClearValue = {};
+	VkClearDepthStencilValue DepthClearValue = {};
 
 	RhiRenderPhase Phase = RhiRenderPhase::DEFAULT;
 	GpuImage SceneColor;

@@ -29,6 +29,7 @@
 ** viewport and scissor are dynamic state.
 */
 
+#include "vk_boundary.h"
 #include "vk_device.h"
 
 #include "ffp_vert.h"
@@ -1337,6 +1338,15 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 	/*
 	** Record
 	*/
+	if (!World_Redirect()) {
+		// Boundary tracking (vk_scene.cpp): the back buffer is drawn into; the depth buffer only if the draw tests
+		// against it, writes it or uses stencil (2D draws keep depth on with ZFUNC ALWAYS and no writes).
+		Native_Access(RenderTarget->Get_Gpu_Image(), true);
+		if (DepthStencil != nullptr && Draw_Uses_Depth(RenderStates[D3DRS_ZENABLE] != D3DZB_FALSE, RenderStates[D3DRS_ZFUNC],
+				RenderStates[D3DRS_ZWRITEENABLE] != 0, RenderStates[D3DRS_STENCILENABLE] != 0)) {
+			Native_Access(DepthStencil->Get_Gpu_Image(), true);
+		}
+	}
 	Begin_Rendering();
 	if (!Rendering) {
 		++DrawSkips[1];
