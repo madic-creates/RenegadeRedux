@@ -624,3 +624,47 @@ Findings:
 - But draw submission is most of the CPU frame: 2.0-2.3 ms at Field and 1.9 ms on the Islands overview, against about 2.4-3 ms of CPU time per frame (frame minus fence wait). That is about 9 us per draw on this CPU (Ryzen 7 9800X3D, under Proton). Half of it is the 15-20 Vulkan commands each draw records unconditionally (all dynamic state, the push descriptor, the binds), each one a call through winevulkan under Proton; another third is the constants and the pipeline lookup. A 4-core or laptop CPU at half the single-thread speed would spend an estimated 4-5 ms here, which alone caps the frame rate near 200 fps. Follow-up td issue for skipping redundant state and descriptor commands.
 - Close rule of the issue: the copy (the part a cache would remove) costs 0.03 ms, below 0.3 ms, and the host-memory proxy changes GPU time by 0.04 ms, below 0.2 ms. No static geometry cache.
 - Limits: one machine with ReBAR, so the no-ReBAR and low-end CPU numbers are estimates. City's spawn view sees only 57 draws; the Islands overview and Field are the heavier scenes. Counted only with `OPENW3D_PERF_LOG` (two clock reads per draw, plus two around the copy).
+
+## Visual upgrade baseline (2026-12-25)
+
+The look and cost that every visual upgrade (`docs/specs/visual-upgrade.md`) is measured against. Cross build of main `167d0651`, started by `rrtest.py` directly through Proton (no Steam, no bgmod), RTX 5060 Ti, 3440x1440 borderless, `--upscaler dlss --render-scale 0.67` (2293x960 -> 3440x1440), Reflex off, the player's `openw3d.ini`: bump maps, smooth silhouettes, soft particles, volumetric smoke, HD textures, dynamic and emissive lights, grass and HDR on; volumetric fog, water, motion blur, depth of field and every `RayTraced*` feature off.
+
+That INI already has all five RT features off, so the plan's two settings, "reference" (no RT arguments) and "RT off" (`--rt-shadows off --rt-ao off --rt-reflections off --rt-gi off --rt-relight off`), are the same configuration: their benches are equal within 0.01 ms and their captures differ only by grass sway (below). A third setting with all five forced on (`--rt-shadows on --rt-ao on --rt-reflections on --rt-gi on --rt-relight on`) is added so the audit has the ray traced look too. The `lights` and `surface` passes run in all three: they belong to dynamic lights and bump maps, which the `--rt-*` arguments do not switch.
+
+Capture sets (`capture-set`, all five entries OK, 45 views each) under `build/rrtest/` and in `~/renegade-captures/td-3ac215/baseline/` (`~/renegade-captures/td-9d15fe/baseline` links there), with the `diff-set` reports in `rendiff/` and the bench summaries in `bench/`:
+
+| Set | Settings |
+|---|---|
+| `vu_base_rt` | reference: no RT arguments (INI: all RT features off) |
+| `vu_base_rt_noise` | the same again, noise reference for `vu_base_rt` |
+| `vu_base_nort` | `--rt-* off` (same configuration as `vu_base_rt` with this INI) |
+| `vu_base_rton` | `--rt-* on`: shadows, AO, reflections, GI and relighting |
+
+Benches, 60 s each, all on the first attempt (no focus loss). Islands with `--views tests/render/visual_set/islands.views` (camera at `islands_beach_n`), Field at the spawn point. Run names `vu_base_<islands|field>_<rt|nort|rton>`:
+
+| Run | Frame | fps | p99 | Fence wait | RT passes |
+|---|---:|---:|---:|---:|---:|
+| Islands, reference (`rt`) | 2.99 ms | 335 | 3.0 ms | 0.67 ms | 0.45 ms |
+| Islands, RT off (`nort`) | 3.00 ms | 334 | 3.0 ms | 0.67 ms | 0.45 ms |
+| Islands, all RT on (`rton`) | 3.71 ms | 270 | 3.8 ms | 1.26 ms | 1.20 ms |
+| Field, reference (`rt`) | 4.16 ms | 240 | 4.3 ms | 1.28 ms | 1.35 ms |
+| Field, RT off (`nort`) | 4.17 ms | 240 | 4.3 ms | 1.31 ms | 1.35 ms |
+| Field, all RT on (`rton`) | 6.77 ms | 148 | 7.0 ms | 3.58 ms | 3.97 ms |
+
+- RT passes of the reference rows: Islands `scene` 0.22, `surface` 0.15, `relight rays` 0.08 (surface detail, not relighting) ms; Field adds `lights` 0.50 and has `surface` 0.45 ms. World raster 0.27 ms (Islands) and 0.53 ms (Field). All RT on, Field: `relight rays` 0.82, `shadows rays` 0.70, `lights` 0.55, `indirect rays` 0.44, `surface` 0.45, `relight filter` 0.29, `shadows filter` 0.25 ms.
+- Islands at `islands_beach_n` is mostly CPU time (fence wait 0.67 of 2.99 ms; 1.8 ms CPU in draw calls), so up to about 0.6 ms of new GPU work can hide there without moving the frame time. Judge an upgrade's cost by its pass times in the `RT profile` and by the Field rows too, not only by the Islands frame time.
+- Budget for all visual upgrades: frame time of row Islands/RT plus at most 3 ms, that is at most about 6.0 ms at `islands_beach_n` with these settings.
+
+Run-to-run noise, `diff-set vu_base_rt vu_base_rt_noise` (largest value per entry over its views):
+
+| Entry | Mean error | Pixels > 8/255 | Max diff |
+|---|---:|---:|---:|
+| `islands` | 0.39 | 1.46 % | 124 |
+| `field` | 0.12 | 0.32 % | 84 |
+| `snow` | 0.04 | 0.12 % | 50 |
+| `interior` | 0.004 | 0.005 % | 35 |
+| `effects` | 11.6 | 52.8 % | 237 |
+
+- `islands`, `field`: swaying grass and foliage (the diff images show nothing else). That is far above the 0.006 % noted for plain captures earlier, because the set's views look at much more grass. One noise pair also understates it: `vu_base_rt` against `vu_base_nort` (the same configuration, a third run) reaches 5.4 % of pixels and max 155 on `islands_shadow_wall`, again only grass. A `diff-set --noise` flag on a grass-heavy Islands view needs a look at the diff image before it counts as a change.
+- `snow`, `interior`: practically deterministic; six interior and six snow views are pixel-identical between runs.
+- `effects`: `seq_000` and `seq_001` are close (at most 0.5 %), `seq_002` to `seq_007` differ by 4 to 53 % of the pixels. Same mean brightness, but every edge moves: the blasts shake the camera, and the particles are random. Swapping views does not help, so these frames are compared by eye, and a pixel diff of them says nothing. (td issue: make the effects entry repeatable in the capture harness.)
