@@ -1087,7 +1087,8 @@ the other passes); `OPENW3D_FIRE=0` turns all of it off, `OPENW3D_FIRE_SHIMMER` 
   flat puffs under one noise field (kind 4 in `fire.glsl`), in the colour of the ground's surface type and lit like it.
 - **Test hook:** `OPENW3D_CAPTURE_BLASTS="first period name,@model,..."` with `OPENW3D_CAPTURE_SEQUENCE`,
   `OPENW3D_CAPTURE_EFFECTS_AT` and `--capture-views` (the first view is the camera): one explosion (or placed emitter)
-  after the other.
+  after the other. With `--capture-play` instead of the sequence the blasts go on for the whole timed run (the list starts
+  over, steps are 1/30 s of wall time, so the same number of blasts at any frame rate), see BENCHMARK.md.
 
 ## Lightning, beams, ion cannon (2026-12-09)
 

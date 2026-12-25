@@ -41,7 +41,7 @@ with the environment
 OPENW3D_PERF_LOG=1 OPENW3D_RT_PROFILE=2 OPENW3D_VSYNC=0
 ```
 
-- `--capture-play 60` loads the map, settles, then runs 60 s in real time at the spawn point and exits. User input is ignored on purpose.
+- `--capture-play 60` loads the map, settles, then runs 60 s in real time at the spawn point and exits. User input is ignored on purpose. With `--capture-views <file>` the camera stays at the file's first view instead (`name eye_x eye_y eye_z target_x target_y target_z`), for a bench away from the spawn.
 - **Do not touch the game during the run**: a focus loss sends it to the menu, and those frames (2-3 ms) spoil the average. `play.log` shows it (columns: wall time, game time, frame time, focus, combat active).
 - `--max-fps 0` and `OPENW3D_VSYNC=0` remove the limiters, so the frame interval is the real cost.
 - `--reflex off`: Reflex sleeps the CPU before each frame, which hides the GPU wait from the perf log. Reflex itself costs no frame time under Proton; the 20 % seen in the baseline below came from a low-latency Vulkan layer of the launch wrapper (see "Launch path and Reflex under Proton").
@@ -474,3 +474,41 @@ Change: quality 3 uses 6 stretches (twice medium instead of four times), `vk_vol
 - Image check (`rrtest.py diff --noise`, DLSS 67 %, two captures of 12 stretches as the noise reference): at most 0.006 % of the pixels above 8/255, mean error at most 0.07, max 44/255 (noise max 48/255). Outside the noise of a static capture (which is nearly zero away from foliage), but the fog itself changes the overview views by a mean error of 14-17 against fog off, so the difference is about 0.5 % of the effect: a different noise pattern of the shared shadow rays, averaged by DLSS and the 3 x 3 upsample.
 - What remains with fog on, at quality 3 new and DLSS: march 0.79, upsample 0.20, clouds (`weather`) 0.11 ms, and the world raster grows by 0.39 ms (0.94 ms native) for every quality level, so it is not the march (td follow-ups for the raster growth and the upsample).
 - Not tried: a lower-resolution froxel march with temporal reprojection. At 0.79 ms the march is no longer the larger part of the fog's cost at user settings.
+
+## Feature cost sweep part 2: trees, smoke, fire, water, dynamic lights (2026-12-25)
+
+The first sweep (above) found no tree, fire, smoke, water or fight at the Field and Islands spawns. This one benches a scene that has them all. Cross build of main 2026-12-25 (commit 9f28f40 plus the bench options below), `rrtest.py bench --seconds 45`, own `openw3d.ini` (as in the first sweep: water off, grass and trees on, draw distance 150), Reflex off, user settings (`--upscaler dlss --render-scale 0.67`, 2293x960) and native (`--upscaler none --render-scale 1`, 3440x1440).
+
+Scene, C&C_Islands: the camera fixed above the south beach looking north over the sea and the islands (`--capture-views` file with `beach_n 20 -185 25 20 -60 -2`; new: a play run now keeps the camera at the first view of that file), 12 palms in view (the most of six candidate views on Islands; the map has 20), 20 477 grass tufts, sea water everywhere. On the beach at (20, -125): four burning-wreck fire emitters (`OPENW3D_CAPTURE_EMITTER=e_dsp_firebig`, `OPENW3D_CAPTURE_EMITTER_COUNT=4`) and a harmless explosion every 1/3 s (`OPENW3D_CAPTURE_BLASTS="30 10 Ground Explosion 01 - Harmless,Ground Explosion 02 - Harmless,Ground Explosion 03 - Harmless,Explosion_Shell_Harmless"`, new: during a play run the list repeats and the steps are 1/30 s of wall time, so every run sees the same 133 blasts whatever its frame rate), with `OPENW3D_CAPTURE_EFFECTS=Explosion_Shell_Harmless OPENW3D_CAPTURE_EFFECTS_AT="20 -125"`. That gives about 280 volumetric smoke particles and 1 dynamic light at a time (at most 2; new log `OPENW3D_RT_LIGHTS_LOG=1`: mean and highest number of dynamic lights and glowing surfaces per 60 frames). No glowing surface is in view, so the `lights` pass here is the dynamic lights only. Run names `td-62bd17_<user|native>_<feature>` under `build/rrtest/`.
+
+Each setting starts and ends with a reference run. The user-settings refs drifted by 0.23 ms (5.42 / 5.65 ms; those runs are mostly CPU-bound, fence wait 0.1-0.3 ms), so deltas below about 0.25 ms are noise there; native refs 7.00 / 7.09 ms. Deltas are against the mean of both refs; positive = the feature costs that much.
+
+| Feature | Switch | User: frame | User: delta | Native: frame | Native: delta | Pass that changes |
+|---|---|---:|---:|---:|---:|---|
+| Reference `ref1` / `ref2` | | 5.42 / 5.65 ms | | 7.00 / 7.09 ms | | `smoke+fire` 1.69 / 1.75 ms, 3.63 / 3.70 native |
+| Trees off | `OPENW3D_TREES=0` | 5.44 ms | 0.10 ms (noise) | 6.99 ms | 0.05 ms | tree timer 0.02 ms (0.03 native), 12 trees, 10 935 triangles |
+| Grass off | `--grass off` | 5.52 ms | 0.02 ms | 7.02 ms | 0.02 ms | grass timer 0.08-0.09 ms |
+| Volumetric smoke off | `--volumetric-smoke off` | 6.14 ms | **-0.60 ms** | 5.13 ms | **1.91 ms (27 %)** | `smoke+fire` 1.69 -> 0.62 (3.63 -> 1.24 native) |
+| Fire volumes off | `OPENW3D_FIRE=0` | 5.81 ms | -0.27 ms | 6.01 ms | **1.03 ms (15 %)** | `smoke+fire` 1.69 -> 1.34 (3.63 -> 2.77 native) |
+| Dynamic lights off | `--dynamic-lights off` | 5.60 ms | -0.06 ms | 6.95 ms | 0.09 ms | `lights` 0.07 -> 0 (0.13 -> 0 native) |
+| Draw distance 150 -> 100 % | `--draw-distance 100` | | | 6.98 ms | 0.06 ms | the same 12 trees |
+| Water on (off in the INI) | `--water on` | 5.87 ms | **0.33 ms (6 %)** | 7.54 ms | **0.50 ms (7 %)** | `water+reflections` 0.28 ms (0.56 native) |
+
+A heavier fight, native only, 30 s runs (`td-62bd17_fight_*`): no fire emitters, a real explosion every 1/15 s (`OPENW3D_CAPTURE_BLASTS="30 2 Explosion_Tank_01,Explosion_Shell_Heavy,Explosion_Rocket_Light,Explosion_Grenade_01,Explosion_Barrel_Fuel,Ground Explosion 01,Explosion_Shell_Artillery,Explosion_Rocket_SAM"`). That gives 8.4 dynamic lights on average (at most 11) and about 890 smoke particles (at most 948, the cap is 1024).
+
+| Fight, native | Frame | p99 | `smoke+fire` | `lights` | Smoke particles |
+|---|---:|---:|---:|---:|---:|
+| Reference | 11.37 ms | 18.9 ms | 8.71 ms | 0.24 ms | 893 |
+| Dynamic lights off | 11.07 ms | 18.6 ms | 8.60 ms | 0 | 889 |
+| Volumetric smoke off | 9.38 ms | 10.7 ms | 1.82 ms | 0.28 ms | 325 (fire only) |
+| Fire volumes off | 9.22 ms | 21.2 ms | 5.95 ms | 0.21 ms | 574 |
+| Reference, user settings (DLSS 67 %) | 7.91 ms | 19.7 ms | 3.98 ms | 0.11 ms | 894 |
+
+Findings:
+- Trees are cheap: 12 palms cost 0.02 ms with DLSS and 0.03 ms natively (tree timer), the off run is within noise. On mission M03, loaded as a practice map, 25 palms in a capture view cost 0.03 ms (2293x960). Draw distance 100 instead of 150 draws the same trees here. Far below the 0.5 ms the scout set for a distance LOD or instancing follow-up, so none was filed. Islands is the most wooded MP map (20 palms in all; Hourglass has 8 palms, Under a few snowy pines, and no other MP map references a tree model).
+- Dynamic lights are cheap too: the `lights` pass costs 0.07 ms with DLSS and 0.13 ms natively for about 1 light, and 0.24 ms natively for 8 lights (at most 11) in the heavy fight. That is far below the 1 ms at which the scout wanted per-tile light lists, so none was filed. The frame deltas (0.09 / 0.30 ms natively) are about the pass time.
+- Volumetric smoke and fire are the expensive part of a fight. With four burning wrecks and light explosions the `smoke+fire` pass costs 1.7 ms with DLSS and 3.6 ms natively (about 280 particles); in the heavy fight 4.0 ms with DLSS and 8.7 ms natively (about 890 particles; p99 19 ms). Smoke is most of it (off: 3.6 -> 1.2 ms natively), fire volumes about a quarter (3.6 -> 2.8 ms). The smoke study above stopped at about 280 particles; a real fight goes three times past that. Follow-up td issue for the smoke and fire pass at fight particle counts.
+- At user settings switching smoke off makes the frame slower, not faster (5.54 -> 6.14 ms): with the option off the particles are drawn as ordinary alpha-blended sprites again (`WantsVolumeParticles`), and those runs were CPU-bound (fence wait 0). The GPU pass time still drops by 1.07 ms. Fire off behaves alike at user settings (-0.27 ms, within the drift). So at the user's settings the volumetric path is no loss even where its pass is expensive; on a GPU-bound setup (native) it costs 1.9 ms here.
+- Grass with 20 477 tufts in view: 0.08-0.09 ms, the off run within noise, in line with "Grass pass in grass-heavy views".
+- Water, off for this player, costs 0.33 ms with DLSS and 0.50 ms natively where the sea fills half of the view (`water+reflections` 0.28 / 0.56 ms).
+- Limits: one GPU (this machine), one view. Islands has no glowing surface in this view, so emissive lights were not part of this sweep (measured in the first one).

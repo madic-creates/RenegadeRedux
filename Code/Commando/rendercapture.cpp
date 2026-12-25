@@ -120,6 +120,7 @@ int			PlaySeconds = 0;					// --capture-play N: after settling, run N s in real 
 FILE			*PlayLog = nullptr;
 std::chrono::steady_clock::time_point PlayStart;
 double		PlayGameSeconds = 0.0;
+int			PlayBlastStep = -1;					// last 1/30 s step of the play that OPENW3D_CAPTURE_BLASTS saw
 const float	TIMEOUT_SECONDS = 300.0f;			// give up after 5 minutes of real time
 const int	LEAVE_MAX_FRAMES = 600;			// frames to wait for the level to unload before exiting anyway
 
@@ -705,8 +706,10 @@ void Spawn_Test_Effects(void)
 ** OPENW3D_CAPTURE_BLASTS="first period name,name,..." (with OPENW3D_CAPTURE_SEQUENCE, OPENW3D_CAPTURE_EFFECTS_AT="x y"
 ** and --capture-views, whose first view is the camera): from frame 'first' on, every 'period' frames the next
 ** explosion definition goes off there; "@model" places a model or emitter instead, until the next one.
+** With --capture-play the frames are 1/30 s steps of the play's wall time and the list starts over at its end
+** (a lasting fight for timed runs, the same number of blasts whatever the frame rate).
 */
-static void Update_Test_Blasts(int frame)
+static void Update_Test_Blasts(int frame, bool wrap = false)
 {
 	static const char *spec = getenv("OPENW3D_CAPTURE_BLASTS");
 	if (spec == nullptr) {
@@ -732,7 +735,11 @@ static void Update_Test_Blasts(int frame)
 		return;
 	}
 	std::string names(spec + used), name;
-	for (int skip = (frame - first) / period; skip >= 0; --skip) {
+	int index = (frame - first) / period;
+	if (wrap) {
+		index %= int(std::count(names.begin(), names.end(), ',')) + 1;
+	}
+	for (int skip = index; skip >= 0; --skip) {
 		const size_t comma = names.find(',');
 		name = names.substr(0, comma);
 		if (comma == std::string::npos) {
@@ -1126,6 +1133,15 @@ void RenderCaptureClass::Think(void)
 				PlayLog = fopen((std::filesystem::path(OutDir) / "play.log").string().c_str(), "w");
 				PlayStart = std::chrono::steady_clock::now();
 				PlayGameSeconds = 0.0;
+				PlayBlastStep = -1;
+				// With --capture-views the play runs with the camera fixed at the first view (a bench away from the spawn).
+				if (!ViewsFile.empty() && Load_Views_File()) {
+					Matrix3D tm(true);
+					tm.Look_At(Views[0].Eye, Views[0].Target, 0.0f);
+					COMBAT_CAMERA->Set_Capture_Override(tm);
+					CombatManager::Set_First_Person(false);
+					Manifest.push_back("play view " + Views[0].Name);
+				}
 				Set_State(CaptureState::PLAY);
 				break;
 			}
@@ -1190,6 +1206,9 @@ void RenderCaptureClass::Think(void)
 			const double wall = std::chrono::duration<double>(std::chrono::steady_clock::now() - PlayStart).count();
 			NetTest::Play_Step(wall, OutDir.c_str());
 			PlayGameSeconds += TimeManager::Get_Frame_Seconds();
+			for (const int step = int(wall * 30.0); PlayBlastStep < step;) {
+				Update_Test_Blasts(++PlayBlastStep, true);
+			}
 			GameModeClass *combat = GameModeManager::Find("Combat");
 			if (PlayLog != nullptr) {
 				fprintf(PlayLog, "%.4f %.4f %.4f %d %d %u\n", wall, PlayGameSeconds, TimeManager::Get_Frame_Seconds(), GameInFocus ? 1 : 0,

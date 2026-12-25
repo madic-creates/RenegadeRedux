@@ -1940,6 +1940,22 @@ void Device::Rt_Write_Materials(std::vector<RtInstanceRecord> &records, std::vec
 		RtStats.Emissive = uint32_t(extra.size() - first_emissive);
 	}
 	RtFrameDynamicLights = uint32_t(extra.size());
+	// OPENW3D_RT_LIGHTS_LOG=1: every 60 frames the mean and highest number of dynamic lights and of glowing surfaces
+	// that the lights pass shaded (benchmarks relate the pass time to them).
+	static const bool lights_log = getenv("OPENW3D_RT_LIGHTS_LOG") != nullptr;
+	if (lights_log) {
+		static uint32_t frames = 0, dynamic_sum = 0, dynamic_max = 0, emissive_sum = 0, emissive_max = 0;
+		const uint32_t dynamic = RtFrameDynamicLights - RtStats.Emissive;
+		dynamic_sum += dynamic;
+		dynamic_max = std::max(dynamic_max, dynamic);
+		emissive_sum += RtStats.Emissive;
+		emissive_max = std::max(emissive_max, RtStats.Emissive);
+		if (++frames == 60) {
+			Log("RT lights: dynamic %.1f (at most %u), emissive %.1f (at most %u) per frame%c", float(dynamic_sum) / 60.0f, dynamic_max,
+				float(emissive_sum) / 60.0f, emissive_max, 10);
+			frames = dynamic_sum = dynamic_max = emissive_sum = emissive_max = 0;
+		}
+	}
 	const VkDeviceSize light_bytes = RT_LIGHTS_HEADER + std::max<VkDeviceSize>(RtFrameLights.size() + RtFrameDynamicLights, 1) * sizeof(RtLight);
 	if (frame.Lights.Size < light_bytes) {
 		Rt_Destroy_Buffer(frame.Lights, true);
