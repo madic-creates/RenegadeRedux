@@ -88,27 +88,47 @@ cRegistryInt		cUserOptions::SplashCount(			APPLICATION_SUB_KEY_NAME_GAMESPY,    
 cRegistryBool		cUserOptions::DoneClientBandwidthTest(			APPLICATION_SUB_KEY_NAME_GAMESPY,    "DoneClientBandwidthTest",				false);
 
 
+// Enhancement options: INI key and default from the table in rhi_enhancements.h.
+#define ENHANCEMENT_OPTION(which) Rhi_Enhancement_Info(RhiEnhancement::which).ini_key, Rhi_Enhancement_Info(RhiEnhancement::which).default_on ? 1 : 0
+
+// Code defaults of the options outside the enhancement table that --visual-defaults also resets.
+static const int DEFAULT_RT_SHADOWS = 0;
+static const int DEFAULT_RT_AO = 0;
+static const int DEFAULT_RT_REFLECTIONS = 0;
+static const int DEFAULT_RT_GI = 0;
+static const int DEFAULT_RT_RELIGHT = 0;
+static const int DEFAULT_DEBRIS = 0;
+static const int DEFAULT_VOLUMETRIC_FOG_QUALITY = 2;
+
 cRegistryInt cUserOptions::PreferredLanNic(						APPLICATION_SUB_KEY_NAME_NETOPTIONS, "PreferredLanNic",					0);
 cRegistryInt cUserOptions::Upscaler(								APPLICATION_SUB_KEY_NAME_OPTIONS,	"Upscaler",								0);
-cRegistryInt cUserOptions::RayTracedShadows(					APPLICATION_SUB_KEY_NAME_OPTIONS,	"RayTracedShadows",					0);
-cRegistryInt cUserOptions::RayTracedAO(							APPLICATION_SUB_KEY_NAME_OPTIONS,	"RayTracedAO",						0);
-cRegistryInt cUserOptions::RayTracedReflections(					APPLICATION_SUB_KEY_NAME_OPTIONS,	"RayTracedReflections",				0);
-cRegistryInt cUserOptions::RayTracedGI(							APPLICATION_SUB_KEY_NAME_OPTIONS,	"RayTracedGI",						0);
-cRegistryInt cUserOptions::RayTracedRelight(							APPLICATION_SUB_KEY_NAME_OPTIONS,	"RayTracedRelight",						0);
-cRegistryInt cUserOptions::BumpMaps(								APPLICATION_SUB_KEY_NAME_OPTIONS,	"BumpMaps",							0);
-cRegistryInt cUserOptions::SmoothSilhouettes(						APPLICATION_SUB_KEY_NAME_OPTIONS,	"SmoothSilhouettes",					0);
-cRegistryInt cUserOptions::SoftParticles(							APPLICATION_SUB_KEY_NAME_OPTIONS,	"SoftParticles",						0);
-cRegistryInt cUserOptions::VolumetricFog(							APPLICATION_SUB_KEY_NAME_OPTIONS,	"VolumetricFog",						0);
-cRegistryInt cUserOptions::VolumetricFogQuality(					APPLICATION_SUB_KEY_NAME_OPTIONS,	"VolumetricFogQuality",				2);
-cRegistryInt cUserOptions::VolumetricSmoke(						APPLICATION_SUB_KEY_NAME_OPTIONS,	"VolumetricSmoke",					1);
-cRegistryInt cUserOptions::DynamicLights(							APPLICATION_SUB_KEY_NAME_OPTIONS,	"DynamicLights",						0);
-cRegistryInt cUserOptions::EmissiveLights(							APPLICATION_SUB_KEY_NAME_OPTIONS,	"EmissiveLights",						0);
-cRegistryInt cUserOptions::Water(									APPLICATION_SUB_KEY_NAME_OPTIONS,	"Water",								0);
-cRegistryInt cUserOptions::Grass(									APPLICATION_SUB_KEY_NAME_OPTIONS,	"Grass",								1);
+cRegistryInt cUserOptions::RayTracedShadows(					APPLICATION_SUB_KEY_NAME_OPTIONS,	"RayTracedShadows",					DEFAULT_RT_SHADOWS);
+cRegistryInt cUserOptions::RayTracedAO(							APPLICATION_SUB_KEY_NAME_OPTIONS,	"RayTracedAO",						DEFAULT_RT_AO);
+cRegistryInt cUserOptions::RayTracedReflections(					APPLICATION_SUB_KEY_NAME_OPTIONS,	"RayTracedReflections",				DEFAULT_RT_REFLECTIONS);
+cRegistryInt cUserOptions::RayTracedGI(							APPLICATION_SUB_KEY_NAME_OPTIONS,	"RayTracedGI",						DEFAULT_RT_GI);
+cRegistryInt cUserOptions::RayTracedRelight(							APPLICATION_SUB_KEY_NAME_OPTIONS,	"RayTracedRelight",						DEFAULT_RT_RELIGHT);
+cRegistryInt cUserOptions::BumpMaps(								APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(BUMP_MAPS));
+cRegistryInt cUserOptions::SmoothSilhouettes(					APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(SMOOTH_SILHOUETTES));
+cRegistryInt cUserOptions::SoftParticles(						APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(SOFT_PARTICLES));
+cRegistryInt cUserOptions::VolumetricFog(						APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(VOLUMETRIC_FOG));
+cRegistryInt cUserOptions::VolumetricFogQuality(					APPLICATION_SUB_KEY_NAME_OPTIONS,	"VolumetricFogQuality",				DEFAULT_VOLUMETRIC_FOG_QUALITY);
+cRegistryInt cUserOptions::VolumetricSmoke(						APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(VOLUMETRIC_SMOKE));
+cRegistryInt cUserOptions::DynamicLights(						APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(DYNAMIC_LIGHTS));
+cRegistryInt cUserOptions::EmissiveLights(						APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(EMISSIVE_LIGHTS));
+cRegistryInt cUserOptions::Water(								APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(WATER));
+cRegistryInt cUserOptions::Grass(								APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(GRASS));
+cRegistryInt cUserOptions::Filmic(								APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(FILMIC));
+cRegistryInt cUserOptions::Clouds(								APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(CLOUDS));
+cRegistryInt cUserOptions::AerialHaze(							APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(AERIAL_HAZE));
+cRegistryInt cUserOptions::ShadowMaps(							APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(SHADOW_MAPS));
+cRegistryInt cUserOptions::ScreenSpaceAO(						APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(SCREEN_SPACE_AO));
+cRegistryInt cUserOptions::Materials(							APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(MATERIALS));
+cRegistryInt cUserOptions::DetailTextures(						APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(DETAIL_TEXTURES));
+cRegistryInt cUserOptions::Lens(									APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(LENS));
 cRegistryInt cUserOptions::FieldOfView(							APPLICATION_SUB_KEY_NAME_OPTIONS,	"FieldOfView",							0);
 cRegistryInt cUserOptions::HudScale(								APPLICATION_SUB_KEY_NAME_OPTIONS,	"HudScale",								0);		// automatic: 100% up to 720 lines, 200% at 1440
-cRegistryInt cUserOptions::MotionBlur(								APPLICATION_SUB_KEY_NAME_OPTIONS,	"MotionBlur",							0);
-cRegistryInt cUserOptions::DepthOfField(							APPLICATION_SUB_KEY_NAME_OPTIONS,	"DepthOfField",							0);
+cRegistryInt cUserOptions::MotionBlur(							APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(MOTION_BLUR));
+cRegistryInt cUserOptions::DepthOfField(							APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(DEPTH_OF_FIELD));
 cRegistryInt cUserOptions::DrawDistance(							APPLICATION_SUB_KEY_NAME_OPTIONS,	"DrawDistance",							100);
 cRegistryInt cUserOptions::MaxLodDetail(							APPLICATION_SUB_KEY_NAME_OPTIONS,	"MaxLodDetail",							0);
 cRegistryInt cUserOptions::Reflex(									APPLICATION_SUB_KEY_NAME_OPTIONS,	"Reflex",								0);
@@ -116,10 +136,10 @@ cRegistryInt cUserOptions::RawMouse(								APPLICATION_SUB_KEY_NAME_OPTIONS,	"R
 cRegistryInt cUserOptions::LockMouse(								APPLICATION_SUB_KEY_NAME_OPTIONS,	"LockMouse",							1);	// OpenW3D: lock mouse to window in menus
 cRegistryInt cUserOptions::HeadphoneAudio(							APPLICATION_SUB_KEY_NAME_OPTIONS,	"HeadphoneAudio",						0);
 cRegistryInt cUserOptions::Reverb(									APPLICATION_SUB_KEY_NAME_OPTIONS,	"Reverb",								0);
-cRegistryInt cUserOptions::Debris(									APPLICATION_SUB_KEY_NAME_OPTIONS,	"Debris",								0);
+cRegistryInt cUserOptions::Debris(									APPLICATION_SUB_KEY_NAME_OPTIONS,	"Debris",								DEFAULT_DEBRIS);
 cRegistryInt cUserOptions::LitDecals(								APPLICATION_SUB_KEY_NAME_OPTIONS,	"LitDecals",							0);
 cRegistryInt cUserOptions::MaxFps(									APPLICATION_SUB_KEY_NAME_OPTIONS,	"MaxFps",								0);
-cRegistryInt cUserOptions::Hdr(										APPLICATION_SUB_KEY_NAME_OPTIONS,	"HDR",									0);
+cRegistryInt cUserOptions::Hdr(									APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(HDR));
 cRegistryInt cUserOptions::HDTexturesOption(						APPLICATION_SUB_KEY_NAME_OPTIONS,	"HDTextures",						1);
 cRegistryInt cUserOptions::RenderScalePercent(					APPLICATION_SUB_KEY_NAME_OPTIONS,	"RenderScalePercent",				100);
 cRegistryInt cUserOptions::NetUpdateRate(							APPLICATION_SUB_KEY_NAME_NETOPTIONS, "NetUpdateRate",						10);
@@ -128,6 +148,29 @@ cRegistryFloat cUserOptions::MaxFacingPenalty(					APPLICATION_SUB_KEY_NAME_NETO
 cRegistryFloat cUserOptions::IrrelevancePenalty(				APPLICATION_SUB_KEY_NAME_NETOPTIONS, "IrrelevancePenalty",				0.2f);
 
 cRegistryInt cUserOptions::ResultsLogNumber(						APPLICATION_SUB_KEY_NAME_NETOPTIONS, "ResultsLogNumber",					1);
+
+//-----------------------------------------------------------------------------
+cRegistryInt &cUserOptions::Enhancement_Option(RhiEnhancement which)
+{
+	static cRegistryInt *const options[] = {
+		&BumpMaps, &SmoothSilhouettes, &SoftParticles, &VolumetricFog, &DynamicLights, &Hdr, &EmissiveLights, &Water,
+		&MotionBlur, &DepthOfField, &VolumetricSmoke, &Grass,
+		&Filmic, &Clouds, &AerialHaze, &ShadowMaps, &ScreenSpaceAO, &Materials, &DetailTextures, &Lens,
+	};
+	static_assert(sizeof(options) / sizeof(options[0]) == size_t(RhiEnhancement::COUNT), "one option per enhancement");
+	return *options[int(which)];
+}
+
+// --visual-defaults: the code defaults instead of the INI values, so captures do not depend on the player's settings.
+static bool Has_Visual_Defaults_Flag(int argc, char *argv[])
+{
+	for (int i = 1; i < argc; i++) {
+		if (strcmp(argv[i], "--visual-defaults") == 0) {
+			return true;
+		}
+	}
+	return false;
+}
 
 //-----------------------------------------------------------------------------
 cUserOptions::ParseResult cUserOptions::Parse_Command_Line(int argc, char *argv[])
@@ -151,24 +194,17 @@ cUserOptions::ParseResult cUserOptions::Parse_Command_Line(int argc, char *argv[
 			Rhi_Set_Dlaa(true);
 		}
 		Rhi_Set_Render_Scale(float(RenderScalePercent.Get()) / 100.0f);
-		Rhi_Set_Ray_Traced_Shadows(RayTracedShadows.Get() != 0);
-		Rhi_Set_Ray_Traced_AO(RayTracedAO.Get() != 0);
-		Rhi_Set_Ray_Traced_Reflections(RayTracedReflections.Get() != 0);
-		Rhi_Set_Ray_Traced_GI(RayTracedGI.Get() != 0);
-		Rhi_Set_Ray_Traced_Relight(RayTracedRelight.Get() != 0);
-		Rhi_Set_Enhancement(RhiEnhancement::BUMP_MAPS, BumpMaps.Get() != 0);
-		Rhi_Set_Enhancement(RhiEnhancement::SMOOTH_SILHOUETTES, SmoothSilhouettes.Get() != 0);
-		Rhi_Set_Enhancement(RhiEnhancement::SOFT_PARTICLES, SoftParticles.Get() != 0);
-		Rhi_Set_Enhancement(RhiEnhancement::VOLUMETRIC_FOG, VolumetricFog.Get() != 0);
-		Rhi_Set_Volumetric_Fog_Quality(VolumetricFogQuality.Get());
-		Rhi_Set_Enhancement(RhiEnhancement::VOLUMETRIC_SMOKE, VolumetricSmoke.Get() != 0);
-		Rhi_Set_Enhancement(RhiEnhancement::DYNAMIC_LIGHTS, DynamicLights.Get() != 0);
-		Rhi_Set_Enhancement(RhiEnhancement::HDR, Hdr.Get() != 0);
-		Rhi_Set_Enhancement(RhiEnhancement::EMISSIVE_LIGHTS, EmissiveLights.Get() != 0);
-		Rhi_Set_Enhancement(RhiEnhancement::WATER, Water.Get() != 0);
-		Rhi_Set_Enhancement(RhiEnhancement::GRASS, Grass.Get() != 0);
-		Rhi_Set_Enhancement(RhiEnhancement::MOTION_BLUR, MotionBlur.Get() != 0);
-		Rhi_Set_Enhancement(RhiEnhancement::DEPTH_OF_FIELD, DepthOfField.Get() != 0);
+		const bool visual_defaults = Has_Visual_Defaults_Flag(argc, argv);
+		Rhi_Set_Ray_Traced_Shadows((visual_defaults ? DEFAULT_RT_SHADOWS : RayTracedShadows.Get()) != 0);
+		Rhi_Set_Ray_Traced_AO((visual_defaults ? DEFAULT_RT_AO : RayTracedAO.Get()) != 0);
+		Rhi_Set_Ray_Traced_Reflections((visual_defaults ? DEFAULT_RT_REFLECTIONS : RayTracedReflections.Get()) != 0);
+		Rhi_Set_Ray_Traced_GI((visual_defaults ? DEFAULT_RT_GI : RayTracedGI.Get()) != 0);
+		Rhi_Set_Ray_Traced_Relight((visual_defaults ? DEFAULT_RT_RELIGHT : RayTracedRelight.Get()) != 0);
+		for (int e = 0; e < int(RhiEnhancement::COUNT); e++) {
+			const RhiEnhancement which = RhiEnhancement(e);
+			Rhi_Set_Enhancement(which, visual_defaults ? Rhi_Enhancement_Info(which).default_on : Enhancement_Option(which).Get() != 0);
+		}
+		Rhi_Set_Volumetric_Fog_Quality(visual_defaults ? DEFAULT_VOLUMETRIC_FOG_QUALITY : VolumetricFogQuality.Get());
 		CCameraClass::Set_Field_Of_View(float(FieldOfView.Get()));
 		Render2DClass::Set_UI_Scale(float(HudScale.Get()) / 100.0f);
 		TimeManager::Set_Max_Fps(float(MaxFps.Get()));
@@ -178,7 +214,7 @@ cUserOptions::ParseResult cUserOptions::Parse_Command_Line(int argc, char *argv[
 		if (LockMouse.Get() == 0) DirectInput::Set_Mouse_Lock(false);	// OpenW3D: lock mouse to window
 		if (HeadphoneAudio.Get() != 0) WWAudioClass::Set_Headphone_Mode(true);
 		if (Reverb.Get() != 0) WWAudioClass::Set_Reverb_Enabled(true);
-		DebrisManager::Set_Enabled(Debris.Get() != 0);
+		DebrisManager::Set_Enabled((visual_defaults ? DEFAULT_DEBRIS : Debris.Get()) != 0);
 		PhysicsSceneClass::Set_Draw_Distance_Scale(float(DrawDistance.Get()) / 100.0f);
 		PhysicsSceneClass::Set_Max_LOD_Detail(MaxLodDetail.Get() != 0);
 		DecalMeshClass::Set_Lit_Decals(LitDecals.Get() != 0);
@@ -247,27 +283,18 @@ cUserOptions::ParseResult cUserOptions::Parse_Command_Line(int argc, char *argv[
 			continue;
 		}
 
-		if (strcmp(cmd, "--bump-maps") == 0 || strcmp(cmd, "--smooth-silhouettes") == 0 || strcmp(cmd, "--soft-particles") == 0 ||
-			strcmp(cmd, "--volumetric-fog") == 0 || strcmp(cmd, "--dynamic-lights") == 0 || strcmp(cmd, "--hdr") == 0 || strcmp(cmd, "--emissive-lights") == 0 || strcmp(cmd, "--water") == 0 ||
-			strcmp(cmd, "--motion-blur") == 0 || strcmp(cmd, "--depth-of-field") == 0 || strcmp(cmd, "--volumetric-smoke") == 0 || strcmp(cmd, "--grass") == 0) {
-			// Vulkan enhancements: generated normal maps, PN-triangle silhouettes, soft lit particles, volumetric fog.
+		if (strcmp(cmd, "--visual-defaults") == 0) {
+			// Read before the loop (code defaults instead of the INI); later flags still override.
+			continue;
+		}
+
+		if (const RhiEnhancementInfo *enhancement = Rhi_Enhancement_By_Flag(cmd)) {
+			// Vulkan enhancements (rhi_enhancements.h): <flag> on|off.
 			if (i + 1 >= argc || (_stricmp(argv[i + 1], "on") != 0 && _stricmp(argv[i + 1], "off") != 0)) {
 				retcode = FAILURE;
 				break;
 			}
-			const bool on = _stricmp(argv[i + 1], "on") == 0;
-			const RhiEnhancement which = strcmp(cmd, "--bump-maps") == 0 ? RhiEnhancement::BUMP_MAPS :
-				strcmp(cmd, "--smooth-silhouettes") == 0 ? RhiEnhancement::SMOOTH_SILHOUETTES :
-				strcmp(cmd, "--soft-particles") == 0 ? RhiEnhancement::SOFT_PARTICLES :
-				strcmp(cmd, "--dynamic-lights") == 0 ? RhiEnhancement::DYNAMIC_LIGHTS :
-				strcmp(cmd, "--hdr") == 0 ? RhiEnhancement::HDR :
-				strcmp(cmd, "--emissive-lights") == 0 ? RhiEnhancement::EMISSIVE_LIGHTS :
-				strcmp(cmd, "--water") == 0 ? RhiEnhancement::WATER :
-				strcmp(cmd, "--motion-blur") == 0 ? RhiEnhancement::MOTION_BLUR :
-				strcmp(cmd, "--depth-of-field") == 0 ? RhiEnhancement::DEPTH_OF_FIELD :
-				strcmp(cmd, "--grass") == 0 ? RhiEnhancement::GRASS :
-				strcmp(cmd, "--volumetric-smoke") == 0 ? RhiEnhancement::VOLUMETRIC_SMOKE : RhiEnhancement::VOLUMETRIC_FOG;
-			Rhi_Set_Enhancement(which, on);
+			Rhi_Set_Enhancement(enhancement->which, _stricmp(argv[i + 1], "on") == 0);
 			i++;
 			continue;
 		}
@@ -598,7 +625,9 @@ void cUserOptions::Print_Command_Line_Help(bool error)
 	fprintf(file, "    [--rt-shadows|--rt-ao|--rt-reflections|--rt-gi|--rt-relight on|off]\n");
 	fprintf(file, "    [--bump-maps|--smooth-silhouettes|--soft-particles|--volumetric-fog on|off]\n");
 	fprintf(file, "    [--dynamic-lights|--emissive-lights|--water|--hdr|--lit-decals on|off]\n");
-	fprintf(file, "    [--motion-blur|--depth-of-field on|off]\n");
+	fprintf(file, "    [--motion-blur|--depth-of-field|--volumetric-smoke|--grass on|off]\n");
+	fprintf(file, "    [--filmic|--clouds|--aerial-haze|--shadow-maps|--ssao|--materials|--detail-textures|--lens on|off]\n");
+	fprintf(file, "    [--visual-defaults (code defaults instead of the saved video options)]\n");
 	fprintf(file, "    [--draw-distance PERCENT (100..300)] [--max-lod on|off] [--reflex off|on|boost]\n");
 	fprintf(file, "    [--raw-mouse|--headphone-audio|--reverb|--debris|--lock-mouse on|off]\n");
 	fprintf(file, "    [--fov DEGREES (0 = automatic, 1 = original stretched)] [--hud-scale PERCENT|auto] [--max-fps FPS (0 = off)] [--language en|de|fr]\n");

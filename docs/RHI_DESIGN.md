@@ -1360,6 +1360,16 @@ Every `DrawIndexedPrimitive` recorded the full dynamic state (viewport, scissor,
 - **Not checked:** the Khronos validation layer (not installed for Proton on the test machine), AMD/Intel GPUs.
 - **Switch:** none; the recorded command stream is equivalent, only shorter.
 
+## Enhancement options table (2026-12-25)
+
+Each Vulkan enhancement used to be wired in four places by hand: the enum, a `cRegistryInt` with its INI key and default, a line in the start-up block of `cUserOptions::Parse_Command_Line` and an arm of a long `strcmp ? :` chain for its command-line flag. The visual upgrade (`docs/plans/2026-12-25-visual-upgrade-phase2.md`) adds eight more toggles, and its captures must show the code defaults whatever the player saved.
+
+- **Change:** `Code/ww3d2/rhi/rhi_enhancements.h` (portable, no Vulkan) holds `RhiEnhancement` and one `RhiEnhancementInfo` row per value: INI key, flag, code default, `needs_ray_query`, `restart`. `static_assert`s keep one row per value in enum order. `Rhi_Enhancement_By_Flag` replaces the flag chain, the start-up block loads every row in one loop through `cUserOptions::Enhancement_Option`, and the registry options take their key and default from the row (`ENHANCEMENT_OPTION`). Existing keys, flags and defaults are unchanged (VolumetricSmoke and Grass on, the rest off). `Enhancement_Effective(option, needs_ray_query, has_ray_query)` is the gate for items that need ray queries. New rows, values only: `FILMIC`, `CLOUDS`, `AERIAL_HAZE`, `SHADOW_MAPS`, `SCREEN_SPACE_AO`, `MATERIALS`, `DETAIL_TEXTURES` (default on) and `LENS` (default off); each later task wires its own behaviour.
+- **`--visual-defaults`:** read before the INI is applied: every table row, the five RT options (`DEFAULT_RT_*`), `Debris` and `VolumetricFogQuality` take their code defaults instead of the saved values. Flags after it still override. Every capture of the visual upgrade uses it.
+- **Dialog:** the Enhancements tab is 52 units taller and has a fourth group "Visual upgrade" (separator, label, eight checkboxes `IDC_FILMIC_CHECK` .. `IDC_LENS_CHECK`) above the restart note. All of it is created without `WS_VISIBLE`. wwui ignores that style on checkboxes, so `On_Init_Dialog` hides those controls itself, and `On_Destroy` saves only visible ones: a hidden option writes nothing to the INI and keeps following its code default. The task that builds an effect adds `WS_VISIBLE` to its checkbox (and to the separator and label with the first one).
+- **Result:** no image change without `--visual-defaults`: a capture of the Islands entry is within run-to-run noise of the branch base (`diff-set` against a capture of the base build, noise from a second base capture). With `--visual-defaults` the INI's HDR, bump maps, lights etc. are off, as the code defaults say. Test: `tests/ww3d2/EnhancementTableTests.cpp`.
+- **Adding a toggle:** one enum value before `COUNT`, one table row, one `cRegistryInt` in `cUserOptions` and its slot in `Enhancement_Option`; for the menu one checkbox resource and one `VisualUpgradeChecks` entry.
+
 ## Verification
 
 `tests/render/rendiff.py` against `captures/baseline_d3d9_v2/<map>` (5 maps × 8 views).

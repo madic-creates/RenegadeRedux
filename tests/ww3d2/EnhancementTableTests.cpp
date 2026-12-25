@@ -1,0 +1,102 @@
+// Enhancement options table (rhi_enhancements.h): one row per RhiEnhancement value with its INI key,
+// command-line flag and defaults, plus the ray query gate.
+
+#include "rhi_enhancements.h"
+
+#include <cstdio>
+#include <cstring>
+#include <set>
+#include <string>
+
+static int Failures = 0;
+
+#define CHECK(cond) \
+	do { \
+		if (!(cond)) { \
+			std::printf("FAILED %s:%d: %s\n", __FILE__, __LINE__, #cond); \
+			++Failures; \
+		} \
+	} while (0)
+
+static void Check_Row(RhiEnhancement which, const char *ini_key, const char *flag, bool default_on)
+{
+	const RhiEnhancementInfo &info = Rhi_Enhancement_Info(which);
+	CHECK(info.which == which);
+	CHECK(std::strcmp(info.ini_key, ini_key) == 0);
+	CHECK(std::strcmp(info.flag, flag) == 0);
+	CHECK(info.default_on == default_on);
+	const RhiEnhancementInfo *by_flag = Rhi_Enhancement_By_Flag(flag);
+	CHECK(by_flag != nullptr && by_flag->which == which);
+}
+
+int main()
+{
+	// Every value has exactly one row, with non-empty, unique keys and flags.
+	std::set<std::string> keys;
+	std::set<std::string> flags;
+	for (int i = 0; i < int(RhiEnhancement::COUNT); ++i) {
+		const RhiEnhancementInfo &info = Rhi_Enhancement_Info(RhiEnhancement(i));
+		CHECK(int(info.which) == i);
+		CHECK(info.ini_key != nullptr && info.ini_key[0] != '\0');
+		CHECK(info.flag != nullptr && std::strncmp(info.flag, "--", 2) == 0 && info.flag[2] != '\0');
+		CHECK(keys.insert(info.ini_key).second);
+		CHECK(flags.insert(info.flag).second);
+	}
+	CHECK(int(keys.size()) == int(RhiEnhancement::COUNT));
+
+	// Existing rows keep today's INI keys, flags and defaults.
+	Check_Row(RhiEnhancement::BUMP_MAPS, "BumpMaps", "--bump-maps", false);
+	Check_Row(RhiEnhancement::SMOOTH_SILHOUETTES, "SmoothSilhouettes", "--smooth-silhouettes", false);
+	Check_Row(RhiEnhancement::SOFT_PARTICLES, "SoftParticles", "--soft-particles", false);
+	Check_Row(RhiEnhancement::VOLUMETRIC_FOG, "VolumetricFog", "--volumetric-fog", false);
+	Check_Row(RhiEnhancement::DYNAMIC_LIGHTS, "DynamicLights", "--dynamic-lights", false);
+	Check_Row(RhiEnhancement::HDR, "HDR", "--hdr", false);
+	Check_Row(RhiEnhancement::EMISSIVE_LIGHTS, "EmissiveLights", "--emissive-lights", false);
+	Check_Row(RhiEnhancement::WATER, "Water", "--water", false);
+	Check_Row(RhiEnhancement::MOTION_BLUR, "MotionBlur", "--motion-blur", false);
+	Check_Row(RhiEnhancement::DEPTH_OF_FIELD, "DepthOfField", "--depth-of-field", false);
+	Check_Row(RhiEnhancement::VOLUMETRIC_SMOKE, "VolumetricSmoke", "--volumetric-smoke", true);
+	Check_Row(RhiEnhancement::GRASS, "Grass", "--grass", true);
+
+	// Ray query and restart flags of the existing rows.
+	for (int i = 0; i < int(RhiEnhancement::COUNT); ++i) {
+		const RhiEnhancement which = RhiEnhancement(i);
+		const RhiEnhancementInfo &info = Rhi_Enhancement_Info(which);
+		const bool rq = which == RhiEnhancement::VOLUMETRIC_FOG || which == RhiEnhancement::DYNAMIC_LIGHTS ||
+			which == RhiEnhancement::EMISSIVE_LIGHTS || which == RhiEnhancement::VOLUMETRIC_SMOKE;
+		CHECK(info.needs_ray_query == rq);
+		const bool at_once = which == RhiEnhancement::MOTION_BLUR || which == RhiEnhancement::DEPTH_OF_FIELD;
+		CHECK(info.restart == !at_once);
+	}
+
+	// New rows of the visual upgrade, appended in this order.
+	CHECK(int(RhiEnhancement::FILMIC) == int(RhiEnhancement::GRASS) + 1);
+	CHECK(int(RhiEnhancement::LENS) + 1 == int(RhiEnhancement::COUNT));
+	Check_Row(RhiEnhancement::FILMIC, "Filmic", "--filmic", true);
+	Check_Row(RhiEnhancement::CLOUDS, "Clouds", "--clouds", true);
+	Check_Row(RhiEnhancement::AERIAL_HAZE, "AerialHaze", "--aerial-haze", true);
+	Check_Row(RhiEnhancement::SHADOW_MAPS, "ShadowMaps", "--shadow-maps", true);
+	Check_Row(RhiEnhancement::SCREEN_SPACE_AO, "ScreenSpaceAO", "--ssao", true);
+	Check_Row(RhiEnhancement::MATERIALS, "Materials", "--materials", true);
+	Check_Row(RhiEnhancement::DETAIL_TEXTURES, "DetailTextures", "--detail-textures", true);
+	Check_Row(RhiEnhancement::LENS, "Lens", "--lens", false);
+
+	// Flag lookup.
+	CHECK(Rhi_Enhancement_By_Flag("--ssao") != nullptr && Rhi_Enhancement_By_Flag("--ssao")->which == RhiEnhancement::SCREEN_SPACE_AO);
+	CHECK(Rhi_Enhancement_By_Flag("--nope") == nullptr);
+	CHECK(Rhi_Enhancement_By_Flag("") == nullptr);
+	CHECK(Rhi_Enhancement_By_Flag(nullptr) == nullptr);
+
+	// Ray query gate.
+	CHECK(Enhancement_Effective(true, true, false) == false);
+	CHECK(Enhancement_Effective(true, true, true) == true);
+	CHECK(Enhancement_Effective(true, false, false) == true);
+	CHECK(Enhancement_Effective(false, false, true) == false);
+
+	if (Failures != 0) {
+		std::printf("%d failure(s)\n", Failures);
+		return 1;
+	}
+	std::printf("all enhancement table tests passed\n");
+	return 0;
+}

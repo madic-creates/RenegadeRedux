@@ -906,12 +906,20 @@ enum class RenegadeDialogID {
 #define IDC_LOCK_MOUSE_CHECK            1730
 #define IDC_VOLUMETRIC_SMOKE_CHECK      1731
 #define IDC_GRASS_CHECK                 1733
+#define IDC_FILMIC_CHECK                1734
+#define IDC_CLOUDS_CHECK                1735
+#define IDC_AERIAL_HAZE_CHECK           1736
+#define IDC_SHADOW_MAPS_CHECK           1737
+#define IDC_SSAO_CHECK                  1738
+#define IDC_MATERIALS_CHECK             1739
 #define IDC_LANGUAGE_COMBO              1740
 #define IDC_VIDEO_NOTE                  1741
 #define IDC_FOG_QUALITY_COMBO           1742
 #define IDC_LIGHTING_LABEL              1743
 #define IDC_FILTER_LABEL                1744
 #define IDC_RESTART_NOTE                1745
+#define IDC_DETAIL_TEXTURES_CHECK       1746
+#define IDC_LENS_CHECK                  1747
 #define IDC_VISIT_WEB_BUTTON            11037
 #define IDC_EXIT_BUTTON                 11038
 

@@ -35,6 +35,7 @@
 
 #include "always.h"
 #include <d3d9.h>
+#include "rhi_enhancements.h"
 
 // Image file formats for RhiDevice::SaveSurfaceToFile (values match D3DXIMAGE_FILEFORMAT).
 // Filters for LoadSurfaceFromSurface/FilterTexture (values match D3DX_FILTER_*).
@@ -419,7 +420,7 @@ bool Rhi_Get_Ray_Traced_GI(void);
 void Rhi_Set_Ray_Traced_Relight(bool on);
 bool Rhi_Get_Ray_Traced_Relight(void);
 // Vulkan rendering enhancements (Video options / command line); read when the device is created.
-enum class RhiEnhancement { BUMP_MAPS, SMOOTH_SILHOUETTES, SOFT_PARTICLES, VOLUMETRIC_FOG, DYNAMIC_LIGHTS, HDR, EMISSIVE_LIGHTS, WATER, MOTION_BLUR, DEPTH_OF_FIELD, VOLUMETRIC_SMOKE, GRASS, COUNT };
+// RhiEnhancement and its options table (INI key, flag, default) live in rhi_enhancements.h.
 void Rhi_Set_Enhancement(RhiEnhancement which, bool on);
 bool Rhi_Get_Enhancement(RhiEnhancement which);
 void Rhi_Set_Volumetric_Fog_Quality(int quality);		// 1 low, 2 medium, 3 high

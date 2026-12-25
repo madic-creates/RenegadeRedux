@@ -683,3 +683,10 @@ Run-to-run noise, `diff-set vu_base_rt vu_base_rt_noise` (largest value per entr
 - `islands`, `field`: swaying grass and foliage (the diff images show nothing else). That is far above the 0.006 % noted for plain captures earlier, because the set's views look at much more grass. One noise pair also understates it: `vu_base_rt` against `vu_base_nort` (the same configuration, a third run) reaches 5.4 % of pixels and max 155 on `islands_shadow_wall`, again only grass. A `diff-set --noise` flag on a grass-heavy Islands view needs a look at the diff image before it counts as a change.
 - `snow`, `interior`: practically deterministic; six interior and six snow views are pixel-identical between runs.
 - `effects`: `seq_000` and `seq_001` are close (at most 0.5 %), `seq_002` to `seq_007` differ by 4 to 53 % of the pixels. Same mean brightness, but every edge moves: the blasts shake the camera, and the particles are random. Swapping views does not help, so these frames are compared by eye, and a pixel diff of them says nothing. (td issue: make the effects entry repeatable in the capture harness.)
+
+## Visual upgrade budget
+
+All improvements of the visual upgrade phase 2 (`docs/plans/2026-12-25-visual-upgrade-phase2.md`, VU-01 to VU-20) together may cost at most about 3 ms per frame on the reference machine (RTX 5060 Ti, 3440x1440, DLSS 67 %), counted against row Islands/RT of "Visual upgrade baseline (2026-12-25)" at `islands_beach_n` and against the Field rows the same way. Each item gets one row when it lands: its cost is the frame time with the item on minus off (60 s bench each, `--visual-defaults`, everything else at code defaults) plus its own pass time from the `RT profile`. Items that default to off (VU-04 volumetric fog, VU-20 vignette and grain) and items that only run without ray tracing (VU-07, VU-08, VU-12, VU-17) do not count toward the total on the reference machine; their rows give the cost for a player who turns them on or has no RT. If the running total goes over 3 ms, the item is not committed.
+
+| Item | Toggle (default) | Islands ms | Field ms | Running total Islands / Field | Date | Build |
+|---|---|---:|---:|---|---|---|

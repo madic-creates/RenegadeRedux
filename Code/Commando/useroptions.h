@@ -36,6 +36,7 @@
 #include "boolean.h"
 #include "regstring.h"
 #include "bandwidth.h"
+#include "rhi/rhi_enhancements.h"
 
 
 //-----------------------------------------------------------------------------
@@ -111,6 +112,17 @@ class cUserOptions
 		static cRegistryInt EmissiveLights;
 		static cRegistryInt Water;
 		static cRegistryInt Grass;
+		// Visual upgrade toggles (rhi_enhancements.h rows FILMIC .. LENS).
+		static cRegistryInt Filmic;
+		static cRegistryInt Clouds;
+		static cRegistryInt AerialHaze;
+		static cRegistryInt ShadowMaps;
+		static cRegistryInt ScreenSpaceAO;
+		static cRegistryInt Materials;
+		static cRegistryInt DetailTextures;
+		static cRegistryInt Lens;
+		// The registry option of an enhancement table row (key and default from rhi_enhancements.h).
+		static cRegistryInt &Enhancement_Option(RhiEnhancement which);
 		static cRegistryInt FieldOfView;
 		static cRegistryInt HudScale;
 		static cRegistryInt MaxFps;
