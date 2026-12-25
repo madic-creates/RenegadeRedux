@@ -112,3 +112,54 @@ Relighting off, bump maps on (`--rt-relight off`, `OPENW3D_RT_RELIGHT_BUMP=8`): 
 | TAAU 67 %, new | 3.63 ms | 3.8 ms | 1.93 ms | 0.20 ms | 0 |
 
 Two runs each where two numbers are given. Gain: about 0.1 ms of GPU time at both resolutions (the apply pass and the image writes), 0.12 ms per frame native. Image check: `rrtest.py diff` of captures old vs new with two captures of the old build as noise reference: every view within noise, mean error at most 0.011, single pixels by 1/255 on the static spawn views.
+
+## Feature cost sweep (2026-12-25)
+
+What each enhancement costs at the C&C_Field spawn point, measured by switching one feature off at a time. Cross build of main 2026-12-25 (commit 0b4e3e6, with Streamline), `rrtest.py bench --seconds 45`, own `openw3d.ini`, Reflex off, two settings:
+
+- **User settings**: `--upscaler dlss --render-scale 0.67` (2293x960 -> 3440x1440). The INI has bump maps, smooth silhouettes, soft particles, volumetric smoke, HD textures, dynamic and emissive lights, grass (with trees and rock relief), HDR, lit decals, max LOD detail, draw distance 150 and debris on; water, volumetric fog, motion blur, depth of field and all ray traced features (shadows, AO, reflections, GI, relight) off.
+- **Native**: the same INI with `--upscaler none --render-scale 1` (3440x1440).
+
+Each sweep starts and ends with a reference run (`ref1`, `ref2`) as a drift check, then one run per feature with the switch in the table. The command line overrides the INI (`cUserOptions::Parse_Command_Line` applies the INI first). Trees, rock relief, HD textures and fire have no command line switch and use their environment override. A second sweep on C&C_Islands (more open terrain, other light sources) checks the larger results. Run names `td-2a2002_<user|native|islands|useron>_<feature>` under `build/rrtest/`.
+
+The `lights` pass (emissive lights, adaptive shadow rays) settles in one of two states per run, depending on what glows at the spawn when the run starts: 2.11 or 2.25 ms native (0.95 or 0.99 ms with DLSS), with `relight rays` moving along (0.39 or 0.44 ms). That is the whole native ref drift (6.19 vs 6.39 ms) and it does not depend on the feature under test. So each run is compared with the reference run in the same `lights` state ("delta"). Emissive-off runs have no `lights` pass and are compared with the mean of both references. Two runs of the same build in the same state differ by up to ±0.05 ms, so deltas below 0.1 ms are noise.
+
+| Feature off | Switch | User: frame | User: delta | Native: frame | Native: delta | Pass that changes |
+|---|---|---:|---:|---:|---:|---|
+| Reference `ref1` / `ref2` | | 5.11 / 5.15 ms | | 6.19 / 6.39 ms | | |
+| Emissive lights | `--emissive-lights off` | 4.27 ms | **0.85 ms (16.6 %)** | 4.25 ms | **2.04 ms (32.4 %)** | `lights` 0.95 -> 0, 2.11 -> 0 native |
+| Bump maps | `--bump-maps off` | 4.79 ms | **0.36 ms (7.0 %)** | 5.63 ms | **0.76 ms (11.8 %)** | `relight rays` 0.22 -> 0 (0.44 native), rest raster |
+| HDR + bloom | `--hdr off` | 4.98 ms | 0.17 ms (3.2 %) | 6.07 ms | 0.32 ms (5.1 %) | raster/post |
+| Smooth silhouettes (PN) | `--smooth-silhouettes off` | 5.05 ms | 0.09 ms | 6.07 ms | 0.12 ms | raster |
+| Soft particles | `--soft-particles off` | 5.11 ms | 0.04 ms | 6.07 ms | 0.13 ms | raster |
+| Grass (and trees, which need it) | `--grass off` | 5.10 ms | 0.04 ms | 6.30 ms | 0.09 ms | grass timer 0.07 ms (0.06 native) |
+| Trees | `OPENW3D_TREES=0` | 5.13 ms | 0.02 ms | 6.39 ms | 0.00 ms | none drawn at the spawn |
+| Rock relief | `OPENW3D_ROCKS=0` | 5.15 ms | -0.01 ms | 6.40 ms | -0.01 ms | |
+| Volumetric smoke | `--volumetric-smoke off` | 5.17 ms | -0.02 ms | 6.38 ms | 0.01 ms | `smoke+fire` is 0 at the spawn |
+| Fire volumes | `OPENW3D_FIRE=0` | 5.12 ms | 0.03 ms | 6.36 ms | 0.03 ms | no fire at the spawn |
+| HD textures | `OPENW3D_HD_TEXTURES=0` | 5.14 ms | 0.00 ms | 6.19 ms | 0.00 ms | |
+| Dynamic lights | `--dynamic-lights off` | 5.16 ms | -0.02 ms | 6.37 ms | 0.02 ms | no fighting, no dynamic lights |
+| Lit decals | `--lit-decals off` | 5.12 ms | 0.02 ms | 6.23 ms | -0.04 ms | |
+| Max LOD detail | `--max-lod off` | 5.12 ms | 0.02 ms | 6.38 ms | 0.01 ms | |
+| Draw distance 150 -> 100 % | `--draw-distance 100` | 5.19 ms | -0.04 ms | 6.39 ms | 0.00 ms | |
+| Debris | `--debris off` | 5.17 ms | -0.03 ms | 6.20 ms | -0.01 ms | |
+
+Off in the user's INI, so measured the other way round (user settings plus the feature switched on, refs 5.16 / 5.17 ms):
+
+| Feature on | Switch | Frame | Cost | Pass that changes |
+|---|---|---:|---:|---|
+| Volumetric fog (quality 3) with clouds | `--volumetric-fog on` | 7.31 ms | **2.15 ms (41.6 %)** | `fog` 1.62 ms, `weather` 0.11 ms, rest raster |
+| Depth of field | `--depth-of-field on` | 5.32 ms | 0.16 ms | post |
+| Motion blur | `--motion-blur on` | 5.29 ms | 0.12 ms | post |
+| Water (and wet surfaces, waterfalls) | `--water on` | 5.16 ms | 0.01 ms | no water at the spawn |
+
+C&C_Islands spawn, user settings (refs 5.59 / 5.56 ms, the `lights` pass stable at 1.65 ms): emissive lights 1.57 ms, bump maps 0.41 ms, HDR 0.14 ms, grass 0.03 ms (timer 0.02 ms, 1406 tufts drawn), trees, rock relief and volumetric smoke within noise. The ranking matches Field.
+
+Findings:
+- Emissive lights are by far the most expensive feature that is on by default: 0.85 ms with DLSS, 2.0 ms native, 1.6 ms on Islands. That is the `lights` pass only (follow-up td issue "Lights pass: one shadow ray per glowing surface when a temporal upscaler is active", which now carries these numbers).
+- Bump maps cost 0.36 ms with DLSS (0.76 ms native): about 0.2 ms is the surface detail in `relight rays` (the RT pass runs only for it while relighting is off), the rest raster (follow-up td issue for bump maps). Measured on the commit before "Surface detail without relighting" above, which takes about 0.1 ms off this cost.
+- HDR + bloom is the third largest at 0.17 ms with DLSS, 0.32 ms native, under the 0.3 ms follow-up threshold at user settings.
+- Volumetric fog is off for this player but costs 2.15 ms when switched on, the largest of all (follow-up td issue).
+- Everything else is below 0.15 ms at both settings and mostly within noise: draw distance, max LOD and HD textures cost nothing measurable on this GPU at this spot.
+- Limits of the spot: neither spawn (Field, Islands) draws any tree (the `OPENW3D_TREES_LOG` line never appears), and at neither is there fire, smoke, water or a fight (dynamic lights). Grass is light here (15 506 tufts, 0.07 ms). So trees, smoke/fire, water and dynamic lights are not measured by this sweep, only shown to cost nothing when absent (follow-up td issue for a scene that has them).
+- No feature lacks an off switch: the ones without a command line option (trees, rock relief, HD textures, fire) have environment overrides.
