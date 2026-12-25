@@ -58,6 +58,10 @@ w3d_add_test(ww3d2_boundary_clear_tests
     SOURCES ww3d2/BoundaryClearTests.cpp)
 target_include_directories(ww3d2_boundary_clear_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan")
 
+w3d_add_test(ww3d2_volumetric_quality_tests
+    SOURCES ww3d2/VolumetricQualityTests.cpp)
+target_include_directories(ww3d2_volumetric_quality_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan")
+
 if(TARGET wwconfig_qt_widgets OR TARGET wdump_qt_widgets OR TARGET w3dview_qt_widgets)
     find_package(Qt6 ${W3D_QT_MIN_VERSION} COMPONENTS Test REQUIRED)
 endif()

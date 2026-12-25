@@ -724,8 +724,10 @@ when the device is created, so a change applies after a restart.
   Everything on, 3440x1440 with DLSS at 67 %, RTX 5080 (lowest of two alternating runs, 2026-12-24, before and after the shared surface, tiles and geometry keys above): M01 intro 14.8 -> 1.9 ms,
   C&C_Field 2.9 -> 1.8 ms, C&C_Under 3.1 -> 2.1 ms.
 - **Fog quality** (`VolumetricFogQuality` 1 low, 2 medium (default), 3 high; `OPENW3D_VOLUMETRIC_QUALITY`): shadow rays are
-  nearly all of the cost, so the march's samples share them (`OPENW3D_VOLUMETRIC_RAYS`): 2, 3 or 12 stretches with one ray to
-  the sun and one to a lamp each, from a sample picked in proportion to what it scatters.
+  nearly all of the cost, so the march's samples share them (`OPENW3D_VOLUMETRIC_RAYS`): 2, 3 or 6 stretches with one ray to
+  the sun and one to a lamp each, from a sample picked in proportion to what it scatters (table in `vk_volumetric_quality.h`).
+  High had 12 (one per sample) until 2026-12-25; 6 halve its march with the same picture (BENCHMARK.md, "Volumetric fog
+  per quality level"). With `OPENW3D_RT_PROFILE=2` the profile splits `fog march` (half resolution) from `fog` (upsample, copy).
 - **Volumetric fog** (`rt_volumetric.comp`, `vk_volumetric.cpp`; after reflections, at render resolution):
   - **March:** up to 16 jittered steps (spaced quadratically) to the surface, or the march distance for
     sky. Each step: one sun shadow ray (light shafts), and one light from the grid picked in proportion

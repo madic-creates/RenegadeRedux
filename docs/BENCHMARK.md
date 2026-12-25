@@ -451,3 +451,26 @@ Findings:
 - The ring is far larger than needed: a frame at the spawn copies under 1 MB of vertices, indices and constants. Shrinking it would save host-visible memory (2 x 64 MB) but not time; not done.
 - The counters stay in: one compare per ring or staging allocation, an increment only on a flush. They are logged only with `OPENW3D_PERF_LOG`.
 - Limits: spawn views only, no fight, no large vehicle battle or many particles in view (the harness cannot produce one). The staging headroom at level start on a map with more or larger textures (HD textures on) is the one place to watch; a flush there would happen during load, where it is acceptable.
+
+## Volumetric fog per quality level (2026-12-25)
+
+Volumetric fog cost 2.15 ms in the feature sweep above (quality 3 at user settings), the largest single feature. Cross build of main ab028f8 with DLSS, `rrtest.py bench --seconds 45`, own INI plus `--volumetric-fog on`, quality via `OPENW3D_VOLUMETRIC_QUALITY`, Reflex off, C&C_Field spawn. The profile now has a step `fog march` (the half-resolution march, `OPENW3D_RT_PROFILE=2`); `fog` is then the full-resolution upsample and copy only. Run names `td-b073bd_*` under `build/rrtest/`.
+
+| Run (DLSS 67 %, 2293x960) | Frame | Cost | `fog march` | `fog` | `weather` | world raster |
+|---|---:|---:|---:|---:|---:|---:|
+| Fog off | 4.15 ms | | | | | 0.55 ms |
+| Quality 1 (8 steps, 2 stretches) | 5.37 ms | 1.22 ms | 0.45 ms | 0.20 ms | 0.15 ms | 0.94 ms |
+| Quality 2 (12 steps, 3 stretches, default) | 5.55 ms | 1.40 ms | 0.65 ms | 0.20 ms | 0.11 ms | 0.94 ms |
+| Quality 3 old (12 steps, 12 stretches) | 6.37 / 6.34 ms | 2.20 ms | 1.43 ms | 0.19 ms | 0.10 ms | 0.94 ms |
+| Quality 3 with 4 stretches | 5.67 ms | | 0.69 ms | 0.20 ms | | |
+| Quality 3 new (6 stretches) | 5.74 / 5.75 ms | 1.60 ms | 0.79 ms | 0.20 ms | 0.11 ms | 0.94 ms |
+
+Native 3440x1440 (`--upscaler none --render-scale 1`): fog off 5.45 ms; quality 3 old 10.34 ms (`fog march` 3.15, `fog` 0.43 ms); new 8.86 ms (`fog march` 1.77, `fog` 0.47 ms).
+
+Where the quality 3 march goes (temporary shader variants, not committed, DLSS 67 %): without the sun shadow ray 0.67 ms, without the lamp shadow ray 0.92 ms, without the light grid loop (no lamp picked at all) 0.92 ms. So the sun rays were about 0.76 ms, the lamp rays 0.51 ms, and looping over the cell's lights per sample costs nothing measurable here; the scout's candidates "cap lights per cell" and "lamp once per stretch" (already so) have nothing to gain. The cost is the number of stretches (each one sun and one lamp ray). It is not linear: 12 -> 6 stretches saves 0.64 ms, 6 -> 4 another 0.10, 4 -> 3 (quality 2) 0.04 (why 12 cost that much more is not measured). Fewer stretches lose little light: below 12 the stretches are of equal length in distance, while 12 gave every sample its own ray, and the quadratic spacing crowds the first samples into a few centimetres in front of the eye, where they scatter almost nothing.
+
+Change: quality 3 uses 6 stretches (twice medium instead of four times), `vk_volumetric_quality.h`. -0.6 ms per frame with DLSS (fog cost 2.20 -> 1.60 ms), -1.5 ms native. Quality 1 and 2 are unchanged.
+
+- Image check (`rrtest.py diff --noise`, DLSS 67 %, two captures of 12 stretches as the noise reference): at most 0.006 % of the pixels above 8/255, mean error at most 0.07, max 44/255 (noise max 48/255). Outside the noise of a static capture (which is nearly zero away from foliage), but the fog itself changes the overview views by a mean error of 14-17 against fog off, so the difference is about 0.5 % of the effect: a different noise pattern of the shared shadow rays, averaged by DLSS and the 3 x 3 upsample.
+- What remains with fog on, at quality 3 new and DLSS: march 0.79, upsample 0.20, clouds (`weather`) 0.11 ms, and the world raster grows by 0.39 ms (0.94 ms native) for every quality level, so it is not the march (td follow-ups for the raster growth and the upsample).
+- Not tried: a lower-resolution froxel march with temporal reprojection. At 0.79 ms the march is no longer the larger part of the fog's cost at user settings.

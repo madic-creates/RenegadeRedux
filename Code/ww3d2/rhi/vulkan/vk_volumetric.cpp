@@ -33,6 +33,7 @@
 
 #include "vk_device.h"
 #include "rt_volumetric_comp.h"
+#include "vk_volumetric_quality.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -58,8 +59,9 @@ bool Device::Create_Volumetric_Pipeline(void)
 		const char *text = getenv(name);
 		return text != nullptr ? std::min(std::max(atoi(text), low), high) : value;
 	};
-	// 1 low, 2 medium, 3 high (a sun and a lamp ray at every sample, four times the rays of medium).
+	// 1 low, 2 medium, 3 high (twice the shadow rays of medium), vk_volumetric_quality.h.
 	const int quality = env_int("OPENW3D_VOLUMETRIC_QUALITY", VolumetricFogQuality, 1, 3);
+	const VolumetricQuality level = Volumetric_Quality(quality);
 	// Fixed settings as specialization constants (rt_volumetric.comp ids 0..5).
 	struct
 	{
@@ -70,12 +72,12 @@ bool Device::Create_Volumetric_Pipeline(void)
 		float sun_angle;
 		int32_t rays;
 	} data = {
-		env_int("OPENW3D_VOLUMETRIC_STEPS", quality <= 1 ? 8 : 12, 4, 64),
+		env_int("OPENW3D_VOLUMETRIC_STEPS", level.Steps, 4, 64),
 		env_float("OPENW3D_VOLUMETRIC_SUN_G", 0.4f, -0.9f, 0.95f),
 		env_float("OPENW3D_VOLUMETRIC_LIGHT_G", 0.2f, -0.9f, 0.95f),
 		env_float("OPENW3D_VOLUMETRIC_HEIGHT_FALLOFF", 0.015f, 0.0f, 1.0f),
 		RtSunAngle,
-		env_int("OPENW3D_VOLUMETRIC_RAYS", quality <= 1 ? 2 : (quality == 2 ? 3 : 12), 1, 64),
+		env_int("OPENW3D_VOLUMETRIC_RAYS", level.Rays, 1, 64),
 	};
 	const VkSpecializationMapEntry entries[6] = { { 0, 0, 4 }, { 1, 4, 4 }, { 2, 8, 4 }, { 3, 12, 4 }, { 4, 16, 4 }, { 5, 20, 4 } };
 	const VkSpecializationInfo spec = { 6, entries, sizeof(data), &data };
@@ -122,6 +124,7 @@ void Device::Rt_Volumetric_Pass(VkCommandBuffer cmd)
 	constants.params[3] = VolumetricMaxDistance;
 	// The march at half resolution each way, then the upsample onto the world image.
 	Rt_Dispatch(cmd, RtVolumetricPipeline, &constants, RtFogHalf, SceneColor, SceneColor);
+	Rt_Mark(cmd, "fog march", true);		// profile level 2: the rest of "fog" is the upsample and the copy
 	constants.sun[3] += 2.0f;
 	Rt_Dispatch(cmd, RtVolumetricPipeline, &constants, RtOutput, SceneColor, RtFogHalf);
 	Copy_Image(cmd, RtOutput, SceneColor);
