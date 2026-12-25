@@ -1441,7 +1441,8 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 	if (sky_draw != 0) {
 		c.inverse_view = Rigid_Inverse(view);
 		c.particle_sun = { SunDirection[0], SunDirection[1], SunDirection[2], SunValid ? 1.0f : 0.0f };
-		Weather_Sky_Constants(sky_draw, &c.inverse_view._41, &c.fall[0].x, &c.tfactor.x, &c.particle_ambient.x);
+		// (the sky draw returns before any texture stage: bump_matrix carries the clear sky's colours)
+		Weather_Sky_Constants(sky_draw, &c.inverse_view._41, &c.fall[0].x, &c.tfactor.x, &c.particle_ambient.x, &c.bump_matrix[0].x);
 	}
 	if (fall != nullptr) {
 		float base = fall->Lo[2];

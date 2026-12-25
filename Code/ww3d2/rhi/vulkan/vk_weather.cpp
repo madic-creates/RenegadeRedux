@@ -345,7 +345,7 @@ int Device::Weather_Sky_Draw(const Texture *texture)
 	return 2;
 }
 
-void Device::Weather_Sky_Constants(int kind, const float eye[3], float fall[12], float toward[4], float away[4]) const
+void Device::Weather_Sky_Constants(int kind, const float eye[3], float fall[12], float toward[4], float away[4], float clear[8]) const
 {
 	if (kind == 3) {
 		fall[0] = 8.0f;
@@ -354,7 +354,7 @@ void Device::Weather_Sky_Constants(int kind, const float eye[3], float fall[12],
 	}
 	const float first[4] = { 7.0f, Weather.cloud_cover, Weather.cloud_gloom, Weather.cloud_time };
 	const float second[4] = { Weather.cloud_offset[0], Weather.cloud_offset[1], Weather.night ? 1.0f : 0.0f,
-		Temporal_Active() ? float(RtFrameCounter & 63) : 0.0f };
+		Temporal_Active() ? float(FrameNumber & 63) : 0.0f };
 	memcpy(fall, first, sizeof(first));
 	memcpy(fall + 4, second, sizeof(second));
 	memcpy(fall + 8, Weather.horizon, sizeof(Weather.horizon));
@@ -363,6 +363,10 @@ void Device::Weather_Sky_Constants(int kind, const float eye[3], float fall[12],
 	const float elevation = SunValid && !Weather.night ? SunDirection[2] : -1.0f;
 	Cloud_Light(SunColor, elevation, Weather.horizon, toward, away);
 	toward[3] = away[3] = 1.0f;
+	// The clear sky between them: the colours the old cloud pictures tinted the dome with, towards the sun and away from it.
+	memcpy(clear, Weather.cloud_warm, 3 * sizeof(float));
+	memcpy(clear + 4, Weather.cloud_cold, 3 * sizeof(float));
+	clear[3] = clear[7] = 1.0f;
 }
 
 /*
