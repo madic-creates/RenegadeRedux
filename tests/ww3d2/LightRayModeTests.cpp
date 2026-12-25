@@ -1,0 +1,53 @@
+// Shadow ray mode for glowing surfaces in rt_dynlight.comp (vk_light_rays.h): default and OPENW3D_RT_LIGHT_RAYS.
+
+#include "vk_light_rays.h"
+
+#include <iostream>
+
+namespace {
+
+int Failures = 0;
+
+void Expect(const char *env, bool temporal, vkrhi::LightRayMode expected)
+{
+	vkrhi::LightRayMode got = vkrhi::Select_Light_Ray_Mode(env, temporal);
+	if (got != expected) {
+		std::cerr << "OPENW3D_RT_LIGHT_RAYS=" << (env != nullptr ? env : "(unset)") << " temporal=" << temporal
+			<< ": got " << int(got) << ", expected " << int(expected) << "\n";
+		++Failures;
+	}
+}
+
+} // namespace
+
+int main()
+{
+	using vkrhi::LightRayMode;
+
+	// Default: one ray when a temporal upscaler averages the frames, adaptive otherwise (unchanged).
+	Expect(nullptr, true, LightRayMode::One);
+	Expect(nullptr, false, LightRayMode::Adaptive);
+	Expect("", true, LightRayMode::One);
+	Expect("", false, LightRayMode::Adaptive);
+
+	// Forced modes for comparison, with or without a temporal upscaler.
+	Expect("1", true, LightRayMode::One);
+	Expect("1", false, LightRayMode::One);
+	Expect("2", true, LightRayMode::Adaptive);
+	Expect("2", false, LightRayMode::Adaptive);
+	Expect("4", true, LightRayMode::Four);
+	Expect("4", false, LightRayMode::Four);
+	Expect("8", false, LightRayMode::Four);
+
+	// Anything else falls back to the default.
+	Expect("0", true, LightRayMode::One);
+	Expect("3", false, LightRayMode::Adaptive);
+	Expect("abc", false, LightRayMode::Adaptive);
+
+	// The values are params.y of rt_dynlight.comp.
+	if (int(LightRayMode::Four) != 0 || int(LightRayMode::Adaptive) != 1 || int(LightRayMode::One) != 2) {
+		std::cerr << "LightRayMode values no longer match rt_dynlight.comp\n";
+		++Failures;
+	}
+	return Failures == 0 ? 0 : 1;
+}

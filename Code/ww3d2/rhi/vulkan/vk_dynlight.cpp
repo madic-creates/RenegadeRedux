@@ -23,10 +23,11 @@
 ** level's lights in the RT light buffer (header: previous_eye.w = their count) and stay out of the
 ** light grid. One compute pass at render resolution, after the other lighting passes and before the
 ** volumetric fog: per pixel the primary ray's surface (texture albedo, vertex normal) and one shadow ray
-** per light. Runs only on frames with dynamic lights.
+** per light (one to four per glowing surface, vk_light_rays.h). Runs only on frames with dynamic lights.
 */
 
 #include "vk_device.h"
+#include "vk_light_rays.h"
 #include "rt_dynlight_comp.h"
 
 #include <cstdlib>
@@ -71,10 +72,12 @@ void Device::Rt_Dynamic_Light_Pass(VkCommandBuffer cmd)
 	}
 	Init_Layout(cmd, RtOutput);
 	constants.params[0] = DynamicLightStrength;
-	// OPENW3D_RT_LIGHT_RAYS=4: always four shadow rays per glowing surface (default: two, the other two only in its penumbra).
-	static const bool all_rays = getenv("OPENW3D_RT_LIGHT_RAYS") != nullptr && atoi(getenv("OPENW3D_RT_LIGHT_RAYS")) >= 4;
-	constants.params[1] = all_rays ? 0.0f : 1.0f;
-	constants.eye[3] = Temporal_Active() ? float(RtFrameCounter & 1023) : 0.0f;
+	// Shadow rays per glowing surface (vk_light_rays.h): one when a temporal upscaler averages the frames, adaptive
+	// otherwise; OPENW3D_RT_LIGHT_RAYS=1|2|4 forces a mode for comparison.
+	static const char *const forced_rays = getenv("OPENW3D_RT_LIGHT_RAYS");
+	const bool temporal = Temporal_Active();
+	constants.params[1] = float(int(Select_Light_Ray_Mode(forced_rays, temporal)));
+	constants.eye[3] = temporal ? float(RtFrameCounter & 1023) : 0.0f;
 	GpuImage &relief = Rocks != nullptr && Object_Motion_Attached() ? ObjectMotion : DummyTexture;
 	if (Rt_In_Place()) {
 		Rt_Dispatch(cmd, RtDynLightInPlace, &constants, SceneColor, SceneColor, relief);
