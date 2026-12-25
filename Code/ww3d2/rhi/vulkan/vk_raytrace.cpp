@@ -467,6 +467,7 @@ bool Device::Create_Rt_Resources(void)
 	RtRelightDebug = env_int("OPENW3D_RT_RELIGHT_DEBUG", 0, 0, 4);
 	// Surface detail on prelit geometry comes with the bump map option (with or without relighting).
 	RtRelightBump = env_float("OPENW3D_RT_RELIGHT_BUMP", BumpStrength > 0.0f ? 8.0f * BumpStrength : 0.0f, 0.0f, 20.0f);
+	RtRelightDetailOnly = env_int("OPENW3D_RT_RELIGHT_DETAIL_ONLY", 1, 0, 1) != 0;
 	RtDenoisePasses = env_int("OPENW3D_RT_DENOISE", RtDenoisePasses, 0, 5);
 	RtSunAngle = env_float("OPENW3D_RT_SUN_ANGLE", RtSunAngle, 0.0f, 0.2f);
 	// Fixed settings of the lighting pass as specialization constants (ids 0..2).
@@ -489,15 +490,18 @@ bool Device::Create_Rt_Resources(void)
 		const VkSpecializationInfo mode_spec = { 1, &mode_entry, sizeof(mode), &mode };
 		RtGiDenoisePipeline = Rt_Compute_Pipeline(Dev, RtLayout, rt_denoise_comp_spv, sizeof(rt_denoise_comp_spv), &mode_spec);
 		RtGiApplyPipeline = Rt_Compute_Pipeline(Dev, RtLayout, rt_gi_apply_comp_spv, sizeof(rt_gi_apply_comp_spv));
-		struct { int32_t samples; float range; float sun_angle; float bump; } relight_data = { RtRelightSamples, RtGiRange, RtSunAngle, RtRelightBump };
-		const VkSpecializationMapEntry relight_entries[4] = { { 0, 0, 4 }, { 1, 4, 4 }, { 2, 8, 4 }, { 3, 12, 4 } };
-		const VkSpecializationInfo relight_spec = { 4, relight_entries, sizeof(relight_data), &relight_data };
+		struct { int32_t samples; float range; float sun_angle; float bump; int32_t detail_only; } relight_data = { RtRelightSamples, RtGiRange, RtSunAngle, RtRelightBump, 0 };
+		const VkSpecializationMapEntry relight_entries[5] = { { 0, 0, 4 }, { 1, 4, 4 }, { 2, 8, 4 }, { 3, 12, 4 }, { 4, 16, 4 } };
+		const VkSpecializationInfo relight_spec = { 5, relight_entries, sizeof(relight_data), &relight_data };
 		RtRelightPipeline = Rt_Compute_Pipeline(Dev, RtLayout, rt_relight_comp_spv, sizeof(rt_relight_comp_spv), &relight_spec);
+		relight_data.detail_only = 1;
+		RtRelightDetailInPlace = Rt_Compute_Pipeline(Dev, RtLayout, rt_relight_comp_spv, sizeof(rt_relight_comp_spv), &relight_spec);
 		RtRelightApplyPipeline = Rt_Compute_Pipeline(Dev, RtLayout, rt_relight_apply_comp_spv, sizeof(rt_relight_apply_comp_spv));
 	}
 	if (RtLightingPipeline == VK_NULL_HANDLE || RtDenoisePipeline == VK_NULL_HANDLE || RtCompositePipeline == VK_NULL_HANDLE ||
 		RtReflectPipeline == VK_NULL_HANDLE || RtGiPipeline == VK_NULL_HANDLE || RtGiDenoisePipeline == VK_NULL_HANDLE || RtGiApplyPipeline == VK_NULL_HANDLE ||
-		RtRelightPipeline == VK_NULL_HANDLE || RtRelightApplyPipeline == VK_NULL_HANDLE || !Create_Surface_Pipelines()) {
+		RtRelightPipeline == VK_NULL_HANDLE || RtRelightApplyPipeline == VK_NULL_HANDLE || RtRelightDetailInPlace == VK_NULL_HANDLE ||
+		!Create_Surface_Pipelines()) {
 		Log("RT: lighting pipeline creation failed%c", 10);
 		return false;
 	}
@@ -595,7 +599,7 @@ void Device::Destroy_Rt_Resources(void)
 		Rt_Destroy_Buffer(frame.Smoke, false);
 	}
 	RtQueryPool = VK_NULL_HANDLE;
-	for (VkPipeline *pipeline : { &RtLightingPipeline, &RtDenoisePipeline, &RtCompositePipeline, &RtReflectPipeline, &RtGiPipeline, &RtGiDenoisePipeline, &RtGiApplyPipeline, &RtRelightPipeline, &RtRelightApplyPipeline }) {
+	for (VkPipeline *pipeline : { &RtLightingPipeline, &RtDenoisePipeline, &RtCompositePipeline, &RtReflectPipeline, &RtGiPipeline, &RtGiDenoisePipeline, &RtGiApplyPipeline, &RtRelightPipeline, &RtRelightApplyPipeline, &RtRelightDetailInPlace }) {
 		if (*pipeline) vkDestroyPipeline(Dev, *pipeline, nullptr);
 		*pipeline = VK_NULL_HANDLE;
 	}
@@ -2241,6 +2245,8 @@ void Device::Rt_Gi_Passes(VkCommandBuffer cmd)
 **                     the baked light there (vertex colour) -> RtRelightBaked
 **   rt_denoise        GI mode over RtRelight
 **   rt_relight_apply  colour x mix(1, new / baked, strength) -> RtOutput, copied over the world image
+** Relighting off (surface detail only) with an HDR world image: one pass, rt_relight.comp DETAIL_ONLY, scales the
+** bumped and rock pixels of the world image in place (no rays, no denoiser, no apply pass, no light images).
 */
 void Device::Rt_Relight_Passes(VkCommandBuffer cmd)
 {
@@ -2255,11 +2261,18 @@ void Device::Rt_Relight_Passes(VkCommandBuffer cmd)
 	Init_Layout(cmd, RtRelightBaked);
 	constants.eye[3] = Temporal_Active() ? float(RtFrameCounter & 1023) : 0.0f;
 	constants.sun[3] = SunValid ? 1.0f : 0.0f;
+	GpuImage &relief = Rocks != nullptr && Object_Motion_Attached() ? ObjectMotion : DummyTexture;		// normals of rock (vk_rocks.cpp)
+	if (RtRelightStrength <= 0.0f && RtRelightDetailOnly && RtRelightDebug == 0 && Rt_In_Place()) {
+		constants.params[0] = 0.0f;
+		memcpy(&constants.params[2], &RtGlobalAmbient, 4);
+		Rt_Dispatch(cmd, RtRelightDetailInPlace, &constants, SceneColor, SceneColor, relief);
+		Rt_Mark(cmd, "relight rays", true);
+		return;
+	}
 	constants.params[0] = RtRelightStrength;
 	constants.params[1] = float(RtRelightDebug);
 	memcpy(&constants.params[2], &RtGlobalAmbient, 4);		// raw D3DCOLOR bits: radiance of rays that miss (sky)
 	constants.params[3] = RtRelightExposure;
-	GpuImage &relief = Rocks != nullptr && Object_Motion_Attached() ? ObjectMotion : DummyTexture;		// normals of rock (vk_rocks.cpp)
 	const RtFrameData &frame = RtFrames[FrameIndex];
 	const bool stats = frame.Stats.Buffer != VK_NULL_HANDLE && frame.StatsRead.Buffer != VK_NULL_HANDLE;
 	if (stats) {

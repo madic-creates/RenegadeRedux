@@ -69,7 +69,7 @@ RTX 5060 Ti, 3440x1440, Proton, C&C_Field spawn point, no fighting.
 Findings:
 - GPU-bound in every run; the CPU needs about 2.8 ms per frame.
 - The `lights` pass (dynamic and emissive lights, `rt_dynlight.comp`) is the largest single pass even with no fighting: 1.8-2.0 ms at 2293x960, 4.06 ms native, about 40 % of the native GPU frame. Its cost is the four shadow rays per glowing surface (up to 24 surfaces).
-- `relight rays` still runs with relighting off: that is the surface detail (bump maps on prelit geometry), which shares the pass; the shader returns before any ray at strength 0.
+- `relight rays` still runs with relighting off: that is the surface detail (bump maps on prelit geometry), which shares the pass; the shader returns before any ray at strength 0. Since 2026-12-25 that case is one in-place pass (see below).
 
 ## Cross build with DLSS vs release (2026-12-25)
 
@@ -98,3 +98,17 @@ Cross build with Streamline 2.14.16 headers (`rrtest.py fetch-sdk`), own `openw3
 The cross build matches the MSVC release with four rays, so the gain is the change itself: the pass costs 44 % less, the frame about 20 % less at this resolution.
 
 Image check: `rendiff.py` of C&C_Field captures (8 views, same settings) against `OPENW3D_RT_LIGHT_RAYS=4`: about 1.4 % of the pixels change, by at most 5 of 255; mean error at most 0.012, which two runs of the same build also show (animated objects).
+
+## Surface detail without relighting (2026-12-25)
+
+Relighting off, bump maps on (`--rt-relight off`, `OPENW3D_RT_RELIGHT_BUMP=8`): one in-place `rt_relight.comp` pass instead of rays pass + apply pass (docs/RHI_DESIGN.md). Same hardware and spot, cross build with the tool, other settings the player's own. Old = the commit before, new = this change; "relight" is the apply pass (it lands in that profile mark).
+
+| Run | Frame | p99 | RT total | `relight rays` | `relight` |
+|---|---:|---:|---:|---:|---:|
+| Native 3440x1440, old | 6.30 / 6.31 ms | 6.9 / 6.8 ms | 4.10 / 4.12 ms | 0.38 / 0.39 ms | 0.10 ms |
+| Native, new, `OPENW3D_RT_RELIGHT_DETAIL_ONLY=0` | 6.29 ms | 6.8 ms | 4.10 ms | 0.38 ms | 0.10 ms |
+| Native, new | 6.17 / 6.19 ms | 6.6 / 6.6 ms | 4.00 / 4.01 ms | 0.39 / 0.39 ms | 0 |
+| TAAU 67 % (2305x965), old | 3.73 ms | 4.0 ms | 2.03 ms | 0.22 ms | 0.08 ms |
+| TAAU 67 %, new | 3.63 ms | 3.8 ms | 1.93 ms | 0.20 ms | 0 |
+
+Two runs each where two numbers are given. Gain: about 0.1 ms of GPU time at both resolutions (the apply pass and the image writes), 0.12 ms per frame native. Image check: `rrtest.py diff` of captures old vs new with two captures of the old build as noise reference: every view within noise, mean error at most 0.011, single pixels by 1/255 on the static spawn views.

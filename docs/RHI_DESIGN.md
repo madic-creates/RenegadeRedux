@@ -630,6 +630,7 @@ consumes them, both as the vendor-neutral fallback and to validate the inputs.
     included) is applied per pixel after the denoiser. Panel seams and floor markings get relief; above
     ~15 distant floors turn grainy.
   - Debug views (`OPENW3D_RT_RELIGHT_DEBUG`): 1 new light, 2 ratio, 3 baked light, 4 detail factor.
+  - Relighting off, bump maps on: one in-place pass instead (see "Surface detail without relighting" below).
   - Cost: below the noise of the RT timer at 720p (RT total 0.4–1.9 ms per view either way). Regressions
     with it off are unchanged; the validation layer reports nothing new with it on.
   - Not done: converting Lightscape light data (the level's W3D lights are used as they are) and real
@@ -1255,6 +1256,15 @@ DLSS's 2293x960. Measured with the recipe in `docs/BENCHMARK.md`.
   runs of the same build (animated objects).
 - Built and measured with the Linux cross build (`docs/LINUX_CROSS_BUILD.md`); with four rays it matches the MSVC release
   (10.0 vs 10.2 ms, "lights" 4.00 vs 4.06 ms).
+
+## Surface detail without relighting (2026-12-25)
+
+With relighting off but bump maps on (`OPENW3D_RT_RELIGHT_BUMP` > 0), `Rt_Relight_On()` is still true for the surface detail of prelit geometry. Before, that ran the full relight chain at strength 0: `rt_relight.comp` returned before any ray but still wrote the light image and the baked light / detail image for every pixel, and `rt_relight_apply.comp` read three images over the whole screen to multiply by the detail factor (profile marks "relight rays" 0.38 ms and "relight" 0.10 ms at 3440x1440).
+
+- **Change:** with an HDR world image (`Rt_In_Place()`) and no debug view, a second specialization of `rt_relight.comp` (`DETAIL_ONLY`, constant id 4, pipeline `RtRelightDetailInPlace`) does it in one pass: it scales the world image in place for bumped and rock pixels only; every other pixel returns without a write and without walking the light grid. The light pick (one hash per light) is skipped. No denoiser, no apply pass, no light images written. The end of the apply (reactive share kept, highlight roll-off) moved to `rt_relight_finish.glsl`, shared by both shaders.
+- **Switch:** `OPENW3D_RT_RELIGHT_DETAIL_ONLY=0` goes through the full passes as before. Without HDR (no storage world image) or with `OPENW3D_RT_RELIGHT_DEBUG` the old path runs.
+- **Result:** relight passes 0.48 -> 0.39 ms native, 0.30 -> 0.20 ms with TAAU at 67 %; frame 6.30 -> 6.18 ms native (numbers in `docs/BENCHMARK.md`). The remaining 0.39 ms is the detail itself (surface, material and triangle fetches, four texture taps, the cell's lights), now mostly on bumped terrain.
+- **Image:** captures of C&C_Field match the old path within run-to-run noise (single pixels by 1/255 where nothing animates).
 
 ## Verification
 

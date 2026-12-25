@@ -579,6 +579,8 @@ private:
 	// recomputed (sun, level lights, one bounce) and the pixel rescaled by new / baked light.
 	VkPipeline RtRelightPipeline = VK_NULL_HANDLE;		// rt_relight.comp -> RtRelight[0] (light), RtRelightBaked
 	VkPipeline RtRelightApplyPipeline = VK_NULL_HANDLE;	// rt_relight_apply.comp
+	VkPipeline RtRelightDetailInPlace = VK_NULL_HANDLE;	// rt_relight.comp DETAIL_ONLY: surface detail straight into the world image
+	bool RtRelightDetailOnly = true;	// OPENW3D_RT_RELIGHT_DETAIL_ONLY=0: relighting off goes through the full passes as before
 	GpuImage RtRelight[2];			// render res, RGBA16F: rgb light (FFP units), a view distance (-1: not relit)
 	GpuImage RtRelightBaked;		// render res, RGBA16F: rgb baked light (vertex colour)
 	float RtRelightStrength = 0.0f;	// OPENW3D_RT_RELIGHT: 0 off, 1 full replacement of the bake

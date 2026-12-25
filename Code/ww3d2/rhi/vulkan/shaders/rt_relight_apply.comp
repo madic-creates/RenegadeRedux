@@ -21,6 +21,7 @@ layout(set = 0, binding = 4) uniform sampler2D relit;
 layout(set = 0, binding = 5, rgba16f) uniform readonly image2D baked_light;
 
 layout(set = 0, binding = 7) uniform sampler2D reactive;	// how much blended things cover each pixel; 1x1: unknown
+#include "rt_relight_finish.glsl"
 
 layout(set = 1, binding = 4, std430) buffer RtRelightStats { uint new_sum; uint baked_sum; uint samples; } stats;
 
@@ -66,17 +67,6 @@ void main()
 		imageStore(result, p, vec4(found ? clamp(shown, 0.0, 1.0) : dim, 1.0));
 		return;
 	}
-	vec3 lit = color.rgb * mix(vec3(1.0), ratio, pc.params.x) * detail;
-	// Glass, smoke and glows in front were not lit by the old bake: keep their share as it is.
-	ivec2 covered = textureSize(reactive, 0);
-	if (covered.x > 1 && all(lessThan(p, covered))) {
-		lit = mix(lit, color.rgb, clamp(texelFetch(reactive, p, 0).r * 1.1, 0.0, 1.0));
-	}
-	// Pale rock and concrete in the sun: roll the brightness the new light adds off below white.
-	float before = dot(color.rgb, LUMA), after = dot(lit, LUMA), knee = max(before, 0.5);
-	if (after > knee) {
-		lit *= (knee + 0.35 * (1.0 - exp(-(after - knee) / 0.35))) / after;
-	}
-	color.rgb = lit;
+	color.rgb = rt_relight_finish(p, color.rgb, color.rgb * mix(vec3(1.0), ratio, pc.params.x) * detail);
 	imageStore(result, p, color);
 }

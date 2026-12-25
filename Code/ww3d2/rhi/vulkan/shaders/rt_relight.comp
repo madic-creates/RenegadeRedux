@@ -23,6 +23,9 @@
 // unshadowed direct light (sun + the cell's lights) with the bumped normal over that with the smooth one,
 // ambient included, per pixel after the denoiser (which would blur it). BUMP = 0: off.
 // rt_relight_apply rescales the pixel by new / baked.
+// DETAIL_ONLY (relighting off, surface detail on; vk_raytrace.cpp, with an HDR world image): no rays, no denoiser
+// and no apply pass; the bumped and rock pixels are scaled by their detail factor right here, in place ('result'
+// is the world image). The others keep their colour and get no write.
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
@@ -30,6 +33,7 @@ layout(constant_id = 0) const int SAMPLES = 4;
 layout(constant_id = 1) const float RANGE = 30.0;
 layout(constant_id = 2) const float SUN_ANGLE = 0.02;
 layout(constant_id = 3) const float BUMP = 8.0;
+layout(constant_id = 4) const int DETAIL_ONLY = 0;
 
 layout(set = 0, binding = 0) uniform sampler2D scene_depth;
 layout(set = 0, binding = 1) uniform accelerationStructureEXT scene;
@@ -37,6 +41,9 @@ layout(set = 0, binding = 2, rgba16f) uniform writeonly image2D result;
 layout(set = 0, binding = 3) uniform sampler2D scene_color;
 layout(set = 0, binding = 4) uniform sampler2D relief;		// rock (rock.glsl): rgb normal, a = 2 + sunlit; else a < 1.5
 layout(set = 0, binding = 5, rgba16f) uniform writeonly image2D baked_out;
+layout(set = 0, binding = 7) uniform sampler2D reactive;	// rt_relight_finish.glsl
+
+#include "rt_relight_finish.glsl"
 
 layout(push_constant) uniform Constants
 {
@@ -127,7 +134,7 @@ CellLights cell_lights(ivec2 p, vec3 world, vec3 n, vec3 relief, uint first, uin
 			continue;
 		}
 		s.total += w;
-		if (random2(p, 300u + e).x * s.total < w) {
+		if (DETAIL_ONLY == 0 && random2(p, 300u + e).x * s.total < w) {
 			s.chosen = i;
 			s.color = c;
 			s.weight = w;
@@ -185,6 +192,9 @@ float rock_detail(vec4 rock, vec3 n, float sun, float ambient, CellLights lights
 
 void none(ivec2 p)
 {
+	if (DETAIL_ONLY != 0) {
+		return;		// the world image keeps its colour
+	}
 	imageStore(result, p, vec4(0.0, 0.0, 0.0, -1.0));
 	imageStore(baked_out, p, vec4(0.0));
 }
@@ -244,6 +254,9 @@ void main()
 	vec4 rock = textureSize(relief, 0).x > 1 && !grass ? texelFetch(relief, p, 0) : vec4(0.0);
 	bool is_rock = rock.w > 1.5;
 	bool is_bumped = !is_rock && BUMP > 0.0 && m.bump_scale > 0.0 && !grass && (m.flags & RT_MATERIAL_UV) != 0u;
+	if (DETAIL_ONLY != 0 && !is_rock && !is_bumped) {
+		return;		// detail 1: unchanged
+	}
 	vec3 bent = is_rock ? rock.xyz : is_bumped ? bumped_normal(m, tri, w, to_world, normal, world, depth, vec2(p)) : normal;
 	CellLights lights = cell_lights(p, hit_point, normal, bent, first, last);
 	float detail = 1.0;
@@ -256,6 +269,11 @@ void main()
 	}
 
 	// Surface detail only (relighting off, bump maps on): no rays.
+	if (DETAIL_ONLY != 0) {
+		vec4 color = texelFetch(scene_color, p, 0);
+		imageStore(result, p, vec4(rt_relight_finish(p, color.rgb, color.rgb * detail), color.a));
+		return;
+	}
 	if (pc.params.x <= 0.0) {
 		imageStore(result, p, vec4(baked, distance));
 		imageStore(baked_out, p, vec4(baked, detail));
