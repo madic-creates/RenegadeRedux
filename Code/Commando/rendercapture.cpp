@@ -57,6 +57,9 @@
 #include "dlgevaencyclopedia.h"
 #include "menutour.h"
 #include "mapper.h"
+#include "part_buf.h"
+#include "v3_rnd.h"
+#include "crandom.h"
 #include "hanim.h"
 #include "bullet.h"
 #include "staticanimphys.h"
@@ -790,6 +793,19 @@ static void Update_Test_Blasts(int frame, bool wrap = false)
 	ExplosionManager::Create_Explosion_At(def->Get_ID(), ground + Vector3(0.0f, 0.0f, 0.2f), nullptr);
 }
 
+// Restarts every generator that explosions, particles and their textures draw from, with seeds made from
+// the frame number. Called each fixed-step frame of the level, so the same frame of two runs gets the same
+// random numbers however many were drawn while the menu and the level loaded (that number varies).
+void Seed_Effect_Randoms(int frame)
+{
+	const unsigned seed = 12345u + unsigned(frame) * 2654435761u;
+	srand(seed);										// WWMath::Random_Float: camera shake, debris, sounds
+	Vector3Randomizer::Randomizer.Seed(seed ^ 0x5bd1e995u);	// emitter positions and velocities
+	ParticleBufferClass::Seed_Random(seed ^ 0x27d4eb2fu);		// per-particle color, size, rotation, frame tables
+	RandomTextureMapperClass::Seed_Random(seed ^ 0x165667b1u);	// random UV mappers (fire, smoke)
+	FreeRandom.Seed(seed ^ 0x9e3779b9u);				// blast orientation and other visual-only picks
+}
+
 void Write_Manifest(void)
 {
 	std::ofstream out(std::filesystem::path(OutDir) / "capture.txt");
@@ -1034,6 +1050,9 @@ void RenderCaptureClass::Think(void)
 		}
 
 		case CaptureState::SETTLE:
+			if (!NetTest::Wanted()) {	// fixed time steps (a net test runs in real time)
+				Seed_Effect_Randoms(StateFrames);
+			}
 			Traces::Test_Step();
 			if (StateFrames == 2) {
 				Test_Resolution_Change(true);

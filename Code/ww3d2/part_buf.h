@@ -226,6 +226,9 @@ class ParticleBufferClass : public RenderObjClass
 		// Total Active Particle Buffer Count
 		static unsigned int	Get_Total_Active_Count( void )	{ return TotalActiveCount; }
 
+		// Restarts the generator of the per-particle random tables (render capture: the same effects in every run).
+		static void				Seed_Random(unsigned int seed);
+
 		// Global control of particle LOD.
 		static void				Set_LOD_Max_Screen_Size(int lod_level,float max_screen_size);
 		static float			Get_LOD_Max_Screen_Size(int lod_level);

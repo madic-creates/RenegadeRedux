@@ -96,6 +96,7 @@ class RandomClass {
 class Random2Class {
 	public:
 		Random2Class(unsigned seed=0);
+		void Seed(unsigned seed) { *this = Random2Class(seed); }	// as freshly made with this seed
 
 		operator int(void) {return(operator()());};
 		int operator() (void);
@@ -132,6 +133,7 @@ class Random2Class {
 class Random3Class {
 	public:
 		Random3Class(unsigned seed1=0, unsigned seed2=0);
+		void Seed(unsigned seed1, unsigned seed2=0) { *this = Random3Class(seed1, seed2); }	// as freshly made with these seeds
 
 		operator int(void) {return(operator()());};
 		int operator() (void);
@@ -144,7 +146,7 @@ class Random3Class {
 	protected:
 		static unsigned Mix1[20];
 		static unsigned Mix2[20];
-		int Seed;
+		int Seed1;
 		int Index;
 };
 
@@ -172,6 +174,7 @@ class Random3Class {
 class Random4Class {
 	public:
 		Random4Class(unsigned int seed=4357);
+		void Seed(unsigned int seed) { *this = Random4Class(seed); }	// as freshly made with this seed
 
 		operator int(void) {return(operator()());};
 		int operator() (void);

@@ -78,6 +78,11 @@ float ParticleBufferClass::LODMaxScreenSizes[17] = {
 static Random4Class rand_gen;
 static constexpr float oo_intmax = 1.0f / (float)INT_MAX;
 
+void ParticleBufferClass::Seed_Random(unsigned int seed)
+{
+	rand_gen.Seed(seed);
+}
+
 // Default Line Emitter Properties
 static const W3dEmitterLinePropertiesStruct _DefaultLineEmitterProps=
 { 0,0,0.0f,1.5f,1.0f,0.0f,0.0f,0,0,0,0,0,0,0,0,0 };

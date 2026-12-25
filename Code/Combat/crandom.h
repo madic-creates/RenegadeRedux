@@ -60,6 +60,9 @@ public:
 	CRandom( void )		{}
 	~CRandom( void )		{}
 
+	// Restart the sequence, as a generator freshly made with this seed
+	inline void Seed( unsigned seed )	{ Generator.Seed( seed ); }
+
 	// Get a random 32 bit int integer
 	inline int Get_Int( void )		{ return Generator(); }
 

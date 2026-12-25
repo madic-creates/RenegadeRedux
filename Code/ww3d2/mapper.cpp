@@ -872,6 +872,11 @@ RandomTextureMapperClass::RandomTextureMapperClass(const RandomTextureMapperClas
 	randomize();
 }
 
+void RandomTextureMapperClass::Seed_Random(unsigned int seed)
+{
+	rand4.Seed(seed);
+}
+
 void RandomTextureMapperClass::randomize(void)
 {
 	CurrentAngle=2*WWMATH_PI*rand4.Get_Float();

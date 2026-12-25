@@ -438,6 +438,9 @@ public:
 	RandomTextureMapperClass(const INIClass &ini, const char *section, unsigned int stage);
 	RandomTextureMapperClass(const RandomTextureMapperClass & src);
 
+	// Restarts the generator all random mappers share (render capture: the same effects in every run).
+	static void Seed_Random(unsigned int seed);
+
 	virtual int	Mapper_ID(void) const override { return MAPPER_ID_RANDOM;}
 
 	virtual TextureMapperClass *Clone(void) const override { return NEW_REF( RandomTextureMapperClass, (*this)); }

@@ -908,7 +908,9 @@ void CombatManager::Render()
 	if ( MultiplayRenderingAllowed ) {
 		SystemInfoLog::Record_Frame();
 
-		{
+		// A camera fixed by the render capture harness stays fixed: blasts must not shake it, or
+		// the captures of two runs (and of two builds) differ at every edge.
+		if ( !MainCamera->Has_Capture_Override() ) {
 			WWPROFILE( "Camera Shakes" );
 			COMBAT_SCENE->Apply_Camera_Shakes (*MainCamera);
 		}

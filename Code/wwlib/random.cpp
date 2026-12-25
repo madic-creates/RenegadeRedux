@@ -275,7 +275,7 @@ unsigned Random3Class::Mix2[20] = {
  *   05/20/1997 JLB : Created.                                                                 *
  *=============================================================================================*/
 Random3Class::Random3Class(unsigned seed1, unsigned seed2) :
-	Seed(seed1),
+	Seed1(seed1),
 	Index(seed2)
 {
 }
@@ -298,7 +298,7 @@ Random3Class::Random3Class(unsigned seed1, unsigned seed2) :
  *=============================================================================================*/
 int Random3Class::operator() (void)
 {
-	int loword = Seed;
+	int loword = Seed1;
 	int hiword = Index++;
 	for (int i = 0; i < 4; i++) {
 		int hihold  = hiword;
