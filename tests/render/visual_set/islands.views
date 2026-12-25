@@ -1,0 +1,13 @@
+# Visual test set views: name eye_x eye_y eye_z target_x target_y target_z (rendercapture.cpp --capture-views).
+# C&C_Islands, the reference map. Sunset sky, sea, palms, grass, rock outcrops.
+# beach_n is the camera of the earlier Islands benches (docs/BENCHMARK.md).
+islands_beach_n 20 -185 25 20 -60 -2
+islands_shore_water 20 -150 3 60 -200 0
+islands_cliff_rock -35 -105 8 -35 -56 8
+islands_foliage 20 -140 4 20 -100 3
+islands_distance_haze -129 45 15 60 -60 0
+islands_sky_sun -60 0 10 -200 -150 30
+islands_gdi_ref -62 50 5 -90 70 5
+islands_wf_exterior -45 8 4 -70 18 4
+islands_nod_ref -72 -168 5 -100 -191 5
+islands_shadow_wall -80 60 1.7 -88 68 1.6

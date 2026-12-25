@@ -1,0 +1,19 @@
+{
+  "entries": [
+    {"key": "islands", "map": "C&C_Islands.mix", "views": "islands.views",
+     "note": "reference map: sunset sky, sea and shore, palms and grass, rock, GDI and Nod buildings"},
+    {"key": "field", "map": "C&C_Field.mix", "views": "field.views",
+     "note": "open terrain; renders as dusk/night (daylight 0.98), not day"},
+    {"key": "snow", "map": "C&C_Glacier_Flying.mix", "views": "snow.views",
+     "note": "ice and snow ground in an ice cave with overhangs and light shafts (no open sky); kept over C&C_Under, whose outside shows no snow"},
+    {"key": "interior", "map": "C&C_Field.mix", "views": "interior.views",
+     "note": "inside base buildings: barracks doorway from outside and inside, barracks hall, refinery, weapons factory, Nod refinery"},
+    {"key": "effects", "map": "C&C_Field.mix", "views": "effects.views",
+     "env": {
+       "OPENW3D_CAPTURE_BLASTS": "30 5 Explosion_Tank_01,Explosion_Shell_Heavy,Explosion_Rocket_Light,Explosion_Grenade_01,Explosion_Barrel_Fuel,Ground Explosion 01,Explosion_Shell_Artillery,Explosion_Rocket_SAM",
+       "OPENW3D_CAPTURE_SEQUENCE": "35 8 8",
+       "OPENW3D_CAPTURE_EFFECTS_AT": "45 -27"
+     },
+     "note": "the heavy fight of docs/BENCHMARK.md, one blast every 5 frames from frame 30: explosions, fire, smoke and dynamic lights; 8 frames seq_000..seq_007 (every 8 frames, the last ones after the blasts: smoke and fire) from the camera of effects.views"}
+  ]
+}

@@ -1,0 +1,11 @@
+# Visual test set views: name eye_x eye_y eye_z target_x target_y target_z (rendercapture.cpp --capture-views).
+# C&C_Glacier_Flying: ice and snow ground, ice cave walls and overhangs, light shafts.
+snow_gdi_ref 40 -100 5 12 -117 5
+snow_wf_exterior 95 -20 5 115 -42 5
+snow_agt 55 -60 5 76 -81 9
+snow_guard_tower 40 -125 4 25.8 -140 7
+snow_ground_closeup 50 -110 2.5 47 -106 0
+snow_obelisk -30 70 4 -47 86 15
+snow_overhang_light 60 -60 3 60 0 40
+snow_distance 60 -80 12 0 60 0
+snow_nod_ref -15 112 4 -39 122 5

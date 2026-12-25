@@ -1,0 +1,4 @@
+# Visual test set views: name eye_x eye_y eye_z target_x target_y target_z (rendercapture.cpp --capture-views).
+# C&C_Field fight: only the first view is used, as the fixed camera of the OPENW3D_CAPTURE_SEQUENCE frames
+# (seq_000.tga ...); the blasts go off at OPENW3D_CAPTURE_EFFECTS_AT, in the middle of this view.
+effects_fight 64 -50 7 45 -27 2

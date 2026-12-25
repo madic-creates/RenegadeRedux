@@ -1,0 +1,11 @@
+# Visual test set views: name eye_x eye_y eye_z target_x target_y target_z (rendercapture.cpp --capture-views).
+# C&C_Field, open terrain. Renders as dusk/night (daylight 0.98), not day.
+field_gdi_ref_sun 58 -42 4 31 -12 5
+field_wf_exterior 98 -98 6 72 -75 5
+field_agt_tower 2 -88 4 26 -63 9
+field_ground_closeup 60 -40 2.5 57 -36 0
+field_shadow_wall 42 -30 1.7 34 -20 1.6
+field_nod_shadow_corner -8 20 3 -20 34 3
+field_obelisk -44 28 3 -58 43 12
+field_distance_haze 100 -110 25 -40 40 0
+field_sky 83 -45 3 83 0 40
