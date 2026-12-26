@@ -184,6 +184,7 @@ static const struct { int Id; RhiEnhancement Which; } VisualUpgradeChecks[] = {
 	{ IDC_MATERIALS_CHECK, RhiEnhancement::MATERIALS },
 	{ IDC_DETAIL_TEXTURES_CHECK, RhiEnhancement::DETAIL_TEXTURES },
 	{ IDC_LENS_CHECK, RhiEnhancement::LENS },
+	{ IDC_SHARPEN_CHECK, RhiEnhancement::SHARPEN },
 };
 
 // FOV (0 = original in its right proportions, 1 = original stretched from 4:3), HUD scale (percent, 0 = automatic) and frame limit (0 = off) choices.
@@ -938,7 +939,7 @@ DlgConfigEnhancementsTabClass::On_Destroy (void)
 ////////////////////////////////////////////////////////////////
 //
 //	DlgConfigVisualUpgradeTabClass (OpenW3D): the visual upgrade
-// options (rhi_enhancements.h FILMIC .. LENS), all at the next start.
+// options (rhi_enhancements.h FILMIC .. SHARPEN), all at the next start.
 //
 ////////////////////////////////////////////////////////////////
 DlgConfigVisualUpgradeTabClass::DlgConfigVisualUpgradeTabClass (void)	:

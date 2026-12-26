@@ -1,0 +1,40 @@
+#version 450
+
+// Sharpening (RhiEnhancement::SHARPEN, vk_sharpen.h): the wide luma blur of the Clarity step, separable, at half
+// the output resolution. Pass 0 (params.x = 0) reads the finished colour image and blurs the luma horizontally; a
+// half-resolution pixel centre falls on the corner of four output pixels, so the linear sampler averages them.
+// Pass 1 (params.x = 1) blurs the result vertically. Weights: Clarity_Blur_Weights (CLARITY_TAPS, CLARITY_SIGMA).
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform sampler2D source;		// linear clamp: the colour (pass 0) or the luma (pass 1)
+layout(set = 0, binding = 2, rgba16f) uniform writeonly image2D result;
+
+layout(push_constant) uniform Constants
+{
+	vec4 size;		// x, y = output size (half resolution)
+	vec4 params;	// x = pass (0 horizontal from the colour, 1 vertical), y = tap spacing in output pixels (CLARITY_OFFSET)
+} pc;
+
+const int TAPS = 7;			// CLARITY_TAPS
+const float SIGMA = 3.5;	// CLARITY_SIGMA
+const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
+
+void main()
+{
+	ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+	if (p.x >= int(pc.size.x) || p.y >= int(pc.size.y)) {
+		return;
+	}
+	vec2 uv = (vec2(p) + 0.5) / pc.size.xy;
+	bool first = pc.params.x < 0.5;
+	vec2 step_uv = (first ? vec2(1.0 / pc.size.x, 0.0) : vec2(0.0, 1.0 / pc.size.y)) * pc.params.y;
+	float sum = 0.0, weights = 0.0;
+	for (int i = -TAPS; i <= TAPS; ++i) {
+		float w = exp(-float(i * i) / (2.0 * SIGMA * SIGMA));
+		vec3 c = textureLod(source, uv + step_uv * float(i), 0.0).rgb;
+		sum += w * (first ? dot(clamp(c, 0.0, 1.0), LUMA) : c.r);
+		weights += w;
+	}
+	imageStore(result, p, vec4(sum / weights));
+}

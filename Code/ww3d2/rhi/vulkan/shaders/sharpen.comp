@@ -1,0 +1,94 @@
+#version 450
+
+// Sharpening (RhiEnhancement::SHARPEN, vk_sharpen.h has the CPU reference of every formula here): on the finished
+// world image after the upscaler, before the HUD.
+//   1. Clarity: Hard Light blend of each pixel with the grey layer 0.5 + (luma - blurred luma) / 2 (blur from
+//      sharpen_blur.comp), dark side pushed by CLARITY_DARK_INTENSITY, only in the blend-if luma range.
+//   2. CAS (AMD FidelityFX Contrast Adaptive Sharpening, MIT; the non-scaling 3x3 filter) over the Clarity result:
+//      every one of the nine taps gets its Clarity first, so no full-resolution intermediate image is needed.
+// Pixels left of params.w keep the input (OPENW3D_SHARPEN_SPLIT: side-by-side check in one frame).
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform sampler2D colour;		// point clamp, output size (texelFetch)
+layout(set = 0, binding = 4) uniform sampler2D blurred;	// linear clamp, half size, blurred luma in .r
+layout(set = 0, binding = 2, rgba16f) uniform writeonly image2D result;
+
+layout(push_constant) uniform Constants
+{
+	vec4 size;		// x, y = output size
+	vec4 params;	// x = Clarity strength 0..1, y = CAS sharpness 0..1, z = CAS on (1) / off (0), w = split x in pixels
+} pc;
+
+const float DARK_INTENSITY = 0.40;			// CLARITY_DARK_INTENSITY
+const float LIGHT_INTENSITY = 0.0;			// CLARITY_LIGHT_INTENSITY
+const float BLEND_IF_DARK = 50.0 / 255.0;	// CLARITY_BLEND_IF_DARK
+const float BLEND_IF_LIGHT = 205.0 / 255.0;	// CLARITY_BLEND_IF_LIGHT
+const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
+
+vec3 fetch(ivec2 q)
+{
+	q = clamp(q, ivec2(0), ivec2(pc.size.xy) - 1);
+	return clamp(texelFetch(colour, q, 0).rgb, 0.0, 1.0);
+}
+
+// Clarity_Blend_If
+float blend_if(float luma)
+{
+	float dark = smoothstep(BLEND_IF_DARK * 0.5, BLEND_IF_DARK * 1.5, luma);
+	float room = 1.0 - BLEND_IF_LIGHT;
+	return dark * (1.0 - smoothstep(1.0 - room * 1.5, 1.0 - room * 0.5, luma));
+}
+
+// Clarity_Pixel
+vec3 clarity(vec3 c, ivec2 q)
+{
+	if (pc.params.x <= 0.0) {
+		return c;
+	}
+	q = clamp(q, ivec2(0), ivec2(pc.size.xy) - 1);
+	float blur = textureLod(blurred, (vec2(q) + 0.5) / pc.size.xy, 0.0).r;
+	float luma = dot(c, LUMA);
+	float s = clamp(0.5 + 0.5 * (luma - blur), 0.0, 1.0);
+	s += (smoothstep(0.0, 1.0, s) - s) * (s < 0.5 ? DARK_INTENSITY : LIGHT_INTENSITY);
+	vec3 low = 2.0 * c * s;
+	vec3 high = 1.0 - 2.0 * (1.0 - c) * (1.0 - s);
+	vec3 hard = s <= 0.5 ? low : high;
+	return clamp(c + (hard - c) * (pc.params.x * blend_if(luma)), 0.0, 1.0);
+}
+
+void main()
+{
+	ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+	if (p.x >= int(pc.size.x) || p.y >= int(pc.size.y)) {
+		return;
+	}
+	vec4 centre = texelFetch(colour, p, 0);
+	if (float(p.x) < pc.params.w) {
+		imageStore(result, p, centre);
+		return;
+	}
+	vec3 e = clarity(fetch(p), p);
+	if (pc.params.z < 0.5) {
+		imageStore(result, p, vec4(e, centre.a));
+		return;
+	}
+	vec3 a = clarity(fetch(p + ivec2(-1, -1)), p + ivec2(-1, -1));
+	vec3 b = clarity(fetch(p + ivec2( 0, -1)), p + ivec2( 0, -1));
+	vec3 c = clarity(fetch(p + ivec2( 1, -1)), p + ivec2( 1, -1));
+	vec3 d = clarity(fetch(p + ivec2(-1,  0)), p + ivec2(-1,  0));
+	vec3 f = clarity(fetch(p + ivec2( 1,  0)), p + ivec2( 1,  0));
+	vec3 g = clarity(fetch(p + ivec2(-1,  1)), p + ivec2(-1,  1));
+	vec3 h = clarity(fetch(p + ivec2( 0,  1)), p + ivec2( 0,  1));
+	vec3 i = clarity(fetch(p + ivec2( 1,  1)), p + ivec2( 1,  1));
+	// Cas_Pixel: soft min / max over the cross and the cross plus diagonals (range 0..2).
+	vec3 mn = min(min(min(d, e), min(f, b)), h);
+	vec3 mx = max(max(max(d, e), max(f, b)), h);
+	mn += min(mn, min(min(a, c), min(g, i)));
+	mx += max(mx, max(max(a, c), max(g, i)));
+	vec3 amp = sqrt(clamp(min(mn, 2.0 - mx) / max(mx, vec3(1e-5)), 0.0, 1.0));
+	float peak = -1.0 / mix(8.0, 5.0, clamp(pc.params.y, 0.0, 1.0));
+	vec3 w = amp * peak;
+	vec3 sharp = clamp((w * (b + d + f + h) + e) / (1.0 + 4.0 * w), 0.0, 1.0);
+	imageStore(result, p, vec4(sharp, centre.a));
+}

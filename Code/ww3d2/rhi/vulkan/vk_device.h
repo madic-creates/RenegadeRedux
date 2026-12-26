@@ -616,7 +616,15 @@ private:
 	void Destroy_Post_Resources(void);
 	void Post_Dispatch(VkCommandBuffer cmd, VkPipeline pipeline, GpuImage &input, GpuImage *motion, GpuImage &output,
 		const void *constants, unsigned width, unsigned height);
+	// Depth of field + motion blur, then the sharpening; returns the image to copy into the back buffer.
 	GpuImage &Post_Process(VkCommandBuffer cmd, GpuImage &input, bool motion_valid);
+	GpuImage &Post_Blur_Dof(VkCommandBuffer cmd, GpuImage &input, bool motion_valid);
+	// Sharpening (vk_sharpen.cpp, RhiEnhancement::SHARPEN, OPENW3D_SHARPEN): Clarity + CAS, the last step of Post_Process.
+	VkPipeline SharpenBlurPipeline = VK_NULL_HANDLE, SharpenPipeline = VK_NULL_HANDLE;
+	GpuImage SharpenBlur[2], SharpenOutput;	// half-size blurred luma (horizontal, vertical); output size result
+	void Create_Sharpen_Resources(void);
+	void Destroy_Sharpen_Resources(void);
+	GpuImage &Sharpen_Pass(VkCommandBuffer cmd, GpuImage &input, bool temporal);
 
 	VkDescriptorSetLayout ComputeSetLayout = VK_NULL_HANDLE;
 	VkPipelineLayout ComputeLayout = VK_NULL_HANDLE;

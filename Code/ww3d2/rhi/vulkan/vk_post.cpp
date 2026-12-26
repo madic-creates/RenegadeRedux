@@ -30,6 +30,7 @@
 ** Both read the enhancement flags every frame, so the options apply at once. Strength overrides:
 ** OPENW3D_MOTION_BLUR / OPENW3D_DOF (0..2; 0 turns the effect off, any value turns it on).
 ** Compute passes on the upscaler's push-descriptor layout (ComputeLayout); no ray tracing needed.
+** The sharpening (vk_sharpen.cpp) runs last, on what these two produce.
 */
 
 #include "vk_device.h"
@@ -91,6 +92,7 @@ bool Device::Create_Post_Resources(void)
 		Log("Motion blur / depth of field: pipeline creation failed%c", 10);
 		Destroy_Post_Resources();
 	}
+	Create_Sharpen_Resources();
 	return true;
 }
 
@@ -106,6 +108,7 @@ void Device::Destroy_Post_Resources(void)
 		Destroy_Image_Deferred(image);
 	}
 	Destroy_Image_Deferred(PostFocus);
+	Destroy_Sharpen_Resources();
 	PostFocusValid = false;
 	PostHavePrevious = false;
 }
@@ -143,6 +146,11 @@ void Device::Post_Dispatch(VkCommandBuffer cmd, VkPipeline pipeline, GpuImage &i
 }
 
 GpuImage &Device::Post_Process(VkCommandBuffer cmd, GpuImage &input, bool motion_valid)
+{
+	return Sharpen_Pass(cmd, Post_Blur_Dof(cmd, input, motion_valid), motion_valid);
+}
+
+GpuImage &Device::Post_Blur_Dof(VkCommandBuffer cmd, GpuImage &input, bool motion_valid)
 {
 	// Camera bookkeeping runs every frame, so turning motion blur on mid-game has a previous camera.
 	D3DMATRIX inverse;

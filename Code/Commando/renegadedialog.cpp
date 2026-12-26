@@ -1687,10 +1687,10 @@ static const DialogResource dialog_IDD_CONFIG_ENHANCEMENTS = {
 	controls_IDD_CONFIG_ENHANCEMENTS, ARRAYSIZE(controls_IDD_CONFIG_ENHANCEMENTS)
 };
 
-// OpenW3D: visual upgrade options (rhi_enhancements.h FILMIC .. LENS), a tab of its own so the Enhancements
+// OpenW3D: visual upgrade options (rhi_enhancements.h FILMIC .. SHARPEN), a tab of its own so the Enhancements
 // page keeps its size. Every checkbox is created hidden: the task that builds an effect adds WS_VISIBLE to its
 // checkbox, so the menu never offers an option that does nothing yet. TechOptionsMenuClass adds this tab only
-// once one checkbox is visible. Worst case, all eight visible: last row bottom 35 + 10 = 45, note 52..62, i.e.
+// once one checkbox is visible. Worst case, all nine visible: last row bottom 35 + 10 = 45, note 52..62, i.e.
 // dialog y 59 + 62 = 121, far inside the 400x300 options screen and the tab control (59..255).
 static const DialogResourceControl controls_IDD_CONFIG_VISUAL_UPGRADE[] = {
 	{ CONTROL_BUTTON,     4,   0,  84,  10, IDC_FILMIC_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Filmic look *") },
@@ -1701,6 +1701,7 @@ static const DialogResourceControl controls_IDD_CONFIG_VISUAL_UPGRADE[] = {
 	{ CONTROL_BUTTON,    92,  24,  84,  10, IDC_MATERIALS_CHECK, WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Surface materials *") },
 	{ CONTROL_BUTTON,   180,   0,  84,  10, IDC_DETAIL_TEXTURES_CHECK, WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Detail textures *") },
 	{ CONTROL_BUTTON,   180,  12,  84,  10, IDC_LENS_CHECK, WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Vignette and grain *") },
+	{ CONTROL_BUTTON,   180,  24,  84,  10, IDC_SHARPEN_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Sharpening *") },
 	{ CONTROL_STATIC,     0,  40, 265,  10, IDC_FORCED_NOTE, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("Greyed out: set by the command line or an environment variable.") },
 	{ CONTROL_STATIC,     0,  52, 265,  10, IDC_RESTART_NOTE, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("* Takes effect after restarting the game.") },
 };
