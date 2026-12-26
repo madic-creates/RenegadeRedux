@@ -869,7 +869,7 @@ output, so the menu calls it "Internal HDR, bloom". RT water is on by default to
 | Raw mouse input | `RawMouse` (0) | `--raw-mouse` | `OPENW3D_RAW_MOUSE` |
 | Headphone 3D audio | `HeadphoneAudio` (0) | `--headphone-audio` | `OPENW3D_HRTF` |
 | Room reverb | `Reverb` (0) | `--reverb` | `OPENW3D_REVERB`, `OPENW3D_REVERB_DEBUG` |
-| Explosion debris | `Debris` (0) | `--debris` | `OPENW3D_DEBRIS` (2 = from every explosion) |
+| Explosion debris | `Debris` (1, was 0 before VU-15) | `--debris` | `OPENW3D_DEBRIS` (2 = from every explosion) |
 | Generated materials | (test only) | | `OPENW3D_RT_MATERIALS=1` |
 | Texture loader threads | 1 (original) | | `OPENW3D_TEXTURE_THREADS=n` (0 = auto, 2..4) |
 | Normal-map cache | always on | | `OPENW3D_NORMAL_CACHE=0` disables |
@@ -936,6 +936,20 @@ output, so the menu calls it "Internal HDR, bloom". RT water is on by default to
   objects, not saved), live 6–10 s and sink away; at most 32 at a time. The chunks skip the LOD budget (otherwise
   particle effects lost detail), and the hook runs after the explosion is fully built. With debris
   off nothing runs, so the game is unchanged.
+  **Debris by default (2026-12-26, VU-15):** on for new installs (`DEFAULT_DEBRIS` 1 in `useroptions.cpp`; a saved
+  `Debris` 0 stays off, `--visual-defaults` takes the code default). Heavy explosions that kill no vehicle throw
+  chunks too: none below a damage radius of 4 m (bullets, grenades, light rockets keep the view clean), 4 from 4 m, one
+  more every 1.5 m, 8 from 10 m on (`Debris_Count`, `Combat/debris_rules.h`, tests in `tests/Combat/DebrisRulesTests.cpp`).
+  These pieces are drawn 2.5 times larger (`DEBRIS_HEAVY_CHUNK_SCALE`; each piece is scaled once, the copy is cached
+  and cloned per chunk, so chunks share one model) and launched 1.5 to 2 times as fast (`Debris_Heavy_Launch`), so
+  they leave the fireball, rise above it and land outside it. A first try with 2 to 4 pieces at the modelled size and
+  speed did not read in a still: at 30 m they were 10-20 pixel specks inside the fireball (review, 2026-12-26).
+  Vehicle deaths are unchanged (4 + random 0-4, big tanks 2 more, at most 8). The live cap stays 32
+  (`DEBRIS_MAX_LIVE`); at the cap the oldest chunk sinks away first. The chunk models come from the vehicle-explosion
+  containers in always.dat; an explosion that loaded none of them loads the missing container once (a short hitch the
+  first time in a session, as with `OPENW3D_DEBRIS=2`, which keeps its plain 4-8 pieces at the old size and speed).
+  In the `effects` capture the pieces show in full frames, above and beside the fireball. Still client-side
+  only, rand() stream guarded, never networked or saved. Captures `~/renegade-captures/td-7445aa/`.
 - **Ragdolls**: studied, not built. A full ragdoll needs a physics library (e.g. Jolt) and bone
   control through `HTreeClass::Capture_Bone`; estimated weeks of work and high risk.
 

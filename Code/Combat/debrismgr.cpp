@@ -16,6 +16,7 @@
 ** along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 #include "debrismgr.h"
+#include "debris_rules.h"
 #include "combat.h"
 #include "pscene.h"
 #include "rbody.h"
@@ -36,7 +37,6 @@
 
 namespace
 {
-	const int		MAX_CHUNKS			= 32;
 	const float		MIN_LIFE				= 6.0f;		// seconds of game time before sinking away
 	const float		MAX_LIFE				= 10.0f;
 	const float		SINK_SECONDS		= 1.5f;
@@ -82,6 +82,10 @@ namespace
 	const int NUM_CHUNK_MODELS = int(sizeof(CHUNK_MODELS) / sizeof(CHUNK_MODELS[0]));
 	bool ChunkModelMissing[NUM_CHUNK_MODELS] = { false };
 
+	// The pieces at DEBRIS_HEAVY_CHUNK_SCALE for heavy non-vehicle explosions, made once each (scaling copies the
+	// geometry) and cloned per chunk, so all chunks of a piece share one model. Kept for the life of the program.
+	RenderObjClass *ScaledChunkModels[NUM_CHUNK_MODELS] = { nullptr };
+
 	/*
 	** A chunk's mesh. The only difference from a plain mesh: it stays out of the predictive LOD budget.
 	** Every visible dynamic object either joins the LOD optimizer or adds its polygons to the fixed cost
@@ -107,6 +111,23 @@ namespace
 		RenderObjClass *mesh = NEW_REF(DebrisMeshClass, (*static_cast<MeshClass *>(obj)));
 		obj->Release_Ref();
 		return mesh;
+	}
+
+	// A listed piece; scaled: from its cached DEBRIS_HEAVY_CHUNK_SCALE copy (made on first use).
+	RenderObjClass * Create_Listed_Chunk(WW3DAssetManager *assets, int index, bool scaled)
+	{
+		if (!scaled) {
+			return Make_Debris_Mesh(assets->Create_Render_Obj(CHUNK_MODELS[index]));
+		}
+		if (ScaledChunkModels[index] == nullptr) {
+			RenderObjClass *proto = Make_Debris_Mesh(assets->Create_Render_Obj(CHUNK_MODELS[index]));
+			if (proto == nullptr) {
+				return nullptr;
+			}
+			proto->Scale(DEBRIS_HEAVY_CHUNK_SCALE);
+			ScaledChunkModels[index] = proto;
+		}
+		return ScaledChunkModels[index]->Clone();
 	}
 
 	// Local generator: debris must never draw from a random stream gameplay might depend on.
@@ -310,9 +331,10 @@ namespace
 	** (rand()) and costs a hitch in the middle of a fight. 1) a listed piece whose container is already
 	** loaded (a vehicle's death explosion has just loaded its own), 2) a small mesh of the dying vehicle,
 	** 3) as a last resort a listed piece loaded on demand (once per missing container; OPENW3D_DEBRIS=2
-	** tests with explosions that load none of these).
+	** tests with explosions that load none of these). scaled: the larger pieces of heavy non-vehicle
+	** explosions (no vehicle mesh then); a piece scaled once before needs no loading either.
 	*/
-	RenderObjClass * Create_Chunk_Model(RenderObjClass *source_model)
+	RenderObjClass * Create_Chunk_Model(RenderObjClass *source_model, bool scaled)
 	{
 		WW3DAssetManager *assets = WW3DAssetManager::Get_Instance();
 		if (assets == nullptr) {
@@ -321,8 +343,9 @@ namespace
 		const int start = int(Rand(0.0f, float(NUM_CHUNK_MODELS) - 0.001f));
 		for (int n = 0; n < NUM_CHUNK_MODELS; n++) {
 			int index = (start + n) % NUM_CHUNK_MODELS;
-			if (!ChunkModelMissing[index] && assets->Render_Obj_Exists(CHUNK_MODELS[index])) {
-				RenderObjClass *model = Make_Debris_Mesh(assets->Create_Render_Obj(CHUNK_MODELS[index]));
+			bool ready = scaled && ScaledChunkModels[index] != nullptr;
+			if (ready || (!ChunkModelMissing[index] && assets->Render_Obj_Exists(CHUNK_MODELS[index]))) {
+				RenderObjClass *model = Create_Listed_Chunk(assets, index, scaled);
 				if (model != nullptr) {
 					return model;
 				}
@@ -357,7 +380,7 @@ namespace
 			if (ChunkModelMissing[index]) {
 				continue;
 			}
-			RenderObjClass *model = Make_Debris_Mesh(assets->Create_Render_Obj(CHUNK_MODELS[index]));
+			RenderObjClass *model = Create_Listed_Chunk(assets, index, scaled);
 			if (model != nullptr) {
 				return model;
 			}
@@ -367,7 +390,7 @@ namespace
 		return nullptr;
 	}
 
-	void Spawn_Chunks(const Vector3 &pos, int count, float scale, const Vector3 &base_velocity, const Vector3 &spread, RenderObjClass *source_model)
+	void Spawn_Chunks(const Vector3 &pos, int count, float scale, const Vector3 &base_velocity, const Vector3 &spread, RenderObjClass *source_model, bool scaled)
 	{
 		PhysicsSceneClass *scene = PhysicsSceneClass::Get_Instance();
 		if (scene == nullptr || count <= 0) {
@@ -382,14 +405,14 @@ namespace
 		for (int i = 0; i < count; i++) {
 
 			// At the cap the oldest chunk makes room.
-			while (int(Chunks.size()) >= MAX_CHUNKS) {
+			while (int(Chunks.size()) >= DEBRIS_MAX_LIVE) {
 				DebrisChunkClass *oldest = Chunks.front();
 				oldest->Finish();
 				oldest->Release_Ref();
 				Chunks.erase(Chunks.begin());
 			}
 
-			RenderObjClass *model = Create_Chunk_Model(source_model);
+			RenderObjClass *model = Create_Chunk_Model(source_model, scaled);
 			if (model == nullptr) {
 				return;
 			}
@@ -513,8 +536,10 @@ void DebrisManager::On_Explosion(int explosion_def_id, const Vector3 &pos, float
 		}
 	}
 
+	// Not a vehicle death: heavy explosions (damage radius from DEBRIS_HEAVY_RADIUS) throw a few chunks, small ones none.
 	bool vehicle_death = vehicle != nullptr;
-	if (!vehicle_death && EnvMode() != 2) {
+	int heavy_count = vehicle_death ? 0 : Debris_Count(false, damage_radius);
+	if (!vehicle_death && heavy_count == 0 && EnvMode() != 2) {
 		return;
 	}
 
@@ -528,11 +553,12 @@ void DebrisManager::On_Explosion(int explosion_def_id, const Vector3 &pos, float
 	RenderObjClass *source_model = nullptr;
 	int count;
 	float scale;
+	bool scaled = false;
 	if (vehicle_death) {
 		LastBurstTime = now;
 		LastBurstVehicle = vehicle->Get_ID();
 		scale = 1.0f;
-		count = 4 + int(Rand(0.0f, 4.999f));		// 4 - 8
+		count = Debris_Count(true, damage_radius) + int(Rand(0.0f, DEBRIS_VEHICLE_EXTRA + 0.999f));		// 4 - 8
 		if (vehicle != nullptr) {
 			source_model = vehicle->Peek_Model();
 			if (source_model != nullptr) {
@@ -541,7 +567,7 @@ void DebrisManager::On_Explosion(int explosion_def_id, const Vector3 &pos, float
 				float size = std::max(box.Extent.X, box.Extent.Y);
 				scale = std::min(std::max(size / 2.5f, 0.8f), 1.3f);
 				if (size > 3.0f) {
-					count = std::min(count + 2, 8);	// big tanks throw more
+					count = std::min(count + 2, DEBRIS_VEHICLE_MAX);	// big tanks throw more
 				}
 			}
 			MoveablePhysClass *phys = vehicle->Peek_Physical_Object()->As_MoveablePhysClass();
@@ -553,21 +579,28 @@ void DebrisManager::On_Explosion(int explosion_def_id, const Vector3 &pos, float
 			}
 		}
 	} else {
-		// OPENW3D_DEBRIS=2: any explosion, sized by its damage radius.
-		scale = std::min(std::max(damage_radius / 5.0f, 0.6f), 1.5f);
-		count = std::min(std::max(int(damage_radius) + 2, 4), 8);
+		// Heavy explosions: few, large pieces launched hard enough to leave the fireball (debris_rules.h).
+		// OPENW3D_DEBRIS=2 throws 4 - 8 plain pieces from any explosion, sized as before (tests).
+		if (EnvMode() == 2) {
+			scale = std::min(std::max(damage_radius / 5.0f, 0.6f), 1.5f);
+			count = std::min(std::max(int(damage_radius) + 2, 4), 8);
+		} else {
+			scale = Debris_Heavy_Launch(damage_radius);
+			count = heavy_count;
+			scaled = true;
+		}
 		float r = std::min(std::max(damage_radius * 0.25f, 0.5f), 2.0f);
 		spread.Set(r, r, 1.0f);
 	}
 
-	Spawn_Chunks(pos, count, scale, base_velocity, spread, source_model);
+	Spawn_Chunks(pos, count, scale, base_velocity, spread, source_model, scaled);
 }
 
 void DebrisManager::Spawn(const Vector3 &pos, int count, float scale, const Vector3 &base_velocity, const Vector3 &spread)
 {
 	if (Is_Enabled()) {
 		RandStreamGuardClass guard;
-		Spawn_Chunks(pos, count, scale, base_velocity, spread, nullptr);
+		Spawn_Chunks(pos, count, scale, base_velocity, spread, nullptr, false);
 	}
 }
 

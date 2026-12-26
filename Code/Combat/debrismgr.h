@@ -19,11 +19,12 @@
 /*
 ** Cosmetic physics debris (not in the original game). When a vehicle is destroyed a few small
 ** metal chunks fly out of its death explosion, tumble, bounce off the terrain and sink away after
-** some seconds. The chunks are local rigid bodies only: never network objects, never saved, and
+** some seconds; heavy explosions (artillery, C4, large shells) throw 4 - 8 larger chunks too
+** (debris_rules.h). The chunks are local rigid bodies only: never network objects, never saved, and
 ** in a collision group that touches terrain and static geometry only, so they cannot affect
 ** gameplay or multiplayer sync. Each machine makes its own.
 **
-** Off by default. OPENW3D_DEBRIS=0/1 overrides Set_Enabled; OPENW3D_DEBRIS=2 also throws debris
+** On by default (useroptions.cpp DEFAULT_DEBRIS). OPENW3D_DEBRIS=0/1 overrides Set_Enabled; OPENW3D_DEBRIS=2 also throws debris
 ** from every explosion (for tests).
 */
 

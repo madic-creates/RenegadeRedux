@@ -222,3 +222,8 @@ target_include_directories(ww3d2_png_decode_tests PRIVATE "${code_dir}/ww3d2/rhi
 w3d_add_test(combat_transient_lights_scale_tests
     SOURCES Combat/TransientLightsScaleTests.cpp)
 target_include_directories(combat_transient_lights_scale_tests PRIVATE "${code_dir}/Combat")
+
+# Debris chunk counts of Code/Combat/debrismgr.cpp (portable header).
+w3d_add_test(combat_debris_rules_tests
+    SOURCES Combat/DebrisRulesTests.cpp)
+target_include_directories(combat_debris_rules_tests PRIVATE "${code_dir}/Combat")
