@@ -499,7 +499,8 @@ consumes them, both as the vendor-neutral fallback and to validate the inputs.
     b = view distance, a = surface found.
   - `rt_denoise.comp`: `OPENW3D_RT_DENOISE` (default 3) a-trous passes, a 5x5 B3 kernel with steps
     1, 2, 4. Samples mix only when both were found and their view distances agree (relative tolerance
-    growing with the step), so shadows and AO do not bleed across depth edges.
+    growing with the step), so shadows and AO do not bleed across depth edges. Two passes are not enough even with a
+    temporal upscaler: blotches stay visible on lit flat surfaces in motion (`docs/BENCHMARK.md`, VU-01).
   - `rt_composite.comp`: colour × (1 − shadow) × AO, written over the world image.
   - The noise pattern changes every frame only while a temporal upscaler runs (TAAU, DLSS, FSR):
     their accumulation averages what the spatial filter leaves. Without one it stays fixed, so a still
