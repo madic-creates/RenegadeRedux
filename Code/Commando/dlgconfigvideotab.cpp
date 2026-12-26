@@ -62,7 +62,7 @@
 #include "hdtexture.h"
 #include "decalmsh.h"
 #include "rhi/rhi.h"
-#include "rhi/rhi.h"
+#include "rhi/vulkan/vk_rt_defaults.h"
 #include "directinput.h"
 #include <algorithm>
 #include <cmath>
@@ -151,6 +151,20 @@ static const struct { int Id; cRegistryInt *Option; const char *IniKey; const ch
 	{ IDC_RT_GI_CHECK, &cUserOptions::RayTracedGI, "RayTracedGI", "OPENW3D_RT_GI", Rhi_Get_Ray_Traced_GI },
 	{ IDC_RT_RELIGHT_CHECK, &cUserOptions::RayTracedRelight, "RayTracedRelight", "OPENW3D_RT_RELIGHT", Rhi_Get_Ray_Traced_Relight },
 };
+
+// RT AO strength slider (RayTracedAOStrength): percent of the default strength, 0..100, never stronger.
+static void Show_Rt_Ao_Strength (DialogBaseClass *dialog, int percent)
+{
+	WideStringClass text;
+	text.Format (U_CHAR("%d%%"), percent);
+	dialog->Set_Dlg_Item_Text (IDC_RT_AO_STRENGTH_SETTING, text);
+}
+
+static bool Rt_Ao_Strength_Forced (void)
+{
+	// OPENW3D_RT_AO sets the strength too (1 = the default, else the strength itself).
+	return cUserOptions::Is_Forced ("RayTracedAOStrength") || cUserOptions::Is_Forced ("RayTracedAO");
+}
 
 static bool Fog_Forced (void)
 {
@@ -737,6 +751,12 @@ DlgConfigEnhancementsTabClass::On_Init_Dialog (void)
 	}
 	Check_Dlg_Button (IDC_RT_SHADOWS_CHECK, cUserOptions::RayTracedShadows.Get () != 0);
 	Check_Dlg_Button (IDC_RT_AO_CHECK, cUserOptions::RayTracedAO.Get () != 0);
+	if (SliderCtrlClass *slider = (SliderCtrlClass *)Get_Dlg_Item (IDC_RT_AO_STRENGTH_SLIDER)) {
+		const int percent = std::min (std::max (cUserOptions::RayTracedAOStrength.Get (), 0), 100);
+		slider->Set_Range (0, 100);
+		slider->Set_Pos (percent);
+		Show_Rt_Ao_Strength (this, percent);
+	}
 	Check_Dlg_Button (IDC_RT_REFLECTIONS_CHECK, cUserOptions::RayTracedReflections.Get () != 0);
 	Check_Dlg_Button (IDC_RT_GI_CHECK, cUserOptions::RayTracedGI.Get () != 0);
 	Check_Dlg_Button (IDC_RT_RELIGHT_CHECK, cUserOptions::RayTracedRelight.Get () != 0);
@@ -786,6 +806,14 @@ DlgConfigEnhancementsTabClass::Init_Forced_Controls (void)
 			Check_Dlg_Button (check.Id, Env_Switch_On (getenv (check.Env), check.Get ()));
 			any_forced = true;
 		}
+	}
+	if (Grey_If_Forced (Get_Dlg_Item (IDC_RT_AO_STRENGTH_SLIDER), Rt_Ao_Strength_Forced ())) {
+		// The strength this run uses, as the device reads it; an environment strength above the default reads above 100%.
+		const int percent = vkrhi::Rt_Ao_Strength_Percent (vkrhi::Rt_Ao_Effective_Strength (Rhi_Get_Ray_Traced_AO (),
+			Rhi_Get_Ray_Traced_AO_Strength (), getenv ("OPENW3D_RT_AO"), getenv ("OPENW3D_RT_AO_STRENGTH")));
+		((SliderCtrlClass *)Get_Dlg_Item (IDC_RT_AO_STRENGTH_SLIDER))->Set_Pos (std::min (percent, 100));
+		Show_Rt_Ao_Strength (this, percent);
+		any_forced = true;
 	}
 	if (Grey_If_Forced (Get_Dlg_Item (IDC_HD_TEXTURES_CHECK), cUserOptions::Is_Forced ("HDTextures"))) {
 		Check_Dlg_Button (IDC_HD_TEXTURES_CHECK, HDTextures::Is_Enabled ());
@@ -878,6 +906,15 @@ DlgConfigEnhancementsTabClass::On_ComboBoxCtrl_Sel_Change (ComboBoxCtrlClass *co
 }
 
 void
+DlgConfigEnhancementsTabClass::On_SliderCtrl_Pos_Changed (SliderCtrlClass *slider_ctrl, int ctrl_id, int new_pos)
+{
+	if (ctrl_id == IDC_RT_AO_STRENGTH_SLIDER && !Rt_Ao_Strength_Forced ()) {
+		Show_Rt_Ao_Strength (this, slider_ctrl->Get_Pos ());
+	}
+	ChildDialogClass::On_SliderCtrl_Pos_Changed (slider_ctrl, ctrl_id, new_pos);
+}
+
+void
 DlgConfigEnhancementsTabClass::On_Destroy (void)
 {
 	// Graphics options apply live (liveoptions.h): each sets its INI value and the renderer value here, and the main
@@ -904,6 +941,12 @@ DlgConfigEnhancementsTabClass::On_Destroy (void)
 	}
 	for (const auto &check : RtChecks) {
 		save_check (check.IniKey, check.Id);
+	}
+	// The AO strength applies live like the switch (the RT lighting rebuilds, rhi_live_options.h).
+	if (SliderCtrlClass *slider = (SliderCtrlClass *)Get_Dlg_Item (IDC_RT_AO_STRENGTH_SLIDER)) {
+		if (!Rt_Ao_Strength_Forced ()) {
+			Set_Live_Option_If_Changed ("RayTracedAOStrength", slider->Get_Pos ());
+		}
 	}
 	for (const auto &check : EnhancementChecks) {
 		save_check (Rhi_Enhancement_Info (check.Which).ini_key, check.Id);

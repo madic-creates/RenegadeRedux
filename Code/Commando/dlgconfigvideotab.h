@@ -145,6 +145,7 @@ public:
 
 	void On_Init_Dialog (void) override;
 	void On_ComboBoxCtrl_Sel_Change (ComboBoxCtrlClass *combo_ctrl, int ctrl_id, int old_sel, int new_sel) override;
+	void On_SliderCtrl_Pos_Changed (SliderCtrlClass *slider_ctrl, int ctrl_id, int new_pos) override;
 	void On_Destroy (void) override;
 
 	// The name the options screen shows for an enhancement (its checkbox label on the Enhancements or Visual upgrade

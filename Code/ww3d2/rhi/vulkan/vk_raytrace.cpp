@@ -640,17 +640,8 @@ void Device::Read_Rt_Option_Flags(void)
 {
 	const char *shadows = getenv("OPENW3D_RT_SHADOWS");
 	RtShadowMode = shadows != nullptr ? atoi(shadows) : (Rhi_Get_Ray_Traced_Shadows() ? 1 : 0);
-	RtAoStrength = Rhi_Get_Ray_Traced_AO() ? Rt_Ao_Strength(Rhi_Get_Ray_Traced_AO_Strength()) : 0.0f;
-	if (const char *ao = getenv("OPENW3D_RT_AO")) {
-		// 1 = on at the default strength, or the strength itself (0..1); OPENW3D_RT_AO_STRENGTH sets any strength
-		const float value = float(atof(ao));
-		RtAoStrength = value >= 1.0f ? RT_AO_STRENGTH : std::max(value, 0.0f);	// 0 = off
-	}
-	if (RtAoStrength > 0.0f) {
-		if (const char *strength = getenv("OPENW3D_RT_AO_STRENGTH")) {
-			RtAoStrength = std::min(std::max(float(atof(strength)), 0.0f), RT_AO_STRENGTH_MAX);
-		}
-	}
+	RtAoStrength = Rt_Ao_Effective_Strength(Rhi_Get_Ray_Traced_AO(), Rhi_Get_Ray_Traced_AO_Strength(), getenv("OPENW3D_RT_AO"),
+		getenv("OPENW3D_RT_AO_STRENGTH"));
 	RtReflectStrength = Rhi_Get_Ray_Traced_Reflections() ? 1.0f : 0.0f;
 	if (const char *reflections = getenv("OPENW3D_RT_REFLECTIONS")) {
 		RtReflectStrength = std::min(std::max(float(atof(reflections)), 0.0f), 2.0f);	// 0 off, 1 default strength

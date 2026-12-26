@@ -58,6 +58,21 @@ int main()
 	Check(Rt_Ao_Strength(-20) == 0.0f, "Rt_Ao_Strength clamps below 0");
 	Check(RT_AO_STRENGTH_PERCENT_DEFAULT == 100, "default setting 100 %");
 
+	// The strength this run uses (the device's Read_Rt_Option_Flags and the greyed-out options slider): the setting, unless
+	// OPENW3D_RT_AO (1 = default strength, else 0..1) or OPENW3D_RT_AO_STRENGTH (0..RT_AO_STRENGTH_MAX) overrides it.
+	Check(Rt_Ao_Effective_Strength(true, 60, nullptr, nullptr) == Rt_Ao_Strength(60), "no override: the setting");
+	Check(Rt_Ao_Effective_Strength(false, 60, nullptr, nullptr) == 0.0f, "AO off: 0");
+	Check(Rt_Ao_Effective_Strength(false, 60, "1", nullptr) == RT_AO_STRENGTH, "OPENW3D_RT_AO=1: default strength");
+	Check(Rt_Ao_Effective_Strength(true, 60, "0", nullptr) == 0.0f, "OPENW3D_RT_AO=0: off");
+	Check(Rt_Ao_Effective_Strength(true, 60, "0.5", nullptr) == 0.5f, "OPENW3D_RT_AO=0.5: that strength");
+	Check(Rt_Ao_Effective_Strength(true, 60, nullptr, "3") == 3.0f, "OPENW3D_RT_AO_STRENGTH sets any strength");
+	Check(Rt_Ao_Effective_Strength(true, 60, nullptr, "9") == RT_AO_STRENGTH_MAX, "OPENW3D_RT_AO_STRENGTH clamps");
+	Check(Rt_Ao_Effective_Strength(false, 60, nullptr, "3") == 0.0f, "OPENW3D_RT_AO_STRENGTH does not switch AO on");
+	// Shown as percent of the default strength (the slider's unit); env strengths above the default read above 100.
+	Check(Rt_Ao_Strength_Percent(Rt_Ao_Strength(37)) == 37, "Rt_Ao_Strength_Percent inverts Rt_Ao_Strength");
+	Check(Rt_Ao_Strength_Percent(RT_AO_STRENGTH) == 100 && Rt_Ao_Strength_Percent(0.0f) == 0, "100 % and 0 %");
+	Check(Rt_Ao_Strength_Percent(RT_AO_STRENGTH_MAX) == int(RT_AO_STRENGTH_MAX / RT_AO_STRENGTH * 100.0f + 0.5f), "above 100 %");
+
 	// AO rays per pixel: one with a temporal upscaler (its accumulation averages the per-frame noise), four without
 	// (fixed noise pattern, nothing averages it); OPENW3D_RT_AO_SAMPLES (> 0) wins in both cases.
 	Check(Rt_Ao_Samples(true, 0) == RT_AO_SAMPLES_TEMPORAL, "temporal upscaler: RT_AO_SAMPLES_TEMPORAL rays");

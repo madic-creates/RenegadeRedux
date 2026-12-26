@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 
 namespace vkrhi {
 
@@ -33,6 +34,28 @@ constexpr int RT_AO_STRENGTH_PERCENT_DEFAULT = 100;
 inline float Rt_Ao_Strength(int percent)
 {
 	return RT_AO_STRENGTH * float(std::min(std::max(percent, 0), 100)) / 100.0f;
+}
+
+// The AO strength this run uses: the switch and the setting (percent), overridden by OPENW3D_RT_AO (1 = on at the default
+// strength, else the strength itself, 0..1; 0 = off) and, while AO is on, OPENW3D_RT_AO_STRENGTH (any strength up to
+// RT_AO_STRENGTH_MAX). nullptr = variable not set. The device and the options slider (forced value) both read it.
+inline float Rt_Ao_Effective_Strength(bool ao_on, int percent, const char *env_ao, const char *env_strength)
+{
+	float strength = ao_on ? Rt_Ao_Strength(percent) : 0.0f;
+	if (env_ao != nullptr) {
+		const float value = float(atof(env_ao));
+		strength = value >= 1.0f ? RT_AO_STRENGTH : std::max(value, 0.0f);
+	}
+	if (strength > 0.0f && env_strength != nullptr) {
+		strength = std::min(std::max(float(atof(env_strength)), 0.0f), RT_AO_STRENGTH_MAX);
+	}
+	return strength;
+}
+
+// A strength as percent of RT_AO_STRENGTH (the slider's unit), rounded; above 100 for an environment strength above the default.
+inline int Rt_Ao_Strength_Percent(float strength)
+{
+	return int(std::lround(strength / RT_AO_STRENGTH * 100.0f));
 }
 
 // Occlusion of one AO ray that hit at distance t (rt_lighting.comp).
