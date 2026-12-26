@@ -14,6 +14,7 @@ Subcommands (run with `python -I tools/linux/rrtest.py <command> --help` for det
   capture-set <name>          every entry of the visual test set into <results>/<name>/<key>/
   diff <a> <b>                rendiff.py of two captures, plus max pixel diff; --noise <c> <d> for a noise reference
   diff-set <a> <b>            diff of two capture-set runs, one row per view in <out>/summary.md
+  live-check <key> <value> --from <old>  change an option mid-run, compare with fresh starts (verdict.json)
   compare <a> <b>             side-by-side table of two bench summaries
 
 <tree> is the checkout this script lives in (main tree or a git worktree). Every game start holds a global
@@ -1139,7 +1140,7 @@ def run_game(cfg: Config, exe_name: str, game_args, extra_env: dict, out_dir: Pa
 def _game_meta(cfg: Config, args, exe_name: str, env: dict, game_args) -> dict:
     exe = cfg.game_dir / exe_name
     return {
-        "name": args.name,
+        "name": getattr(args, "name", None),
         "date": datetime.datetime.now().isoformat(timespec="seconds"),
         "tree": str(cfg.tree), "git": _git_state(cfg.tree),
         "exe": exe_name, "exe_sha256": sha256(exe)[:16] if exe.exists() else None,
@@ -1383,6 +1384,59 @@ def within_noise(v: dict, n: dict) -> bool:
             and v["mean"] <= n["mean"] * 1.5 + 0.01)
 
 
+# live-check: an option changed mid-run (OPENW3D_TEST_OPTION) against fresh starts with the new value.
+LIVE_SEQUENCE = "100 2 300"		# frames 100 (before the change at 150) and 400 (after it)
+LIVE_CHANGE_FRAME = 150
+LIVE_REPEAT_EVERY = 60
+LIVE_VIEWS = "tests/render/visual_set/islands.views"
+LIVE_APPLY_MS_MAX = 2000.0
+APPLY_LINE_RE = re.compile(r"options: applied groups 0x([0-9a-fA-F]+) failed 0x([0-9a-fA-F]+) in ([0-9.]+) ms, "
+                           r"gpu bytes (\d+), images (\d+)")
+
+
+def live_verdict(before_after: dict, after_fresh: dict, noise: dict) -> dict:
+    """rendiff --json results (mean, changed_pct) of a live check. match: the live-toggled frame is as close to a fresh
+    start with the new value as two fresh starts are to each other (plus a tolerance). visible: the change itself
+    shows in the frame beyond that noise."""
+    match = (after_fresh["mean"] <= noise["mean"] + 1.0 and after_fresh["changed_pct"] <= noise["changed_pct"] + 2.0)
+    visible = (before_after["mean"] > noise["mean"] + 0.5 or before_after["changed_pct"] > noise["changed_pct"] + 1.0)
+    return {"match": match, "visible": visible}
+
+
+def leak_verdict(first: dict, last: dict) -> bool:
+    """True (a leak) when GPU memory grew by more than 1 % or the live image count grew at all."""
+    return last["gpu_bytes"] > first["gpu_bytes"] * 1.01 or last["images"] > first["images"]
+
+
+def live_check_envs(key: str, value: str, old: str, repeat: int | None = None) -> dict:
+    """Game environment per run of a live check: 'toggle' starts with key=old and changes it to value at frame 150;
+    'fresh' and 'fresh2' start with key=value. With repeat only 'toggle', which then flips back and forth repeat
+    times every 60 frames (leak run), its sequence long enough to see them all."""
+    common = {"OPENW3D_VK_VALIDATION": "1", "OPENW3D_CAPTURE_SEQUENCE": LIVE_SEQUENCE, "OPENW3D_CAPTURE_SEQUENCE_VIEW": "1"}
+    toggle = {**common, "OPENW3D_TEST_OPTION_INIT": f"{key}={old}",
+              "OPENW3D_TEST_OPTION": f"{LIVE_CHANGE_FRAME} {key}={value}"}
+    if repeat is not None:
+        end = LIVE_CHANGE_FRAME + (repeat + 1) * LIVE_REPEAT_EVERY + 100
+        toggle["OPENW3D_TEST_OPTION_REPEAT"] = f"{repeat} {LIVE_REPEAT_EVERY}"
+        toggle["OPENW3D_CAPTURE_SEQUENCE"] = f"100 2 {end - 100}"
+        return {"toggle": toggle}
+    fresh = {**common, "OPENW3D_TEST_OPTION_INIT": f"{key}={value}"}
+    return {"toggle": toggle, "fresh": dict(fresh), "fresh2": dict(fresh)}
+
+
+def parse_apply_lines(text: str) -> dict:
+    """The device's live apply lines in a vulkan.log: how often it skipped (nothing to rebuild) and every apply."""
+    applied = []
+    for m in APPLY_LINE_RE.finditer(text):
+        applied.append({"groups": int(m.group(1), 16), "failed": int(m.group(2), 16), "ms": float(m.group(3)),
+                        "gpu_bytes": int(m.group(4)), "images": int(m.group(5))})
+    return {"skipped": text.count("options: apply skipped"), "applied": applied}
+
+
+def count_validation_errors(text: str) -> int:
+    return text.count("Validation Error")
+
+
 def cmd_diff(cfg: Config, args) -> int:
     a, b = _resolve_run(cfg, args.a), _resolve_run(cfg, args.b)
     out = Path(args.out) if args.out else cfg.results_dir / f"diff_{a.name}_vs_{b.name}"
@@ -1431,6 +1485,105 @@ def cmd_diff(cfg: Config, args) -> int:
     if len(measured) != len(views):
         return 1
     return 1 if exceeded else 0
+
+
+def stage_live_ini(cfg: Config, run_name: str) -> str:
+    """A private copy of the game folder's openw3d.ini (empty if there is none) for one live-check run, so the option
+    the test hook sets (cUserOptions writes the INI) never reaches the player's file. Returns its bare name."""
+    check_run_name(run_name)
+    name = f"rrtest_ini_{run_name}.ini"
+    src = cfg.game_dir / "openw3d.ini"
+    dst = cfg.game_dir / name
+    if src.is_file():
+        shutil.copyfile(src, dst)
+    else:
+        dst.write_text("")
+    return name
+
+
+def _live_rendiff(cfg: Config, out: Path, a: Path, b: Path, label: str, view: str) -> dict:
+    """rendiff of two single images (copied as <view>.tga into folders of their own); the view's result row."""
+    dirs = []
+    for side, img in (("a", a), ("b", b)):
+        d = out / "cmp" / f"{label}_{side}"
+        d.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(img, d / f"{view}.tga")
+        dirs.append(d)
+    rows = _rendiff(cfg, dirs[0], dirs[1], out / "rendiff" / label)
+    if not rows or rows[0].get("mean") is None:
+        raise ToolError(f"rendiff {label}: no result ({rows[0].get('result') if rows else 'no rows'})")
+    return rows[0]
+
+
+def cmd_live_check(cfg: Config, args) -> int:
+    cfg.require_game()
+    views = Path(args.views) if args.views else cfg.tree / LIVE_VIEWS
+    names = parse_views_file(views)
+    view = args.view or (names[0] if names else None)
+    if view not in names:
+        raise ToolError(f"view {view!r} not in {views} ({', '.join(names)})")
+    out = Path(args.out).expanduser() if args.out else cfg.results_dir / f"live_{args.key}_{args.value}"
+    if out.exists():
+        if not args.force:
+            raise ToolError(f"{out} exists: pick another --out or pass --force")
+        shutil.rmtree(out)
+    out.mkdir(parents=True)
+    line = next(l for l in views.read_text(errors="replace").splitlines() if l.split()[:1] == [view])
+    view_file = out / "view.views"
+    view_file.write_text(line + "\n")
+    tag = re.sub(r"[^A-Za-z0-9._-]", "_", f"live_{args.key}_{args.value}_{os.getpid()}")
+    envs = live_check_envs(args.key, args.value, args.from_value, args.repeat)
+    cli_env = parse_env(args.env)
+    runs = {}
+    for name, env in envs.items():
+        env = {**env, **cli_env}
+        ini = stage_live_ini(cfg, f"{tag}_{name}")
+        env["OPENW3D_CONFIG_INI"] = ini
+        try:
+            ok, images, code = run_capture(cfg, args, out / name, f"{tag}/{name}", args.map, env, view_file, f"{tag}_{name}")
+        finally:
+            _unstage(cfg, ini)
+        runs[name] = {"ok": ok and images >= 2, "images": images, "exit_code": code}
+    log = out / "toggle" / "vulkan.log"
+    log_text = log.read_text(errors="replace") if log.exists() else ""
+    apply = parse_apply_lines(log_text)
+    verdict = {"key": args.key, "value": args.value, "from": args.from_value, "view": view, "map": args.map,
+               "game_args": args.game_args, "env": cli_env, "runs": runs,
+               "validation_errors": count_validation_errors(log_text), "apply_skipped": apply["skipped"],
+               "applies": len(apply["applied"]), "apply_ms": max((a["ms"] for a in apply["applied"]), default=None),
+               "failed_groups": [hex(a["failed"]) for a in apply["applied"] if a["failed"]]}
+    good = all(r["ok"] for r in runs.values()) and verdict["validation_errors"] == 0 and not verdict["failed_groups"]
+    if verdict["apply_ms"] is not None and verdict["apply_ms"] > LIVE_APPLY_MS_MAX:
+        good = False
+    if args.repeat is not None:
+        applied = apply["applied"]
+        if len(applied) >= 3:
+            # Compare two applies that leave the same option value: the first and the last one of its parity.
+            last = len(applied) - 1 if (len(applied) - 1) % 2 == 0 else len(applied) - 2
+            verdict["first"], verdict["last"] = applied[0], applied[last]
+            verdict["leak"] = leak_verdict(applied[0], applied[last])
+        else:
+            verdict["leak"] = None
+            good = False
+        good = good and verdict["leak"] is False
+    elif all(r["ok"] for r in runs.values()):
+        seq = {name: sorted((out / name).glob("seq_*.tga")) for name in runs}
+        images = {"before": seq["toggle"][0], "after": seq["toggle"][-1], "fresh": seq["fresh"][-1],
+                  "fresh2": seq["fresh2"][-1]}
+        for label, img in images.items():
+            shutil.copyfile(img, out / f"{label}.tga")
+        print("rrtest: comparing the captures (takes a while, pure Python)", flush=True)
+        ba = _live_rendiff(cfg, out, images["before"], images["after"], "before_after", view)
+        af = _live_rendiff(cfg, out, images["after"], images["fresh"], "after_fresh", view)
+        noise = _live_rendiff(cfg, out, images["fresh"], images["fresh2"], "fresh_fresh2", view)
+        verdict.update({"before_after": ba, "after_fresh": af, "noise": noise, **live_verdict(ba, af, noise)})
+        good = good and verdict["match"]
+    verdict["ok"] = good
+    (out / "verdict.json").write_text(json.dumps(verdict, indent=2) + "\n")
+    print(json.dumps({k: verdict.get(k) for k in ("ok", "match", "visible", "leak", "validation_errors", "apply_ms",
+                                                  "apply_skipped", "failed_groups")}, indent=2))
+    print(f"  stored in {out}")
+    return 0 if good else 1
 
 
 def _set_keys(path: Path) -> dict[str, Path]:
@@ -1621,6 +1774,31 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--out", help="report folder (default <results>/diffset_<a>_vs_<b>)")
     p.set_defaults(func=cmd_diff_set)
 
+    p = sub.add_parser("live-check", help="change an option mid-run and compare with fresh starts; game args after --",
+                       description="Three captures of one view (OPENW3D_CAPTURE_SEQUENCE=\"%s\", Vulkan validation on): "
+                                   "'toggle' starts with <key>=<from> and sets <key>=<value> at frame %d through "
+                                   "OPENW3D_TEST_OPTION (before.tga, after.tga); 'fresh' and 'fresh2' start with "
+                                   "<key>=<value> (fresh.tga, fresh2.tga). Diffs before/after, after/fresh and "
+                                   "fresh/fresh2 and writes <out>/verdict.json. Each run gets a private copy of "
+                                   "openw3d.ini (OPENW3D_CONFIG_INI). With --repeat N only the toggle run, flipping N "
+                                   "times every %d frames, and the first/last 'gpu bytes' and 'images' of the apply "
+                                   "lines decide 'leak'. A command-line flag for the same option (e.g. --render-scale "
+                                   "for RenderScalePercent) overrides the INI start value: leave it out." %
+                                   (LIVE_SEQUENCE, LIVE_CHANGE_FRAME, LIVE_REPEAT_EVERY))
+    p.add_argument("key", help="INI key (cUserOptions name, e.g. Hdr, RayTracedGI, Upscaler)")
+    p.add_argument("value", help="value set at frame %d" % LIVE_CHANGE_FRAME)
+    p.add_argument("--from", dest="from_value", required=True, help="value the toggle run starts with")
+    p.add_argument("--map", default="C&C_Islands.mix", help="map (default C&C_Islands.mix)")
+    p.add_argument("--views", metavar="FILE", help=f"views file (default {LIVE_VIEWS})")
+    p.add_argument("--view", help="view name in the views file (default: its first view)")
+    p.add_argument("--repeat", type=int, metavar="N", help="leak run: flip the option N times")
+    p.add_argument("--out", help="result folder (default <results>/live_<key>_<value>)")
+    p.add_argument("--env", action="append", default=[], metavar="K=V", help="extra environment for every run (repeatable)")
+    p.add_argument("--exe", help="deployed exe to start (default: this tree's)")
+    p.add_argument("--force", action="store_true", help="overwrite an existing result folder")
+    p.add_argument("--wrapper", metavar="CMD", help="command put before `proton run ...` (see capture)")
+    p.set_defaults(func=cmd_live_check)
+
     p = sub.add_parser("compare", help="side-by-side table of two bench summaries")
     p.add_argument("a")
     p.add_argument("b")
@@ -1631,8 +1809,8 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv=None) -> int:
     tool_args, game_args = split_game_args(sys.argv[1:] if argv is None else argv)
     args = build_parser().parse_args(tool_args)
-    if game_args and args.command not in ("bench", "capture", "capture-set"):
-        print("rrtest: error: game arguments after '--' only apply to bench, capture and capture-set", file=sys.stderr)
+    if game_args and args.command not in ("bench", "capture", "capture-set", "live-check"):
+        print("rrtest: error: game arguments after '--' only apply to bench, capture, capture-set and live-check", file=sys.stderr)
         return 2
     args.game_args = game_args
     try:

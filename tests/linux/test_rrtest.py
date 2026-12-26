@@ -860,5 +860,113 @@ class VisualSetTests(unittest.TestCase):
         self.assertRegex((self.root / "o" / "summary.md").read_text(), r"\| islands \| i1 \|[^\n]*\| no \|")
 
 
+class LiveCheckTests(unittest.TestCase):
+    NOISE = {"mean": 2.0, "changed_pct": 3.0}
+
+    def test_live_verdict_match_within_noise(self):
+        v = rr.live_verdict({"mean": 9.0, "changed_pct": 20.0}, {"mean": 2.8, "changed_pct": 4.5}, self.NOISE)
+        self.assertTrue(v["match"])
+
+    def test_live_verdict_mismatch(self):
+        v = rr.live_verdict({"mean": 9.0, "changed_pct": 20.0}, {"mean": 3.5, "changed_pct": 4.5}, self.NOISE)
+        self.assertFalse(v["match"])
+        v = rr.live_verdict({"mean": 9.0, "changed_pct": 20.0}, {"mean": 2.8, "changed_pct": 5.5}, self.NOISE)
+        self.assertFalse(v["match"])
+
+    def test_live_verdict_visible(self):
+        self.assertTrue(rr.live_verdict({"mean": 2.6, "changed_pct": 3.0}, {"mean": 2.0, "changed_pct": 3.0}, self.NOISE)["visible"])
+        self.assertFalse(rr.live_verdict({"mean": 2.3, "changed_pct": 3.5}, {"mean": 2.0, "changed_pct": 3.0}, self.NOISE)["visible"])
+        self.assertTrue(rr.live_verdict({"mean": 2.3, "changed_pct": 4.5}, {"mean": 2.0, "changed_pct": 3.0}, self.NOISE)["visible"])
+
+    def test_leak_verdict(self):
+        first = {"gpu_bytes": 1000000, "images": 50}
+        self.assertFalse(rr.leak_verdict(first, {"gpu_bytes": 1005000, "images": 50}))
+        self.assertTrue(rr.leak_verdict(first, {"gpu_bytes": 1020000, "images": 50}))
+        self.assertTrue(rr.leak_verdict(first, {"gpu_bytes": 1000000, "images": 51}))
+        self.assertFalse(rr.leak_verdict(first, {"gpu_bytes": 900000, "images": 40}))
+
+    def test_live_check_env(self):
+        envs = rr.live_check_envs("Hdr", "1", "0")
+        self.assertEqual(sorted(envs), ["fresh", "fresh2", "toggle"])
+        a = envs["toggle"]
+        self.assertEqual(a["OPENW3D_TEST_OPTION"], "150 Hdr=1")
+        self.assertEqual(a["OPENW3D_TEST_OPTION_INIT"], "Hdr=0")
+        self.assertEqual(a["OPENW3D_CAPTURE_SEQUENCE"], "100 2 300")
+        self.assertEqual(a["OPENW3D_VK_VALIDATION"], "1")
+        self.assertEqual(a["OPENW3D_CAPTURE_SEQUENCE_VIEW"], "1")
+        for name in ("fresh", "fresh2"):
+            self.assertNotIn("OPENW3D_TEST_OPTION", envs[name])
+            self.assertEqual(envs[name]["OPENW3D_TEST_OPTION_INIT"], "Hdr=1")
+            self.assertEqual(envs[name]["OPENW3D_CAPTURE_SEQUENCE"], "100 2 300")
+
+    def test_live_check_env_repeat(self):
+        envs = rr.live_check_envs("Hdr", "1", "0", repeat=20)
+        self.assertEqual(sorted(envs), ["toggle"])
+        self.assertEqual(envs["toggle"]["OPENW3D_TEST_OPTION_REPEAT"], "20 60")
+        # long enough for 20 flips every 60 frames after frame 150
+        start, count, step = (int(x) for x in envs["toggle"]["OPENW3D_CAPTURE_SEQUENCE"].split())
+        self.assertGreater(start + (count - 1) * step, 150 + 20 * 60)
+
+    def test_parse_apply_lines(self):
+        text = ("options: apply skipped\n"
+                "options: applied groups 0x3 failed 0x0 in 12.5 ms, gpu bytes 1000, images 7\n"
+                "noise\n"
+                "options: applied groups 0x1 failed 0x2 in 3.0 ms, gpu bytes 1200, images 8\n")
+        info = rr.parse_apply_lines(text)
+        self.assertEqual(info["skipped"], 1)
+        self.assertEqual(len(info["applied"]), 2)
+        self.assertEqual(info["applied"][0], {"groups": 3, "failed": 0, "ms": 12.5, "gpu_bytes": 1000, "images": 7})
+        self.assertEqual(info["applied"][1]["failed"], 2)
+
+    def test_cmd_live_check_flow(self):
+        import argparse
+        saved = (rr.run_game, rr._rendiff)
+        runs = []
+
+        def run(cfg, exe_name, game_args, extra_env, out_dir, timeout, wrapper=None):
+            runs.append({"args": list(game_args), "env": dict(extra_env)})
+            ini = cfg.game_dir / extra_env["OPENW3D_CONFIG_INI"]
+            self.assertEqual(ini.read_text(), "[Options]\nHdr=0\n")	# a private copy of the player's INI
+            out_dir.mkdir(parents=True, exist_ok=True)
+            (out_dir / "capture.txt").write_text("result OK\n")
+            for i in range(2):
+                (out_dir / f"seq_00{i}.tga").write_bytes(bytes([i]))
+            if "OPENW3D_TEST_OPTION" in extra_env:
+                (out_dir / "vulkan.log").write_text(
+                    "options: applied groups 0x3 failed 0x0 in 40.0 ms, gpu bytes 100, images 5\n")
+            return 0
+
+        def fake_rendiff(cfg, a, b, out):
+            mean = {"before_after": 9.0, "after_fresh": 2.2, "fresh_fresh2": 2.0}[out.name]
+            return [{"view": "v", "mean": mean, "changed_pct": 3.0, "max_diff": 10}]
+
+        try:
+            rr.run_game, rr._rendiff = run, fake_rendiff
+            with tempfile.TemporaryDirectory() as d:
+                cfg = FakeCfg(d)
+                (cfg.game_dir / "openw3d.ini").write_text("[Options]\nHdr=0\n")
+                views = Path(d) / "x.views"
+                write_views(views, ["v", "w"])
+                args = argparse.Namespace(key="Hdr", value="1", from_value="0", map="M.mix", views=str(views), view="w",
+                                          repeat=None, out=str(Path(d) / "out"), env=[], exe=None, force=False,
+                                          wrapper=None, game_args=["--visual-defaults"])
+                self.assertEqual(rr.cmd_live_check(cfg, args), 0)
+                verdict = __import__("json").loads((Path(d) / "out" / "verdict.json").read_text())
+                self.assertTrue(verdict["match"])
+                self.assertTrue(verdict["visible"])
+                self.assertEqual(verdict["validation_errors"], 0)
+                self.assertEqual(verdict["apply_ms"], 40.0)
+                self.assertEqual(len(runs), 3)
+                self.assertTrue((Path(d) / "out" / "after.tga").exists())
+                self.assertEqual((Path(d) / "out" / "view.views").read_text().split()[0], "w")
+                # the private INI copies are gone, the player's INI untouched
+                self.assertEqual(sorted(p.name for p in cfg.game_dir.glob("*.ini")), ["openw3d.ini"])
+        finally:
+            rr.run_game, rr._rendiff = saved
+
+    def test_count_validation_errors(self):
+        self.assertEqual(rr.count_validation_errors("a\nValidation Error: x\nb Validation Error y\n"), 2)
+
+
 if __name__ == "__main__":
     unittest.main()
