@@ -114,6 +114,28 @@ inline float Shadow_Lit_Factor(float sun_share, float lit_fraction)
 	return std::max(1.0f - sun_share * (1.0f - lit_fraction), 0.3f);
 }
 
+// Prelit receivers (the level). The engine's bake has no sun shadows of buildings and rocks (Islands: the grass next to the
+// Nod refinery is evenly lit), so outdoors every caster shades them. Under a roof the bake is the light of the room, and the
+// roof would put the whole room in the sun's shadow (what OPENW3D_RT_SHADOWS=2 did indoors): there only dynamic casters
+// count, where no static caster blocks the sun. "Under a roof" comes from a top-down depth layer of the static casters:
+// something more than SHADOW_ROOF_MARGIN above the surface. outdoor: 1 outdoors .. 0 under a roof (filtered at the edges).
+// Result: how much of the sun is blocked, 0..1.
+constexpr float SHADOW_ROOF_MARGIN = 1.0f;
+inline float Shadow_Prelit_Blocked(float lit_static, float lit_dynamic, float outdoor)
+{
+	const float indoor = (1.0f - lit_dynamic) * lit_static;
+	const float outside = 1.0f - std::min(lit_static, lit_dynamic);
+	return indoor + (outside - indoor) * outdoor;
+}
+
+// Only surfaces facing up (ground, roofs, slopes) count as outdoors: a ceiling or the top of a wall lies within the margin
+// of the roof above it and would otherwise be shaded by its own building. up_dot: the surface normal's world z.
+inline float Shadow_Outdoor_Facing(float up_dot)
+{
+	const float t = std::min(std::max((up_dot - 0.2f) / 0.3f, 0.0f), 1.0f);
+	return t * t * (3.0f - 2.0f * t);
+}
+
 // The sun ratio travels in ps_flags.w bits 8..31 as a fixed-point number (1/256).
 constexpr float SHADOW_RATIO_MAX = 60000.0f;
 inline int32_t Shadow_Encode_Ratio(float ratio)

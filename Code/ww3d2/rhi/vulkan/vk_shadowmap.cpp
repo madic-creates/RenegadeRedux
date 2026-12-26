@@ -50,7 +50,9 @@ bool Fvf_Texcoord_Offset(DWORD fvf, DWORD set, uint32_t &offset);	// vk_raytrace
 
 namespace {
 
-constexpr int SHADOW_LAYERS = 2 * SHADOW_CASCADES;	// static casters 0..2, dynamic 3..5
+constexpr int SHADOW_ROOF_LAYER = 2 * SHADOW_CASCADES;
+constexpr int SHADOW_LAYERS = 2 * SHADOW_CASCADES + 1;	// static casters 0..2, dynamic 3..5, top-down static (roofs) 6
+constexpr float SHADOW_ROOF_REACH = 200.0f;		// metres above the camera that still count as a roof
 constexpr VkFormat SHADOW_FORMAT = VK_FORMAT_D16_UNORM;
 // Rasterizer bias of the casters (D16 units, slope factor) plus the receivers' normal offset (1.5 texels, shadow_map.glsl)
 // against acne on surfaces lit at a grazing angle.
@@ -62,11 +64,12 @@ constexpr float SHADOW_NORMAL_OFFSET_TEXELS = 1.5f;
 struct ShadowStateData
 {
 	D3DMATRIX matrix[3];
+	D3DMATRIX roof;			// camera space -> the top-down layer
 	float splits[4];
-	float params[4];
+	float params[4];		// strength, floor, 1 / size, roof margin in the top-down layer's depth units
 	float offsets[4];
 };
-static_assert(sizeof(ShadowStateData) == 64 * 3 + 16 * 3, "ShadowState layout");
+static_assert(sizeof(ShadowStateData) == 64 * 4 + 16 * 3, "ShadowState layout");
 
 struct ShadowPush
 {
@@ -409,6 +412,7 @@ void Device::Shadow_Prepare_State(void)
 	ShadowStateData data = {};
 	for (int c = 0; c < SHADOW_CASCADES; ++c) {
 		data.matrix[c] = Multiply4(inverse_view, ShadowLight[c]);
+		data.roof = Multiply4(inverse_view, ShadowRoof);
 		data.splits[c] = ShadowSplits[c];
 		data.offsets[c] = ShadowOffsets[c];
 	}
@@ -416,6 +420,7 @@ void Device::Shadow_Prepare_State(void)
 	data.params[0] = RT_SHADOW_STRENGTH;
 	data.params[1] = RT_SHADOW_FLOOR;
 	data.params[2] = 1.0f / float(std::max(ShadowMapSize, 1));
+	data.params[3] = SHADOW_ROOF_MARGIN / (2.0f * SHADOW_DISTANCE + SHADOW_ROOF_REACH);
 	memcpy(ptr, &data, sizeof(data));
 	ShadowStateOffset = offset;
 	ShadowStateFrame = FrameNumber;
@@ -475,11 +480,19 @@ void Device::Shadow_End_World(VkCommandBuffer cmd)
 		memcpy(&ShadowLight[c], m, sizeof(m));
 		ShadowOffsets[c] = SHADOW_NORMAL_OFFSET_TEXELS * 2.0f * radius / float(size);
 	}
+	// Top-down layer of the static casters over the whole shadow distance: what lies above a surface (Shadow_Prelit_Blocked).
+	{
+		const float up[3] = { 0.0f, 0.0f, 1.0f };
+		float m[16];
+		Shadow_Cascade_Matrix(eye, SHADOW_DISTANCE, up, size, SHADOW_ROOF_REACH, m);
+		memcpy(&ShadowRoof, m, sizeof(m));
+	}
 
 	const VkBuffer ring = Frames[FrameIndex].Ring;
 	for (int layer = 0; layer < SHADOW_LAYERS; ++layer) {
 		const int cascade = layer % SHADOW_CASCADES;
-		const bool dynamic_layer = layer >= SHADOW_CASCADES;
+		const bool dynamic_layer = layer >= SHADOW_CASCADES && layer != SHADOW_ROOF_LAYER;
+		const D3DMATRIX &light = layer == SHADOW_ROOF_LAYER ? ShadowRoof : ShadowLight[cascade];
 		VkRenderingAttachmentInfo depth_attachment = { VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO };
 		depth_attachment.imageView = ShadowLayerViews[size_t(layer)];
 		depth_attachment.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
@@ -511,7 +524,7 @@ void Device::Shadow_End_World(VkCommandBuffer cmd)
 				bound = pipeline;
 			}
 			ShadowPush push;
-			push.world_light = Multiply4(caster.World, ShadowLight[cascade]);
+			push.world_light = Multiply4(caster.World, light);
 			push.alpha[0] = caster.AlphaRef;
 			push.alpha[1] = push.alpha[2] = push.alpha[3] = 0.0f;
 			vkCmdPushConstants(cmd, ShadowLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(push), &push);

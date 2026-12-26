@@ -495,7 +495,7 @@ private:
 	bool ShadowMapValid = false;		// the map holds last frame's casters and ShadowLight matches it
 	bool ShadowLinearFilter = true;		// D16 comparison with linear filtering (hardware 2 x 2 PCF)
 	int ShadowMapSize = 0;				// texels per side of each layer (1: the dummy while inactive)
-	GpuImage ShadowMap;					// D16 2D array, 2 * SHADOW_CASCADES layers
+	GpuImage ShadowMap;					// D16 2D array: static and dynamic casters per cascade, then the top-down roof layer
 	std::vector<VkImageView> ShadowLayerViews;
 	VkSampler ShadowSampler = VK_NULL_HANDLE;
 	VkDescriptorSetLayout ShadowSetLayout = VK_NULL_HANDLE;
@@ -504,6 +504,7 @@ private:
 	std::unordered_map<uint64_t, VkPipeline> ShadowPipelines;
 	std::vector<ShadowCaster> ShadowCasters;
 	D3DMATRIX ShadowLight[3] = {};		// world -> light clip of each cascade (the map's)
+	D3DMATRIX ShadowRoof = {};			// world -> the top-down layer of static casters (roofs)
 	float ShadowSplits[3] = {}, ShadowOffsets[3] = {};
 	VkDeviceSize ShadowStateOffset = 0;	// this frame's ShadowState in the ring
 	uint64_t ShadowStateFrame = ~0ull;

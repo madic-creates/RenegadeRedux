@@ -135,6 +135,19 @@ int main()
 	Check(Shadow_Lit_Factor(Shadow_Sun_Share(100.0f, 1.0f), 0.0f) >= RT_SHADOW_FLOOR, "lit floor holds");
 	Check(Shadow_Lit_Factor(0.5f, 1.0f) == 1.0f, "lit and sunlit unchanged");
 
+	// Prelit receivers: outdoors (no static caster above) every caster shades them, since the bake has no sun shadows of the
+	// buildings; under a roof only dynamic casters do, where the static geometry leaves the sun (the bake already has the shade).
+	Check(Shadow_Prelit_Blocked(0.0f, 1.0f, 1.0f) == 1.0f, "outdoors: a building's shadow counts");
+	Check(Shadow_Prelit_Blocked(0.0f, 1.0f, 0.0f) == 0.0f, "under a roof: static shade is in the bake");
+	Check(Shadow_Prelit_Blocked(1.0f, 0.0f, 0.0f) == 1.0f, "under a roof: a dynamic caster in the sun counts");
+	Check(Shadow_Prelit_Blocked(0.0f, 0.0f, 0.0f) == 0.0f, "under a roof: dynamic caster inside the static shade adds nothing");
+	Check(Shadow_Prelit_Blocked(1.0f, 1.0f, 0.5f) == 0.0f, "sunlit stays unblocked");
+	Check(SHADOW_ROOF_MARGIN >= 0.5f && SHADOW_ROOF_MARGIN <= 2.0f, "roof margin between half a metre and two");
+
+	Check(Shadow_Outdoor_Facing(1.0f) == 1.0f, "ground faces up: outdoors");
+	Check(Shadow_Outdoor_Facing(0.0f) == 0.0f, "walls are not");
+	Check(Shadow_Outdoor_Facing(-1.0f) == 0.0f, "ceilings are not");
+
 	// Sun ratio encoding (ps_flags.w bits 8..31).
 	Check(std::fabs(Shadow_Decode_Ratio(Shadow_Encode_Ratio(1.75f)) - 1.75f) < 1.0f / 256.0f, "sun ratio round trip");
 	Check(Shadow_Encode_Ratio(-1.0f) == 0, "negative ratio encodes as 0");

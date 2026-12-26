@@ -7,13 +7,15 @@
 
 layout(constant_id = 0) const bool SHADOW_MAPS = false;
 
-// Layers 0..2: static casters per cascade, 3..5: dynamic casters (characters, vehicles, doors).
+// Layers 0..2: static casters per cascade, 3..5: dynamic casters (characters, vehicles, doors), 6: static casters seen from
+// straight above (what lies over a surface: a roof).
 layout(set = 0, binding = 5) uniform sampler2DArrayShadow shadow_map;
 layout(set = 0, binding = 6, std140) uniform ShadowState
 {
 	mat4 shadow_matrix[3];	// camera space -> light clip of each cascade
+	mat4 shadow_roof;		// camera space -> the top-down layer
 	vec4 shadow_splits;		// x, y, z: camera depth where each cascade ends; w: where the fade into the bake starts
-	vec4 shadow_params;		// x: strength on prelit surfaces, y: readability floor, z: 1 / map size, w: 0
+	vec4 shadow_params;		// x: strength on prelit surfaces, y: readability floor, z: 1 / map size, w: roof margin (depth units)
 	vec4 shadow_offsets;	// x, y, z: normal offset per cascade (m, about 1.5 texels), w: 0
 };
 
@@ -65,8 +67,18 @@ float Shadow_Factor()
 	float lit_dynamic = Shadow_Lit(float(c + 3), lp.xyz);
 	float factor;
 	if ((flags & SHADOW_RECEIVE_PRELIT) != 0) {
-		// The bake already has the static shadows: only dynamic casters, and only where no static caster blocks the sun.
-		float blocked = (1.0 - lit_dynamic) * lit_static;
+		// Outdoors every caster shades the bake; under a roof only dynamic casters, where no static caster blocks the sun
+		// (vk_shadowmap.h Shadow_Prelit_Blocked).
+		vec4 rp = shadow_roof * vec4(p, 1.0);
+		float outdoor = 1.0;
+		if (all(lessThanEqual(abs(rp.xy), vec2(1.0)))) {
+			outdoor = Shadow_Lit(6.0, vec3(rp.xy, rp.z - shadow_params.w));
+		}
+		// Only surfaces facing up (Shadow_Outdoor_Facing): the top-down depth grows downward, so its gradient is -up.
+		vec3 up = -normalize(vec3(shadow_roof[0][2], shadow_roof[1][2], shadow_roof[2][2]));
+		outdoor *= smoothstep(0.2, 0.5, dot(face, up));
+		float indoor_blocked = (1.0 - lit_dynamic) * lit_static;
+		float blocked = mix(indoor_blocked, 1.0 - min(lit_static, lit_dynamic), outdoor);
 		factor = max(1.0 - shadow_params.x * blocked, shadow_params.y);
 	} else {
 		// Lit surfaces lose the sun's share of their light: S N.L / (S N.L + 1) (vk_shadowmap.h Shadow_Sun_Share).
