@@ -99,4 +99,29 @@ struct DrawStateShadow
 	}
 };
 
+// Which stencil commands a draw must record. Every pipeline declares the stencil op, compare and write masks and
+// reference as dynamic state, and Vulkan requires them set in the command buffer before a draw with such a pipeline
+// whether the stencil test is enabled or not (VUID-vkCmdDrawIndexed-None-07848). So the values are tracked (and
+// recorded on change) regardless of the enable; with the shadow, a draw with the test off costs nothing extra.
+struct StencilRecord
+{
+	bool Test;
+	bool Op;
+	bool CompareMask;
+	bool WriteMask;
+	bool Reference;
+};
+
+inline StencilRecord Stencil_Updates(DrawStateShadow &shadow, bool test, const uint32_t (&op)[4], uint32_t compare_mask,
+	uint32_t write_mask, uint32_t reference)
+{
+	StencilRecord record;
+	record.Test = shadow.StencilTest.Update({ uint32_t(test) });
+	record.Op = shadow.StencilOp.Update(op);
+	record.CompareMask = shadow.StencilCompareMask.Update({ compare_mask });
+	record.WriteMask = shadow.StencilWriteMask.Update({ write_mask });
+	record.Reference = shadow.StencilReference.Update({ reference });
+	return record;
+}
+
 } // namespace vkrhi

@@ -76,5 +76,17 @@ int main()
 		&& shadow.StencilCompareMask.Update({ 0xffu }) && shadow.StencilWriteMask.Update({ 0xffu })
 		&& shadow.StencilReference.Update({ 0u }) && shadow.BlendConstants.Update({ 0u, 0u, 0u, 0u }),
 		"invalidate covers every slot");
+
+	// Pipelines declare the stencil op, masks and reference as dynamic state, so they must be recorded in every
+	// command buffer before the first draw, even when the stencil test is off (VUID-vkCmdDrawIndexed-None-07848).
+	shadow.Invalidate();
+	const uint32_t keep_always[4] = { 1u, 1u, 1u, 7u };
+	vkrhi::StencilRecord off = vkrhi::Stencil_Updates(shadow, false, keep_always, 0xffu, 0xffu, 0u);
+	Expect(off.Test && off.Op && off.CompareMask && off.WriteMask && off.Reference, "stencil state recorded with the test off");
+	off = vkrhi::Stencil_Updates(shadow, false, keep_always, 0xffu, 0xffu, 0u);
+	Expect(!off.Test && !off.Op && !off.CompareMask && !off.WriteMask && !off.Reference, "unchanged stencil state is skipped");
+	const uint32_t incr[4] = { 1u, 3u, 1u, 3u };
+	vkrhi::StencilRecord on = vkrhi::Stencil_Updates(shadow, true, incr, 0xffu, 0x0fu, 1u);
+	Expect(on.Test && on.Op && !on.CompareMask && on.WriteMask && on.Reference, "only changed stencil state is recorded");
 	return Failures == 0 ? 0 : 1;
 }

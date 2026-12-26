@@ -1339,10 +1339,27 @@ void Device::Set_Depth_State(VkCommandBuffer cmd, bool test, bool write, VkCompa
 	}
 }
 
-void Device::Set_Stencil_State(VkCommandBuffer cmd, bool test)
+// The op, masks and reference are recorded even with the test off: the pipelines declare them dynamic, so they must
+// be set before the first draw of a command buffer either way (vk_draw_state.h, Stencil_Updates).
+void Device::Set_Stencil_State(VkCommandBuffer cmd, bool test, VkStencilOp fail, VkStencilOp pass, VkStencilOp depth_fail,
+	VkCompareOp compare, uint32_t compare_mask, uint32_t write_mask, uint32_t reference)
 {
-	if (DrawShadow.StencilTest.Update({ uint32_t(test) })) {
+	const uint32_t op[4] = { uint32_t(fail), uint32_t(pass), uint32_t(depth_fail), uint32_t(compare) };
+	const StencilRecord record = Stencil_Updates(DrawShadow, test, op, compare_mask, write_mask, reference);
+	if (record.Test) {
 		vkCmdSetStencilTestEnable(cmd, test);
+	}
+	if (record.Op) {
+		vkCmdSetStencilOp(cmd, VK_STENCIL_FACE_FRONT_AND_BACK, fail, pass, depth_fail, compare);
+	}
+	if (record.CompareMask) {
+		vkCmdSetStencilCompareMask(cmd, VK_STENCIL_FACE_FRONT_AND_BACK, compare_mask);
+	}
+	if (record.WriteMask) {
+		vkCmdSetStencilWriteMask(cmd, VK_STENCIL_FACE_FRONT_AND_BACK, write_mask);
+	}
+	if (record.Reference) {
+		vkCmdSetStencilReference(cmd, VK_STENCIL_FACE_FRONT_AND_BACK, reference);
 	}
 }
 
@@ -1950,25 +1967,9 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 		Compare_Op(RenderStates[D3DRS_ZFUNC]), bias * bias_scale, slope);
 
 	const bool stencil = has_depth && RenderStates[D3DRS_STENCILENABLE] != 0;
-	Set_Stencil_State(cmd, stencil);
-	if (stencil) {
-		const VkStencilOp fail = Stencil_Op(RenderStates[D3DRS_STENCILFAIL]);
-		const VkStencilOp pass = Stencil_Op(RenderStates[D3DRS_STENCILPASS]);
-		const VkStencilOp depth_fail = Stencil_Op(RenderStates[D3DRS_STENCILZFAIL]);
-		const VkCompareOp compare = Compare_Op(RenderStates[D3DRS_STENCILFUNC]);
-		if (DrawShadow.StencilOp.Update({ uint32_t(fail), uint32_t(pass), uint32_t(depth_fail), uint32_t(compare) })) {
-			vkCmdSetStencilOp(cmd, VK_STENCIL_FACE_FRONT_AND_BACK, fail, pass, depth_fail, compare);
-		}
-		if (DrawShadow.StencilCompareMask.Update({ uint32_t(RenderStates[D3DRS_STENCILMASK]) })) {
-			vkCmdSetStencilCompareMask(cmd, VK_STENCIL_FACE_FRONT_AND_BACK, RenderStates[D3DRS_STENCILMASK]);
-		}
-		if (DrawShadow.StencilWriteMask.Update({ uint32_t(RenderStates[D3DRS_STENCILWRITEMASK]) })) {
-			vkCmdSetStencilWriteMask(cmd, VK_STENCIL_FACE_FRONT_AND_BACK, RenderStates[D3DRS_STENCILWRITEMASK]);
-		}
-		if (DrawShadow.StencilReference.Update({ uint32_t(RenderStates[D3DRS_STENCILREF]) })) {
-			vkCmdSetStencilReference(cmd, VK_STENCIL_FACE_FRONT_AND_BACK, RenderStates[D3DRS_STENCILREF]);
-		}
-	}
+	Set_Stencil_State(cmd, stencil, Stencil_Op(RenderStates[D3DRS_STENCILFAIL]), Stencil_Op(RenderStates[D3DRS_STENCILPASS]),
+		Stencil_Op(RenderStates[D3DRS_STENCILZFAIL]), Compare_Op(RenderStates[D3DRS_STENCILFUNC]), RenderStates[D3DRS_STENCILMASK],
+		RenderStates[D3DRS_STENCILWRITEMASK], RenderStates[D3DRS_STENCILREF]);
 	const Vec4 blend_factor = To_Vec4(D3DCOLOR(RenderStates[D3DRS_BLENDFACTOR]));
 	Set_Blend_Constants(cmd, blend_factor.x, blend_factor.y, blend_factor.z, blend_factor.w);
 
@@ -2092,7 +2093,7 @@ void Device::Fall_Draw_Spray(void)
 	Set_Viewport_Scissor(cmd, vp, scissor);
 	Set_Raster_State(cmd, VK_CULL_MODE_NONE);
 	Set_Depth_State(cmd, true, false, Compare_Op(depth_func), 0.0f, 0.0f);
-	Set_Stencil_State(cmd, false);
+	Set_Stencil_State(cmd, false, VK_STENCIL_OP_KEEP, VK_STENCIL_OP_KEEP, VK_STENCIL_OP_KEEP, VK_COMPARE_OP_ALWAYS, 0xffu, 0xffu, 0u);
 	Set_Blend_Constants(cmd, 0.0f, 0.0f, 0.0f, 0.0f);
 
 	VkDescriptorBufferInfo constants_info = { ring, 0, sizeof(DrawConstants) };
