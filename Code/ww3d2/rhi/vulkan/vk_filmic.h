@@ -144,6 +144,19 @@ constexpr float Grain_Weight(float luma)
 	return 0.4f + 0.6f * (4.0f * l * (1.0f - l));
 }
 
+// The sun's disc (Combat/backgroundmgr.cpp SkyClass, texture "Sun.tga", Texture::Sky 2) is drawn in the sky at 1 at
+// most, so with the threshold above and the sky left out of the glow it lost the halo the old bloom gave it. With HDR
+// its light gets this gain (ffp.frag special material 8, vk_weather.cpp Weather_Sky_Constants, with or without the
+// clouds): the disc rises above the threshold and blooms by the normal path, the tone map takes it back to white. Only
+// the disc: the sunset sky around it, the sun's halo picture and the moon keep their light and do not bloom.
+constexpr float SUN_DISC_HDR_GAIN = 4.0f;
+
+// gain: SUN_DISC_HDR_GAIN, or the override OPENW3D_SUN_DISC_GAIN (1 = the disc as before, without its halo).
+constexpr float Sun_Disc_Gain(bool hdr, float gain = SUN_DISC_HDR_GAIN)
+{
+	return hdr ? gain : 1.0f;
+}
+
 struct Grade
 {
 	float exposure;			// multiplies the HDR exposure

@@ -89,6 +89,7 @@ bool Device::Create_Hdr_Resources(void)
 	HdrBloomThreshold = Env_Float("OPENW3D_BLOOM_THRESHOLD", HdrBloomThreshold, 0.0f, 8.0f);
 	HdrBloomGlowThreshold = Env_Float("OPENW3D_BLOOM_GLOW_THRESHOLD", HdrBloomGlowThreshold, 0.0f, 8.0f);
 	HdrBloomGlowGain = Env_Float("OPENW3D_BLOOM_GLOW_GAIN", HdrBloomGlowGain, 1.0f, 16.0f);
+	HdrSunDiscGain = Env_Float("OPENW3D_SUN_DISC_GAIN", HdrSunDiscGain, 1.0f, 8.0f);
 	HdrShoulder = Env_Float("OPENW3D_HDR_SHOULDER", HdrShoulder, 0.0f, 0.99f);
 	HdrExposure = Env_Float("OPENW3D_HDR_EXPOSURE", HdrExposure, 0.1f, 8.0f);
 	FilmicSaturation = Env_Float("OPENW3D_GRADE_SATURATION", -1.0f, -1.0f, 2.0f);
@@ -114,8 +115,8 @@ bool Device::Create_Hdr_Resources(void)
 	}
 	Create_Haze_Resources();		// vk_haze.cpp: needs the HDR image
 	Create_Ssao_Resources();		// vk_ssao.cpp: works on the HDR image in place
-	Log("HDR: on (bloom %.2f above %.2f + knee %.2f, lamps above %.2f x %.2f, shoulder %.2f, exposure %.2f, filmic %s)%c", HdrBloomStrength, HdrBloomThreshold, BLOOM_KNEE,
-		HdrBloomGlowThreshold, HdrBloomGlowGain, HdrShoulder,
+	Log("HDR: on (bloom %.2f above %.2f + knee %.2f, lamps above %.2f x %.2f, sun disc x %.2f, shoulder %.2f, exposure %.2f, filmic %s)%c", HdrBloomStrength,
+		HdrBloomThreshold, BLOOM_KNEE, HdrBloomGlowThreshold, HdrBloomGlowGain, HdrSunDiscGain, HdrShoulder,
 		HdrExposure, Filmic_Active(HdrOn, FilmicOn) ? "on" : "off", 10);
 	return true;
 }

@@ -216,6 +216,18 @@ int main()
 		const float core = Bloom_Share(FIRE_CORE_MAX, 0.0f, CENTRE, glow_centre, BLOOM_KNEE, BLOOM_GLOW_GAIN) * BLOOM_STRENGTH;
 		Check(core < 0.05f, "the fire core puts under 5 % of its light into the bloom");
 	}
+	// The sun's disc (td-da3638): drawn in the sky at 1 at most, it lost its halo with the threshold at 1 and the sky
+	// left out of the glow. With HDR its light gets SUN_DISC_HDR_GAIN, so it blooms by the normal threshold, at least as
+	// much as with the old bloom (strength 2, knee centred on 0.8 with 0.4); the sunset sky around it (no gain) does not.
+	{
+		const float old_halo = Bloom_Contribution(1.0f, 0.8f, 0.4f) * 1.0f * 2.0f;
+		const float sun = Sun_Disc_Gain(true);
+		Check(sun > BLOOM_THRESHOLD + BLOOM_KNEE, "with HDR the white sun disc lies above the knee");
+		Check(Bloom_Contribution(sun, CENTRE, BLOOM_KNEE) * sun * BLOOM_STRENGTH >= old_halo, "the sun disc's halo is at least the old one");
+		Check(Bloom_Contribution(sun * 0.25f, CENTRE, BLOOM_KNEE) == 0.0f, "the disc's faint rim (a quarter of its light) does not bloom");
+		Check(Sun_Disc_Gain(false) == 1.0f, "without HDR the sun is drawn as before");
+		Check(SUN_DISC_HDR_GAIN <= 4.0f, "the gain stays moderate (the tone map takes the disc to white, no huge flare)");
+	}
 
 	// Lens (VU-20, option, default off): a vignette that darkens the corners a little and a fine film grain.
 	Check(Vignette(0.0f) == 1.0f, "Vignette(0) == 1 (the centre keeps its brightness)");

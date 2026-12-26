@@ -81,6 +81,14 @@ int main()
 	// At night the first is left out, so the dome and its stars show between the clouds.
 	Check(Cloud_Sky_Draw(1, true, true) == CloudSkyDraw::SKIP, "night: first picture left out");
 	Check(Cloud_Sky_Draw(1, false, true) == CloudSkyDraw::CLOUDS, "night: second picture is the clouds");
+	// Without the clouds the sky is drawn as the engine draws it, except the sun's disc when it gets the HDR gain
+	// (vk_filmic.h SUN_DISC_HDR_GAIN): it then still goes the sun's way (ffp.frag special material 8), unclouded.
+	Check(Sky_Draw(2, false, false, false, true) == CloudSkyDraw::SUN, "no clouds, HDR: the sun's disc still gets its gain");
+	Check(Sky_Draw(2, false, false, false, false) == CloudSkyDraw::KEEP, "no clouds, no HDR: the sun's disc as the engine draws it");
+	Check(Sky_Draw(1, false, true, false, true) == CloudSkyDraw::KEEP, "no clouds: the cloud pictures as the engine draws them");
+	Check(Sky_Draw(0, false, true, false, true) == CloudSkyDraw::KEEP, "no clouds: not a sky draw: kept");
+	Check(Sky_Draw(1, true, true, false, true) == Cloud_Sky_Draw(1, true, false), "with the clouds: as Cloud_Sky_Draw");
+	Check(Sky_Draw(2, true, false, true, false) == CloudSkyDraw::SUN, "with the clouds: the sun's disc, HDR or not");
 
 	// Night: sparser clouds; by day the level's cover is kept.
 	Check(Cloud_Cover(0.6f, false) == 0.6f, "day: cover kept");

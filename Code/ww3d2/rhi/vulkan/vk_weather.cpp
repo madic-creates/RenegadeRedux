@@ -337,25 +337,34 @@ float Device::GetSunThroughClouds(const float *eye) const
 
 /*
 ** A draw of the engine's sky (vk_clouds.h CloudSkyDraw): 0 nothing special, 1 leave it out, 2 the clouds, 3 the sun's disc
-** (dimmed by the clouds), 4 the clear sky between the clouds (by day, in place of the first cloud picture).
+** (dimmed by the clouds, and with HDR brighter: vk_filmic.h Sun_Disc_Gain), 4 the clear sky between the clouds (by day, in
+** place of the first cloud picture). Without the clouds only the sun's disc with HDR is special.
 */
 int Device::Weather_Sky_Draw(const Texture *texture)
 {
-	if (!CloudsOn || !WeatherValid || CloudNoise.View == VK_NULL_HANDLE || texture->Sky == 0 || !World_Redirect()) {
+	if (texture->Sky == 0 || !World_Redirect()) {
 		return 0;
 	}
-	const bool first_layer = texture->Sky != 2 && CloudDrawFrame != FrameNumber;
+	const bool clouds = CloudsOn && WeatherValid && CloudNoise.View != VK_NULL_HANDLE;
+	const bool first_layer = clouds && texture->Sky != 2 && CloudDrawFrame != FrameNumber;
 	if (first_layer) {
 		CloudDrawFrame = FrameNumber;
 	}
-	return int(Cloud_Sky_Draw(texture->Sky, first_layer, Weather.night));
+	return int(Sky_Draw(texture->Sky, clouds, first_layer, Weather.night, Sun_Disc_Hdr()));
+}
+
+// The sun's disc gets the HDR gain: only into the float world image that the tone map resolves, and not with
+// OPENW3D_SUN_DISC_GAIN=1 (then drawn exactly as before).
+bool Device::Sun_Disc_Hdr(void) const
+{
+	return HdrOn && SceneColor.Format == VK_FORMAT_R16G16B16A16_SFLOAT && HdrSunDiscGain != 1.0f;
 }
 
 void Device::Weather_Sky_Constants(int kind, const float eye[3], float fall[12], float toward[4], float away[4], float clear[8]) const
 {
 	if (kind == int(CloudSkyDraw::SUN)) {
 		fall[0] = 8.0f;
-		fall[1] = GetSunThroughClouds(eye);
+		fall[1] = GetSunThroughClouds(eye) * Sun_Disc_Gain(Sun_Disc_Hdr(), HdrSunDiscGain);		// (1 through no clouds)
 		return;
 	}
 	const float first[4] = { 7.0f, Weather.cloud_cover, Weather.cloud_gloom, Weather.cloud_time };

@@ -86,6 +86,16 @@ constexpr CloudSkyDraw Cloud_Sky_Draw(int sky_kind, bool first_layer, bool night
 		: night ? CloudSkyDraw::SKIP : CloudSkyDraw::CLEAR;
 }
 
+// What a draw of the engine's sky becomes (vk_weather.cpp Weather_Sky_Draw). clouds: the cloud layer can be drawn (option
+// on, weather and noise picture there); sun_gain: the sun's disc gets the HDR gain (vk_filmic.h Sun_Disc_Gain). Without
+// the clouds everything is drawn as the engine draws it, except the sun's disc with the gain: it still goes the sun's way
+// (not dimmed then, Weather_Sky_Constants).
+constexpr CloudSkyDraw Sky_Draw(int sky_kind, bool clouds, bool first_layer, bool night, bool sun_gain)
+{
+	return clouds ? Cloud_Sky_Draw(sky_kind, first_layer, night)
+		: sky_kind == 2 && sun_gain ? CloudSkyDraw::SUN : CloudSkyDraw::KEEP;
+}
+
 // The level's cloud cover as drawn: sparser at night.
 constexpr float Cloud_Cover(float cover, bool night)
 {

@@ -1493,8 +1493,8 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 	RockDrawData rock_data;
 	const bool rock = !Debug_Draw() && Rock_Draw(type, rock_data);
 
-	// The engine's sky: clouds (vk_weather.cpp).
-	const int sky_draw = CloudsOn && Textures[0] != nullptr && Textures[0]->GetType() == D3DRTYPE_TEXTURE && !Debug_Draw() ?
+	// The engine's sky: clouds, and the sun's disc with HDR (vk_weather.cpp).
+	const int sky_draw = Textures[0] != nullptr && Textures[0]->GetType() == D3DRTYPE_TEXTURE && !Debug_Draw() ?
 		Weather_Sky_Draw(static_cast<Texture *>(Textures[0])) : 0;
 	if (sky_draw == 1) {
 		return D3D_OK;

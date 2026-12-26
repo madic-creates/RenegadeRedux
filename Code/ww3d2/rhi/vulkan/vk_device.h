@@ -540,6 +540,7 @@ private:
 	float HdrBloomThreshold = BLOOM_THRESHOLD;		// OPENW3D_BLOOM_THRESHOLD: light above this blooms (soft knee BLOOM_KNEE above it)
 	float HdrBloomGlowThreshold = BLOOM_GLOW_THRESHOLD;	// OPENW3D_BLOOM_GLOW_THRESHOLD: self-lit surfaces (vk_filmic.h)
 	float HdrBloomGlowGain = BLOOM_GLOW_GAIN;			// OPENW3D_BLOOM_GLOW_GAIN
+	float HdrSunDiscGain = SUN_DISC_HDR_GAIN;			// OPENW3D_SUN_DISC_GAIN: the sun's disc in the world image (vk_weather.cpp)
 	float HdrShoulder = 0.9f;			// OPENW3D_HDR_SHOULDER: tone curve is the identity below this
 	float HdrExposure = 1.0f;			// OPENW3D_HDR_EXPOSURE
 	// Filmic tone mapping and per-level grade (vk_filmic.h, RhiEnhancement::FILMIC, OPENW3D_FILMIC): only with HDR.
@@ -1177,6 +1178,7 @@ private:
 	void Destroy_Weather(void);
 	void Destroy_Clouds(void);
 	int Weather_Sky_Draw(const Texture *texture);
+	bool Sun_Disc_Hdr(void) const;
 	void Weather_Sky_Constants(int kind, const float eye[3], float fall[12], float toward[4], float away[4], float clear[8]) const;
 	void Rt_Weather_Pass(VkCommandBuffer cmd);
 	// Waterfalls (vk_water.cpp): what the sheet's shading, its mist and its foam need to know of a mesh.
