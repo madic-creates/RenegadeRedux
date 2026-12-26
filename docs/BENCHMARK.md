@@ -807,3 +807,24 @@ How big is the first frame's BLAS batch, and does it cause a spike? Cross build,
 
 - The first in-game seconds have one frame of 20-24 ms (play.log frame 32 to 58) on every map, and Field has it with the RT scene off too (`OPENW3D_SMOKE=0`, all RT features off: 23.7 ms at frame 58), so it does not come from the BLAS builds. Batches of 0.07 MB scratch and a few thousand triangles are far from the 5 ms / 64 MB at which a standing per-frame budget would pay; none was added. A failed scratch allocation now retries with a halved budget (`docs/RHI_DESIGN.md`, "BLAS batch: scratch failure retries in smaller batches").
 - Run names `td-b63d16_<Field|Under|Islands>_start`, `td-b63d16_Field_rtoff`, `td-b63d16_val_<fail3|nofail>` (forced failures under the validation layer, `--upscaler none`: 14.8 ms frames with the layer) under `build/rrtest/`.
+
+## Pipeline builds with a cold cache (2026-12-26)
+
+How long do graphics pipeline builds freeze the game when neither our pipeline cache nor the driver's own shader cache has them (first start, game or driver update, new GPU), and what does the pipeline manifest prebuild remove? Cross build, `rrtest.py bench` (60 s at the C&C_Field spawn, the player's INI: 2293x960 rendered, 3440x1440 output, RTX 5060 Ti under Proton). Cold = `OPENW3D_PIPELINE_CACHE=0 __GL_SHADER_DISK_CACHE=0` (our cache neither loaded nor saved, NVIDIA's disk cache off); warm = our cache on, NVIDIA's off. Every build is now logged (`Pipeline built: <kind> <ms> (frame <n>, #<count>)` in `_vulkan.log`). Device frame 4 is the main menu, 34-47 the loading screen, 48 the first in-game frame, play.log starts about 150 frames later (capture settle).
+
+| run | builds | total | menu (frame 4) | first in-game frame | later in-game | play frames > 20 ms |
+|---|---:|---:|---:|---:|---:|---|
+| cold, before (`td-bd9588_cold1`) | 35 | 2737 ms | 709 ms | 1688 ms (frame 49) | 273 ms (frame 75, ffp) + 68 ms (frame 356, traces) | 1, 72.8 ms (the traces build) |
+| cold, effects scene before (`td-bd9588_fx_cold`) | 42 | | | | 275 + 66 + 53 + 16 ms at frame 77 (ffp, two traces, fire) | |
+| cold, manifest session 1 (`td-bd9588_mcold3`, FFP-only manifest from the run before) | 35 | 769 ms | 669 ms | 31.7 ms (grass, not yet in the manifest) | 0.4 + 67.1 ms (traces) | 1, 71.8 ms |
+| cold, manifest session 2 (`td-bd9588_mcold4`) | 35 | 674 ms | 671 ms | 2.7 ms | 0.4 + 0.2 ms | 0 |
+| cold, manifest session 3 (`td-bd9588_mcold5`) | 35 | 676 ms | 672 ms | 2.7 ms | 0.4 + 0.2 ms | 0 |
+| warm, before (`td-bd9588_warm1`, `_warm2`) | 35 | 4.7 / 5.0 ms | 1.4 ms | 2.7 / 3.0 ms | 0.6 ms | 2, 26-27 ms (not pipelines, see "BLAS batch at level start") |
+| warm, manifest (`td-bd9588_mwarm1`, `_mwarm2`) | 35 | 4.9 / 4.8 ms | 1.4 ms | 2.9 / 2.7 ms | 0.6 ms | 1-2, 27 ms (same) |
+
+- **Cold cost per pipeline:** 100-225 ms for an FFP variant, 270-300 ms for the full `ffp.frag`, ~390 ms for a rock pipeline, 67 ms traces, 28 ms grass, 16 ms fire. NVIDIA compiles some variants in 0.0 ms (same shader code as one it just built), so 35 builds are ~20 real compiles.
+- **Close rule missed:** in-game builds after the first frame were 340 ms on Field at the spawn and 410 ms in the effects scene, over the 50 ms limit, so the manifest prebuild was implemented (`docs/RHI_DESIGN.md`, "Pipeline manifest and prebuild at level load"; decision in `docs/specs/pipeline-prebuild.md`).
+- **Prebuild cost:** cold, 33-35 entries take 2.1-2.3 s of CPU on 4 worker threads, inside the ~8 s loading screen (started at frame 34, done by frame 47, before the first in-game frame). Warm, 35 entries are cache hits: 9-10 ms of worker CPU, done in about 100 ms. Frame times unchanged (avg 6.21-6.27 ms, p99 6.40 ms in all manifest runs except `mcold4`, whose p99 of 8.5 ms comes from one 1000-frame stretch at play frames 3000-4000 with no pipeline build anywhere near; the rerun `mcold5` has p99 6.40).
+- **Left:** the 670 ms of menu builds at frame 4 (startup, before any level: the prebuild starts at level load by decision) and the first session after install, which has no manifest yet (a shipped default manifest, td follow-up).
+- **Image check:** 8-view Field capture new vs base build (a9b09352): bit-identical (max diff 0). `capture-set` interior and effects bit-identical; firing differs by mean error at most 0.025 (grass sway on the wall clock, within the documented 1.0-1.5 run-to-run noise of that entry).
+- **Not measured:** AMD and Intel compile times (only an NVIDIA GPU here; their compilers are often slower, so the cold numbers above are likely a lower bound there), a real driver update (simulated by switching off both caches).
