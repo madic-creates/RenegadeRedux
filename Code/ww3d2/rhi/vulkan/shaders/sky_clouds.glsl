@@ -11,9 +11,9 @@
 const float CLOUD_GAP_FILL = 0.9;		// how much of the dome the clear-sky colour covers between the clouds
 const float CLOUD_STEP_FILTER = 1.0;	// share of a step's length along the view that the noise is filtered over
 const float CLOUD_JITTER = 0.2;			// per-pixel shift of the steps' start, in steps
-const float CLOUD_EDGE = 0.28;
+const float CLOUD_EDGE = 0.28;			// width of the band of the field over which a cloud's edge rises to full density
 const float CLOUD_SELF_SHADE = 2.0;		// how fast the sun's light dims through the cloud above a step
-const float CLOUD_BASE_LIT = 0.3;		// how much sun a cloud's thick base gets, seen from below			// width of the band of the field over which a cloud's edge rises to full density
+const float CLOUD_BASE_LIT = 0.3;		// how much sun a cloud's thick base gets, seen from below
 
 vec4 Sky_Clouds(void)
 {
