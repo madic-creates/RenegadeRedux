@@ -21,9 +21,10 @@
 //     the fog colour (ambient) + (sun + lamps) x strength.
 //   - the light medium: what the sun and the lamps scatter towards the eye is integrated with a denser medium of its
 //     own (its own transmittance, so the light stays bounded; the scene is not veiled by it): up to LAMP_HALO per metre
-//     more at a lamp, fading to none at min(range, HALO_RADIUS) (halos), and with the eye under cover (level geometry
-//     straight above it, the eye in the sun's shadow) the sun's SHAFT_BOOST x thicker near the eye, back to the thin medium at
-//     SHAFT_RANGE (shafts in caves). vk_volumetric_quality.h.
+//     more at a lamp, fading to none at min(range, HALO_RADIUS) (halos), and with the eye under cover (most of the sky above
+//     it level geometry, the air around it not mostly sunlit: shaft_cover) the sun's SHAFT_BOOST x thicker near the eye, back
+//     to the thin medium at SHAFT_RANGE (shafts in caves; with the eye itself in a shaft the boost starts SHAFT_EYE_CLEAR
+//     away). vk_volumetric_quality.h.
 // The march stops once the transmittance is low. The scene's FFP fog is already in the colour, so the
 // composite stays subtle: result = scene x transmittance + in-scatter.
 // Runs (pc.sun.w = sun valid + 2 x run):
@@ -50,6 +51,9 @@ layout(constant_id = 12) const float SHAFT_RANGE = 60.0;	// ... fading back to x
 layout(constant_id = 13) const float HISTORY_ALPHA = 0.04;	// weight of this frame's march in a full history (FOG_HISTORY_ALPHA)
 layout(constant_id = 14) const float HISTORY_CLIP = 2.0;	// history clipped to the neighbourhood's mean +- this x sigma (FOG_HISTORY_CLIP)
 layout(constant_id = 15) const float HALO_RADIUS = 8.0;	// the lamp medium fills a lamp's range up to this radius (FOG_LAMP_HALO_RADIUS_M)
+layout(constant_id = 16) const float SHAFT_COVER_MIN = 0.75;	// shafts: at least this share of the sky above the eye covered (FOG_SHAFT_COVER_MIN)
+layout(constant_id = 17) const float SHAFT_LIT_MAX = 0.75;	// ... and at most this share of the air around the eye sunlit (FOG_SHAFT_LIT_MAX)
+layout(constant_id = 18) const float SHAFT_EYE_CLEAR = 10.0;	// with a sunlit eye the boost rises from the eye to full here (FOG_SHAFT_EYE_CLEAR_M)
 const uint RT_MASK_STATIC = 1u;		// vk_raytrace.cpp: prelit level geometry
 
 layout(set = 0, binding = 0) uniform sampler2D scene_depth;
@@ -106,24 +110,17 @@ void basis(vec3 n, out vec3 t, out vec3 b)
 	b = cross(n, t);
 }
 
-// Is there level geometry (not units, not the player) above the eye: under a roof, in a cave.
-bool covered_eye()
-{
-	rayQueryEXT q;
-	rayQueryInitializeEXT(q, scene, gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsCullNoOpaqueEXT, RT_MASK_STATIC,
-		pc.eye.xyz + vec3(0.0, 0.0, 0.5), 0.02, vec3(0.0, 0.0, 1.0), 120.0);
-	while (rayQueryProceedEXT(q)) {
-	}
-	return rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionNoneEXT;
-}
-
-// The sun's light medium: x SHAFT_BOOST to half SHAFT_RANGE under cover, a smooth fade to x 1 at SHAFT_RANGE (Fog_Sun_Density).
-float sun_density(float veil, float t, bool covered)
+// The sun's light medium: x SHAFT_BOOST to half SHAFT_RANGE under cover, a smooth fade to x 1 at SHAFT_RANGE; with a sunlit
+// eye a smooth rise from x 1 at the eye to the full boost at SHAFT_EYE_CLEAR (Fog_Sun_Density).
+float sun_density(float veil, float t, bool covered, bool eye_lit)
 {
 	if (!covered || t >= SHAFT_RANGE) {
 		return veil;
 	}
 	float fade = 1.0 - smoothstep(SHAFT_RANGE * 0.5, SHAFT_RANGE, t);
+	if (eye_lit) {
+		fade *= smoothstep(0.0, max(SHAFT_EYE_CLEAR, 1e-3), t);
+	}
 	return veil * (1.0 + (SHAFT_BOOST - 1.0) * fade);
 }
 
@@ -135,6 +132,66 @@ bool blocked(vec3 origin, vec3 direction, float range)
 	while (rayQueryProceedEXT(q)) {
 	}
 	return rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionNoneEXT;
+}
+
+// Fog_Shaft_Cover, estimated by the 64 invocations of the workgroup together (one sky ray and one sunlit test each, summed
+// in shared memory). The directions are the same in every workgroup and frame, so every pixel gets the same answer (no
+// tile seams, no flicker). Call from every invocation of the workgroup (uniform control flow: barriers).
+//   cover: share of cosine-weighted rays over the upper hemisphere (Fibonacci spiral, 120 m) that hit level geometry
+//          (static instances);
+//   lit:   share of points in the air around the eye that see the sun: along a Fibonacci sphere of directions, at a
+//          spread of distances up to half SHAFT_RANGE, short of the first wall;
+//   eye_lit: the eye itself sees the sun.
+shared float shaft_cover_hits[64];
+shared float shaft_lit_hits[64];
+shared float shaft_eye_lit;
+void shaft_cover(bool enabled, out bool covered, out bool eye_lit)
+{
+	uint i = gl_LocalInvocationIndex;
+	vec3 origin = pc.eye.xyz + vec3(0.0, 0.0, 0.5);
+	float hit_sky = 0.0, lit_air = 0.0;
+	if (enabled) {
+		float golden = 2.39996323;	// golden angle
+		// Cosine weighted (z = sqrt(u)): the sky overhead counts most; walls on both sides of an open alley block only
+		// low rays and do not make it a roof.
+		float z = sqrt((float(i) + 0.5) / 64.0);
+		float r = sqrt(max(1.0 - z * z, 0.0));
+		vec3 up = vec3(r * cos(float(i) * golden), r * sin(float(i) * golden), z);
+		rayQueryEXT q;
+		rayQueryInitializeEXT(q, scene, gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsCullNoOpaqueEXT, RT_MASK_STATIC, origin, 0.02, up,
+			120.0);
+		while (rayQueryProceedEXT(q)) {
+		}
+		hit_sky = rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionNoneEXT ? 1.0 : 0.0;
+
+		float zs = 1.0 - 2.0 * (float(i) + 0.5) / 64.0;
+		float rs = sqrt(max(1.0 - zs * zs, 0.0));
+		vec3 around = vec3(rs * cos(float(i) * golden), rs * sin(float(i) * golden), zs);
+		float reach = SHAFT_RANGE * 0.5;
+		rayQueryEXT w;
+		rayQueryInitializeEXT(w, scene, gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsCullNoOpaqueEXT, RT_CASTS, origin, 0.02, around, reach);
+		while (rayQueryProceedEXT(w)) {
+		}
+		if (rayQueryGetIntersectionTypeEXT(w, true) != gl_RayQueryCommittedIntersectionNoneEXT) {
+			reach = rayQueryGetIntersectionTEXT(w, true) * 0.9;
+		}
+		// Distances spread over the reach (a fixed low-discrepancy fraction per invocation).
+		float along = fract(0.61803399 * float(i) + 0.3) * 0.9 + 0.1;
+		lit_air = blocked(origin + around * (reach * along), pc.sun.xyz, 10000.0) ? 0.0 : 1.0;
+		if (i == 0u) {
+			shaft_eye_lit = blocked(origin, pc.sun.xyz, 10000.0) ? 0.0 : 1.0;
+		}
+	}
+	shaft_cover_hits[i] = hit_sky;
+	shaft_lit_hits[i] = lit_air;
+	barrier();
+	float cover = 0.0, lit = 0.0;
+	for (int k = 0; k < 64; ++k) {
+		cover += shaft_cover_hits[k];
+		lit += shaft_lit_hits[k];
+	}
+	covered = enabled && cover >= SHAFT_COVER_MIN * 64.0 && lit <= SHAFT_LIT_MAX * 64.0;
+	eye_lit = enabled && shaft_eye_lit > 0.5;
 }
 
 // Henyey-Greenstein phase; cos_theta between the view ray and the direction towards the light.
@@ -285,10 +342,21 @@ void resolve_fog(ivec2 cell, bool history)
 void main()
 {
 	ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+	int run = int(pc.sun.w + 0.5) >> 1;
+	// The march's shaft cover first, by the whole workgroup (barriers: before any invocation returns). Workgroups wholly
+	// outside the march's quarter of the image skip the rays.
+	bool covered = false, eye_lit = false;
+	if (run == 0) {
+		bool in_quarter = int(gl_WorkGroupID.x * gl_WorkGroupSize.x) * 2 < int(pc.render.x)
+			&& int(gl_WorkGroupID.y * gl_WorkGroupSize.y) * 2 < int(pc.render.y);
+		bool sun_valid = pc.sun.w > 0.5 && dot(rt_sun_color.rgb, vec3(1.0)) > 1e-4;
+		if (in_quarter) {
+			shaft_cover(sun_valid && SHAFT_BOOST > 1.0 && pc.params.x > 0.0 && pc.params.w > 0.0, covered, eye_lit);
+		}
+	}
 	if (p.x >= int(pc.render.x) || p.y >= int(pc.render.y)) {
 		return;
 	}
-	int run = int(pc.sun.w + 0.5) >> 1;
 	if (run >= 2) {
 		resolve_fog(p, run == 2);
 		return;
@@ -349,8 +417,9 @@ void main()
 	float transmittance = 1.0;
 	vec3 inscatter = vec3(0.0);
 	int rays = clamp(RAYS, 1, steps);
-	// Fog_Shaft_Cover: a roof above the eye and the eye in the sun's shadow; a roof the sun gets past would wash the view grey.
-	bool covered = sun_on && SHAFT_BOOST > 1.0 && covered_eye() && blocked(pc.eye.xyz + vec3(0.0, 0.0, 0.5), pc.sun.xyz, 10000.0);
+	// Fog_Shaft_Cover (shaft_cover, at the top of main): most of the sky above the eye covered, the air around it not mostly
+	// sunlit; a roof the sun gets past would wash the view grey.
+	covered = covered && sun_on;
 	float sun_transmittance = 1.0, lamp_transmittance = 1.0;	// of the light media
 	// Of the present stretch: what scatters in all its samples, and the picked sample (and lamp).
 	float sun_sum = 0.0, lamp_sum = 0.0, lamp_weight = 0.0;
@@ -370,7 +439,7 @@ void main()
 		float share = transmittance * (1.0 - exp(-sigma_full * dt));	// of the light scattered at x that the eye gets
 
 		if (sun_on) {
-			float sigma_sun = sun_density(sigma_full, t, covered);
+			float sigma_sun = sun_density(sigma_full, t, covered, eye_lit);
 			float sun_share = transmittance * sun_transmittance * (1.0 - exp(-sigma_sun * dt));
 			sun_transmittance *= exp(-(sigma_sun - sigma_full) * dt);
 			sun_sum += sun_share;

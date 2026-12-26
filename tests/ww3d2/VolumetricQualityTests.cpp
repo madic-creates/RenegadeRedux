@@ -97,38 +97,78 @@ int main()
 		std::cerr << "Fog_Lamp_Halo_Radius(20) = " << vkrhi::Fog_Lamp_Halo_Radius(20.0f) << ", expected the cap\n";
 		++Failures;
 	}
-	// Shafts need an enclosed space with openings: a roof above the eye and the eye in the sun's shadow. A roof that does
-	// not block the sun (open overhangs, cave roofs missing from the RT scene) boosting the sun would wash the view grey.
-	if (vkrhi::Fog_Shaft_Cover(false, false) || vkrhi::Fog_Shaft_Cover(false, true) || vkrhi::Fog_Shaft_Cover(true, false)
-		|| !vkrhi::Fog_Shaft_Cover(true, true)) {
-		std::cerr << "Fog_Shaft_Cover must be true only with a roof above the eye and the eye in the sun's shadow\n";
+	// Shafts need an enclosed space with openings: most (cosine-weighted) rays up from the eye hit level geometry, so an
+	// open alley between tall walls (cover 0.5 to 0.7) does not count, and the air around the
+	// eye is not mostly sunlit. A roof that does not block the sun (open overhangs, cave roofs missing from the RT scene)
+	// boosting the sun would wash the view grey; the eye itself may stand in a shaft (C&C_Glacier_Flying snow_agt,
+	// snow_overhang_light: 50 and 62 % of the air sunlit).
+	if (vkrhi::Fog_Shaft_Cover(0.0f, 0.0f) || vkrhi::Fog_Shaft_Cover(0.6f, 0.1f) || vkrhi::Fog_Shaft_Cover(0.9f, 1.0f)
+		|| vkrhi::Fog_Shaft_Cover(1.0f, 0.95f) || !vkrhi::Fog_Shaft_Cover(0.9f, 0.0f) || !vkrhi::Fog_Shaft_Cover(0.8f, 0.62f)
+		|| !vkrhi::Fog_Shaft_Cover(0.9f, 0.5f)) {
+		std::cerr << "Fog_Shaft_Cover must be true only with most of the sky covered and the air around the eye not mostly sunlit\n";
+		++Failures;
+	}
+	if (!(vkrhi::FOG_SHAFT_COVER_MIN > 0.7f && vkrhi::FOG_SHAFT_COVER_MIN < 0.8f && vkrhi::FOG_SHAFT_LIT_MAX > 0.62f
+			&& vkrhi::FOG_SHAFT_LIT_MAX < 0.95f)) {
+		std::cerr << "FOG_SHAFT_COVER_MIN / FOG_SHAFT_LIT_MAX out of range\n";
 		++Failures;
 	}
 	// Sun shafts: in the open the veil alone; under cover boosted near the eye, fading to the veil at FOG_SHAFT_RANGE_M.
 	for (float d = 0.0f; d <= 200.0f; d += 5.0f) {
-		if (vkrhi::Fog_Sun_Density(veil, d, false) != veil) {
-			std::cerr << "Fog_Sun_Density in the open at " << d << " m = " << vkrhi::Fog_Sun_Density(veil, d, false) << ", expected the veil\n";
+		if (vkrhi::Fog_Sun_Density(veil, d, false, false) != veil) {
+			std::cerr << "Fog_Sun_Density in the open at " << d << " m = " << vkrhi::Fog_Sun_Density(veil, d, false, false) << ", expected the veil\n";
 			++Failures;
 			break;
 		}
 	}
-	if (!(vkrhi::Fog_Sun_Density(veil, 10.0f, true) >= veil * 10.0f)) {
-		std::cerr << "Fog_Sun_Density under cover at 10 m = " << vkrhi::Fog_Sun_Density(veil, 10.0f, true) << ", expected >= 10 x the veil\n";
+	if (!(vkrhi::Fog_Sun_Density(veil, 10.0f, true, false) >= veil * 10.0f)) {
+		std::cerr << "Fog_Sun_Density under cover at 10 m = " << vkrhi::Fog_Sun_Density(veil, 10.0f, true, false) << ", expected >= 10 x the veil\n";
 		++Failures;
 	}
-	if (vkrhi::Fog_Sun_Density(veil, vkrhi::FOG_SHAFT_RANGE_M, true) != veil || vkrhi::Fog_Sun_Density(veil, 500.0f, true) != veil) {
+	if (vkrhi::Fog_Sun_Density(veil, vkrhi::FOG_SHAFT_RANGE_M, true, false) != veil || vkrhi::Fog_Sun_Density(veil, 500.0f, true, false) != veil) {
 		std::cerr << "Fog_Sun_Density under cover beyond the shaft range is not the veil\n";
 		++Failures;
 	}
-	previous = vkrhi::Fog_Sun_Density(veil, 0.0f, true);
+	previous = vkrhi::Fog_Sun_Density(veil, 0.0f, true, false);
 	for (float d = 1.0f; d <= vkrhi::FOG_SHAFT_RANGE_M + 10.0f; d += 1.0f) {
-		float here = vkrhi::Fog_Sun_Density(veil, d, true);
+		float here = vkrhi::Fog_Sun_Density(veil, d, true, false);
 		if (here > previous || !std::isfinite(here)) {
 			std::cerr << "Fog_Sun_Density under cover rises at " << d << " m: " << previous << " then " << here << "\n";
 			++Failures;
 			break;
 		}
 		previous = here;
+	}
+	// The eye standing in a shaft (sunlit): no boost right at the eye (every view ray starts there, a boosted sunlit
+	// column around the eye veils the whole view), rising to the full boost at FOG_SHAFT_EYE_CLEAR_M, then as above.
+	if (vkrhi::Fog_Sun_Density(veil, 0.0f, true, true) != veil) {
+		std::cerr << "Fog_Sun_Density at a sunlit eye = " << vkrhi::Fog_Sun_Density(veil, 0.0f, true, true) << ", expected the veil\n";
+		++Failures;
+	}
+	if (!(vkrhi::FOG_SHAFT_EYE_CLEAR_M > 2.0f && vkrhi::FOG_SHAFT_EYE_CLEAR_M < vkrhi::FOG_SHAFT_RANGE_M * 0.5f)) {
+		std::cerr << "FOG_SHAFT_EYE_CLEAR_M out of range\n";
+		++Failures;
+	}
+	for (float d = vkrhi::FOG_SHAFT_EYE_CLEAR_M; d <= vkrhi::FOG_SHAFT_RANGE_M + 10.0f; d += 1.0f) {
+		if (std::fabs(vkrhi::Fog_Sun_Density(veil, d, true, true) - vkrhi::Fog_Sun_Density(veil, d, true, false)) > 1e-9f) {
+			std::cerr << "Fog_Sun_Density with a sunlit eye at " << d << " m differs from a shaded eye beyond the clear distance\n";
+			++Failures;
+			break;
+		}
+	}
+	previous = vkrhi::Fog_Sun_Density(veil, 0.0f, true, true);
+	for (float d = 0.5f; d <= vkrhi::FOG_SHAFT_EYE_CLEAR_M; d += 0.5f) {
+		float here = vkrhi::Fog_Sun_Density(veil, d, true, true);
+		if (here < previous || !std::isfinite(here)) {
+			std::cerr << "Fog_Sun_Density with a sunlit eye falls at " << d << " m: " << previous << " then " << here << "\n";
+			++Failures;
+			break;
+		}
+		previous = here;
+	}
+	if (vkrhi::Fog_Sun_Density(veil, 5.0f, false, true) != veil) {
+		std::cerr << "Fog_Sun_Density in the open with a sunlit eye is not the veil\n";
+		++Failures;
 	}
 	// Temporal accumulation of the half-resolution fog: a fresh history takes this frame whole, then the average of all
 	// frames so far, down to FOG_HISTORY_ALPHA once full (an exponential average of about 1 / alpha frames).

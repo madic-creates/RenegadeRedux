@@ -73,9 +73,9 @@ constexpr float FOG_HAZE_SHARE = 0.6f;
 // and 0.003 of a 10 m wide shaft: no halos, no shafts.
 //   - lamps: at one of the level's lights the medium is FOG_LAMP_HALO_DENSITY thicker, fading smoothly to none at
 //     Fog_Lamp_Halo_Radius (halos; Fog_Lamp_Density);
-//   - the sun: with the eye under cover (Fog_Shaft_Cover: a roof straight above it and the eye in the sun's shadow,
-//     rt_volumetric.comp), FOG_SHAFT_BOOST x thicker near the eye, back to the thin medium at FOG_SHAFT_RANGE_M (light
-//     shafts in caves and halls; in the open, under a roof the sun gets past and in sunlit overhangs unchanged).
+//   - the sun: with the eye under cover (Fog_Shaft_Cover: most of the sky above it covered, the air around it not mostly
+//     sunlit, rt_volumetric.comp), FOG_SHAFT_BOOST x thicker near the eye, back to the thin medium at FOG_SHAFT_RANGE_M
+//     (light shafts in caves and halls; in the open and under a roof the sun gets past unchanged).
 constexpr float FOG_LAMP_HALO_DENSITY = 0.3f;	// per metre, at the lamp
 // The halo medium fills a lamp's range up to this radius. The Field street lamps (range 2 to 8 m) keep their whole
 // sphere; building lights with ranges of 20 m and more filled the air around the player with lit medium, a grey veil
@@ -102,25 +102,43 @@ inline float Fog_Lamp_Density(float veil, float distance_m, float radius_m)
 	return veil + FOG_LAMP_HALO_DENSITY * q * q;
 }
 
-// Shafts need an enclosed space with openings: level geometry straight above the eye, and the eye itself in the sun's
-// shadow. A roof alone is not enough: where it does not block the sun (an overhang, a cave roof missing from the RT
-// scene) the whole boosted volume near the eye is sunlit and washes the view grey.
-inline bool Fog_Shaft_Cover(bool roof_above, bool eye_in_shadow)
+// Shafts need an enclosed space with openings (rt_volumetric.comp shaft_cover, estimated once per workgroup from 64 rays):
+//   - cover: the share of cosine-weighted rays over the upper hemisphere from the eye (the sky overhead counts most) that hit
+//     level geometry (static TLAS instances); at least FOG_SHAFT_COVER_MIN. Under the roof openings of the snow cave of
+//     C&C_Glacier_Flying (snow_overhang_light) it lies between 0.70 and 0.85; an open alley between tall walls
+//     (C&C_Field field_nod_shadow_corner) between 0.5 and 0.7, where uniform directions counted it as covered.
+//   - lit: the share of points in the air around the eye (up to half FOG_SHAFT_RANGE_M, short of walls) that see the sun;
+//     at most FOG_SHAFT_LIT_MAX. A roof that does not block the sun (an overhang, a cave roof missing from the RT scene)
+//     lights nearly all of the boosted volume near the eye and washes the view grey (lit near 1). Under the big roof
+//     openings of the snow cave the eye itself stands in sunlight (snow_overhang_light 0.62, snow_agt 0.50); there the
+//     old test (a ray straight up hits and the eye is in the sun's shadow) found no cover and showed no shafts.
+constexpr float FOG_SHAFT_COVER_MIN = 0.75f;
+constexpr float FOG_SHAFT_LIT_MAX = 0.75f;
+// With the eye in sunlight the boost starts at the veil at the eye and reaches its full value at this distance: every
+// view ray starts in the sunlit column the eye stands in, so a boost right there veils the whole view.
+constexpr float FOG_SHAFT_EYE_CLEAR_M = 10.0f;
+
+inline bool Fog_Shaft_Cover(float cover, float lit)
 {
-	return roof_above && eye_in_shadow;
+	return cover >= FOG_SHAFT_COVER_MIN && lit <= FOG_SHAFT_LIT_MAX;
 }
 
-inline float Fog_Sun_Density(float veil, float distance_m, bool covered)
+inline float Fog_Smoothstep(float edge0, float edge1, float x)
+{
+	float t = (x - edge0) / (edge1 - edge0);
+	t = t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t);
+	return t * t * (3.0f - 2.0f * t);
+}
+
+inline float Fog_Sun_Density(float veil, float distance_m, bool covered, bool eye_lit)
 {
 	if (!covered || distance_m >= FOG_SHAFT_RANGE_M) {
 		return veil;
 	}
-	// Full boost to half the range, then a smooth fade to none at the range.
-	const float half = FOG_SHAFT_RANGE_M * 0.5f;
-	float fade = 1.0f;
-	if (distance_m > half) {
-		const float t = (distance_m - half) / half;
-		fade = 1.0f - t * t * (3.0f - 2.0f * t);
+	// Full boost to half the range, then a smooth fade to none at the range; with a sunlit eye a smooth rise from the eye.
+	float fade = 1.0f - Fog_Smoothstep(FOG_SHAFT_RANGE_M * 0.5f, FOG_SHAFT_RANGE_M, distance_m);
+	if (eye_lit) {
+		fade *= Fog_Smoothstep(0.0f, FOG_SHAFT_EYE_CLEAR_M, distance_m);
 	}
 	return veil * (1.0f + (FOG_SHAFT_BOOST - 1.0f) * fade);
 }
