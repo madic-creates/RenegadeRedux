@@ -4,7 +4,8 @@
 #define RT_TILES_ACCESS readonly
 #include "rt_tiles.glsl"
 
-// Applies the (denoised) RT lighting mask to the world image: colour x (1 - shadow) x AO.
+// Applies the (denoised) RT lighting mask to the world image: colour x (1 - shadow) x AO. The AO spares emissive light: the
+// world draws leave 1 - its share of the colour in the HDR world image's alpha (ffp.frag AO_SHARE; vk_rt_defaults.h Ao_Spare).
 // With the debug view on, shows the mask's classification colours over the scene's brightness.
 
 layout(local_size_x = 8, local_size_y = 8) in;
@@ -39,7 +40,9 @@ void main()
 		return;
 	}
 	if (m.a > 0.5) {
-		color.rgb *= (1.0 - m.r) * m.g;
+		// (Ao_Share_From_Alpha; only the HDR world image, which is the in-place target, carries the share)
+		float share = IN_PLACE != 0 ? clamp(1.0 - color.a, 0.0, 1.0) : 0.0;
+		color.rgb *= (1.0 - m.r) * (m.g + (1.0 - m.g) * share);
 	}
 	imageStore(result, p, color);
 }

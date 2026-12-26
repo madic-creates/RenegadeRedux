@@ -994,6 +994,11 @@ VkResult Device::Build_Ffp_Pipeline(const vkrhi::FfpPipelineDesc &desc, VkPipeli
 	const VkFormat color_format = VkFormat(desc.ColorFormat);
 	const VkFormat depth_format = VkFormat(desc.DepthFormat);
 	const DWORD src_blend = desc.SrcBlend, dest_blend = desc.DestBlend, blend_op = desc.BlendOp;
+	// The HDR world image's alpha carries 1 - the emissive share of the colour (ffp.frag AO_SHARE, vk_rt_defaults.h): opaque
+	// draws write it, blended draws keep what is under them. Nothing in the game blends with the destination alpha, and only
+	// the world image is a float target. Taken from the desc alone, so pipeline manifests stay valid.
+	const bool hdr_world = color_format == VK_FORMAT_R16G16B16A16_SFLOAT;
+	const bool ao_share = hdr_world && !blend;
 
 	VertexLayout vertex_layout = Decode_FVF(fvf);
 	VkVertexInputBindingDescription vertex_bindings[4] = {
@@ -1068,6 +1073,11 @@ VkResult Device::Build_Ffp_Pipeline(const vkrhi::FfpPipelineDesc &desc, VkPipeli
 			attachment.srcColorBlendFactor = attachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
 			attachment.dstColorBlendFactor = attachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
 		}
+		if (hdr_world) {
+			attachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+			attachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+			attachment.alphaBlendOp = VK_BLEND_OP_ADD;
+		}
 	}
 	attachment.colorWriteMask = desc.ColorWrite & 0xF;
 
@@ -1101,13 +1111,15 @@ VkResult Device::Build_Ffp_Pipeline(const vkrhi::FfpPipelineDesc &desc, VkPipeli
 	stages[0] = { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT,
 		vertex_shader, "main", nullptr };
 	// Sun shadow maps (shadow_map.glsl), generated materials and detail tiles (ffp.frag): specialization constants 0, 1 and 2,
-	// so pipelines without them stay as they were (the lean variant keeps its registers while they are off).
-	const VkBool32 fragment_constants[3] = { shadow_maps_on ? VK_TRUE : VK_FALSE, materials_on ? VK_TRUE : VK_FALSE, detail_on ? VK_TRUE : VK_FALSE };
-	const VkSpecializationMapEntry fragment_entries[3] = { { 0, 0, sizeof(VkBool32) }, { 1, sizeof(VkBool32), sizeof(VkBool32) },
-		{ 2, 2 * sizeof(VkBool32), sizeof(VkBool32) } };
-	const VkSpecializationInfo fragment_specialization = { 3, fragment_entries, sizeof(fragment_constants), fragment_constants };
+	// so pipelines without them stay as they were (the lean variant keeps its registers while they are off). 3: the emissive
+	// share in the world image's alpha (AO_SHARE).
+	const VkBool32 fragment_constants[4] = { shadow_maps_on ? VK_TRUE : VK_FALSE, materials_on ? VK_TRUE : VK_FALSE, detail_on ? VK_TRUE : VK_FALSE,
+		ao_share ? VK_TRUE : VK_FALSE };
+	const VkSpecializationMapEntry fragment_entries[4] = { { 0, 0, sizeof(VkBool32) }, { 1, sizeof(VkBool32), sizeof(VkBool32) },
+		{ 2, 2 * sizeof(VkBool32), sizeof(VkBool32) }, { 3, 3 * sizeof(VkBool32), sizeof(VkBool32) } };
+	const VkSpecializationInfo fragment_specialization = { 4, fragment_entries, sizeof(fragment_constants), fragment_constants };
 	stages[1] = { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT,
-		fragment_shader, "main", (shadow_maps_on || materials_on || detail_on) ? &fragment_specialization : nullptr };
+		fragment_shader, "main", (shadow_maps_on || materials_on || detail_on || ao_share) ? &fragment_specialization : nullptr };
 	stages[2] = { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT, PnControlShader, "main", nullptr };
 	stages[3] = { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT, PnEvalShader, "main", nullptr };
 
@@ -1736,6 +1748,9 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 		c.particle_sun = { SunDirection[0], SunDirection[1], SunDirection[2], SunValid ? 1.0f : 0.0f };
 		c.particle_params = { fade, float(particle_kind), particle_lit ? 1.0f : 0.0f, 0.0f };
 		c.particle_ambient = To_Vec4(D3DCOLOR(RtGlobalAmbient));
+	} else if ((vs & VS_LIGHTING) == 0 && RenderStates[D3DRS_ALPHABLENDENABLE] == 0 && Textures[0] != nullptr &&
+			Textures[0]->GetType() == D3DRTYPE_TEXTURE && static_cast<Texture *>(Textures[0])->Glow) {
+		c.particle_params.w = 1.0f;		// an unlit lamp or screen picture: all its own light, AO spares it (ffp.frag AO_SHARE)
 	}
 	c.ps_flags = { RenderStates[D3DRS_ALPHATESTENABLE] ? int(RenderStates[D3DRS_ALPHAFUNC]) : 0, fog ? 1 : 0,
 				   RenderStates[D3DRS_SPECULARENABLE] ? 1 : 0, Debug_Draw() ? 1 : 0 };

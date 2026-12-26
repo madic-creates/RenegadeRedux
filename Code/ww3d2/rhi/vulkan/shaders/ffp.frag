@@ -37,6 +37,10 @@ layout(location = 2) out vec4 out_reactive;
 layout(constant_id = 1) const bool MATERIALS = false;
 // Close-range detail tiles (vk_detail.h, vk_draw.cpp): off, the pipelines leave the path out.
 layout(constant_id = 2) const bool DETAIL = false;
+// Opaque draws into the HDR world image (vk_draw.cpp): alpha carries 1 - the emissive share of the colour, so the AO passes
+// (ssao_apply.comp, rt_composite.comp) leave self-lit surfaces alone (vk_rt_defaults.h Ao_Share_Alpha). Blended draws keep
+// the alpha under them (their pipelines blend alpha with ZERO, ONE).
+layout(constant_id = 3) const bool AO_SHARE = false;
 
 // D3DTA_*
 const int TA_DIFFUSE = 0;
@@ -60,7 +64,7 @@ vec4 Arg(int arg)
 		case TA_CURRENT: v = g_current; break;
 		case TA_TEXTURE: v = g_texture; break;
 		case TA_TFACTOR: v = tfactor; break;
-		case TA_SPECULAR: v = in_specular; break;
+		case TA_SPECULAR: v = (vs_flags.x & VS_LIGHTING) != 0 ? vec4(in_specular.rgb, 0.0) : in_specular; break;	// (lit: .a is the emissive share)
 		case TA_TEMP: v = g_temp; break;
 		default: v = vec4(1.0); break;
 	}
@@ -843,6 +847,9 @@ void main()
 
 	vec4 color = g_current;
 	color.rgb *= luminance * bump;
+	// Emissive share of the colour (AO_SHARE): lit draws carry it per vertex in in_specular.a; unlit draws of lamp and screen
+	// pictures (particle_params.w, vk_draw.cpp) are all their own light.
+	float emissive_share = (vs_flags.x & VS_LIGHTING) != 0 ? clamp(in_specular.a, 0.0, 1.0) : (particle_params.w > 0.5 ? 1.0 : 0.0);
 #ifdef ROCK
 	color = vec4(color.rgb * rock.light, rock.alpha < 1.0 ? rock.alpha : color.a);
 #endif
@@ -889,7 +896,10 @@ void main()
 	if (crystal) {
 		color.rgb = mix(color.rgb, crystal_color.rgb, crystal_color.a);
 	} else if (cracked) {
+		float soil_before = Luma(color.rgb);
 		color.rgb = max(color.rgb, color.rgb + soil_glow * max(vec3(1.0) - color.rgb * 0.85, vec3(0.12)));		// (in the sun there is less room above the ground)
+		float soil_after = Luma(color.rgb);
+		emissive_share = soil_after > 1e-4 ? clamp((emissive_share * soil_before + soil_after - soil_before) / soil_after, 0.0, 1.0) : emissive_share;
 	} else if (kind > 8.5 && kind < 9.5) {
 		color = Water_Raster(color, sun_shadow);
 	} else if (kind > 7.5) {
@@ -913,6 +923,9 @@ void main()
 		}
 	}
 	out_color = color;
+	if (AO_SHARE) {
+		out_color.a = 1.0 - emissive_share;		// (vk_rt_defaults.h Ao_Share_Alpha; alpha test and blending are done with it)
+	}
 	out_motion = vec4(in_motion, vs_flags.w != 0 ? 0.75 : 1.0);		// (0.75: a thing that moves, no traces on it)
 #ifdef ROCK
 	if (rock.lit_later) {

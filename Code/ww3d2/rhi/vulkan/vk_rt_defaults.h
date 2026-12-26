@@ -64,6 +64,38 @@ inline float Ao_Apply(float occlusion, float strength)
 	return std::max(1.0f - strength * occlusion, RT_AO_FLOOR);
 }
 
+// AO reaches ambient light only, not emissive light (SSAO and RT AO; docs/RHI_DESIGN.md "AO spares emissive light").
+// Opaque world draws write the emissive share of their light into the HDR scene's alpha (ffp.frag); the AO passes read it
+// back and leave that share of the colour as it is.
+// Share of a lit vertex's light that is emissive: luma(emissive) / luma(emissive + ambient + diffuse), before the clamp
+// (ffp_vert_body.glsl). 0 for a black vertex.
+inline float Ao_Emissive_Share(const float emissive[3], const float lit[3])
+{
+	auto luma = [](const float c[3]) { return 0.299f * c[0] + 0.587f * c[1] + 0.114f * c[2]; };
+	const float e = luma(emissive);
+	if (!(e > 0.0f)) {
+		return 0.0f;
+	}
+	return std::min(e / std::max(luma(lit), 1e-4f), 1.0f);
+}
+
+// The scene alpha an opaque draw writes for its share, and the share read back (the clear, alpha 0, reads as 1: sky).
+inline float Ao_Share_Alpha(float share)
+{
+	return 1.0f - share;
+}
+
+inline float Ao_Share_From_Alpha(float alpha)
+{
+	return std::min(std::max(1.0f - alpha, 0.0f), 1.0f);
+}
+
+// AO factor (Ao_Apply) for a pixel whose light is 'share' emissive: colour x (factor x (1 - share) + share).
+inline float Ao_Spare(float factor, float share)
+{
+	return factor + (1.0f - factor) * share;
+}
+
 // RT sun shadows (RayTracedShadows, on by default; OPENW3D_RT_SHADOW_STRENGTH overrides the strength).
 // Strength: how much of a prelit surface's colour a fully blocked sun removes (the engine's baked lighting does not say how much
 // of it came from the sun, so this is a guess; 0.5 before VU-02 left dynamic shadows on sunlit ground washed out).

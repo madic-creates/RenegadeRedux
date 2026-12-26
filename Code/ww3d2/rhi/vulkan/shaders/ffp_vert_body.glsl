@@ -130,7 +130,12 @@ void main()
 
 		diffuse.rgb = m_emissive.rgb + m_ambient.rgb * (global_ambient.rgb + ambient_sum) + m_diffuse.rgb * diffuse_sum;
 		diffuse.a = m_diffuse.a;
-		specular = vec4(m_specular.rgb * specular_sum, 0.0);
+		// specular.a: the emissive share of this light, before the clamp (vk_rt_defaults.h Ao_Emissive_Share); ffp.frag writes
+		// it to the HDR scene's alpha so the AO passes spare self-lit panels.
+		const vec3 luma_weights = vec3(0.299, 0.587, 0.114);
+		float emissive_luma = dot(max(m_emissive.rgb, vec3(0.0)), luma_weights);
+		float emissive_share = emissive_luma > 0.0 ? min(emissive_luma / max(dot(diffuse.rgb, luma_weights), 1e-4), 1.0) : 0.0;
+		specular = vec4(m_specular.rgb * specular_sum, emissive_share);
 		diffuse = clamp(diffuse, 0.0, 1.0);
 		specular = clamp(specular, 0.0, 1.0);
 	} else {

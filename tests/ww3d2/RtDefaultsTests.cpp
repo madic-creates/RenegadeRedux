@@ -99,6 +99,27 @@ int main()
 	Check(Rt_Relight_Samples(false, 0) == 4, "Rt_Relight_Samples(no upscaler) == 4");
 	Check(Rt_Relight_Samples(false, 1) == 1, "Rt_Relight_Samples override wins");
 
+	// AO spares emissive light (SSAO and RT AO): the emissive share of a lit vertex, carried in the HDR scene's alpha.
+	const float none[3] = { 0.0f, 0.0f, 0.0f };
+	const float half_grey[3] = { 0.5f, 0.5f, 0.5f };
+	const float white[3] = { 1.0f, 1.0f, 1.0f };
+	const float quarter[3] = { 0.25f, 0.25f, 0.25f };
+	Check(Ao_Emissive_Share(none, half_grey) == 0.0f, "no emissive: share 0");
+	Check(Ao_Emissive_Share(half_grey, half_grey) == 1.0f, "only emissive: share 1");
+	Check(std::fabs(Ao_Emissive_Share(quarter, half_grey) - 0.5f) < 1e-5f, "half of the light emissive: share 0.5");
+	Check(Ao_Emissive_Share(white, quarter) == 1.0f, "share never above 1");
+	Check(Ao_Emissive_Share(none, none) == 0.0f, "black vertex: share 0");
+	Check(Ao_Emissive_Share(quarter, none) == 1.0f, "emissive over black light sum: share 1");
+	// Encoding: opaque draws write 1 - share; the clear (alpha 0) and anything out of range read as fully spared or clamped.
+	Check(Ao_Share_Alpha(0.0f) == 1.0f && Ao_Share_Alpha(1.0f) == 0.0f, "alpha = 1 - share");
+	Check(Ao_Share_From_Alpha(1.0f) == 0.0f && Ao_Share_From_Alpha(0.25f) == 0.75f, "share = 1 - alpha");
+	Check(Ao_Share_From_Alpha(1.5f) == 0.0f && Ao_Share_From_Alpha(-0.5f) == 1.0f, "share clamped to 0..1");
+	// The AO factor only reaches the non-emissive part: colour x (factor x (1 - share) + share).
+	Check(Ao_Spare(0.4f, 0.0f) == 0.4f, "share 0: factor unchanged");
+	Check(Ao_Spare(0.4f, 1.0f) == 1.0f, "share 1: no darkening");
+	Check(std::fabs(Ao_Spare(0.4f, 0.5f) - 0.7f) < 1e-5f, "share 0.5: half the darkening");
+	Check(Ao_Spare(Ao_Apply(1.0f, RT_AO_STRENGTH), 0.0f) == RT_AO_FLOOR, "the floor holds without emissive light");
+
 	if (Failures == 0) {
 		std::cout << "RtDefaultsTests: all passed\n";
 	}

@@ -4,7 +4,8 @@
 // Screen-space AO (vk_ssao.cpp): upsamples the blurred half-resolution occlusion to the render size (bilinear weights times
 // a depth test against the four nearest AO pixels; the nearest in depth when none passes) and darkens the HDR world image
 // in place: colour x max(1 - strength x occlusion, floor), the occlusion taken past its dead zone (vk_ssao.h Ssao_Occlusion); the same factor as the RT AO (vk_rt_defaults.h Ao_Apply).
-// Sky pixels are left alone; where the upscaler's reactive mask marks blended effects (fire, smoke, muzzle flashes over a
+// Emissive light is spared: the world draws leave 1 - its share of the colour in the alpha (ffp.frag AO_SHARE), the factor
+// reaches the rest only (vk_rt_defaults.h Ao_Spare). Sky pixels are left alone; where the upscaler's reactive mask marks blended effects (fire, smoke, muzzle flashes over a
 // darkened wall) the darkening fades out by it.
 
 #include "ssao_common.glsl"
@@ -57,6 +58,8 @@ void main()
 		factor = mix(factor, 1.0, clamp(texelFetch(reactive, p, 0).r, 0.0, 1.0));
 	}
 	vec4 c = imageLoad(scene, p);
+	float share = clamp(1.0 - c.a, 0.0, 1.0);		// (Ao_Share_From_Alpha)
+	factor = factor + (1.0 - factor) * share;		// (Ao_Spare)
 	if (pc.apply.z > 0.5) {
 		imageStore(scene, p, vec4(vec3(factor), c.a));
 		return;
