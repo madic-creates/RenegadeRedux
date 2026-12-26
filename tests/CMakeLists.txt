@@ -91,6 +91,10 @@ w3d_add_test(ww3d2_rt_blas_batch_tests
     SOURCES ww3d2/RtBlasBatchTests.cpp)
 target_include_directories(ww3d2_rt_blas_batch_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan")
 
+w3d_add_test(ww3d2_allocator_flags_tests
+    SOURCES ww3d2/AllocatorFlagsTests.cpp)
+target_include_directories(ww3d2_allocator_flags_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan")
+
 w3d_add_test(ww3d2_static_buffer_tests
     SOURCES ww3d2/StaticBufferTests.cpp)
 target_include_directories(ww3d2_static_buffer_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan")

@@ -27,6 +27,7 @@
 */
 
 #include "vk_device.h"
+#include "vk_allocator_flags.h"
 #include "vk_dlss.h"
 #include "vk_fsr.h"
 #include "vk_reflex.h"
@@ -39,6 +40,9 @@
 #include <cstring>
 
 namespace vkrhi {
+
+static_assert(ALLOCATOR_MEMORY_BUDGET == VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT, "vk_allocator_flags.h out of step with VMA");
+static_assert(ALLOCATOR_BUFFER_DEVICE_ADDRESS == VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT, "vk_allocator_flags.h out of step with VMA");
 
 // OPENW3D_PERF_LOG=1: every 300 frames, the average frame interval and the time Present spends
 // waiting (fence, acquire, present) in ms, plus the peak frame ring / staging use and the mid-frame
@@ -493,6 +497,13 @@ bool Device::Create_Device_Objects(void)
 			features12.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;	// alpha-tested textures in ray queries
 		}
 		Log("Ray tracing: %s%c", RayTracingSupported ? "acceleration structures + ray queries" : (wanted ? "not supported" : "off (OPENW3D_RT=0)"), 10);
+
+		// The driver's real heap usage and budget for VMA (vk_allocator_flags.h); without it VMA estimates them.
+		MemoryBudgetSupported = has(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+		if (MemoryBudgetSupported) {
+			extensions.push_back(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+		}
+		Log("Memory budget: %s%c", MemoryBudgetSupported ? "VK_EXT_memory_budget" : "not supported, VMA estimates heap budgets", 10);
 	}
 
 	// OPENW3D_PIPELINE_STATS=1: register count etc. of the FFP fragment shader per new pipeline (vk_draw.cpp).
@@ -536,13 +547,12 @@ bool Device::Create_Device_Objects(void)
 	functions.vkGetInstanceProcAddr = vkGetInstanceProcAddr;
 	functions.vkGetDeviceProcAddr = vkGetDeviceProcAddr;
 	VmaAllocatorCreateInfo allocator_info = {};
-	allocator_info.flags = VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT;
+	allocator_info.flags = Allocator_Flags(MemoryBudgetSupported, RayTracingSupported);
 	allocator_info.vulkanApiVersion = VK_API_VERSION_1_3;
 	allocator_info.physicalDevice = Ctx->Physical;
 	allocator_info.device = Dev;
 	allocator_info.instance = Ctx->Instance;
 	allocator_info.pVulkanFunctions = &functions;
-	allocator_info.flags = RayTracingSupported ? VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT : 0;
 	if (vmaCreateAllocator(&allocator_info, &Allocator) != VK_SUCCESS) {
 		Log("vmaCreateAllocator failed\n");
 		return false;

@@ -244,6 +244,7 @@ target_sources(ww3d2 PRIVATE ${WW3D2_SRC})
 find_package(volk CONFIG REQUIRED)
 find_package(VulkanMemoryAllocator CONFIG REQUIRED)
 set(WW3D2_VULKAN_SRC
+    rhi/vulkan/vk_allocator_flags.h
     rhi/vulkan/vk_common.h
     rhi/vulkan/vk_device.cpp
     rhi/vulkan/vk_device.h

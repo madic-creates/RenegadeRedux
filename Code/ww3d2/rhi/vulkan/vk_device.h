@@ -696,6 +696,7 @@ private:
 	UINT VertexMotionFirst = 0;
 	bool VertexMotionDraw = false;
 	bool RayTracingSupported = false;	// VK_KHR_acceleration_structure + VK_KHR_ray_query enabled (Phase 4)
+	bool MemoryBudgetSupported = false;	// VK_EXT_memory_budget enabled: VMA reads the driver's heap budgets
 
 	// Ray tracing scene (vk_raytrace.cpp)
 	struct RtBuffer
