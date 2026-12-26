@@ -379,6 +379,11 @@ public:
 	// many menu and loading frames came before.
 	virtual void RestartFrameSequence() {}
 
+	// Render capture harness, still views: work the renderer spreads over frames to keep frame times even (grass
+	// planting within a time budget per frame) is done at once, so a view captured a few frames after the camera
+	// jumped there shows it complete. Not for --capture-play, which measures frame times.
+	virtual void SetSpreadWorkAtOnce(bool /*at_once*/) {}
+
 	// Live graphics options: compare the current option values (Rhi_Current_Option_State) with those the resources
 	// were made for, wait for the GPU and re-create only the affected resource groups (Live_Rebuild_Set). Called
 	// between frames on the main thread. Without a backend that supports it: nothing happens.

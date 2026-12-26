@@ -242,6 +242,7 @@ bool Device::Create_Grass_Resources(void)
 	GrassDistance = Env_Float("OPENW3D_GRASS_DISTANCE", GrassDistance, 10.0f, 300.0f);
 	GrassHeightScale = Env_Float("OPENW3D_GRASS_HEIGHT", GrassHeightScale, 0.1f, 5.0f);
 	GrassPlantBudget = Env_Float("OPENW3D_GRASS_PLANT_MS", float(GRASS_PLANT_BUDGET_MS), 0.0f, 1000.0f);
+	GrassPlantBudgetFromEnv = getenv("OPENW3D_GRASS_PLANT_MS") != nullptr;
 
 	const VkDescriptorSetLayoutBinding bindings[3] = {
 		{ 0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr },
@@ -559,7 +560,7 @@ bool Device::Grass_Plant(GrassPatch &patch, const GrassDraw &draw, const std::ve
 	uint32_t work = 0;		// since the last look at the clock
 	for (; t < triangles && Grass_Tuft_Room(GrassTufts, GrassPartialTufts, tufts.size(), GRASS_MAX_TUFTS); ++t) {
 		if (work >= GRASS_PLANT_STEP) {
-			if (Grass_Plant_Pause(work, GrassPlantSpent + step_ms(), GrassPlantBudget)) {
+			if (Grass_Plant_Pause(work, GrassPlantSpent + step_ms(), Grass_Plant_Budget(GrassPlantBudget, GrassPlantBudgetFromEnv, GrassPlantAtOnce))) {
 				paused = true;
 				break;
 			}
@@ -1395,7 +1396,7 @@ void Device::Grass_Draw(void)
 			const uint64_t key = draw.Key * 31u + uint64_t(draw.Type) * 2u + (draw.Blend ? 1u : 0u);
 			auto found = GrassPatches.find(key);
 			if (found == GrassPatches.end() || found->second.Planting) {
-				if (!Grass_Plant_May_Start(GrassPlantSpent, GrassPlantBudget)) {
+				if (!Grass_Plant_May_Start(GrassPlantSpent, Grass_Plant_Budget(GrassPlantBudget, GrassPlantBudgetFromEnv, GrassPlantAtOnce))) {
 					continue;		// the frame's planting time is spent: on in the next frame
 				}
 				std::vector<const GrassDraw *> later;

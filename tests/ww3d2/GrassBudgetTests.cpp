@@ -45,6 +45,13 @@ int main()
 	Check(!Grass_Tuft_Room(5, 0, 5, 10), "the current step counts");
 	Check(Grass_Tuft_Room(5, 2, 2, 10), "below the cap: room");
 
+	// Render capture stills plant at once: a view is captured a few frames after the camera jumped there, before a
+	// spread planting would be complete (Islands shore view: about 9 frames). An explicit OPENW3D_GRASS_PLANT_MS wins.
+	Check(Grass_Plant_Budget(3.0, false, false) == 3.0, "game and capture play: the configured budget");
+	Check(Grass_Plant_Budget(3.0, false, true) == 0.0, "capture stills: all at once");
+	Check(Grass_Plant_Budget(2.0, true, true) == 2.0, "capture stills with OPENW3D_GRASS_PLANT_MS set: that budget");
+	Check(Grass_Plant_Budget(0.0, true, false) == 0.0, "OPENW3D_GRASS_PLANT_MS=0: all at once");
+
 	// The default keeps a 60 fps frame well clear of a stall.
 	Check(GRASS_PLANT_BUDGET_MS > 0.0 && GRASS_PLANT_BUDGET_MS <= 4.0, "default budget a few milliseconds");
 

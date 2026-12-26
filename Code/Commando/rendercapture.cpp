@@ -1243,6 +1243,7 @@ void RenderCaptureClass::Think(void)
 				TimeManager::Set_Fixed_Frame_Ticks(NetTest::Wanted() ? -1 : STEP_TICKS);
 				if (RhiDevice *device = DX8Wrapper::_Get_D3D_Device8()) {
 					device->RestartFrameSequence();	// noise and jitter of frame N the same in every run
+					device->SetSpreadWorkAtOnce(PlaySeconds == 0);	// still views complete (a timed play keeps the spread)
 				}
 				PointGroupClass::Restart_Fire_Seeds();	// fireball patterns the same in every run
 				Manifest.push_back("settle sync_time " + std::to_string(WW3D::Get_Sync_Time()) +

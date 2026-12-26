@@ -350,6 +350,7 @@ public:
 	void AddBlast(const RhiBlast &blast) override;
 	void SetEffectTime(float seconds) override;
 	void RestartFrameSequence() override;
+	void SetSpreadWorkAtOnce(bool at_once) override { GrassPlantAtOnce = at_once; }
 	bool Rt_Lighting_On(void) const { return RtShadowMode != 0 || RtAoStrength > 0.0f; }
 	bool Rt_Reflections_On(void) const { return RtReflectStrength > 0.0f; }
 	bool Rt_Gi_On(void) const { return RtGiStrength > 0.0f; }
@@ -945,6 +946,8 @@ private:
 	double GrassPlantBudget = 3.0;	// OPENW3D_GRASS_PLANT_MS: planting time per frame (vk_grass_budget.h), 0 = all at once
 	double GrassPlantSpent = 0.0;	// in GrassPlantFrame
 	uint64_t GrassPlantFrame = ~0ull;
+	bool GrassPlantBudgetFromEnv = false;	// OPENW3D_GRASS_PLANT_MS set
+	bool GrassPlantAtOnce = false;			// SetSpreadWorkAtOnce: render capture stills
 
 	// Tiberium fields (vk_grass.cpp): every piece of ground seen so far, and what is made from all of them.
 	struct TibTriangle { float P[9]; float Color[9]; float Weight[3]; float N[3]; };

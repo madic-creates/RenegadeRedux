@@ -23,6 +23,15 @@ inline bool Grass_Plant_Pause(uint32_t work, double spent_ms, double budget_ms)
 	return budget_ms > 0.0 && work >= GRASS_PLANT_STEP && spent_ms >= budget_ms;
 }
 
+// The budget in use. Render capture stills (RhiDevice::SetSpreadWorkAtOnce) plant at once: a view is captured a few
+// frames after the camera jumped there, sooner than a spread planting of what came into view completes, and noise and
+// jitter are tied to the frame number, so waiting longer would change every later view. An explicit
+// OPENW3D_GRASS_PLANT_MS ('from_env') wins, to look at the spread planting in captures.
+inline double Grass_Plant_Budget(double configured_ms, bool from_env, bool capture_stills)
+{
+	return capture_stills && !from_env ? 0.0 : configured_ms;
+}
+
 // May a surface not begun yet start planting in this frame?
 inline bool Grass_Plant_May_Start(double spent_ms, double budget_ms)
 {
