@@ -645,6 +645,7 @@ private:
 	int Shadow_Receiver_Flags(bool other_camera, bool special);
 	void Shadow_Descriptors(VkDeviceSize constants_offset, VkDescriptorImageInfo &map, VkDescriptorBufferInfo &state);
 	void Shadow_Prepare_State(void);
+	void Shadow_Init_Layout(VkCommandBuffer cmd);
 	void Shadow_End_World(VkCommandBuffer cmd);
 	// The sun among the draw's enabled lights: its D3D light index (-1 none), slot among the enabled lights (ffp.frag's
 	// lights[]) and its share of the draw's light (diffuse over ambient + half the others').

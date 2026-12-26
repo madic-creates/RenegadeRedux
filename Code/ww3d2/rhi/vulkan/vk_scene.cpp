@@ -308,6 +308,7 @@ void Device::SetRenderPhase(RhiRenderPhase phase)
 			vkCmdClearColorImage(cmd, Reactive.Image, VK_IMAGE_LAYOUT_GENERAL, &zero, 1, &range);
 			Reactive.WrittenByGpu = true;
 		}
+		Shadow_Init_Layout(cmd);	// the world draws name the shadow map (or its dummy) in GENERAL layout
 		Begin_World_Frame();
 		Rt_Mark_World(cmd);		// OPENW3D_RT_PROFILE: world raster time
 	} else if (SceneColor.Image != VK_NULL_HANDLE) {

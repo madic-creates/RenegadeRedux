@@ -578,6 +578,24 @@ void Device::Shadow_Prepare_State(void)
 	ShadowStateView = WorldView;
 }
 
+// The descriptors of ffp.frag name the map (or the 1 x 1 dummy) in GENERAL layout on every world draw, so a new image
+// leaves UNDEFINED before the world pass, even while the pass is off and the map is never sampled.
+void Device::Shadow_Init_Layout(VkCommandBuffer cmd)
+{
+	if (ShadowMap.Image == VK_NULL_HANDLE || ShadowMap.Initialized) {
+		return;
+	}
+	VkImageMemoryBarrier barrier = { VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER };
+	barrier.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+	barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+	barrier.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+	barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+	barrier.image = ShadowMap.Image;
+	barrier.subresourceRange = { VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, uint32_t(SHADOW_LAYERS) };
+	vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+	ShadowMap.Initialized = true;
+}
+
 /*
 ** End of the world pass (vk_scene.cpp, before the RT passes): the cascades around this frame's camera, then the casters into
 ** them. The next frame samples the result.
@@ -591,6 +609,7 @@ void Device::Shadow_End_World(VkCommandBuffer cmd)
 	}
 	if (!ShadowMapsActive || !HaveWorldCamera || !SunValid || SceneColor.Height == 0) {
 		ShadowCasters.clear();
+		Shadow_Init_Layout(cmd);
 		return;
 	}
 	int size = Shadow_Map_Size(int(SceneColor.Height));
@@ -598,21 +617,18 @@ void Device::Shadow_End_World(VkCommandBuffer cmd)
 		size = std::min(std::max(atoi(env), 256), 8192);
 	}
 	if (!Shadow_Ensure_Map(size)) {
-		ShadowMapsActive = false;		// out of memory: stay off rather than fail every frame
+		// Out of memory: stay off rather than fail every frame. Shadow_Ensure_Map already dropped the old map, and the
+		// descriptors still need a valid view, so back to the 1 x 1 dummy.
+		ShadowMapsActive = false;
 		ShadowCasters.clear();
+		TreeShadows.clear();
+		if (!Shadow_Ensure_Map(1)) {
+			Log("Sun shadow maps: 1 x 1 dummy could not be allocated either%c", 10);
+		}
+		Shadow_Init_Layout(cmd);
 		return;
 	}
-	if (!ShadowMap.Initialized) {
-		VkImageMemoryBarrier barrier = { VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER };
-		barrier.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
-		barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-		barrier.newLayout = VK_IMAGE_LAYOUT_GENERAL;
-		barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-		barrier.image = ShadowMap.Image;
-		barrier.subresourceRange = { VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, uint32_t(SHADOW_LAYERS) };
-		vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
-		ShadowMap.Initialized = true;
-	}
+	Shadow_Init_Layout(cmd);
 
 	// Cascades: spheres around the view frustum slices (vk_shadowmap.h), seen from the sun.
 	D3DMATRIX inverse_view;
