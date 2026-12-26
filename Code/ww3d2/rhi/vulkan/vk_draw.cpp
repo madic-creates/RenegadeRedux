@@ -1640,9 +1640,21 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 			for (int j = 0; j < 3; ++j) {		// world -> camera (D3D row vectors: rotation part of the view matrix)
 				sun[j] = SunDirection[0] * view.m[0][j] + SunDirection[1] * view.m[1][j] + SunDirection[2] * view.m[2][j];
 			}
-			c.material = { t->Roughness, t->Metalness, MATERIAL_STRENGTH, 0.0f };
+			// Tuning: OPENW3D_MATERIALS_STRENGTH, OPENW3D_MATERIALS_ROUGHNESS (scale), OPENW3D_MATERIALS_FRESNEL (weight).
+			static const float strength = getenv("OPENW3D_MATERIALS_STRENGTH") ? float(atof(getenv("OPENW3D_MATERIALS_STRENGTH"))) : MATERIAL_STRENGTH;
+			static const float rough_scale = getenv("OPENW3D_MATERIALS_ROUGHNESS") ? float(atof(getenv("OPENW3D_MATERIALS_ROUGHNESS"))) : 1.0f;
+			static const float fresnel = getenv("OPENW3D_MATERIALS_FRESNEL") ? float(atof(getenv("OPENW3D_MATERIALS_FRESNEL"))) : 0.0f;
+			static const float env = getenv("OPENW3D_MATERIALS_ENV") ? float(atof(getenv("OPENW3D_MATERIALS_ENV"))) : 0.0f;
+			static bool logged = false;
+			if (!logged) {
+				logged = true;
+				Log("Materials: sun colour %.2f %.2f %.2f, strength %.2f, roughness scale %.2f, fresnel %.2f%c", SunColor[0], SunColor[1], SunColor[2],
+					strength, rough_scale, fresnel, 10);
+			}
+			c.material = { t->Roughness * rough_scale, t->Metalness, strength, fresnel };
 			c.material_sun = { sun[0], sun[1], sun[2], 0.0f };
-			c.material_sun_color = { SunColor[0], SunColor[1], SunColor[2], 0.0f };
+			c.material_sun_color = { SunColor[0], SunColor[1], SunColor[2], env };
+			c.particle_ambient = To_Vec4(D3DCOLOR(RtGlobalAmbient));		// (unused by material draws otherwise) the sky's light
 		}
 	}
 	if (!Debug_Draw()) {

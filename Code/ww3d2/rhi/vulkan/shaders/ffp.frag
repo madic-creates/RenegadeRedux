@@ -240,7 +240,7 @@ float Grain(vec2 uv)
 
 // Generated materials: GGX distribution times the height-correlated Smith visibility times f0, times N.L and the strength,
 // capped. CPU reference and constants: vk_materials.h Material_Highlight (keep in step).
-float Material_Highlight(vec3 n, vec3 v, vec3 l, float roughness, float f0, float strength)
+float Material_Highlight(vec3 n, vec3 v, vec3 l, float roughness, float f0, float strength, float fresnel)
 {
 	float nl = min(dot(n, l), 1.0), nv = min(dot(n, v), 1.0);
 	if (nl <= 0.0 || nv <= 0.0 || strength <= 0.0) {
@@ -253,7 +253,9 @@ float Material_Highlight(vec3 n, vec3 v, vec3 l, float roughness, float f0, floa
 	float dd = nh * nh * (a2 - 1.0) + 1.0;
 	float d = a2 / (3.14159265 * dd * dd);
 	float vd = nl * sqrt(nv * nv * (1.0 - a2) + a2) + nv * sqrt(nl * nl * (1.0 - a2) + a2);
-	return min(d * (0.5 / max(vd, 1e-5)) * max(f0, 0.0) * nl * strength, 1.5);		// MATERIAL_MAX_HIGHLIGHT
+	float vh = clamp(dot(v, normalize(l + v)), 0.0, 1.0);
+	float f = mix(f0, f0 + (1.0 - f0) * pow(1.0 - vh, 5.0), fresnel);
+	return min(d * (0.5 / max(vd, 1e-5)) * max(f, 0.0) * nl * strength, 1.5);		// MATERIAL_MAX_HIGHLIGHT
 }
 
 bool Alpha_Test(float alpha)
@@ -723,9 +725,18 @@ void main()
 		float sunlit = smoothstep(0.3, 0.75, light);
 		float f0 = mix(0.04, albedo_luma, clamp(material.y, 0.0, 1.0));		// Material_F0
 		vec3 tint = mix(vec3(1.0), min(albedo / max(albedo_luma, 0.04), vec3(2.0)), clamp(material.y, 0.0, 1.0));		// metal: coloured
-		float highlight = Material_Highlight(n, v, normalize(material_sun.xyz), material.x, f0, material.z) * sunlit;
-		if (!isnan(highlight) && !isinf(highlight)) {
-			color.rgb += material_sun_color.rgb * tint * highlight;
+		float highlight = Material_Highlight(n, v, normalize(material_sun.xyz), material.x, f0, material.z, material.w) * sunlit;
+		// The sky in it (split-sum approximation of the pre-filtered environment, Karis 2014): metal and polished floors take on
+		// the sky's colour, scaled by the light the pixel got so dark corners do not glow.
+		float r = clamp(material.x, 0.25, 1.0);
+		vec4 r4 = r * vec4(-1.0, -0.0275, -0.572, 0.022) + vec4(1.0, 0.0425, 1.04, -0.04);
+		float nv = clamp(dot(n, v), 0.0, 1.0);
+		float a004 = min(r4.x * r4.x, exp2(-9.28 * nv)) * r4.x + r4.y;
+		vec2 ab = vec2(-1.04, 1.04) * a004 + r4.zw;
+		vec3 sky = max(particle_ambient.rgb, fog_color.rgb * 0.5);
+		vec3 reflected = sky * (f0 * ab.x + ab.y) * clamp(light, 0.0, 1.0) * material_sun_color.w;
+		if (!isnan(highlight) && !isinf(highlight) && !any(isnan(reflected))) {
+			color.rgb += (material_sun_color.rgb * highlight + reflected) * tint;
 		}
 	}
 	color.rgb *= sun_shadow;
