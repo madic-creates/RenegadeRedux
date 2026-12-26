@@ -734,6 +734,8 @@ HDR on by default (2026-12-25): internal RGBA16F rendering, bloom and tone mappi
 
 VU-04 (volumetric fog, `docs/RHI_DESIGN.md` "Volumetric fog: near-player ramp and haze share") stays an option, off by default, so its row does not count toward the total. Cost at quality 1 (`OPENW3D_VOLUMETRIC_QUALITY=1`, the off runs without `--volumetric-fog on`): +0.29 ms Islands, +0.55 ms Field, well below the audit's 1.22 ms for quality 1 on Field (measured before the shared-shadow-ray rework of the march). The ramp and the haze share change nothing in the cost. Runs `td-adc53b_vu04_<islands|field>_<on|off>`, copies in `~/renegade-captures/td-adc53b/bench/`.
 
+VU-05 (aerial perspective, `docs/RHI_DESIGN.md` "Aerial perspective") is one full-screen compute pass at render resolution before the tone map, with and without RT: 0.03 ms on both maps in the `RT profile` (row `haze`), the frame time moves by +0.01 ms (within noise). The row takes the pass time. Without RT the same pass runs, so the cost is the same there. Runs `td-9972a4_vu05_<islands|field>_<on|off>` (off runs add `--aerial-haze off`), copies in `~/renegade-captures/td-9972a4/bench/`.
+
 | Item | Toggle (default) | Islands ms | Field ms | Running total Islands / Field | Date | Build |
 |---|---|---:|---:|---|---|---|
 | VU-18 filmic tone mapping and grading (needs HDR) | `--filmic` (on) | 0.00 (2.49 on / 2.50 off, -0.01, noise) | 0.00 (2.69 / 2.68, +0.00) | 0.00 / 0.00 | 2026-12-25 | `1f787f7a` |
@@ -743,3 +745,4 @@ VU-04 (volumetric fog, `docs/RHI_DESIGN.md` "Volumetric fog: near-player ramp an
 | VU-03 sun-lit clouds (also without RT; shadows need ray queries) | `--clouds` (on) | 0.50 (3.51 on / 3.01 off; weather 0.11 + sky shading in world raster 0.56 vs 0.19) | 0.51 (4.80 / 4.28; weather 0.11 + world raster 0.72 vs 0.33) | 1.19 / 2.34 | 2026-12-25 | `fd090e0f` |
 | HDR rendering (internal) on by default, with everything built on it (filmic, haze, fire, bloom) | `--hdr` (on, was off) | 0.00 (3.20 on / 3.26 off, -0.06, noise) | 0.23 (4.74 / 4.51) | 1.19 / 2.57 | 2026-12-25 | `995ed6b0` (before rebase onto VU-03: `c55123ad`) |
 | VU-04 volumetric fog near-player ramp and haze share (needs ray queries), quality 1; **option, default off, not counted** | `--volumetric-fog` (off) | 0.29 (3.99 on / 3.70 off; fog march 0.13 + fog 0.16) | 0.55 (5.55 / 5.00; fog march 0.36 + fog 0.20) | 1.19 / 2.57 (unchanged) | 2026-12-26 | `09b9ec6e` |
+| VU-05 aerial perspective (distance and height haze; also without RT; needs HDR) | `--aerial-haze` (on) | 0.03 (3.69 on / 3.68 off; haze 0.03) | 0.03 (5.01 / 5.00; haze 0.03) | 1.22 / 2.60 | 2026-12-26 | `4c0dbc72` |
