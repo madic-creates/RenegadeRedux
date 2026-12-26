@@ -49,6 +49,11 @@ w3d_add_test(wwlib_mempool_tests
     LIBRARIES wwlib wwdebug wwcommon)
 target_include_directories(wwlib_mempool_tests PRIVATE "${code_dir}/wwlib")
 
+w3d_add_test(wwlib_chunk_micro_read_tests
+    SOURCES wwlib/ChunkMicroReadTests.cpp
+    LIBRARIES wwlib wwdebug wwcommon)
+target_include_directories(wwlib_chunk_micro_read_tests PRIVATE "${code_dir}/wwlib")
+
 w3d_add_test(wwlib_random_seed_tests
     SOURCES wwlib/RandomSeedTests.cpp
     LIBRARIES wwlib wwdebug wwcommon)

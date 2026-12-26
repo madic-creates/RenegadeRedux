@@ -114,7 +114,9 @@ bool LightPhysClass::Save (ChunkSaveClass &csave)
 
 	csave.Begin_Chunk(LIGHTPHYS_CHUNK_VARIABLES);
 	WRITE_MICRO_CHUNK(csave,LIGHTPHYS_VARIABLE_VISSECTORID,VisSectorID);
-	WRITE_MICRO_CHUNK(csave,LIGHTPHYS_VARIABLE_GROUPID,GroupID);
+	// Stored as 32 bits, as in the shipped level files (GroupID is a uintptr_t only to hold user data).
+	const uint32 group_id = uint32(GroupID);
+	WRITE_MICRO_CHUNK(csave,LIGHTPHYS_VARIABLE_GROUPID,group_id);
 	csave.End_Chunk();
 
 	return true;
@@ -133,7 +135,9 @@ bool LightPhysClass::Load (ChunkLoadClass &cload)
 				while (cload.Open_Micro_Chunk()) {
 					switch(cload.Cur_Micro_Chunk_ID()) {
 						READ_MICRO_CHUNK(cload,LIGHTPHYS_VARIABLE_VISSECTORID,VisSectorID);
-						READ_MICRO_CHUNK(cload,LIGHTPHYS_VARIABLE_GROUPID,GroupID);
+						// 32 bits in the files: with READ_MICRO_CHUNK (8 bytes) every light kept group 0, so the buildings'
+						// power-off lights (red emergency lights) were never switched off.
+						READ_MICRO_CHUNK_AS(cload,LIGHTPHYS_VARIABLE_GROUPID,GroupID,uint32);
 					}
 					cload.Close_Micro_Chunk();
 				}

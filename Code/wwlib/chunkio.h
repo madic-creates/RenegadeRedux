@@ -362,6 +362,15 @@ private:
 #define READ_MICRO_CHUNK(cload,id,var)						\
 	case (id):	static_assert(!std::is_pointer_v<decltype(var)>); cload.Read(&(var),sizeof(var)); break;
 
+/*
+** READ_MICRO_CHUNK_AS - like READ_MICRO_CHUNK for a variable wider than the type the files store it as (a uintptr_t
+** stored as 32 bits): reads a 'type' and assigns it. Read() refuses to go past the end of a micro chunk, so reading
+** sizeof(var) bytes would leave the variable untouched.
+*/
+#define READ_MICRO_CHUNK_AS(cload,id,var,type)						\
+	case (id):	{ static_assert(!std::is_pointer_v<decltype(var)>); type stored_value_ = 0; \
+		if (cload.Read(&stored_value_,sizeof(type)) == sizeof(type)) { (var) = stored_value_; } break; }
+
 #define READ_MICRO_CHUNK_UNCHECKED(cload,id,var)						\
 	case (id):	cload.Read(&var,sizeof(var)); break;
 
