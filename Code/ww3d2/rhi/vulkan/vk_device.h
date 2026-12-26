@@ -712,7 +712,8 @@ private:
 	};
 	struct RtFrameStats
 	{
-		uint32_t Instances = 0, Triangles = 0, BuiltBlases = 0, BuiltTriangles = 0, AlphaTested = 0, Dynamic = 0, BadTransforms = 0, BadVertices = 0, OtherCamera = 0, Transient = 0, Persistent = 0, Sunlit = 0, AlphaInstances = 0, AlphaTextures = 0, EnvDraws = 0, EnvMarked = 0, EnvSkipped = 0, Water = 0, Reflective = 0, Textures = 0, GiInstances = 0, Lights = 0, Emissive = 0;
+		uint32_t Instances = 0, Triangles = 0, BuiltBlases = 0, BuiltTriangles = 0, DeferredBlases = 0, AlphaTested = 0, Dynamic = 0, BadTransforms = 0, BadVertices = 0, OtherCamera = 0, Transient = 0, Persistent = 0, Sunlit = 0, AlphaInstances = 0, AlphaTextures = 0, EnvDraws = 0, EnvMarked = 0, EnvSkipped = 0, Water = 0, Reflective = 0, Textures = 0, GiInstances = 0, Lights = 0, Emissive = 0;
+		uint64_t BuiltScratch = 0;		// scratch bytes of this frame's BLAS batch
 	};
 	bool RtEnabled = false;
 	int RtDebugView = 0;			// OPENW3D_RT_DEBUG: 1 colour check, 2 numbers
@@ -720,6 +721,7 @@ private:
 	bool RtIdleSkip = true;			// OPENW3D_RT_IDLE_SKIP=0: build the TLAS every frame, even when no pass traces
 	uint32_t RtFrameCounter = 0;
 	VkDeviceSize RtScratchAlignment = 256;
+	uint64_t RtScratchBudget = 0;		// BLAS batch scratch per frame (vk_rt_blas_batch.h), 0 = unlimited; halved when a batch gets none
 	std::unordered_map<uint64_t, RtBlas> RtBlases;
 	std::vector<RtPendingBuild> RtPending;
 	std::vector<RtInstanceRecord> RtFrameInstances;

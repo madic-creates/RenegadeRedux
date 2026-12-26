@@ -41,6 +41,7 @@
 */
 
 #include "vk_device.h"
+#include "vk_rt_blas_batch.h"
 #include "vk_rt_instance.h"
 #include "../../hdtexture.h"
 #include "rt_debug_comp.h"
@@ -1190,16 +1191,18 @@ void Device::Rt_End_World(VkCommandBuffer cmd)
 		RtTransientKeys.clear();
 	}
 
-	// 1. BLAS builds for new geometry (one batch).
+	// 1. BLAS builds for new geometry (one batch, its scratch within RtScratchBudget, see vk_rt_blas_batch.h).
 	if (!RtPending.empty()) {
 		std::vector<VkAccelerationStructureGeometryKHR> geometries(RtPending.size());
 		std::vector<VkAccelerationStructureBuildGeometryInfoKHR> infos(RtPending.size());
 		std::vector<VkAccelerationStructureBuildRangeInfoKHR> ranges(RtPending.size());
 		std::vector<const VkAccelerationStructureBuildRangeInfoKHR *> range_ptrs(RtPending.size());
 		std::vector<VkDeviceSize> scratch_offsets(RtPending.size());
-		std::vector<uint64_t> keys(RtPending.size());
+		std::vector<size_t> pending_of(RtPending.size());	// batch slot -> RtPending index
+		std::vector<bool> keep(RtPending.size(), false);	// stays pending for a later frame
 		VkDeviceSize scratch_total = 0;
 		size_t built = 0;
+		size_t deferred = 0;
 		// Out of memory: the entry is removed, so that the scene never refers to geometry that wasn't built and
 		// the next draw tries again.
 		const auto failed = [this](uint64_t key) {
@@ -1212,7 +1215,11 @@ void Device::Rt_End_World(VkCommandBuffer cmd)
 		};
 		for (size_t i = 0; i < RtPending.size(); ++i) {
 			RtPendingBuild &pending = RtPending[i];
-			RtBlas &blas = RtBlases[pending.Key];
+			const auto found = RtBlases.find(pending.Key);
+			if (found == RtBlases.end() || found->second.As != VK_NULL_HANDLE) {
+				continue;		// evicted while it waited for its build, or queued twice and already built
+			}
+			RtBlas &blas = found->second;
 			const VkDeviceSize position_bytes = pending.Positions.size() * sizeof(float);
 			const VkDeviceSize index_bytes = pending.Indices.size() * sizeof(uint32_t);
 			const VkDeviceSize uv_bytes = pending.Uvs.size() * sizeof(float);
@@ -1222,6 +1229,37 @@ void Device::Rt_End_World(VkCommandBuffer cmd)
 			const VkDeviceSize normal_bytes = pending.Normals.size() * sizeof(float);
 			const VkDeviceSize color_offset = (uv_offset + uv_bytes + 15) & ~VkDeviceSize(15);
 			const VkDeviceSize normal_offset = (color_offset + color_bytes + 15) & ~VkDeviceSize(15);
+
+			// Sizes first (the query ignores the device addresses): a build over the budget waits without allocating.
+			VkAccelerationStructureGeometryKHR &geometry = geometries[built];
+			geometry = { VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR };
+			geometry.geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR;
+			// Alpha-tested geometry is not opaque: ray queries see its candidate hits and run the alpha test.
+			geometry.flags = blas.Alpha ? 0 : VK_GEOMETRY_OPAQUE_BIT_KHR;
+			VkAccelerationStructureGeometryTrianglesDataKHR &triangles = geometry.geometry.triangles;
+			triangles = { VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR };
+			triangles.vertexFormat = VK_FORMAT_R32G32B32_SFLOAT;
+			triangles.vertexStride = 12;
+			triangles.maxVertex = uint32_t(pending.Positions.size() / 3) - 1;
+			triangles.indexType = VK_INDEX_TYPE_UINT32;
+
+			VkAccelerationStructureBuildGeometryInfoKHR &info = infos[built];
+			info = { VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR };
+			info.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
+			info.flags = blas.Transient ? VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR : VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
+			info.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
+			info.geometryCount = 1;
+			info.pGeometries = &geometry;
+			const uint32_t triangle_count = uint32_t(pending.Indices.size() / 3);
+			VkAccelerationStructureBuildSizesInfoKHR sizes = { VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR };
+			vkGetAccelerationStructureBuildSizesKHR(Dev, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &info, &triangle_count, &sizes);
+			const VkDeviceSize build_scratch = (sizes.buildScratchSize + RtScratchAlignment - 1) & ~(RtScratchAlignment - 1);
+			if (!Rt_Blas_Joins_Batch(scratch_total, build_scratch, built, blas.Transient, RtScratchBudget)) {
+				keep[i] = true;		// (no As, Address 0: not instanced until it is built)
+				++deferred;
+				continue;
+			}
+
 			RtBuffer input;
 			if (!Rt_Create_Buffer(normal_offset + normal_bytes + 16,
 					VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true, 16, input)) {
@@ -1240,31 +1278,8 @@ void Device::Rt_End_World(VkCommandBuffer cmd)
 				memcpy(input.Mapped + normal_offset, pending.Normals.data(), size_t(normal_bytes));
 			}
 			vmaFlushAllocation(Allocator, input.Allocation, 0, VK_WHOLE_SIZE);
-
-			VkAccelerationStructureGeometryKHR &geometry = geometries[built];
-			geometry = { VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR };
-			geometry.geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR;
-			// Alpha-tested geometry is not opaque: ray queries see its candidate hits and run the alpha test.
-			geometry.flags = blas.Alpha ? 0 : VK_GEOMETRY_OPAQUE_BIT_KHR;
-			VkAccelerationStructureGeometryTrianglesDataKHR &triangles = geometry.geometry.triangles;
-			triangles = { VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR };
-			triangles.vertexFormat = VK_FORMAT_R32G32B32_SFLOAT;
 			triangles.vertexData.deviceAddress = input.Address;
-			triangles.vertexStride = 12;
-			triangles.maxVertex = uint32_t(pending.Positions.size() / 3) - 1;
-			triangles.indexType = VK_INDEX_TYPE_UINT32;
 			triangles.indexData.deviceAddress = input.Address + index_offset;
-
-			VkAccelerationStructureBuildGeometryInfoKHR &info = infos[built];
-			info = { VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR };
-			info.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
-			info.flags = blas.Transient ? VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR : VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
-			info.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
-			info.geometryCount = 1;
-			info.pGeometries = &geometry;
-			const uint32_t triangle_count = uint32_t(pending.Indices.size() / 3);
-			VkAccelerationStructureBuildSizesInfoKHR sizes = { VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR };
-			vkGetAccelerationStructureBuildSizesKHR(Dev, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &info, &triangle_count, &sizes);
 
 			if (!Rt_Create_Buffer(sizes.accelerationStructureSize, VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR, false, 256, blas.Storage)) {
 				Rt_Destroy_Buffer(input, true);
@@ -1281,12 +1296,9 @@ void Device::Rt_End_World(VkCommandBuffer cmd)
 				failed(pending.Key);
 				continue;
 			}
-			VkAccelerationStructureDeviceAddressInfoKHR address = { VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR };
-			address.accelerationStructure = blas.As;
-			blas.Address = vkGetAccelerationStructureDeviceAddressKHR(Dev, &address);
 			info.dstAccelerationStructure = blas.As;
 			scratch_offsets[built] = scratch_total;
-			scratch_total += (sizes.buildScratchSize + RtScratchAlignment - 1) & ~(RtScratchAlignment - 1);
+			scratch_total += build_scratch;
 			ranges[built] = { triangle_count, 0, 0, 0 };
 			range_ptrs[built] = &ranges[built];
 			blas.Attributes = input;		// kept: the any-hit test and hit shading read it
@@ -1294,31 +1306,72 @@ void Device::Rt_End_World(VkCommandBuffer cmd)
 			blas.UvOffset = uv_offset;
 			blas.ColorOffset = color_offset;
 			blas.NormalOffset = normal_offset;
-			RtStats.BuiltTriangles += triangle_count;
-			keys[built] = pending.Key;
+			pending_of[built] = i;
 			++built;
 		}
+		bool batch_failed = false;
 		if (built > 0) {
+			static uint32_t forced_failures = getenv("OPENW3D_RT_FAIL_SCRATCH") ? uint32_t(atoi(getenv("OPENW3D_RT_FAIL_SCRATCH"))) : 0u;
 			RtBuffer scratch;
-			if (Rt_Create_Buffer(scratch_total, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, false, RtScratchAlignment, scratch)) {
-				for (size_t i = 0; i < built; ++i) {
-					infos[i].pGeometries = &geometries[i];
-					infos[i].scratchData.deviceAddress = scratch.Address + scratch_offsets[i];
+			if (!Rt_Take_Forced_Failure(forced_failures) &&
+					Rt_Create_Buffer(scratch_total, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, false, RtScratchAlignment, scratch)) {
+				for (size_t b = 0; b < built; ++b) {
+					RtBlas &blas = RtBlases[RtPending[pending_of[b]].Key];
+					// The address only now: until its build is recorded, step 2 never instances it.
+					VkAccelerationStructureDeviceAddressInfoKHR address = { VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR };
+					address.accelerationStructure = blas.As;
+					blas.Address = vkGetAccelerationStructureDeviceAddressKHR(Dev, &address);
+					infos[b].pGeometries = &geometries[b];
+					infos[b].scratchData.deviceAddress = scratch.Address + scratch_offsets[b];
+					RtStats.BuiltTriangles += ranges[b].primitiveCount;
 				}
 				vkCmdBuildAccelerationStructuresKHR(cmd, uint32_t(built), infos.data(), range_ptrs.data());
 				Rt_Destroy_Buffer(scratch, true);
 				RtStats.BuiltBlases += uint32_t(built);
+				RtStats.BuiltScratch += scratch_total;
 			} else {
-				for (size_t i = 0; i < built; ++i) {
-					RtBlas &blas = RtBlases[keys[i]];
+				// No scratch for the whole batch: nothing was recorded. Free what was made for it; static geometry
+				// waits for the next frames with half the budget, dynamic geometry (this frame only) and a single
+				// build that can't be split are dropped (the next draw queues them again).
+				batch_failed = true;
+				Log("RT: no scratch memory for %zu BLAS builds (%.2f MB), next batches within %.2f MB%c", built, scratch_total / 1048576.0,
+					Rt_Scratch_Budget_After_Failure(scratch_total) / 1048576.0, 10);
+				for (size_t b = 0; b < built; ++b) {
+					const size_t i = pending_of[b];
+					RtBlas &blas = RtBlases[RtPending[i].Key];
 					vkDestroyAccelerationStructureKHR(Dev, blas.As, nullptr);		// no command uses it yet
+					blas.As = VK_NULL_HANDLE;
+					blas.Address = 0;
 					Rt_Destroy_Buffer(blas.Storage, false);
 					Rt_Destroy_Buffer(blas.Attributes, true);
-					failed(keys[i]);
+					if (built > 1 && !blas.Transient) {
+						keep[i] = true;
+						++deferred;
+					} else {
+						failed(RtPending[i].Key);
+					}
 				}
+				RtScratchBudget = Rt_Scratch_Budget_After_Failure(scratch_total);
 			}
 		}
-		RtPending.clear();
+		if (!batch_failed && deferred == 0) {
+			RtScratchBudget = Rt_Scratch_Budget_After_Drained(RtScratchBudget);
+		}
+		RtStats.DeferredBlases = uint32_t(deferred);
+		if (deferred == 0) {
+			RtPending.clear();
+		} else {
+			size_t out = 0;
+			for (size_t i = 0; i < RtPending.size(); ++i) {
+				if (keep[i]) {
+					if (out != i) {
+						RtPending[out] = std::move(RtPending[i]);
+					}
+					++out;
+				}
+			}
+			RtPending.resize(out);
+		}
 		VkMemoryBarrier barrier = { VK_STRUCTURE_TYPE_MEMORY_BARRIER };
 		barrier.srcAccessMask = VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
 		barrier.dstAccessMask = VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
@@ -1477,11 +1530,20 @@ void Device::Rt_End_World(VkCommandBuffer cmd)
 	}
 
 	static unsigned logged = 0;
+	static unsigned logged_builds = 0;
 	static const int log_mode = getenv("OPENW3D_RT_LOG") ? atoi(getenv("OPENW3D_RT_LOG")) : 0;
-	if ((log_mode == 1 && logged < 20 && (RtStats.BuiltBlases > 0 || (RtFrameCounter % 120) == 0)) || (log_mode == 2 && logged < 2000)) {
-		++logged;
-		Log("RT: frame %u instances %u (%u prelit kept, %u sunlit draws, %u alpha-tested, %u textures) triangles %u, built %u BLAS (%u tris, %u dynamic), %zu cached, skipped alpha-test %u other-camera %u bad-transform %u, bad vertices %u; reflective %u (water draws %u, env passes %u marked %u skipped %u), indirect-lit %u, local lights %u, emissive lights %u (of %zu candidates)%c",
-			RtFrameCounter, RtStats.Instances, RtStats.Persistent, RtStats.Sunlit, RtStats.AlphaInstances, RtStats.Textures, RtStats.Triangles, RtStats.BuiltBlases, RtStats.BuiltTriangles, RtStats.Dynamic, RtBlases.size(),
+	// Mode 1: every 120th frame (20 lines) and the frames that build static geometry or defer builds (500 lines; skinned
+	// meshes build every frame and would use up the lines before a level has loaded).
+	const bool static_builds = RtStats.BuiltBlases > RtStats.Dynamic || RtStats.DeferredBlases > 0;
+	const bool log_builds = log_mode == 1 && static_builds && logged_builds < 500;
+	if (log_builds || (log_mode == 1 && logged < 20 && (RtFrameCounter % 120) == 0) || (log_mode == 2 && logged < 2000)) {
+		if (log_builds) {
+			++logged_builds;
+		} else {
+			++logged;
+		}
+		Log("RT: frame %u instances %u (%u prelit kept, %u sunlit draws, %u alpha-tested, %u textures) triangles %u, built %u BLAS (%u tris, %u dynamic, %.2f MB scratch, %u deferred, budget %.2f MB), %zu cached, skipped alpha-test %u other-camera %u bad-transform %u, bad vertices %u; reflective %u (water draws %u, env passes %u marked %u skipped %u), indirect-lit %u, local lights %u, emissive lights %u (of %zu candidates)%c",
+			RtFrameCounter, RtStats.Instances, RtStats.Persistent, RtStats.Sunlit, RtStats.AlphaInstances, RtStats.Textures, RtStats.Triangles, RtStats.BuiltBlases, RtStats.BuiltTriangles, RtStats.Dynamic, RtStats.BuiltScratch / 1048576.0, RtStats.DeferredBlases, RtScratchBudget / 1048576.0, RtBlases.size(),
 			RtStats.AlphaTested, RtStats.OtherCamera, RtStats.BadTransforms, RtStats.BadVertices, RtStats.Reflective, RtStats.Water, RtStats.EnvDraws, RtStats.EnvMarked, RtStats.EnvSkipped, RtStats.GiInstances, RtStats.Lights, RtStats.Emissive, RtEmissive.size(), 10);
 	}
 

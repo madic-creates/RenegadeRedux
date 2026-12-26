@@ -768,3 +768,16 @@ VU-08 (screen-space AO, `docs/RHI_DESIGN.md` "Screen-space AO without ray tracin
 | VU-06 RT indirect light and level relighting (needs ray queries), 1 GI ray and 1 relight ray with a temporal upscaler | `--rt-gi`, `--rt-relight` (on) | 0.20 (RT total 1.11 on / 0.91 off; frame time CPU-bound, 3.91 / 4.21, noise) | 0.38 (5.41 / 5.04; RT total +0.40: relight rays 0.50 + filter 0.29 + GI rays 0.12 + filter 0.11, shadow and AO rays -0.45 and filter -0.23 on relit pixels) | 1.42 / 2.98 | 2026-12-26 | `5dd3ecb5` |
 | VU-07 cascaded sun shadow maps (only without ray queries; RT sun shadows win); **non-RT only, not counted** | `--shadow-maps` (on) | 0.10 (3.01 on / 2.90 off, `OPENW3D_RT=0`) | 0.21 (3.30 / 3.09, `OPENW3D_RT=0`) | 1.42 / 2.98 (unchanged) | 2026-12-26 | `943f34f4` |
 | VU-08 screen-space AO (only without the RT AO; needs HDR); **non-RT only, not counted** | `--ssao` (on) | 0.10 (3.11 on / 3.01 off, `OPENW3D_RT=0`) | 0.37 (3.67 / 3.30, `OPENW3D_RT=0`) | 1.42 / 2.98 (unchanged) | 2026-12-26 | `778afc1e` |
+
+## BLAS batch at level start (2026-12-26)
+
+How big is the first frame's BLAS batch, and does it cause a spike? Cross build, `rrtest.py bench --seconds 15`, `--rt-shadows on` (the player's INI otherwise: 2293x960 rendered, 3440x1440 output), `OPENW3D_RT_LOG=1` (logs every frame that builds static geometry, with the batch's scratch). Largest batch per map, from `vulkan.log`:
+
+| map | first batch | later batches (first seconds) | frame avg / p99 |
+|---|---|---|---|
+| C&C_Field | 112 BLAS, 3553 tris (7 skinned), 0.07 MB scratch | 46 BLAS / 0.03 MB at frame 64, then 20-odd per frame (mostly skinned) | 6.57 / 7.90 ms |
+| C&C_Under | 63 BLAS, 3080 tris, 0.04 MB | 7 skinned per frame | 7.59 / 8.60 ms |
+| C&C_Islands | 36 BLAS, 2470 tris, 0.03 MB | 7 skinned per frame | 6.61 / 8.00 ms |
+
+- The first in-game seconds have one frame of 20-24 ms (play.log frame 32 to 58) on every map, and Field has it with the RT scene off too (`OPENW3D_SMOKE=0`, all RT features off: 23.7 ms at frame 58), so it does not come from the BLAS builds. Batches of 0.07 MB scratch and a few thousand triangles are far from the 5 ms / 64 MB at which a standing per-frame budget would pay; none was added. A failed scratch allocation now retries with a halved budget (`docs/RHI_DESIGN.md`, "BLAS batch: scratch failure retries in smaller batches").
+- Run names `td-b63d16_<Field|Under|Islands>_start`, `td-b63d16_Field_rtoff`, `td-b63d16_val_<fail3|nofail>` (forced failures under the validation layer, `--upscaler none`: 14.8 ms frames with the layer) under `build/rrtest/`.
