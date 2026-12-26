@@ -429,7 +429,7 @@ vec4 Fall_Sheet(void)
 	float contact = creek ? 0.0 : 1.0 - smoothstep(0.1, 1.2, behind);					// water running over rock
 	float splash = (1.0 - smoothstep(0.0, 2.6 * scale, above)) * smoothstep(-5.0, -2.5, above);				// about to hit the pool
 	float f = lace * 0.40 + sheet * 0.16 + strand * 0.26 + thread * 0.26 + clot * 0.14;		// 0.6 on average
-	f += (creek ? 0.13 + (lace - 0.5) * 0.3 : 0.06) + drop * 0.10 + contact * 0.04 + splash * 0.22;
+	f += (creek ? 0.13 + (lace - 0.5) * 0.3 : 0.06) + drop * 0.10 + contact * 0.24 + splash * 0.22;
 	float foam = smoothstep(0.52, 0.98, f);
 
 	// Relief: the strands catch the light on one side.
