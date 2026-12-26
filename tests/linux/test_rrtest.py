@@ -1011,6 +1011,41 @@ class LiveCheckTests(unittest.TestCase):
         self.assertIs(last, a[4])		# same option value as the first sample
         self.assertIsNone(rr.leak_samples(a[:3]))
 
+    # Apply lines (gpu bytes, images) of two real 20-flip runs on islands_shadow_wall (td-765f8c): a Filmic control and
+    # ShadowMaps. Both stay flat except a one-time scene step around flips 9-13 that has nothing to do with the option.
+    CONTROL_FILMIC = [(963018256, 145)] * 8 + [(960441776, 125), (960324016, 125), (974345392, 130),
+                                               (974489008, 134)] + [(974507184, 134)] * 9
+    SHADOWMAPS = ([(962963200, 146), (904242944, 145)] * 4 + [(960389888, 126), (901551872, 125), (974293504, 131),
+                  (915726080, 135)] + [(974464512, 136), (915744256, 135)] * 4 + [(974464512, 136)])
+
+    @staticmethod
+    def _applied(pairs):
+        return [{"groups": 1, "failed": 0, "ms": 0.2, "gpu_bytes": b, "images": i} for b, i in pairs]
+
+    def test_leak_check_ignores_a_one_time_scene_step(self):
+        for pairs in (self.CONTROL_FILMIC, self.SHADOWMAPS):
+            info = rr.leak_check(self._applied(pairs))
+            self.assertFalse(info["leak"], info)
+            self.assertEqual(info["round_trips"], 17)
+            self.assertLessEqual(info["growing_round_trips"], 4)
+
+    def test_leak_check_flags_steady_growth(self):
+        pairs = [(1000000 + 4000 * n, 50 + n // 2) for n in range(21)]	# +0.4 % and one image per round trip
+        info = rr.leak_check(self._applied(pairs))
+        self.assertTrue(info["leak"], info)
+        self.assertEqual(info["growing_round_trips"], 17)
+
+    def test_leak_check_flags_growth_hidden_behind_a_step(self):
+        pairs = [(p[0] + 2000000 * n, p[1] + n) for n, p in enumerate(self.CONTROL_FILMIC)]
+        self.assertTrue(rr.leak_check(self._applied(pairs))["leak"])
+
+    def test_leak_check_small_steady_growth_below_the_size_threshold(self):
+        pairs = [(1000000 + 10 * n, 50) for n in range(21)]	# grows every round trip, but only 0.02 % in all
+        self.assertFalse(rr.leak_check(self._applied(pairs))["leak"])
+
+    def test_leak_check_too_few_applies(self):
+        self.assertIsNone(rr.leak_check(self._applied([(1, 1)] * 4)))
+
     def test_parse_apply_lines(self):
         text = ("options: apply skipped\n"
                 "options: applied groups 0x3 failed 0x0 in 12.5 ms, gpu bytes 1000, images 7\n"

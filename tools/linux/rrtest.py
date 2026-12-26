@@ -1437,6 +1437,22 @@ def leak_samples(applied: list):
     return applied[2], applied[last]
 
 
+def leak_check(applied: list):
+    """Leak verdict of a leak run's apply lines. A leak grows with every round trip; a one-time step (the scene
+    streams textures in or out while the camera holds its view, as on islands_shadow_wall around flip 10) grows in one
+    or two of them and then stays flat. So the first/last size check of leak_verdict only counts when GPU memory or the
+    image count also grew in more than half of the round trips: each apply against the one two before (same option
+    value), from the third apply on. None with fewer than five applies."""
+    samples = leak_samples(applied)
+    if samples is None:
+        return None
+    pairs = [(applied[i - 2], applied[i]) for i in range(4, len(applied))]
+    growing = sum(1 for a, b in pairs if b["gpu_bytes"] > a["gpu_bytes"] or b["images"] > a["images"])
+    grew = leak_verdict(*samples)
+    return {"first": samples[0], "last": samples[1], "grew": grew, "round_trips": len(pairs),
+            "growing_round_trips": growing, "leak": grew and growing * 2 > len(pairs)}
+
+
 def parse_apply_lines(text: str) -> dict:
     """The device's live apply lines in a vulkan.log: how often it skipped (nothing to rebuild) and every apply."""
     applied = []
@@ -1569,10 +1585,9 @@ def cmd_live_check(cfg: Config, args) -> int:
     if verdict["apply_ms"] is not None and verdict["apply_ms"] > LIVE_APPLY_MS_MAX:
         good = False
     if args.repeat is not None:
-        samples = leak_samples(apply["applied"])
-        if samples is not None:
-            verdict["first"], verdict["last"] = samples
-            verdict["leak"] = leak_verdict(*samples)
+        info = leak_check(apply["applied"])
+        if info is not None:
+            verdict.update(info)
         else:
             verdict["leak"] = None
             good = False
@@ -1992,8 +2007,9 @@ def build_parser() -> argparse.ArgumentParser:
                                    "before/after, old/fresh (visible), after/fresh (match) and fresh/fresh2 (noise) "
                                    "and writes <out>/verdict.json. Each run gets a private copy of "
                                    "openw3d.ini (OPENW3D_CONFIG_INI). With --repeat N only the toggle run, flipping N "
-                                   "times every %d frames, and the first/last 'gpu bytes' and 'images' of the apply "
-                                   "lines decide 'leak'. A command-line flag for the same option (e.g. --render-scale "
+                                   "times every %d frames, and the 'gpu bytes' and 'images' of the apply lines decide "
+                                   "'leak': growth from the third to the last same-value apply that also shows in more "
+                                   "than half of the round trips (a one-time scene step does not count). A command-line flag for the same option (e.g. --render-scale "
                                    "for RenderScalePercent) overrides the INI start value: leave it out." %
                                    (LIVE_SEQUENCE, LIVE_CHANGE_FRAME, LIVE_REPEAT_EVERY))
     p.add_argument("key", help="INI key (cUserOptions name, e.g. Hdr, RayTracedGI, Upscaler)")
