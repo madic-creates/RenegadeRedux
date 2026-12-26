@@ -20,7 +20,8 @@
 
 // Explosion lights by damage radius (TransientLights::Add_Explosion, docs/RHI_DESIGN.md "Stronger lights for heavy
 // explosions"). Small and medium blasts keep the light they had; heavy ones (artillery, MRLS, C4, large vehicle deaths)
-// light a larger area and brighter, both capped so a blast never washes out the whole view. The ion cannon's 170 m burst is
+// light a larger area, brighter and from higher up (in the fireball), all capped so a blast never washes out the whole
+// view. The ion cannon's 170 m burst is
 // set apart in Add_Explosion and does not use these. No game headers: the tests use it
 // (tests/Combat/TransientLightsScaleTests.cpp).
 

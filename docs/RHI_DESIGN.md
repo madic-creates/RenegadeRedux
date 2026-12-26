@@ -761,11 +761,12 @@ All off (or at the original value) by default, so the D3D9 baselines stay pixel-
 ones within tolerance. Exception since 2026-12-25: HDR is on by default for new installs (an existing
 INI keeps its `HDR` value); it is internal RGBA16F rendering plus tone mapping, not HDR display
 output, so the menu calls it "Internal HDR, bloom". RT water is on by default too since 2026-12-26
-(VU-09, "RT water by default"); it does nothing without ray queries.
+(VU-09, "RT water by default"); it does nothing without ray queries. Weapon lights too since 2026-12-26 (VU-13,
+"Stronger lights for heavy explosions"); they need ray queries.
 
 | Option | Registry | Command line | Environment |
 |---|---|---|---|
-| Weapon lights | `DynamicLights` | `--dynamic-lights` | `OPENW3D_DYNAMIC_LIGHTS`, `_STRENGTH`, `OPENW3D_FLASH_SCALE` |
+| Weapon lights (default on, RT only) | `DynamicLights` | `--dynamic-lights` | `OPENW3D_DYNAMIC_LIGHTS`, `_STRENGTH`, `OPENW3D_FLASH_SCALE` |
 | Glowing surfaces | `EmissiveLights` | `--emissive-lights` | `OPENW3D_EMISSIVE_LIGHTS`, `OPENW3D_EMISSIVE_STRENGTH` |
 | RT water (default on, RT only) | `Water` | `--water` | `OPENW3D_WATER`, `_WAVES` (1), `_CLARITY` (4 m) |
 | Internal HDR, bloom (default on) | `HDR` | `--hdr` | `OPENW3D_HDR`, `OPENW3D_BLOOM` (2), `_THRESHOLD` (0.8), `OPENW3D_HDR_SHOULDER` (0.9), `_EXPOSURE` |
@@ -785,8 +786,9 @@ output, so the menu calls it "Internal HDR, bloom". RT water is on by default to
     model) and explosions (`ExplosionManager::Create_Explosion_At`). `TransientLights` keeps up to 48
     (`RT_MAX_DYNAMIC_LIGHTS`),
     with game-time lifetimes: muzzle flashes warm orange, 7 m, 0.07 s; explosions radius
-    clamp(3 × damage radius, 8, 30) m, 0.35 s + 0.04 s per metre. Full strength for the first 20% of
-    the life, then a quadratic fade.
+    clamp(3 × damage radius, 8, 30) m up to 10 m damage radius, larger and brighter beyond (up to 45 m,
+    2.5x, 4 m above the ground; "Stronger lights for heavy explosions"), 0.35 s + 0.04 s per metre. Full
+    strength for the first 20% of the life, then a quadratic fade.
   - **Explosion colour from the effect:** the explosion's model is searched for glowing (additive or
     screen) particle emitters; each adds its mean colour key times the mean colour of the texture cells
     its frame keys run through (`effectcolors.inc`, made by `hdtex/build_fx_colors.py`: brightness-weighted
@@ -1709,6 +1711,18 @@ VU-12 of the visual upgrade (`docs/visual-audit.md`): without ray queries the Wa
 - **RT / non-RT:** with ray queries nothing changes (Islands RT captures bit-identical to the VU-11 ones). Without, `OPENW3D_RT=0` Islands before/after changes over noise where water is in view.
 - **Constants (`vk_water_raster.h`):** `WATER_F0` 0.02 (water's index of refraction 1.33), `SHORE_FOAM_DEPTH` 1.5 m (the plan), clarity 4 m and the wave set of the RT pass (both paths look alike), `WATER_MIN_EXTENT` 20 m and `WATER_MAX_RISE` 0.02 (the RT pass's water test).
 - **Result:** clearly visible. `islands_shore_water` (mean error 5.2): the bright cyan sheet becomes a darker blue-green sea with moving waves that catch the sunset sky towards the horizon, and a foam line along the beach, close to the RT picture. `islands_beach_n` (3.9): the near channel keeps its caustic picture, slightly deeper; the far sea takes the sky's colour. Small changes in the other Islands views where the sea shows at the horizon. Cost +0.09 ms Islands, +0.04 ms Field (noise, no water) without RT; not counted (non-RT only). Captures: `~/renegade-captures/td-6b402e/` (side-by-sides non-RT before, after, RT in `sidebyside/`).
+
+## Stronger lights for heavy explosions (2026-12-26)
+
+VU-13 of the visual upgrade (`docs/visual-audit.md`): a heavy blast (artillery, heavy shell, grenade launcher) lit about the same small patch as a rocket, and the weapon lights were off by default, so most players never saw them.
+
+- **Scale by damage radius** (`Code/Combat/transientlights_scale.h`, used by `TransientLights::Add_Explosion`): radius `clamp(3 r, 8, 30)` m up to r = 10 m as before, then 1.5 m more per metre up to 45 m (`EXPLOSION_LIGHT_MAX_RADIUS`, reached at 20 m). Brightness 1x up to r = 4 m, rising linearly to 2.5x (`EXPLOSION_LIGHT_MAX_GAIN`) at 12 m. Life unchanged (0.35 s + 0.04 s per metre up to 10 m). The ion cannon's 170 m burst keeps its own values.
+- **Height:** the light sat 0.6 m above the ground point. The pass shades with N·L, so ground 15 m away got N·L of about 0.04: the light lit only the smoke (particles add extra lights without N·L) and the gravel barely changed, even with 2.5x. Over the same 4-12 m ramp the light now rises to 4 m (`EXPLOSION_LIGHT_MAX_HEIGHT`, inside a heavy fireball; N·L about 0.26 at 15 m). Small blasts keep 0.6 m. This is not in the plan's interface; without it the larger radius is not visible on the ground.
+- **Damage radii of the test blasts** (logged once, `effects` set): Rocket_Light and Barrel_Fuel 4 m (unchanged), Tank_01 and Ground Explosion 01 5 m, SAM 6 m, Shell_Heavy and Grenade_01 8 m (1.75x, 38 % of the way up), Shell_Artillery 12 m (2.5x, 33 m, 4 m high).
+- **Toggle and default:** no switch of its own; it tunes the existing weapon lights (`DynamicLights`, `--dynamic-lights`, Options > Enhancements "Weapon lights"). Their code default is now on (`rhi_enhancements.h`): the audit row for VU-13 lists "existing `DynamicLights`, default on" and the approval took every item's proposed default, but the code default was still off, so with `--visual-defaults` the change was bit-identical (all 8 `effects` frames). An existing INI keeps its value. `OPENW3D_FLASH_SCALE` still scales all flashes.
+- **RT / non-RT:** the lights pass needs ray queries; without them nothing changes (`OPENW3D_RT=0` captures run, no RT scene, the option is not effective).
+- **Tests:** `tests/Combat/TransientLightsScaleTests.cpp` (small and medium blasts unchanged, heavy ones larger and brighter within the caps, monotonic, NaN and negative radii as 0).
+- **Result** (`--upscaler dlss --render-scale 0.67 --visual-defaults`, C&C_Field `effects`, `docs/BENCHMARK.md` "Visual upgrade budget"): against the parent at code defaults (lights off) mean error 0.5-10.9, 0.2-46 % of the pixels over 8/255, largest in `seq_004`/`seq_005` after the artillery shell: the smoke cloud glows from inside and the gravel in front of the blast and the bunker walls catch warm light. Against the parent with `--dynamic-lights on` (scaling alone) mean error 0.3-0.5 in the frames of small and medium blasts and 3.6-3.7 (25-27 % of the pixels) after the artillery shell. Cost: 0 on Islands, +0.10 ms at the Field spawn, and in a running fight (5.8 dynamic lights at a time, at most 7) the `lights` pass takes 0.33 ms (0.25 ms with the old scale), frame +0.18 ms. Captures: `~/renegade-captures/td-532d51/`.
 
 ## Soft particles: depth that matches the camera (2026-12-26)
 
