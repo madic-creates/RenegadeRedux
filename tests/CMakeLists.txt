@@ -111,6 +111,10 @@ w3d_add_test(ww3d2_wave_time_tests
     SOURCES ww3d2/WaveTimeTests.cpp)
 target_include_directories(ww3d2_wave_time_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan")
 
+w3d_add_test(ww3d2_grass_budget_tests
+    SOURCES ww3d2/GrassBudgetTests.cpp)
+target_include_directories(ww3d2_grass_budget_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan")
+
 # Fire particle group seeds (header only, portable).
 w3d_add_test(ww3d2_fire_group_seed_tests
     SOURCES ww3d2/FireGroupSeedTests.cpp)

@@ -916,6 +916,13 @@ private:
 		std::vector<GrassCell> Cells;
 		std::vector<float> Roots;	// positions, for geometry that turns up later and covers them
 		std::vector<uint8_t> Alive;
+		// Planting spread over frames (vk_grass_budget.h): drawn only once complete.
+		bool Planting = false;		// begun, not complete
+		uint32_t NextTriangle = 0;	// where the next step goes on
+		uint32_t Random = 0;		// the random sequence, carried over between steps
+		size_t CoverStart = 0;		// GrassCover when planting began: cover that turns up later is applied at the end
+		double PlantMs = 0.0;		// CPU time of all steps (logged)
+		std::vector<GrassTuft> Planted;	// so far
 	};
 	struct GrassTriangle { float P[9]; };
 	bool GrassOn = false;
@@ -934,6 +941,10 @@ private:
 	std::vector<GrassTriangle> GrassCover;
 	std::unordered_map<int64_t, std::vector<uint32_t>> GrassCoverCells;
 	size_t GrassTufts = 0;
+	size_t GrassPartialTufts = 0;	// in surfaces planted in part (count against GRASS_MAX_TUFTS)
+	double GrassPlantBudget = 3.0;	// OPENW3D_GRASS_PLANT_MS: planting time per frame (vk_grass_budget.h), 0 = all at once
+	double GrassPlantSpent = 0.0;	// in GrassPlantFrame
+	uint64_t GrassPlantFrame = ~0ull;
 
 	// Tiberium fields (vk_grass.cpp): every piece of ground seen so far, and what is made from all of them.
 	struct TibTriangle { float P[9]; float Color[9]; float Weight[3]; float N[3]; };
@@ -1062,7 +1073,8 @@ private:
 	void Grass_Record_Draw(UINT first_vertex, UINT num_vertices, UINT min_index, UINT start_index, UINT index_count);
 	void Grass_Add_Cover(const GrassDraw &draw);
 	void Grass_Store(GrassPatch &patch, std::vector<GrassTuft> &tufts, uint32_t random);
-	void Grass_Plant(GrassPatch &patch, const GrassDraw &draw, const std::vector<const GrassDraw *> &later);
+	bool Grass_Plant(GrassPatch &patch, const GrassDraw &draw, const std::vector<const GrassDraw *> &later);
+	void Grass_Cover_Patch(GrassPatch &patch, const float *p);
 	void Grass_Draw(void);
 
 	// Traces: tracks, footprints, scorch marks, bullet holes (vk_traces.cpp; the "Bump maps" option, OPENW3D_TRACES).

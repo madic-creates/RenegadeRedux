@@ -43,6 +43,7 @@
 */
 
 #include "vk_device.h"
+#include "vk_grass_budget.h"
 #include "grass_vert.h"
 #include "grass_frag.h"
 #include "tiberium_vert.h"
@@ -240,6 +241,7 @@ bool Device::Create_Grass_Resources(void)
 	GrassDensity = Env_Float("OPENW3D_GRASS_DENSITY", GrassDensity, 0.5f, 60.0f);
 	GrassDistance = Env_Float("OPENW3D_GRASS_DISTANCE", GrassDistance, 10.0f, 300.0f);
 	GrassHeightScale = Env_Float("OPENW3D_GRASS_HEIGHT", GrassHeightScale, 0.1f, 5.0f);
+	GrassPlantBudget = Env_Float("OPENW3D_GRASS_PLANT_MS", float(GRASS_PLANT_BUDGET_MS), 0.0f, 1000.0f);
 
 	const VkDescriptorSetLayoutBinding bindings[3] = {
 		{ 0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr },
@@ -334,6 +336,7 @@ void Device::Grass_Clear(void)
 	GrassCoverCells.clear();
 	GrassDraws.clear();
 	GrassTufts = 0;
+	GrassPartialTufts = 0;
 	Tib_Clear();
 }
 
@@ -498,41 +501,71 @@ void Device::Grass_Add_Cover(const GrassDraw &draw)
 				GrassCoverCells[Grid_Cell((float(x) + 0.5f) * GRASS_COVER_CELL, (float(y) + 0.5f) * GRASS_COVER_CELL, GRASS_COVER_CELL)].push_back(id);
 			}
 		}
-		// Grass already planted there goes.
+		// Grass already planted there goes (surfaces planted in part get it when complete).
 		for (auto &entry : GrassPatches) {
-			GrassPatch &patch = entry.second;
-			if (patch.Buffer == VK_NULL_HANDLE || patch.Hi[0] < lo_x || patch.Lo[0] > hi_x || patch.Hi[1] < lo_y || patch.Lo[1] > hi_y) {
-				continue;
-			}
-			for (const GrassCell &cell : patch.Cells) {
-				if (cell.Centre[0] + cell.Radius < lo_x || cell.Centre[0] - cell.Radius > hi_x ||
-					cell.Centre[1] + cell.Radius < lo_y || cell.Centre[1] - cell.Radius > hi_y) {
-					continue;
-				}
-				for (uint32_t i = cell.First; i < cell.First + cell.Count; ++i) {
-					if (patch.Alive[i] && Covered(p, &patch.Roots[size_t(i) * 3], patch.Crystal ? SHARD_REACH : 0.0f)) {
-						patch.Alive[i] = 0;
-						reinterpret_cast<GrassTuft *>(patch.Mapped)[i].color = 0;		// the shader drops it
-						patch.Touched = true;
-						TibDirty |= patch.Crystal;
-					}
-				}
+			Grass_Cover_Patch(entry.second, p);
+		}
+	}
+}
+
+// One cover triangle kills the tufts of a planted patch under it.
+void Device::Grass_Cover_Patch(GrassPatch &patch, const float *p)
+{
+	const float lo_x = std::min(p[0], std::min(p[3], p[6])), hi_x = std::max(p[0], std::max(p[3], p[6]));
+	const float lo_y = std::min(p[1], std::min(p[4], p[7])), hi_y = std::max(p[1], std::max(p[4], p[7]));
+	if (patch.Buffer == VK_NULL_HANDLE || patch.Hi[0] < lo_x || patch.Lo[0] > hi_x || patch.Hi[1] < lo_y || patch.Lo[1] > hi_y) {
+		return;
+	}
+	for (const GrassCell &cell : patch.Cells) {
+		if (cell.Centre[0] + cell.Radius < lo_x || cell.Centre[0] - cell.Radius > hi_x ||
+			cell.Centre[1] + cell.Radius < lo_y || cell.Centre[1] - cell.Radius > hi_y) {
+			continue;
+		}
+		for (uint32_t i = cell.First; i < cell.First + cell.Count; ++i) {
+			if (patch.Alive[i] && Covered(p, &patch.Roots[size_t(i) * 3], patch.Crystal ? SHARD_REACH : 0.0f)) {
+				patch.Alive[i] = 0;
+				reinterpret_cast<GrassTuft *>(patch.Mapped)[i].color = 0;		// the shader drops it
+				patch.Touched = true;
+				TibDirty |= patch.Crystal;
 			}
 		}
 	}
 }
 
-// Scatters tufts over one grass layer. 'later' are the layers blended over it (same geometry).
-void Device::Grass_Plant(GrassPatch &patch, const GrassDraw &draw, const std::vector<const GrassDraw *> &later)
+/*
+** Scatters tufts over one grass layer. 'later' are the layers blended over it (same geometry). Goes in steps within the
+** frame's planting budget (vk_grass_budget.h), on from where the last step stopped; true once complete.
+*/
+bool Device::Grass_Plant(GrassPatch &patch, const GrassDraw &draw, const std::vector<const GrassDraw *> &later)
 {
 	const GrassType &type = GRASS_TYPES[draw.Type];
 	const uint8_t *vertices = draw.Vertices->Data.data() + size_t(draw.FirstVertex) * draw.Stride;
 	const uint8_t *indices = draw.Indices->Data.data() + size_t(draw.StartIndex) * (draw.Wide ? 4 : 2);
 	const auto start = std::chrono::steady_clock::now();
-	std::vector<GrassTuft> tufts;
-	uint32_t random = uint32_t(draw.Key ^ (draw.Key >> 32)) | 1u;
+	auto step_ms = [&start]() { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count(); };
+	if (!patch.Planting) {
+		patch.Planting = true;
+		patch.Random = uint32_t(draw.Key ^ (draw.Key >> 32)) | 1u;
+		patch.CoverStart = GrassCover.size();
+	} else {
+		GrassPartialTufts -= patch.Planted.size();
+	}
+	std::vector<GrassTuft> &tufts = patch.Planted;
+	uint32_t random = patch.Random;
 	const float density = GrassDensity * type.density;
-	for (uint32_t t = 0; t < draw.IndexCount / 3 && GrassTufts + tufts.size() < GRASS_MAX_TUFTS; ++t) {
+	const uint32_t triangles = draw.IndexCount / 3;
+	bool paused = false;
+	uint32_t t = patch.NextTriangle;
+	uint32_t work = 0;		// since the last look at the clock
+	for (; t < triangles && Grass_Tuft_Room(GrassTufts, GrassPartialTufts, tufts.size(), GRASS_MAX_TUFTS); ++t) {
+		if (work >= GRASS_PLANT_STEP) {
+			if (Grass_Plant_Pause(work, GrassPlantSpent + step_ms(), GrassPlantBudget)) {
+				paused = true;
+				break;
+			}
+			work = 0;
+		}
+		++work;
 		float p[9];
 		const uint8_t *vertex_of[3];
 		Draw_Triangle(vertices, indices, draw.Wide, draw.Stride, draw.NumVertices, draw.MinIndex, draw.World, t, p, vertex_of);
@@ -574,7 +607,8 @@ void Device::Grass_Plant(GrassPatch &patch, const GrassDraw &draw, const std::ve
 		}
 		const float wanted = length * 0.5f * density * slope;
 		const uint32_t count = uint32_t(wanted) + (Unit_Random(random) < wanted - std::floor(wanted) ? 1u : 0u);
-		for (uint32_t i = 0; i < count && GrassTufts + tufts.size() < GRASS_MAX_TUFTS; ++i) {
+		work += count;
+		for (uint32_t i = 0; i < count && Grass_Tuft_Room(GrassTufts, GrassPartialTufts, tufts.size(), GRASS_MAX_TUFTS); ++i) {
 			float u = Unit_Random(random), v = Unit_Random(random);
 			if (u + v > 1.0f) {
 				u = 1.0f - u;
@@ -618,14 +652,30 @@ void Device::Grass_Plant(GrassPatch &patch, const GrassDraw &draw, const std::ve
 			tufts.push_back(tuft);
 		}
 	}
+	patch.NextTriangle = t;
+	patch.Random = random;
+	const double ms = step_ms();
+	GrassPlantSpent += ms;
+	patch.PlantMs += ms;
+	if (paused) {
+		GrassPartialTufts += tufts.size();
+		return false;
+	}
+	patch.Planting = false;
 	Grass_Store(patch, tufts, random);
+	std::vector<GrassTuft>().swap(tufts);
+	// Cover that turned up while it was planted in part.
+	for (size_t id = patch.CoverStart; id < GrassCover.size(); ++id) {
+		Grass_Cover_Patch(patch, GrassCover[id].P);
+	}
 	static const bool log_grass = getenv("OPENW3D_GRASS_LOG") != nullptr;
 	if (log_grass && !patch.Cells.empty()) {
 		const GrassCell &most = *std::max_element(patch.Cells.begin(), patch.Cells.end(), [](const GrassCell &a, const GrassCell &b) { return a.Count < b.Count; });
-		Log("Grass: %zu tufts on %s, %zu cells, %.0f %.0f .. %.0f %.0f, densest (%u) at %.1f %.1f %.1f, %.1f ms%c", patch.Alive.size(), draw.Ground->Name.c_str(), patch.Cells.size(),
+		Log("Grass: %zu tufts on %s, %zu cells, %.0f %.0f .. %.0f %.0f, densest (%u) at %.1f %.1f %.1f, %.1f ms, complete in frame %llu%c", patch.Alive.size(), draw.Ground->Name.c_str(), patch.Cells.size(),
 			patch.Lo[0], patch.Lo[1], patch.Hi[0], patch.Hi[1], most.Count, most.Centre[0], most.Centre[1], most.Centre[2],
-			std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count(), 10);
+			patch.PlantMs, (unsigned long long)FrameNumber, 10);
 	}
+	return true;
 }
 
 // Into cells, in random order within each (distant cells draw only the first ones).
@@ -1287,6 +1337,14 @@ void Device::Grass_Draw(void)
 	}
 	GrassTime = time;
 	GrassTimeFrame = FrameNumber;
+	if (GrassPlantFrame != FrameNumber) {
+		static const bool log_plant = getenv("OPENW3D_GRASS_LOG") != nullptr;
+		if (log_plant && GrassPlantSpent > 0.0) {
+			Log("Grass: planting took %.2f ms in frame %llu%c", GrassPlantSpent, (unsigned long long)GrassPlantFrame, 10);
+		}
+		GrassPlantFrame = FrameNumber;
+		GrassPlantSpent = 0.0;
+	}
 
 	// Layers of the same geometry belong together, in drawing order.
 	std::unordered_map<uint64_t, std::vector<size_t>> surfaces;		// with grass among them
@@ -1336,15 +1394,22 @@ void Device::Grass_Draw(void)
 			}
 			const uint64_t key = draw.Key * 31u + uint64_t(draw.Type) * 2u + (draw.Blend ? 1u : 0u);
 			auto found = GrassPatches.find(key);
-			if (found == GrassPatches.end()) {
+			if (found == GrassPatches.end() || found->second.Planting) {
+				if (!Grass_Plant_May_Start(GrassPlantSpent, GrassPlantBudget)) {
+					continue;		// the frame's planting time is spent: on in the next frame
+				}
 				std::vector<const GrassDraw *> later;
 				for (size_t m = n + 1; m < surface.second.size(); ++m) {
 					if (GrassDraws[surface.second[m]].Blend) {
 						later.push_back(&GrassDraws[surface.second[m]]);
 					}
 				}
-				found = GrassPatches.emplace(key, GrassPatch()).first;
-				Grass_Plant(found->second, draw, later);
+				if (found == GrassPatches.end()) {
+					found = GrassPatches.emplace(key, GrassPatch()).first;
+				}
+				if (!Grass_Plant(found->second, draw, later)) {
+					continue;		// drawn once complete
+				}
 			}
 			if (found->second.Buffer != VK_NULL_HANDLE) {
 				visible.push_back({ &found->second, &draw });
