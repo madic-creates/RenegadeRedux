@@ -1524,7 +1524,7 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 	}
 	if (type == D3DPT_TRIANGLELIST) {
 		Shadow_Record_Caster(vertex_offset, uint32_t(index_offset / index_size), index_count, -int32_t(min_index),
-			index_size == 4 ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_UINT16);
+			index_size == 4 ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_UINT16, vertex_begin, num_vertices, min_index, start_index);
 	}
 	if (Rt_Record_Draw(type, base_vertex, min_index, num_vertices, start_index, prim_count)) {
 		return D3D_OK;		// environment-map pass replaced by ray traced reflections

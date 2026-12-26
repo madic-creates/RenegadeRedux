@@ -345,6 +345,7 @@ void Device::LevelChanged(void)
 	// The old level's walls would stay in the ray traced scene for RT_PERSIST_FRAMES more frames.
 	RtPersistent.clear();
 	RtPersistentViews.clear();
+	Shadow_Clear_Static(true);		// the old level's casters (vk_shadowmap.cpp)
 }
 
 void Device::Destroy_Grass_Resources(void)

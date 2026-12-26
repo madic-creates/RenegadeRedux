@@ -503,6 +503,32 @@ private:
 	VkShaderModule ShadowVertexShader = VK_NULL_HANDLE, ShadowFragmentShader = VK_NULL_HANDLE;
 	std::unordered_map<uint64_t, VkPipeline> ShadowPipelines;
 	std::vector<ShadowCaster> ShadowCasters;
+	// Opaque static casters stay for SHADOW_PERSIST_FRAMES after they were last drawn, in buffers of their own (positions,
+	// then indices), as the RT scene keeps prelit instances: the engine culls a building's roof while the camera is inside it.
+	struct ShadowGeometry {
+		VkBuffer Buffer = VK_NULL_HANDLE;
+		VmaAllocation Allocation = nullptr;
+		VkDeviceSize IndexOffset = 0;
+		uint32_t IndexCount = 0;
+		int32_t VertexBase = 0;
+		VkIndexType IndexType = VK_INDEX_TYPE_UINT16;
+		float Lo[3] = {}, Hi[3] = {};
+		uint64_t LastFrame = 0;
+		uint64_t LastNewPlace = 0;		// frame of its last new placement
+		int NewPlaceRun = 0;			// consecutive frames with a new placement
+		bool Moving = false;			// a prelit thing that moves: cast from the ring only, never kept
+	};
+	struct ShadowInstance {
+		uint64_t Geometry = 0;
+		D3DMATRIX World = {};
+		float Centre[3] = {}, Radius = 0.0f;	// world bounding sphere (cascade culling)
+		uint64_t LastFrame = 0;
+	};
+	std::unordered_map<uint64_t, ShadowGeometry> ShadowGeometries;
+	std::unordered_map<uint64_t, ShadowInstance> ShadowInstances;
+	uint64_t ShadowGeometryBytes = 0, ShadowStaticDraws = 0;
+	bool Shadow_Keep_Static(size_t vertex_begin, UINT num_vertices, UINT min_index, UINT start_index, UINT index_count);
+	void Shadow_Clear_Static(bool deferred);
 	D3DMATRIX ShadowLight[3] = {};		// world -> light clip of each cascade (the map's)
 	D3DMATRIX ShadowRoof = {};			// world -> the top-down layer of static casters (roofs)
 	float ShadowSplits[3] = {}, ShadowOffsets[3] = {};
@@ -514,7 +540,8 @@ private:
 	void Destroy_Shadow_Resources(void);
 	bool Shadow_Ensure_Map(int size);
 	VkPipeline Shadow_Pipeline(uint32_t stride, uint32_t uv_offset);
-	void Shadow_Record_Caster(VkDeviceSize vertex_offset, uint32_t first_index, uint32_t index_count, int32_t vertex_base, VkIndexType index_type);
+	void Shadow_Record_Caster(VkDeviceSize vertex_offset, uint32_t first_index, uint32_t index_count, int32_t vertex_base, VkIndexType index_type,
+		size_t vertex_begin, UINT num_vertices, UINT min_index, UINT start_index);
 	int Shadow_Receiver_Flags(bool other_camera, bool special);
 	void Shadow_Descriptors(VkDeviceSize constants_offset, VkDescriptorImageInfo &map, VkDescriptorBufferInfo &state);
 	void Shadow_Prepare_State(void);

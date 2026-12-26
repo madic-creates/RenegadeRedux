@@ -59,6 +59,10 @@ constexpr VkFormat SHADOW_FORMAT = VK_FORMAT_D16_UNORM;
 constexpr float SHADOW_BIAS_CONSTANT = 2.0f;
 constexpr float SHADOW_BIAS_SLOPE = 2.0f;
 constexpr float SHADOW_NORMAL_OFFSET_TEXELS = 1.5f;
+// Kept static casters: frames after the last draw (as RT_PERSIST_FRAMES), and a memory cap for their buffers.
+constexpr uint64_t SHADOW_PERSIST_FRAMES = 600;
+constexpr uint64_t SHADOW_STATIC_BYTES_MAX = 256ull * 1024 * 1024;
+constexpr int SHADOW_MOVING_RUN = 8;		// new placements on this many frames in a row: it moves
 
 // ffp.frag's ShadowState (std140).
 struct ShadowStateData
@@ -181,8 +185,122 @@ void Device::Destroy_Shadow_Resources(void)
 	ShadowSetLayout = VK_NULL_HANDLE;
 	ShadowSampler = VK_NULL_HANDLE;
 	ShadowCasters.clear();
+	Shadow_Clear_Static(false);		// the device is idle here
 	ShadowMapValid = false;
 	ShadowMapsActive = false;
+}
+
+void Device::Shadow_Clear_Static(bool deferred)
+{
+	for (auto &entry : ShadowGeometries) {
+		if (deferred) {
+			std::lock_guard<std::mutex> lock(DeferredMutex);
+			Frames[FrameIndex].DeferredBuffers.emplace_back(entry.second.Buffer, entry.second.Allocation);
+		} else {
+			vmaDestroyBuffer(Allocator, entry.second.Buffer, entry.second.Allocation);
+		}
+	}
+	ShadowGeometries.clear();
+	ShadowInstances.clear();
+	ShadowGeometryBytes = 0;
+}
+
+// An opaque static caster: its geometry (once, by content, Geometry_Key) and its placement are kept and drawn every frame
+// until SHADOW_PERSIST_FRAMES pass without it. Returns false when it could not be kept (then it is drawn from the ring).
+bool Device::Shadow_Keep_Static(size_t vertex_begin, UINT num_vertices, UINT min_index, UINT start_index, UINT index_count)
+{
+	if (Stream == nullptr || Indices == nullptr || num_vertices == 0 || index_count == 0) {
+		return false;
+	}
+	const UINT index_size = Indices->Desc.Format == D3DFMT_INDEX32 ? 4 : 2;
+	if (vertex_begin + size_t(num_vertices) * StreamStride > Stream->Storage.Data.size() ||
+		size_t(start_index + index_count) * index_size > Indices->Storage.Data.size()) {
+		return false;
+	}
+	const uint64_t geometry_key = Geometry_Key(vertex_begin, num_vertices, min_index, start_index, index_count) ^ (uint64_t(index_size) << 60);
+	auto geometry = ShadowGeometries.find(geometry_key);
+	if (geometry == ShadowGeometries.end()) {
+		if (ShadowGeometryBytes > SHADOW_STATIC_BYTES_MAX) {
+			return false;
+		}
+		ShadowGeometry g;
+		const VkDeviceSize position_bytes = VkDeviceSize(num_vertices) * 12;
+		g.IndexOffset = (position_bytes + 15) & ~VkDeviceSize(15);
+		const VkDeviceSize index_bytes = VkDeviceSize(index_count) * index_size;
+		VkBufferCreateInfo buffer_info = { VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO };
+		buffer_info.size = g.IndexOffset + index_bytes;
+		buffer_info.usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
+		VmaAllocationCreateInfo alloc = {};
+		alloc.usage = VMA_MEMORY_USAGE_AUTO;
+		alloc.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+		VmaAllocationInfo info;
+		if (vmaCreateBuffer(Allocator, &buffer_info, &alloc, &g.Buffer, &g.Allocation, &info) != VK_SUCCESS) {
+			return false;
+		}
+		uint8_t *dst = static_cast<uint8_t *>(info.pMappedData);
+		const uint8_t *src = Stream->Storage.Data.data() + vertex_begin;
+		for (int k = 0; k < 3; ++k) {
+			g.Lo[k] = 1e30f;
+			g.Hi[k] = -1e30f;
+		}
+		for (UINT v = 0; v < num_vertices; ++v) {
+			float p[3];
+			memcpy(p, src + size_t(v) * StreamStride, 12);
+			for (int k = 0; k < 3; ++k) {
+				if (!std::isfinite(p[k]) || std::fabs(p[k]) > 1e7f) {
+					p[k] = 0.0f;
+				}
+				g.Lo[k] = std::min(g.Lo[k], p[k]);
+				g.Hi[k] = std::max(g.Hi[k], p[k]);
+			}
+			memcpy(dst + size_t(v) * 12, p, 12);
+		}
+		memcpy(dst + g.IndexOffset, Indices->Storage.Data.data() + size_t(start_index) * index_size, index_bytes);
+		vmaFlushAllocation(Allocator, g.Allocation, 0, VK_WHOLE_SIZE);
+		g.IndexCount = index_count;
+		g.VertexBase = -int32_t(min_index);
+		g.IndexType = index_size == 4 ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_UINT16;
+		ShadowGeometryBytes += buffer_info.size;
+		geometry = ShadowGeometries.emplace(geometry_key, g).first;
+	}
+	geometry->second.LastFrame = FrameNumber;
+
+	const D3DMATRIX &w = Transforms[D3DTS_WORLD];
+	uint64_t instance_key = geometry_key;
+	for (int i = 0; i < 16; ++i) {
+		uint32_t bits;
+		memcpy(&bits, &(&w._11)[i], 4);
+		instance_key = (instance_key ^ (bits + 0x9E3779B97F4A7C15ull + (instance_key << 6) + (instance_key >> 2))) * 0xFF51AFD7ED558CCDull;
+	}
+	ShadowGeometry &g = geometry->second;
+	if (g.Moving) {
+		return false;
+	}
+	auto found = ShadowInstances.find(instance_key);
+	if (found == ShadowInstances.end()) {
+		// A new placement on many frames in a row: the thing moves, and kept copies would leave a trail of shadows.
+		g.NewPlaceRun = g.LastNewPlace + 1 == FrameNumber ? g.NewPlaceRun + 1 : (g.LastNewPlace == FrameNumber ? g.NewPlaceRun : 1);
+		g.LastNewPlace = FrameNumber;
+		if (g.NewPlaceRun >= SHADOW_MOVING_RUN) {
+			g.Moving = true;
+			return false;
+		}
+	}
+	ShadowInstance &instance = ShadowInstances[instance_key];
+	if (instance.Geometry != geometry_key) {
+		instance.Geometry = geometry_key;
+		instance.World = w;
+		const float c[3] = { 0.5f * (g.Lo[0] + g.Hi[0]), 0.5f * (g.Lo[1] + g.Hi[1]), 0.5f * (g.Lo[2] + g.Hi[2]) };
+		const float half[3] = { 0.5f * (g.Hi[0] - g.Lo[0]), 0.5f * (g.Hi[1] - g.Lo[1]), 0.5f * (g.Hi[2] - g.Lo[2]) };
+		float scale = 0.0f;
+		for (int r = 0; r < 3; ++r) {
+			scale = std::max(scale, std::sqrt(w.m[r][0] * w.m[r][0] + w.m[r][1] * w.m[r][1] + w.m[r][2] * w.m[r][2]));
+			instance.Centre[r] = c[0] * w.m[0][r] + c[1] * w.m[1][r] + c[2] * w.m[2][r] + w.m[3][r];
+		}
+		instance.Radius = scale * std::sqrt(half[0] * half[0] + half[1] * half[1] + half[2] * half[2]);
+	}
+	instance.LastFrame = FrameNumber;
+	return true;
 }
 
 // (Re)creates the map at size x size per layer; the old one is freed once the GPU is done with it.
@@ -322,7 +440,8 @@ VkPipeline Device::Shadow_Pipeline(uint32_t stride, uint32_t uv_offset)
 ** surfaces as the RT scene: opaque, depth-writing, transformed triangle lists of the world camera (not the first-person
 ** weapon); shadow-only objects too. Alpha-tested ones keep their alpha test (shadow.frag).
 */
-void Device::Shadow_Record_Caster(VkDeviceSize vertex_offset, uint32_t first_index, uint32_t index_count, int32_t vertex_base, VkIndexType index_type)
+void Device::Shadow_Record_Caster(VkDeviceSize vertex_offset, uint32_t first_index, uint32_t index_count, int32_t vertex_base, VkIndexType index_type,
+	size_t vertex_begin, UINT num_vertices, UINT min_index, UINT start_index)
 {
 	if (!ShadowMapsActive || !World_Redirect() || !HaveWorldCamera || DepthStencil == nullptr || StreamStride < 12 ||
 		(FVF & D3DFVF_POSITION_MASK) == D3DFVF_XYZRHW || RenderStates[D3DRS_ZWRITEENABLE] == 0 || RenderStates[D3DRS_ALPHABLENDENABLE] != 0 ||
@@ -339,6 +458,10 @@ void Device::Shadow_Record_Caster(VkDeviceSize vertex_offset, uint32_t first_ind
 	caster.IndexType = index_type;
 	caster.Dynamic = (Stream != nullptr && (Stream->Desc.Usage & D3DUSAGE_DYNAMIC) != 0) || DrawLighting == RhiDrawLighting::DYNAMIC;
 	caster.World = Transforms[D3DTS_WORLD];
+	if (!caster.Dynamic && RenderStates[D3DRS_ALPHATESTENABLE] == 0 &&
+		Shadow_Keep_Static(vertex_begin, num_vertices, min_index, start_index, index_count)) {
+		return;		// kept with its own buffers (drawn every frame for a while)
+	}
 	if (RenderStates[D3DRS_ALPHATESTENABLE] != 0) {
 		Texture *texture = static_cast<Texture *>(Textures[0]);
 		GpuImage *image = texture != nullptr && Textures[0]->GetType() == D3DRTYPE_TEXTURE ? texture->Get_Gpu_Image() : nullptr;
@@ -489,6 +612,7 @@ void Device::Shadow_End_World(VkCommandBuffer cmd)
 	}
 
 	const VkBuffer ring = Frames[FrameIndex].Ring;
+	ShadowStaticDraws = 0;
 	for (int layer = 0; layer < SHADOW_LAYERS; ++layer) {
 		const int cascade = layer % SHADOW_CASCADES;
 		const bool dynamic_layer = layer >= SHADOW_CASCADES && layer != SHADOW_ROOF_LAYER;
@@ -511,6 +635,54 @@ void Device::Shadow_End_World(VkCommandBuffer cmd)
 		vkCmdSetDepthBias(cmd, SHADOW_BIAS_CONSTANT, 0.0f, SHADOW_BIAS_SLOPE);
 		VkPipeline bound = VK_NULL_HANDLE;
 		VkIndexType bound_index = VK_INDEX_TYPE_MAX_ENUM;
+		VkBuffer bound_buffer = VK_NULL_HANDLE;
+		if (!dynamic_layer) {
+			// Kept static casters whose bounding sphere reaches the layer's box.
+			VkPipeline pipeline = Shadow_Pipeline(12, 0);
+			if (pipeline != VK_NULL_HANDLE) {
+				vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+				bound = pipeline;
+			}
+			const float depth_scale = std::sqrt(light._13 * light._13 + light._23 * light._23 + light._33 * light._33);
+			const float xy_scale = std::sqrt(light._11 * light._11 + light._21 * light._21 + light._31 * light._31);
+			for (const auto &entry : ShadowInstances) {
+				const ShadowInstance &instance = entry.second;
+				if (pipeline == VK_NULL_HANDLE || FrameNumber - instance.LastFrame > SHADOW_PERSIST_FRAMES) {
+					continue;
+				}
+				const float *p = instance.Centre;
+				const float x = p[0] * light._11 + p[1] * light._21 + p[2] * light._31 + light._41;
+				const float y = p[0] * light._12 + p[1] * light._22 + p[2] * light._32 + light._42;
+				const float z = p[0] * light._13 + p[1] * light._23 + p[2] * light._33 + light._43;
+				const float rxy = instance.Radius * xy_scale, rz = instance.Radius * depth_scale;
+				if (std::fabs(x) > 1.0f + rxy || std::fabs(y) > 1.0f + rxy || z < -rz || z > 1.0f + rz) {
+					continue;
+				}
+				auto geometry = ShadowGeometries.find(instance.Geometry);
+				if (geometry == ShadowGeometries.end()) {
+					continue;
+				}
+				const ShadowGeometry &g = geometry->second;
+				if (g.Moving) {
+					continue;
+				}
+				ShadowPush push;
+				push.world_light = Multiply4(instance.World, light);
+				push.alpha[0] = push.alpha[1] = push.alpha[2] = push.alpha[3] = 0.0f;
+				vkCmdPushConstants(cmd, ShadowLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(push), &push);
+				if (g.Buffer != bound_buffer || g.IndexType != bound_index) {
+					const VkBuffer buffers[2] = { g.Buffer, DefaultAttributes };
+					const VkDeviceSize offsets[2] = { 0, 0 };
+					vkCmdBindVertexBuffers(cmd, 0, 2, buffers, offsets);
+					vkCmdBindIndexBuffer(cmd, g.Buffer, g.IndexOffset, g.IndexType);
+					bound_buffer = g.Buffer;
+					bound_index = g.IndexType;
+				}
+				vkCmdDrawIndexed(cmd, g.IndexCount, 1, 0, g.VertexBase, 0);
+				++ShadowStaticDraws;
+			}
+			bound_index = VK_INDEX_TYPE_MAX_ENUM;		// the ring is bound again below
+		}
 		for (const ShadowCaster &caster : ShadowCasters) {
 			if (caster.Dynamic != dynamic_layer) {
 				continue;
@@ -546,6 +718,20 @@ void Device::Shadow_End_World(VkCommandBuffer cmd)
 	}
 	Barrier_All(cmd);
 	Invalidate_Bound_State();
+	// Forget what has not been drawn for a while.
+	for (auto it = ShadowInstances.begin(); it != ShadowInstances.end();) {
+		it = FrameNumber - it->second.LastFrame > SHADOW_PERSIST_FRAMES ? ShadowInstances.erase(it) : std::next(it);
+	}
+	for (auto it = ShadowGeometries.begin(); it != ShadowGeometries.end();) {
+		if (FrameNumber - it->second.LastFrame > SHADOW_PERSIST_FRAMES) {
+			std::lock_guard<std::mutex> lock(DeferredMutex);
+			Frames[FrameIndex].DeferredBuffers.emplace_back(it->second.Buffer, it->second.Allocation);
+			ShadowGeometryBytes -= std::min<uint64_t>(ShadowGeometryBytes, it->second.IndexOffset + uint64_t(it->second.IndexCount) * (it->second.IndexType == VK_INDEX_TYPE_UINT32 ? 4 : 2));
+			it = ShadowGeometries.erase(it);
+		} else {
+			++it;
+		}
+	}
 	ShadowCasterDraws += ShadowCasters.size();
 	++ShadowFrames;
 	static const bool debug = getenv("OPENW3D_SHADOW_DEBUG") != nullptr && atoi(getenv("OPENW3D_SHADOW_DEBUG")) != 0;
@@ -554,8 +740,9 @@ void Device::Shadow_End_World(VkCommandBuffer cmd)
 		for (const ShadowCaster &caster : ShadowCasters) {
 			dynamic += caster.Dynamic ? 1 : 0;
 		}
-		Log("Sun shadow maps: %zu casters (%zu dynamic), splits %.1f / %.1f / %.1f m, map %d%c", ShadowCasters.size(), dynamic,
-			ShadowSplits[0], ShadowSplits[1], ShadowSplits[2], size, 10);
+		Log("Sun shadow maps: %zu casters from the ring (%zu dynamic), %zu kept static (%zu geometries, %.1f MB, %llu layer draws), splits %.1f / %.1f / %.1f m, map %d%c",
+			ShadowCasters.size(), dynamic, ShadowInstances.size(), ShadowGeometries.size(), double(ShadowGeometryBytes) / (1024.0 * 1024.0),
+			(unsigned long long)ShadowStaticDraws, ShadowSplits[0], ShadowSplits[1], ShadowSplits[2], size, 10);
 	}
 	ShadowCasters.clear();
 	ShadowMapValid = true;
