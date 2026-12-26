@@ -721,7 +721,7 @@ Repeatable smoke and fire (2026-12-26). Two causes inside the GPU passes: each f
 | smoke time only (`td-4f59d8_fix_a/b`) | 1.61 | 5.55 % | 203 |
 | smoke time and fire seeds (`td-4f59d8_fix2_a/b`) | 0.035 | 0.014 % | 46 |
 
-- What is left is the swaying grass in the background (grass, trees, water and rain still animate with the wall clock, `Rt_Wave_Time`; td-6806c7). A pixel diff of the effects frames now speaks for the smoke and fire too.
+- What is left is the swaying grass in the background (grass, trees, water and rain still animate with the wall clock, `Rt_Wave_Time`; td-6806c7). A pixel diff of the effects frames now speaks for the smoke and fire too. Since 2026-12-26 `Rt_Wave_Time` follows the game time too (`vk_wave_time.h`), so grass and water no longer differ between runs by load time.
 - Runs and diff reports in `~/renegade-captures/td-4f59d8/` (`runs/`, `rendiff/`).
 
 ## Visual upgrade budget

@@ -28,6 +28,7 @@
 
 #include "vk_device.h"
 #include "rt_water_comp.h"
+#include "vk_wave_time.h"
 
 #include <algorithm>
 #include <chrono>
@@ -66,7 +67,7 @@ float Device::Rt_Wave_Time(void) const
 {
 	using clock = std::chrono::steady_clock;
 	static const clock::time_point start = clock::now();
-	return float(std::fmod(std::chrono::duration<double>(clock::now() - start).count(), 3600.0));
+	return Wave_Time(FireTime, std::chrono::duration<double>(clock::now() - start).count());	// vk_wave_time.h
 }
 
 namespace {

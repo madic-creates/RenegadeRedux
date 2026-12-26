@@ -1503,6 +1503,14 @@ VU-07 of the visual upgrade (`docs/visual-audit.md`): sun shadows for GPUs witho
 - **Result:** non-RT, before against after: building shadows on the grass and the shaded sides of backlit buildings and cliffs on Islands (`islands_wf_exterior` 11.4 % of the pixels over 8/255, `islands_nod_ref` 7.2 %, `islands_sky_sun` 13.5 %), wall and tower shadows on Field (`field_shadow_wall` 9.1 %, moon shadows at night), interiors nearly unchanged (`int_ref_*` identical; barracks 0.8-2.6 %: the yard seen through the door and a thin line at the door frame). Cost +0.10 ms Islands, +0.21 ms Field without RT (`docs/BENCHMARK.md`, "Visual upgrade budget", not counted). Captures: `~/renegade-captures/td-3e0f86/`.
 - **Left out:** the trees of `vk_trees.cpp` (own pipeline) do not cast yet.
 
+## Grass, water and rain on the game clock (2026-12-26)
+
+`Device::Rt_Wave_Time` (grass sway, trees, water waves, rain and puddles, waterfalls, trace aging, the RT water constants) ran on a `steady_clock` started at the first call, so two capture runs of one build with the same fixed game time differed on every grass and water view by their load time (1 to 3.4 mean error, 4 to 19 % changed pixels on Islands).
+
+- It now returns the game time the engine already hands the fire and the smoke (`SetEffectTime`, from `BlastEffects::Submit` each combat frame), wrapped every hour like before (`vk_wave_time.h`, `Wave_Time`, tested in `ww3d2_wave_time_tests`). The same game time gives the same picture in every run.
+- Before any game time exists (`FireTime` 0, menus before the first level) the wall clock still drives it.
+- Side effect: grass, water and rain stand still in a pause, like the fire and smoke already did. Trace aging only adds positive steps under a second, so the clock jumping at a level change does not break it.
+
 ## Verification
 
 `tests/render/rendiff.py` against `captures/baseline_d3d9_v2/<map>` (5 maps × 8 views).
