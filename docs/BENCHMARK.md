@@ -341,6 +341,17 @@ Recommendation:
 - Remove `OPENW3D_RT_LIGHT_RAYS=4` (and the other `OPENW3D_*` benchmark variables) from the profile for play.
 - For benchmarks keep starting through `rrtest.py bench` (direct Proton); with `--wrapper` the player's launch path can be reproduced when needed.
 
+## Streamline loaded without DLSS (2026-12-26)
+
+Live graphics options load Streamline at start whenever its DLL is there, so DLSS can be chosen later without a restart (`docs/RHI_DESIGN.md`, "Live graphics options: upscaler, DLAA, HD textures and lit decals"). Its interposer then sits under every Vulkan call even when DLSS is not used. C&C_Islands, `--upscaler taau --render-scale 0.67 --visual-defaults`, `rrtest.py bench` 60 s, two runs each, run names `td-b7478d_sl0_*` / `td-b7478d_sl1_*` under `build/rrtest/`.
+
+| Run | Frame | fps | p99 | Fence wait |
+|---|---:|---:|---:|---:|
+| `OPENW3D_STREAMLINE=0` (not loaded, as before) | 4.36 / 4.35 ms | 229 | 4.7 / 4.5 ms | 3.00 / 3.01 ms |
+| Streamline loaded (new default) | 4.38 / 4.37 ms | 228 | 4.6 / 5.5 ms | 3.03 / 2.94 ms |
+
+- +0.02 ms per frame on average (4.359 -> 4.378 ms), against a run-to-run spread of 0.01 ms: below the 0.1 ms the plan allows, so Streamline stays loaded by default. `OPENW3D_STREAMLINE=0` keeps the old rule (loaded only when DLSS or Reflex is asked for at start; DLSS then needs a restart).
+
 ## Volumetric smoke against particle count (2026-12-25)
 
 How does the smoke pass (`rt_smoke.comp`, on by default) scale with the number of smoke particles, and what does culling the particles per workgroup gain? Cross build, `rrtest.py bench --seconds 40`, Reflex off, C&C_Field spawn, default settings (`--ini td-f5ed7f_def1080.ini` / `td-f5ed7f_def1440.ini`, see "RT scene with default settings": smoke is the only RT feature). Scene: `OPENW3D_CAPTURE_EFFECTS=Explosion_Barrel_Toxic OPENW3D_CAPTURE_EMITTER=e_dsp_smokebig` plus `OPENW3D_CAPTURE_EMITTER_COUNT=n` (n wreck plumes 4 m apart in a row across the view, about 12 particles each when settled; 64 is the knob's maximum). Particle count = median of the `RT: volumetric smoke, N particles` lines (`OPENW3D_RT_LOG=1`). "Old" = main before the change, "new" = with tile culling; `OPENW3D_SMOKE_TILE_CULL=0` on the new build gives the old cost (3.77 / 5.22 ms in two runs of 64 plumes, the first after removing a shared index list that cost occupancy, see RHI_DESIGN.md). Run names `td-8d4a2b_<1440|1080|1440dlss|1440taau>_n<n>` (old) and `td-8d4a2b_v2_*` (new) under `build/rrtest/`.

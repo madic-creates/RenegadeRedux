@@ -172,11 +172,8 @@ bool LiveOptions::Set_Option (const char *ini_key, int value)
 	if (_stricmp (ini_key, "RenderScalePercent") == 0) {
 		cUserOptions::RenderScalePercent.Set (value);
 		Rhi_Set_Render_Scale (float(value) / 100.0f);
-		int upscaler = cUserOptions::Upscaler.Get ();
-		if (upscaler == UPSCALER_OPTION_DLAA) {
-			upscaler = int(RhiUpscaler::DLSS);
-		}
-		Rhi_Set_Dlaa (Dlaa_For (upscaler, value));		// DLSS at 100 % is DLAA, below it DLSS again
+		// DLSS at 100 % is DLAA, below it DLSS again; the upscaler that runs (a command-line or environment one included).
+		Rhi_Set_Dlaa (Dlaa_For (int(Rhi_Get_Upscaler ()), value));
 		return true;
 	}
 	// HD textures: the loaded textures are reloaded by the next apply (REBUILD_TEXTURES), only when the effective switch
