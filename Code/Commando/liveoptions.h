@@ -13,6 +13,9 @@ namespace LiveOptions
 	// let the device rebuild (DX8Wrapper::Apply_Options), then invalidate the textures if the rebuild asks for it.
 	void	Apply_Pending (void);
 	const RhiApplyResult &	Last_Result (void);
+	// True once after an apply that switched a feature off or let the upscaler fall back (Apply_Failure_Shown):
+	// the options notes then show the message naming them (Last_Result).
+	bool	Take_Failure (void);
 
 	// Set one option as the options screen does: its INI value (cUserOptions) and the renderer value (Rhi_Set_*).
 	// ini_key is compared case-insensitively ("Hdr" finds HDR). False for an unknown key.

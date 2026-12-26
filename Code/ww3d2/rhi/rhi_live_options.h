@@ -183,6 +183,36 @@ constexpr RhiUpscalerSwitch Upscaler_Switch(int upscaler, bool streamline_loaded
 	return RhiUpscalerSwitch::LIVE;
 }
 
+// The failure message after a live apply (RhiApplyResult): shown when an enhancement was switched off because its
+// rebuild failed, or the upscaler fell back to TAAU. A failed upscaler sets no group bit, so failed != 0 is not enough.
+constexpr bool Apply_Failure_Shown(const bool (&failed_enhancement)[int(RhiEnhancement::COUNT)], bool failed_upscaler)
+{
+	for (bool failed : failed_enhancement) {
+		if (failed) {
+			return true;
+		}
+	}
+	return failed_upscaler;
+}
+
+// For_Each_Apply_Failure passes this for the upscaler.
+constexpr int APPLY_FAILURE_UPSCALER = -1;
+
+// Calls name(index) for what the failure message names: each failed enhancement in table order, then
+// APPLY_FAILURE_UPSCALER.
+template <class Name>
+void For_Each_Apply_Failure(const bool (&failed_enhancement)[int(RhiEnhancement::COUNT)], bool failed_upscaler, Name name)
+{
+	for (int i = 0; i < int(RhiEnhancement::COUNT); ++i) {
+		if (failed_enhancement[i]) {
+			name(i);
+		}
+	}
+	if (failed_upscaler) {
+		name(APPLY_FAILURE_UPSCALER);
+	}
+}
+
 // DLAA is DLSS at the full resolution (the options screen's 100 % with DLSS).
 constexpr bool Dlaa_For(int upscaler, int render_scale_percent)
 {

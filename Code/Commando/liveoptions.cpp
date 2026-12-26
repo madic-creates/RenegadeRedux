@@ -19,6 +19,7 @@ namespace
 {
 	bool Requested = false;
 	bool TexturesPending = false;		// the HD texture switch changed: the next apply reloads the textures
+	bool FailurePending = false;		// the last apply switched something off: Take_Failure reports it once
 	RhiApplyResult LastResult = {};
 
 	struct RtOption
@@ -37,6 +38,13 @@ void LiveOptions::Request_Apply (void)
 const RhiApplyResult &LiveOptions::Last_Result (void)
 {
 	return LastResult;
+}
+
+bool LiveOptions::Take_Failure (void)
+{
+	const bool failed = FailurePending;
+	FailurePending = false;
+	return failed;
 }
 
 void LiveOptions::Apply_Pending (void)
@@ -58,6 +66,7 @@ void LiveOptions::Apply_Pending (void)
 		Draw_Wait_Message (WideStringClass (Local_Text (U_CHAR ("Applying graphics settings..."))));
 	}
 	DX8Wrapper::Apply_Options (LastResult);
+	FailurePending = Apply_Failure_Shown (LastResult.failed_enhancement, LastResult.failed_upscaler);
 	if (LastResult.rebuilt & REBUILD_TEXTURES) {
 		WW3D::_Invalidate_Textures ();
 	}

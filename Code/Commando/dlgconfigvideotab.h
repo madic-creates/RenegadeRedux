@@ -147,6 +147,10 @@ public:
 	void On_ComboBoxCtrl_Sel_Change (ComboBoxCtrlClass *combo_ctrl, int ctrl_id, int old_sel, int new_sel) override;
 	void On_Destroy (void) override;
 
+	// The name the options screen shows for an enhancement (its checkbox label on the Enhancements or Visual upgrade
+	// tab, translated), for the message after a live apply failed.
+	static WideStringClass Option_Name (RhiEnhancement which);
+
 private:
 	// Greys out the controls forced by the command line or the environment and shows their values for this run.
 	void Init_Forced_Controls (void);

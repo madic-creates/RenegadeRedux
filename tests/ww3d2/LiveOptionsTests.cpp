@@ -238,6 +238,27 @@ int main()
 	CHECK(Env_Switch_On(nullptr, true) == true);
 	CHECK(Env_Switch_On(nullptr, false) == false);
 
+	// The failure message after an apply: shown for a failed enhancement or a failed upscaler (a DLSS failure sets no
+	// group bit), naming the enhancements in table order and the upscaler last.
+	{
+		bool failed[int(RhiEnhancement::COUNT)] = {};
+		CHECK(!Apply_Failure_Shown(failed, false));
+		CHECK(Apply_Failure_Shown(failed, true));
+		int order[int(RhiEnhancement::COUNT) + 1];
+		int count = 0;
+		auto collect = [&](int index) { order[count++] = index; };
+		For_Each_Apply_Failure(failed, false, collect);
+		CHECK(count == 0);
+		failed[int(RhiEnhancement::GRASS)] = true;
+		failed[int(RhiEnhancement::VOLUMETRIC_FOG)] = true;
+		CHECK(Apply_Failure_Shown(failed, false));
+		For_Each_Apply_Failure(failed, true, collect);
+		CHECK(count == 3);
+		CHECK(order[0] == int(RhiEnhancement::VOLUMETRIC_FOG));
+		CHECK(order[1] == int(RhiEnhancement::GRASS));
+		CHECK(order[2] == APPLY_FAILURE_UPSCALER);
+	}
+
 	if (Failures != 0) {
 		std::printf("%d failure(s)\n", Failures);
 		return 1;

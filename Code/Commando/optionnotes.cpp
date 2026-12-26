@@ -8,6 +8,7 @@
 #include "renegadedialog.h"
 #include "DlgMessageBox.h"
 #include "dlgconfigvideotab.h"
+#include "liveoptions.h"
 #include "localtext.h"
 #include "widestring.h"
 
@@ -147,6 +148,21 @@ OptionNotes::Think (void)
 	if (ConfirmWanted) {
 		ConfirmWanted = false;
 		START_DIALOG (ResolutionConfirmClass);
+	} else if (LiveOptions::Take_Failure ()) {
+		// A live apply that failed: the feature stays off (the INI keeps the player's choice).
+		const RhiApplyResult &result = LiveOptions::Last_Result ();
+		WideStringClass names;
+		For_Each_Apply_Failure (result.failed_enhancement, result.failed_upscaler, [&names] (int index) {
+			if (!names.Is_Empty ()) {
+				names += U_CHAR(", ");
+			}
+			names += index == APPLY_FAILURE_UPSCALER
+				? WideStringClass (Local_Text (U_CHAR("upscaler (using TAAU)")))
+				: DlgConfigEnhancementsTabClass::Option_Name (RhiEnhancement(index));
+		});
+		WideStringClass text;
+		text.Format (Local_Text (U_CHAR("Could not turn on: %s. It stays off.")), (const unichar_t *)names);
+		DlgMsgBox::DoDialog (Local_Text (U_CHAR("Graphics settings")), text);
 	} else if (RestartNote) {
 		RestartNote = false;
 		DlgMsgBox::DoDialog (Local_Text (U_CHAR("Restart needed")), Local_Text (U_CHAR("Some changes take effect after restarting the game.")));

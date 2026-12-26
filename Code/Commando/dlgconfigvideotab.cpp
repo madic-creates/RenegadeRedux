@@ -55,6 +55,7 @@
 #include "language.h"
 #include "localtext.h"
 #include "optionnotes.h"
+#include "liveoptions.h"
 #include "translatedb.h"
 #include "rddesc.h"
 #include "win.h"
@@ -154,6 +155,17 @@ static const struct { int Id; cRegistryInt *Option; const char *IniKey; const ch
 static bool Fog_Forced (void)
 {
 	return cUserOptions::Is_Forced ("VolumetricFog") || cUserOptions::Is_Forced ("VolumetricFogQuality");
+}
+
+// Sets a live option (liveoptions.h) the player changed: its INI value differs from the control's. An unchanged one is
+// left alone, so closing the options without a change rebuilds nothing, also when the renderer runs with other values
+// than the INI (--visual-defaults, capture runs).
+static void Set_Live_Option_If_Changed (const char *ini_key, int value)
+{
+	int current = 0;
+	if (!LiveOptions::Get_Option (ini_key, current) || current != value) {
+		LiveOptions::Set_Option (ini_key, value);
+	}
 }
 
 // Greys a forced control out; returns whether it was forced.
@@ -697,13 +709,14 @@ void
 DlgConfigEnhancementsTabClass::On_Init_Dialog (void)
 {
 	//
-	//	Upscaler options (saved to the config, used at the next start)
+	//	Upscaler options (saved to the config, applied live when the options close)
 	//
 	ComboBoxCtrlClass *combo = (ComboBoxCtrlClass *)Get_Dlg_Item (IDC_UPSCALER_COMBO);
 	if (combo != nullptr) {
 		combo->Add_String (Local_Text (U_CHAR("Off (bilinear)")));
 		combo->Add_String (Local_Text (U_CHAR("TAAU (built-in)")));
-		combo->Add_String (U_CHAR("NVIDIA DLSS"));
+		// Without Streamline loaded at start, DLSS takes effect only after a restart (Live_Upscaler_Possible).
+		combo->Add_String (Rhi_Streamline_Loaded () ? U_CHAR("NVIDIA DLSS") : U_CHAR("NVIDIA DLSS *"));
 		combo->Add_String (U_CHAR("AMD FSR"));
 	}
 	{
@@ -818,6 +831,37 @@ DlgConfigEnhancementsTabClass::Init_Forced_Controls (void)
 	Show_Forced_Note (Get_Dlg_Item (IDC_FORCED_NOTE), any_forced);
 }
 
+WideStringClass
+DlgConfigEnhancementsTabClass::Option_Name (RhiEnhancement which)
+{
+	// Volumetric fog is a quality combo box; its label is a static without an id.
+	if (which == RhiEnhancement::VOLUMETRIC_FOG) {
+		return WideStringClass (Local_Text (U_CHAR("Volumetric fog")));
+	}
+	int id = -1;
+	RenegadeDialogID dialog = RenegadeDialogID::IDD_CONFIG_ENHANCEMENTS;
+	for (const auto &check : EnhancementChecks) {
+		if (check.Which == which) {
+			id = check.Id;
+		}
+	}
+	for (const auto &check : VisualUpgradeChecks) {
+		if (check.Which == which) {
+			id = check.Id;
+			dialog = RenegadeDialogID::IDD_CONFIG_VISUAL_UPGRADE;
+		}
+	}
+	const DialogResource *res = GetRenegadeDialog (dialog);
+	for (size_t i = 0; id != -1 && res != nullptr && i < res->count_controls; ++i) {
+		if (res->controls[i].id == id && res->controls[i].text != nullptr) {
+			return WideStringClass (Local_Text (res->controls[i].text));
+		}
+	}
+	WideStringClass name;
+	name.Convert_From (Rhi_Enhancement_Info (which).ini_key);
+	return name;
+}
+
 void
 DlgConfigEnhancementsTabClass::On_ComboBoxCtrl_Sel_Change (ComboBoxCtrlClass *combo_ctrl, int ctrl_id, int old_sel, int new_sel)
 {
@@ -836,54 +880,46 @@ DlgConfigEnhancementsTabClass::On_ComboBoxCtrl_Sel_Change (ComboBoxCtrlClass *co
 void
 DlgConfigEnhancementsTabClass::On_Destroy (void)
 {
-	// A forced control (Init_Forced_Controls) writes nothing: the INI keeps the player's value.
-	auto save_check = [this] (cRegistryInt &option, const char *ini_key, const char *name, int id) {
+	// Graphics options apply live (liveoptions.h): each sets its INI value and the renderer value here, and the main
+	// loop rebuilds what changed once the options are closed. A forced control (Init_Forced_Controls) writes nothing:
+	// the INI keeps the player's value and the forced one stays in effect.
+	auto save_check = [this] (const char *ini_key, int id) {
 		if (!cUserOptions::Is_Forced (ini_key)) {
-			OptionNotes::Set_Restart_Option (option, name, Is_Dlg_Button_Checked (id) ? 1 : 0);
+			Set_Live_Option_If_Changed (ini_key, Is_Dlg_Button_Checked (id) ? 1 : 0);
 		}
 	};
 	ComboBoxCtrlClass *combo = (ComboBoxCtrlClass *)Get_Dlg_Item (IDC_UPSCALER_COMBO);
 	if (combo != nullptr && combo->Get_Curr_Sel () >= 0 && !cUserOptions::Is_Forced ("Upscaler")) {
-		OptionNotes::Set_Restart_Option (cUserOptions::Upscaler, "Upscaler", combo->Get_Curr_Sel ());
+		const int upscaler = combo->Get_Curr_Sel ();
+		// DLSS needs Streamline, which loads only at start: without it TAAU runs until the next start.
+		if (!Live_Upscaler_Possible (upscaler, Rhi_Streamline_Loaded ())) {
+			OptionNotes::Restart_Option_Changed ("Upscaler", cUserOptions::Upscaler.Get (), upscaler);
+		}
+		Set_Live_Option_If_Changed ("Upscaler", upscaler);
 	}
 	combo = (ComboBoxCtrlClass *)Get_Dlg_Item (IDC_RENDER_SCALE_COMBO);
 	if (combo != nullptr && combo->Get_Curr_Sel () >= 0 && !cUserOptions::Is_Forced ("RenderScalePercent")) {
-		OptionNotes::Set_Restart_Option (cUserOptions::RenderScalePercent, "RenderScalePercent", int(combo->Get_Item_Data (combo->Get_Curr_Sel ())));
+		// After the upscaler: DLAA follows the upscaler that runs and this scale (Dlaa_For).
+		Set_Live_Option_If_Changed ("RenderScalePercent", int(combo->Get_Item_Data (combo->Get_Curr_Sel ())));
 	}
 	for (const auto &check : RtChecks) {
-		save_check (*check.Option, check.IniKey, check.IniKey, check.Id);
+		save_check (check.IniKey, check.Id);
 	}
-	save_check (cUserOptions::BumpMaps, Rhi_Enhancement_Info (RhiEnhancement::BUMP_MAPS).ini_key, "BumpMaps", IDC_BUMP_MAPS_CHECK);
-	save_check (cUserOptions::SmoothSilhouettes, Rhi_Enhancement_Info (RhiEnhancement::SMOOTH_SILHOUETTES).ini_key, "SmoothSilhouettes", IDC_SMOOTH_SILHOUETTES_CHECK);
-	save_check (cUserOptions::SoftParticles, Rhi_Enhancement_Info (RhiEnhancement::SOFT_PARTICLES).ini_key, "SoftParticles", IDC_SOFT_PARTICLES_CHECK);
+	for (const auto &check : EnhancementChecks) {
+		save_check (Rhi_Enhancement_Info (check.Which).ini_key, check.Id);
+	}
 	{
 		int fog = 0;		// the switch and the quality are separate settings
 		if (!Fog_Forced () && Get_Choice ((ComboBoxCtrlClass *)Get_Dlg_Item (IDC_FOG_QUALITY_COMBO), fog)) {
-			OptionNotes::Set_Restart_Option (cUserOptions::VolumetricFog, "VolumetricFog", fog != 0 ? 1 : 0);
+			Set_Live_Option_If_Changed (Rhi_Enhancement_Info (RhiEnhancement::VOLUMETRIC_FOG).ini_key, fog != 0 ? 1 : 0);
 			if (fog != 0) {
-				OptionNotes::Set_Restart_Option (cUserOptions::VolumetricFogQuality, "VolumetricFogQuality", fog);
+				Set_Live_Option_If_Changed ("VolumetricFogQuality", fog);
 			}
 		}
 	}
-	save_check (cUserOptions::VolumetricSmoke, Rhi_Enhancement_Info (RhiEnhancement::VOLUMETRIC_SMOKE).ini_key, "VolumetricSmoke", IDC_VOLUMETRIC_SMOKE_CHECK);
-	save_check (cUserOptions::HDTexturesOption, "HDTextures", "HDTexturesOption", IDC_HD_TEXTURES_CHECK);
-	save_check (cUserOptions::DynamicLights, Rhi_Enhancement_Info (RhiEnhancement::DYNAMIC_LIGHTS).ini_key, "DynamicLights", IDC_DYNAMIC_LIGHTS_CHECK);
-	save_check (cUserOptions::EmissiveLights, Rhi_Enhancement_Info (RhiEnhancement::EMISSIVE_LIGHTS).ini_key, "EmissiveLights", IDC_EMISSIVE_LIGHTS_CHECK);
-	save_check (cUserOptions::Water, Rhi_Enhancement_Info (RhiEnhancement::WATER).ini_key, "Water", IDC_WATER_CHECK);
-	save_check (cUserOptions::Grass, Rhi_Enhancement_Info (RhiEnhancement::GRASS).ini_key, "Grass", IDC_GRASS_CHECK);
-	save_check (cUserOptions::Hdr, Rhi_Enhancement_Info (RhiEnhancement::HDR).ini_key, "Hdr", IDC_HDR_CHECK);
-	save_check (cUserOptions::LitDecals, "LitDecals", "LitDecals", IDC_LIT_DECALS_CHECK);
-	// Motion blur and depth of field are read every frame: they apply at once (a forced one keeps its value).
-	const char *motion_blur_key = Rhi_Enhancement_Info (RhiEnhancement::MOTION_BLUR).ini_key;
-	if (!cUserOptions::Is_Forced (motion_blur_key)) {
-		cUserOptions::MotionBlur.Set (Is_Dlg_Button_Checked (IDC_MOTION_BLUR_CHECK) ? 1 : 0);
-		Rhi_Set_Enhancement (RhiEnhancement::MOTION_BLUR, cUserOptions::MotionBlur.Get () != 0);
-	}
-	const char *depth_of_field_key = Rhi_Enhancement_Info (RhiEnhancement::DEPTH_OF_FIELD).ini_key;
-	if (!cUserOptions::Is_Forced (depth_of_field_key)) {
-		cUserOptions::DepthOfField.Set (Is_Dlg_Button_Checked (IDC_DEPTH_OF_FIELD_CHECK) ? 1 : 0);
-		Rhi_Set_Enhancement (RhiEnhancement::DEPTH_OF_FIELD, cUserOptions::DepthOfField.Get () != 0);
-	}
+	save_check ("HDTextures", IDC_HD_TEXTURES_CHECK);
+	save_check ("LitDecals", IDC_LIT_DECALS_CHECK);
+	LiveOptions::Request_Apply ();
 	// Draw distance and LOD detail apply at once too (camera and weather pick them up next frame).
 	cUserOptions::MaxLodDetail.Set (Is_Dlg_Button_Checked (IDC_MAX_LOD_CHECK) ? 1 : 0);
 	cUserOptions::Debris.Set (Is_Dlg_Button_Checked (IDC_DEBRIS_CHECK) ? 1 : 0);
@@ -939,7 +975,7 @@ DlgConfigEnhancementsTabClass::On_Destroy (void)
 ////////////////////////////////////////////////////////////////
 //
 //	DlgConfigVisualUpgradeTabClass (OpenW3D): the visual upgrade
-// options (rhi_enhancements.h FILMIC .. SHARPEN), all at the next start.
+// options (rhi_enhancements.h FILMIC .. SHARPEN), applied live when the options close.
 //
 ////////////////////////////////////////////////////////////////
 DlgConfigVisualUpgradeTabClass::DlgConfigVisualUpgradeTabClass (void)	:
@@ -953,7 +989,7 @@ DlgConfigVisualUpgradeTabClass::Has_Visible_Options (void)
 	const DialogResource *res = GetRenegadeDialog (RenegadeDialogID::IDD_CONFIG_VISUAL_UPGRADE);
 	for (size_t i = 0; res != nullptr && i < res->count_controls; ++i) {
 		const DialogResourceControl &ctrl = res->controls[i];
-		if (ctrl.id != IDC_RESTART_NOTE && ctrl.id != IDC_FORCED_NOTE && (ctrl.style & WS_VISIBLE) != 0) {
+		if (ctrl.id != IDC_FORCED_NOTE && (ctrl.style & WS_VISIBLE) != 0) {
 			return true;
 		}
 	}
@@ -977,7 +1013,6 @@ DlgConfigVisualUpgradeTabClass::On_Init_Dialog (void)
 			any_forced = true;
 		}
 	}
-	Get_Dlg_Item (IDC_RESTART_NOTE)->Set_Text_Color (Vector3 (1.0F, 1.0F, 1.0F));
 	Show_Forced_Note (Get_Dlg_Item (IDC_FORCED_NOTE), any_forced);
 	ChildDialogClass::On_Init_Dialog ();
 }
@@ -994,6 +1029,7 @@ DlgConfigVisualUpgradeTabClass::On_Destroy (void)
 		if (cUserOptions::Is_Forced (info.ini_key)) {
 			continue;		// forced by the command line or the environment: the INI keeps the player's value
 		}
-		OptionNotes::Set_Restart_Option (cUserOptions::Enhancement_Option (check.Which), info.ini_key, Is_Dlg_Button_Checked (check.Id) ? 1 : 0);
+		Set_Live_Option_If_Changed (info.ini_key, Is_Dlg_Button_Checked (check.Id) ? 1 : 0);
 	}
+	LiveOptions::Request_Apply ();		// applied live by the main loop once the options are closed
 }
