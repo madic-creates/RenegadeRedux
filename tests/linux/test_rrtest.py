@@ -242,10 +242,13 @@ class HelperTests(unittest.TestCase):
 class DefaultManifestTests(unittest.TestCase):
     H = "OpenW3D pipeline manifest 1"
 
-    def test_merge_keeps_order_and_drops_duplicates(self):
+    def test_merge_drops_duplicates_and_puts_entries_of_more_runs_first(self):
         a = f"{self.H}\nffp 1 2\ntraces 3\n"
         b = f"{self.H}\r\ntraces 3\r\ngrass 4\r\n\r\n"
-        self.assertEqual(rr.merge_manifests([a, b]), f"{self.H}\nffp 1 2\ntraces 3\ngrass 4\n")
+        self.assertEqual(rr.merge_manifests([a, b]), f"{self.H}\ntraces 3\nffp 1 2\ngrass 4\n")
+        c = f"{self.H}\nfire 5\nffp 1 2\n"
+        # ffp and traces in two runs each (first seen order), then grass, fire.
+        self.assertEqual(rr.merge_manifests([a, b, c]), f"{self.H}\nffp 1 2\ntraces 3\ngrass 4\nfire 5\n")
 
     def test_merge_refuses_mixed_or_missing_versions(self):
         with self.assertRaises(rr.ToolError):

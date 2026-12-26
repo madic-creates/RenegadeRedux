@@ -1618,11 +1618,13 @@ MANIFEST_PLAY_SECONDS = 15
 
 
 def merge_manifests(texts) -> str:
-    """Union of pipeline manifest texts (vk_pipeline_manifest.h format) in order, duplicates dropped, capped at
-    MANIFEST_MAX_ENTRIES. All must carry the same version header."""
+    """Union of pipeline manifest texts (vk_pipeline_manifest.h format), duplicates dropped, capped at
+    MANIFEST_MAX_ENTRIES. Entries that more runs built come first (ties in first-seen order): the prebuild works through
+    the list in order and outlasts the loading screen, so the pipelines most maps need should be ready first. All must
+    carry the same version header."""
     version = None
-    entries = []
-    seen = set()
+    first_seen = {}
+    runs = {}
     for text in texts:
         lines = [l.rstrip("\r") for l in text.split("\n")]
         if not lines or not lines[0].startswith(MANIFEST_HEADER):
@@ -1630,13 +1632,15 @@ def merge_manifests(texts) -> str:
         if version is not None and lines[0] != version:
             raise ToolError(f"manifests of different versions: {version!r} and {lines[0]!r}")
         version = lines[0]
+        for line in {l.strip() for l in lines[1:]} - {""}:
+            runs[line] = runs.get(line, 0) + 1
         for line in lines[1:]:
             line = line.strip()
-            if line and line not in seen and len(entries) < MANIFEST_MAX_ENTRIES:
-                seen.add(line)
-                entries.append(line)
+            if line and line not in first_seen:
+                first_seen[line] = len(first_seen)
     if version is None:
         raise ToolError("no manifests to merge")
+    entries = sorted(first_seen, key=lambda e: (-runs[e], first_seen[e]))[:MANIFEST_MAX_ENTRIES]
     return version + "\n" + "".join(e + "\n" for e in entries)
 
 
@@ -1693,6 +1697,12 @@ def cmd_default_manifest(cfg: Config, args) -> int:
     maps = args.map or list(MANIFEST_MAPS)
     combos = args.combo if args.combo is not None else list(MANIFEST_COMBOS)
     runs = manifest_runs(maps, combos or [""], args.combo_map or list(MANIFEST_COMBO_MAPS), args.play)
+    if args.remerge:
+        out = _resolve_run(cfg, args.name)
+        files = sorted(out.glob("*/manifest.txt"))
+        if not files:
+            raise ToolError(f"no */manifest.txt in {out}")
+        return _write_default_manifest(out, [f.read_text(errors="replace") for f in files], args.write, [])
     out = _results_path(cfg, args.name, args.force)
     base_ini = (cfg.tree / DEFAULT_MANIFEST_INI).read_text(errors="replace")
     texts = []
@@ -1721,11 +1731,15 @@ def cmd_default_manifest(cfg: Config, args) -> int:
         else:
             failed.append(run["key"])
             print(f"rrtest: {run['key']}: no manifest written", flush=True)
+    return _write_default_manifest(out, texts, args.write, failed)
+
+
+def _write_default_manifest(out: Path, texts, write, failed) -> int:
     if not texts:
         raise ToolError("no run wrote a manifest")
     merged = merge_manifests(texts)
     (out / "vk_pipeline_manifest_default.txt").write_text(merged)
-    target = Path(args.write).expanduser() if args.write else None
+    target = Path(write).expanduser() if write else None
     if target:
         target.write_text(merged)
     print(f"rrtest: {len(merged.splitlines()) - 1} pipelines from {len(texts)} runs in {out}"
@@ -1965,6 +1979,7 @@ def build_parser() -> argparse.ArgumentParser:
                    help="also a --capture-play run of S seconds per map with the first combo (0: none, default %d)"
                         % MANIFEST_PLAY_SECONDS)
     p.add_argument("--write", metavar="FILE", help=f"also write the merged manifest there (e.g. {DEFAULT_MANIFEST})")
+    p.add_argument("--remerge", action="store_true", help="start no game: merge the manifests of an earlier run <name> again")
     p.add_argument("--env", action="append", default=[], metavar="K=V", help="extra environment for every run (repeatable)")
     p.add_argument("--exe", help="deployed exe to start (default: this tree's)")
     p.add_argument("--force", action="store_true", help="overwrite an existing result folder")

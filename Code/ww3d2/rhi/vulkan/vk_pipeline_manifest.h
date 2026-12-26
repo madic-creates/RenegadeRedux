@@ -195,6 +195,8 @@ struct FfpPipelineDesc
 	static const unsigned FIELD_COUNT = 13;
 };
 
+// A new flag (or a new manifest kind) makes the shipped default manifest miss those pipelines: make it again with
+// rrtest.py default-manifest (setup/README.md, "Shipped pipeline manifest").
 enum : uint32_t {
 	FFP_OBJECT_MOTION = 1,		// motion vector and reactive attachments
 	FFP_WRITES_MOTION = 2,
