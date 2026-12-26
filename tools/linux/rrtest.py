@@ -1410,7 +1410,8 @@ def leak_verdict(first: dict, last: dict) -> bool:
 
 def live_check_envs(key: str, value: str, old: str, repeat: int | None = None) -> dict:
     """Game environment per run of a live check: 'toggle' starts with key=old and changes it to value at frame 150;
-    'fresh' and 'fresh2' start with key=value. With repeat only 'toggle', which then flips back and forth repeat
+    'fresh' and 'fresh2' start with key=value, 'old' with key=old (the same frame without the change: what the
+    option changes, free of what moves in the scene between frames 100 and 400). With repeat only 'toggle', which then flips back and forth repeat
     times every 60 frames (leak run), its sequence long enough to see them all."""
     common = {"OPENW3D_VK_VALIDATION": "1", "OPENW3D_CAPTURE_SEQUENCE": LIVE_SEQUENCE, "OPENW3D_CAPTURE_SEQUENCE_VIEW": "1"}
     toggle = {**common, "OPENW3D_TEST_OPTION_INIT": f"{key}={old}",
@@ -1421,7 +1422,18 @@ def live_check_envs(key: str, value: str, old: str, repeat: int | None = None) -
         toggle["OPENW3D_CAPTURE_SEQUENCE"] = f"100 2 {end - 100}"
         return {"toggle": toggle}
     fresh = {**common, "OPENW3D_TEST_OPTION_INIT": f"{key}={value}"}
-    return {"toggle": toggle, "fresh": dict(fresh), "fresh2": dict(fresh)}
+    old_run = {**common, "OPENW3D_TEST_OPTION_INIT": f"{key}={old}"}
+    return {"toggle": toggle, "fresh": dict(fresh), "fresh2": dict(fresh), "old": old_run}
+
+
+def leak_samples(applied: list):
+    """The two apply lines a leak run compares: the third (the first apply logs before what the new value creates on
+    demand in the next frames exists; the third is the first one after a full round trip) and the last one that leaves
+    the option at the same value. None with fewer than five applies."""
+    if len(applied) < 5:
+        return None
+    last = len(applied) - 1 if (len(applied) - 1) % 2 == 0 else len(applied) - 2
+    return applied[2], applied[last]
 
 
 def parse_apply_lines(text: str) -> dict:
@@ -1556,12 +1568,10 @@ def cmd_live_check(cfg: Config, args) -> int:
     if verdict["apply_ms"] is not None and verdict["apply_ms"] > LIVE_APPLY_MS_MAX:
         good = False
     if args.repeat is not None:
-        applied = apply["applied"]
-        if len(applied) >= 3:
-            # Compare two applies that leave the same option value: the first and the last one of its parity.
-            last = len(applied) - 1 if (len(applied) - 1) % 2 == 0 else len(applied) - 2
-            verdict["first"], verdict["last"] = applied[0], applied[last]
-            verdict["leak"] = leak_verdict(applied[0], applied[last])
+        samples = leak_samples(apply["applied"])
+        if samples is not None:
+            verdict["first"], verdict["last"] = samples
+            verdict["leak"] = leak_verdict(*samples)
         else:
             verdict["leak"] = None
             good = False
@@ -1569,14 +1579,17 @@ def cmd_live_check(cfg: Config, args) -> int:
     elif all(r["ok"] for r in runs.values()):
         seq = {name: sorted((out / name).glob("seq_*.tga")) for name in runs}
         images = {"before": seq["toggle"][0], "after": seq["toggle"][-1], "fresh": seq["fresh"][-1],
-                  "fresh2": seq["fresh2"][-1]}
+                  "fresh2": seq["fresh2"][-1], "old": seq["old"][-1]}
         for label, img in images.items():
             shutil.copyfile(img, out / f"{label}.tga")
         print("rrtest: comparing the captures (takes a while, pure Python)", flush=True)
         ba = _live_rendiff(cfg, out, images["before"], images["after"], "before_after", view)
+        change = _live_rendiff(cfg, out, images["old"], images["fresh"], "old_fresh", view)
         af = _live_rendiff(cfg, out, images["after"], images["fresh"], "after_fresh", view)
         noise = _live_rendiff(cfg, out, images["fresh"], images["fresh2"], "fresh_fresh2", view)
-        verdict.update({"before_after": ba, "after_fresh": af, "noise": noise, **live_verdict(ba, af, noise)})
+        # visible from old vs fresh (both frame 400): before/after also holds what moved in the scene between frames.
+        verdict.update({"before_after": ba, "old_fresh": change, "after_fresh": af, "noise": noise,
+                        **live_verdict(change, af, noise)})
         good = good and verdict["match"]
     verdict["ok"] = good
     (out / "verdict.json").write_text(json.dumps(verdict, indent=2) + "\n")
@@ -1775,11 +1788,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_diff_set)
 
     p = sub.add_parser("live-check", help="change an option mid-run and compare with fresh starts; game args after --",
-                       description="Three captures of one view (OPENW3D_CAPTURE_SEQUENCE=\"%s\", Vulkan validation on): "
+                       description="Four captures of one view (OPENW3D_CAPTURE_SEQUENCE=\"%s\", Vulkan validation on): "
                                    "'toggle' starts with <key>=<from> and sets <key>=<value> at frame %d through "
                                    "OPENW3D_TEST_OPTION (before.tga, after.tga); 'fresh' and 'fresh2' start with "
-                                   "<key>=<value> (fresh.tga, fresh2.tga). Diffs before/after, after/fresh and "
-                                   "fresh/fresh2 and writes <out>/verdict.json. Each run gets a private copy of "
+                                   "<key>=<value> (fresh.tga, fresh2.tga), 'old' with <key>=<from> (old.tga). Diffs "
+                                   "before/after, old/fresh (visible), after/fresh (match) and fresh/fresh2 (noise) "
+                                   "and writes <out>/verdict.json. Each run gets a private copy of "
                                    "openw3d.ini (OPENW3D_CONFIG_INI). With --repeat N only the toggle run, flipping N "
                                    "times every %d frames, and the first/last 'gpu bytes' and 'images' of the apply "
                                    "lines decide 'leak'. A command-line flag for the same option (e.g. --render-scale "

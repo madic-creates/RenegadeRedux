@@ -887,7 +887,9 @@ class LiveCheckTests(unittest.TestCase):
 
     def test_live_check_env(self):
         envs = rr.live_check_envs("Hdr", "1", "0")
-        self.assertEqual(sorted(envs), ["fresh", "fresh2", "toggle"])
+        self.assertEqual(sorted(envs), ["fresh", "fresh2", "old", "toggle"])
+        self.assertEqual(envs["old"]["OPENW3D_TEST_OPTION_INIT"], "Hdr=0")
+        self.assertNotIn("OPENW3D_TEST_OPTION", envs["old"])
         a = envs["toggle"]
         self.assertEqual(a["OPENW3D_TEST_OPTION"], "150 Hdr=1")
         self.assertEqual(a["OPENW3D_TEST_OPTION_INIT"], "Hdr=0")
@@ -906,6 +908,13 @@ class LiveCheckTests(unittest.TestCase):
         # long enough for 20 flips every 60 frames after frame 150
         start, count, step = (int(x) for x in envs["toggle"]["OPENW3D_CAPTURE_SEQUENCE"].split())
         self.assertGreater(start + (count - 1) * step, 150 + 20 * 60)
+
+    def test_leak_samples_skip_the_warm_up(self):
+        a = [{"gpu_bytes": b, "images": i} for b, i in ((100, 5), (160, 9), (160, 9), (160, 9), (160, 9), (160, 9))]
+        first, last = rr.leak_samples(a)
+        self.assertIs(first, a[2])		# the first apply logs before resources made on demand exist
+        self.assertIs(last, a[4])		# same option value as the first sample
+        self.assertIsNone(rr.leak_samples(a[:3]))
 
     def test_parse_apply_lines(self):
         text = ("options: apply skipped\n"
@@ -937,7 +946,7 @@ class LiveCheckTests(unittest.TestCase):
             return 0
 
         def fake_rendiff(cfg, a, b, out):
-            mean = {"before_after": 9.0, "after_fresh": 2.2, "fresh_fresh2": 2.0}[out.name]
+            mean = {"before_after": 9.0, "old_fresh": 9.0, "after_fresh": 2.2, "fresh_fresh2": 2.0}[out.name]
             return [{"view": "v", "mean": mean, "changed_pct": 3.0, "max_diff": 10}]
 
         try:
@@ -956,7 +965,7 @@ class LiveCheckTests(unittest.TestCase):
                 self.assertTrue(verdict["visible"])
                 self.assertEqual(verdict["validation_errors"], 0)
                 self.assertEqual(verdict["apply_ms"], 40.0)
-                self.assertEqual(len(runs), 3)
+                self.assertEqual(len(runs), 4)
                 self.assertTrue((Path(d) / "out" / "after.tga").exists())
                 self.assertEqual((Path(d) / "out" / "view.views").read_text().split()[0], "w")
                 # the private INI copies are gone, the player's INI untouched
