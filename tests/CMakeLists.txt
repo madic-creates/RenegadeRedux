@@ -177,6 +177,8 @@ if(Python3_Interpreter_FOUND)
         # tools/linux/rrtest.py uses flock and Proton: Linux only.
         add_test(NAME rrtest_tests COMMAND Python3::Interpreter -I "${CMAKE_CURRENT_SOURCE_DIR}/linux/test_rrtest.py")
     endif()
+    # setup/hd/build_detail.py (numpy, as the HD generator; skipped where numpy is missing).
+    add_test(NAME build_detail_tests COMMAND Python3::Interpreter -I "${CMAKE_CURRENT_SOURCE_DIR}/linux/test_build_detail.py")
 endif()
 
 w3d_add_test(ww3d2_shadow_map_tests
@@ -199,6 +201,10 @@ target_include_directories(commando_datasafe_fault_tests PRIVATE "${code_dir}/Co
 w3d_add_test(ww3d2_materials_tests
     SOURCES ww3d2/MaterialsTests.cpp)
 target_include_directories(ww3d2_materials_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan")
+
+w3d_add_test(ww3d2_detail_tests
+    SOURCES ww3d2/DetailTests.cpp)
+target_include_directories(ww3d2_detail_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan")
 
 w3d_add_test(ww3d2_png_decode_tests
     SOURCES ww3d2/PngDecodeTests.cpp)
