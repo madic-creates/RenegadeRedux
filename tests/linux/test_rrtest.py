@@ -275,12 +275,21 @@ class DefaultManifestTests(unittest.TestCase):
             rr.parse_combo("HDR")
 
     def test_manifest_runs_cover_every_map_and_combos_on_their_maps(self):
-        runs = rr.manifest_runs(["A.mix", "B.mix", "C.mix"], ["", "HDR=0"], ["B.mix"])
-        self.assertEqual([(r["map"], r["options"]) for r in runs],
-                         [("A.mix", {}), ("B.mix", {}), ("C.mix", {}), ("B.mix", {"HDR": "0"})])
+        runs = rr.manifest_runs(["A.mix", "B.mix", "C.mix"], ["", "HDR=0"], ["B.mix"], play=0)
+        self.assertEqual([(r["map"], r["options"], r["play"]) for r in runs],
+                         [("A.mix", {}, 0), ("B.mix", {}, 0), ("C.mix", {}, 0), ("B.mix", {"HDR": "0"}, 0)])
         self.assertEqual(len({r["key"] for r in runs}), 4)
         for r in runs:
             rr.check_run_name(r["key"])
+
+    def test_manifest_runs_add_a_play_run_per_map_with_the_first_combo(self):
+        runs = rr.manifest_runs(["A.mix", "B.mix"], ["", "HDR=0"], ["B.mix"], play=15)
+        self.assertEqual([(r["map"], r["options"], r["play"]) for r in runs],
+                         [("A.mix", {}, 0), ("A.mix", {}, 15), ("B.mix", {}, 0), ("B.mix", {}, 15),
+                          ("B.mix", {"HDR": "0"}, 0)])
+        self.assertEqual(len({r["key"] for r in runs}), 5)
+        self.assertEqual(rr.manifest_game_args({"play": 15}), ["--capture-play", "15"])
+        self.assertEqual(rr.manifest_game_args({"play": 0}), [])
 
 
 class LockTests(unittest.TestCase):

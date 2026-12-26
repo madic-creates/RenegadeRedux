@@ -109,6 +109,8 @@ def main():
     for base, rel in SDKFILES:
         cp(os.path.join(base, rel), os.path.join(APP, os.path.basename(rel)))
     cp(os.path.join(HERE, "files", "openw3d.ini"), os.path.join(APP, "openw3d.ini"))
+    # Pipelines the first session prebuilds at level load (made by tools/linux/rrtest.py default-manifest).
+    cp(os.path.join(HERE, "files", "vk_pipeline_manifest_default.txt"), os.path.join(APP, "vk_pipeline_manifest_default.txt"))
     with open(os.path.join(HERE, "files", "THIRD-PARTY-NOTICES.txt"), encoding="utf-8") as f:
         notices = f.read().replace("{{SOURCE_URL}}", SOURCE_URL)
     with open(os.path.join(APP, "THIRD-PARTY-NOTICES.txt"), "w", encoding="utf-8", newline="\r\n") as f:

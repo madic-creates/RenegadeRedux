@@ -9,7 +9,8 @@ a Renegade installation or of its archives.
 
 - `VERSION`: the version number, the only place for it. The setup shows it, and so does the list of apps in Windows.
 - `installer/`: Inno Setup script (`OpenW3D.iss`), its texts in English and German (`messages.iss`), default settings,
-  notices, list of the original files to copy (`origfiles.txt`)
+  notices, list of the original files to copy (`origfiles.txt`), and `files/vk_pipeline_manifest_default.txt`, the
+  pipelines the game prebuilds at the first level load (see below)
 - `hd/`: `make_hd.py`, the HD texture generator (`python make_hd.py --game <game folder>`); `hd_recipe.json` holds only
   names and settings, no image data
 
@@ -36,6 +37,15 @@ The setup recognises an installation by its uninstall entry in Windows or when i
   player chooses to delete everything. It does not follow links that lead out of the folder.
 
 Silent use is described at the top of `OpenW3D.iss`.
+
+## Shipped pipeline manifest
+
+`installer/files/vk_pipeline_manifest_default.txt` lists the Vulkan pipelines that capture runs of every map built with
+the default settings, so a fresh install prebuilds them at the first level load instead of compiling them in play. It
+holds no game data, only pipeline state numbers. Make it again with
+`python -I tools/linux/rrtest.py default-manifest <name> --write setup/installer/files/vk_pipeline_manifest_default.txt`
+whenever `PIPELINE_MANIFEST_VERSION` (`Code/ww3d2/rhi/vulkan/vk_pipeline_manifest.h`) is raised, a default setting in
+`installer/files/openw3d.ini` changes, or new pipelines appear; a file of an old version is ignored by the game.
 
 ## Building the setup
 

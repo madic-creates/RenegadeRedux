@@ -1614,6 +1614,7 @@ MANIFEST_MAPS = ("C&C_Canyon.mix", "C&C_City.mix", "C&C_City_Flying.mix", "C&C_C
 MANIFEST_COMBOS = ("", "HDR=0", "Upscaler=0",
                    "RayTracedShadows=0,RayTracedAO=0,RayTracedReflections=0,RayTracedGI=0,RayTracedRelight=0")
 MANIFEST_COMBO_MAPS = ("C&C_Islands.mix", "C&C_Field.mix", "C&C_Glacier_Flying.mix")
+MANIFEST_PLAY_SECONDS = 15
 
 
 def merge_manifests(texts) -> str:
@@ -1665,21 +1666,33 @@ def parse_combo(text: str) -> dict:
     return options
 
 
-def manifest_runs(maps, combos, combo_maps) -> list[dict]:
-    """Every map with the first combo, then each further combo on combo_maps (that are in maps)."""
+def manifest_runs(maps, combos, combo_maps, play: int) -> list[dict]:
+    """Every map with the first combo (the 8-view capture and, with play > 0, a play run of that many seconds at the
+    spawn: gunfire and tracers the still views never show), then each further combo on combo_maps (that are in maps)."""
     runs = []
+
+    def add(m, combo, seconds):
+        what = combo or "default"
+        key = re.sub(r"[^A-Za-z0-9._-]", "_", f"{len(runs):02d}_{Path(m).stem}_{what}" + (f"_play{seconds}" if seconds else ""))
+        runs.append({"key": key, "map": m, "options": parse_combo(combo), "play": seconds})
+
     for i, combo in enumerate(combos):
         for m in (maps if i == 0 else [m for m in combo_maps if m in maps]):
-            key = re.sub(r"[^A-Za-z0-9._-]", "_", f"{len(runs):02d}_{Path(m).stem}_{combo or 'default'}")
-            runs.append({"key": key, "map": m, "options": parse_combo(combo)})
+            add(m, combo, 0)
+            if i == 0 and play > 0:
+                add(m, combo, play)
     return runs
+
+
+def manifest_game_args(run: dict) -> list[str]:
+    return ["--capture-play", str(run["play"])] if run["play"] else []
 
 
 def cmd_default_manifest(cfg: Config, args) -> int:
     cfg.require_game()
     maps = args.map or list(MANIFEST_MAPS)
     combos = args.combo if args.combo is not None else list(MANIFEST_COMBOS)
-    runs = manifest_runs(maps, combos or [""], args.combo_map or list(MANIFEST_COMBO_MAPS))
+    runs = manifest_runs(maps, combos or [""], args.combo_map or list(MANIFEST_COMBO_MAPS), args.play)
     out = _results_path(cfg, args.name, args.force)
     base_ini = (cfg.tree / DEFAULT_MANIFEST_INI).read_text(errors="replace")
     texts = []
@@ -1691,8 +1704,10 @@ def cmd_default_manifest(cfg: Config, args) -> int:
         (cfg.game_dir / ini).write_text(manifest_ini(base_ini, run["options"]))
         env = {"OPENW3D_CONFIG_INI": ini, "OPENW3D_PIPELINE_MANIFEST_OUT": manifest, "OPENW3D_PIPELINE_PREBUILD": "0"}
         env.update(parse_env(args.env))
+        run_args = argparse.Namespace(**{**vars(args), "game_args": manifest_game_args(run) + args.game_args})
         try:
-            run_capture(cfg, args, out / run["key"], f"{args.name}/{run['key']}", run["map"], env, None, f"{tag}_{run['key']}")
+            run_capture(cfg, run_args, out / run["key"], f"{args.name}/{run['key']}", run["map"], env, None,
+                        f"{tag}_{run['key']}")
             src = cfg.game_dir / manifest
             if src.is_file():
                 shutil.move(str(src), str(out / run["key"] / "manifest.txt"))
@@ -1934,7 +1949,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("default-manifest", help="capture runs of every map that make the shipped pipeline manifest",
                        description="One capture per map with the setup's default openw3d.ini (%s, private copy per "
-                                   "run), each further settings combo on the combo maps only. Each run writes the "
+                                   "run) plus a short play run at the spawn, each further settings combo on the combo maps only "
+                                   "(views only). Each run writes the "
                                    "pipelines it built (OPENW3D_PIPELINE_MANIFEST_OUT); the union goes to "
                                    "<results>/<name>/vk_pipeline_manifest_default.txt and, with --write, to that file "
                                    "(the shipped one is %s)." % (DEFAULT_MANIFEST_INI, DEFAULT_MANIFEST))
@@ -1945,6 +1961,9 @@ def build_parser() -> argparse.ArgumentParser:
                         "Default: %s" % ", ".join(repr(c) for c in MANIFEST_COMBOS))
     p.add_argument("--combo-map", action="append", help="map for the further combos (repeatable, default: %s)"
                    % ", ".join(MANIFEST_COMBO_MAPS))
+    p.add_argument("--play", type=int, default=MANIFEST_PLAY_SECONDS, metavar="S",
+                   help="also a --capture-play run of S seconds per map with the first combo (0: none, default %d)"
+                        % MANIFEST_PLAY_SECONDS)
     p.add_argument("--write", metavar="FILE", help=f"also write the merged manifest there (e.g. {DEFAULT_MANIFEST})")
     p.add_argument("--env", action="append", default=[], metavar="K=V", help="extra environment for every run (repeatable)")
     p.add_argument("--exe", help="deployed exe to start (default: this tree's)")
