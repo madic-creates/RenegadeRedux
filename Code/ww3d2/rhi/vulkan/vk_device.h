@@ -20,6 +20,7 @@
 
 #include "vk_common.h"
 #include "vk_draw_perf.h"
+#include "vk_static_buffer.h"
 #include "vk_draw_state.h"
 #include "vk_soft_particles.h"
 #include "vk_pipeline_manifest.h"
@@ -455,8 +456,29 @@ private:
 	void Flush_And_Wait(void);
 	void Release_Deferred(Frame &frame);
 
-	// Staging memory in the current frame. May flush the GPU if the staging buffer is full.
-	uint8_t *Allocate_Staging(VkDeviceSize size, VkBuffer &buffer, VkDeviceSize &offset);
+	// Staging memory in the current frame. May flush the GPU if the staging buffer is full; with 'may_flush' false a full
+	// staging buffer gives a dedicated one instead (for callers in the middle of recording, such as the BLAS builds).
+	uint8_t *Allocate_Staging(VkDeviceSize size, VkBuffer &buffer, VkDeviceSize &offset, bool may_flush = true);
+
+	// Write-once GPU data (grass tufts, tree meshes, BLAS inputs; vk_static_buffer.h). Device-local memory: mapped
+	// where all of VRAM is host-visible (ReBAR, UMA), else filled by a copy in this frame's upload command buffer.
+	StaticMemoryMode StaticMode = { true, false };	// OPENW3D_STATIC_MEMORY
+	bool StaticLargeBar = false;		// host-visible device-local memory spans VRAM
+	uint32_t StaticBarBits = 0;			// memory types that are device-local and host-visible
+	uint32_t StaticStagedBits = ~0u;	// memory types a staged buffer may use
+	struct StaticClassStats { uint64_t Bytes[3] = {}; uint32_t Count[3] = {}; };	// device-local mapped, device-local staged, host
+	StaticClassStats StaticStats[3];	// grass, trees, BLAS input; logged per level (Log_Static_Placement)
+	void Init_Static_Memory(void);
+	// 'mapped' is null when the buffer is staged: write it through Static_Write. 'what' indexes StaticStats.
+	bool Create_Static_Buffer(VkDeviceSize size, VkBufferUsageFlags usage, VkDeviceSize alignment, int what, VkBuffer &buffer,
+		VmaAllocation &allocation, uint8_t *&mapped);
+	// Where to write 'size' bytes at 'offset': the mapping, or staging memory whose copy is already recorded (write it
+	// before this frame is submitted). A mapped write still needs vmaFlushAllocation.
+	uint8_t *Static_Write(VkBuffer buffer, uint8_t *mapped, VkDeviceSize offset, VkDeviceSize size);
+	// Zeroes 'bytes' (at most 16) at each offset of a buffer; one copy command.
+	void Static_Zero(VkBuffer buffer, uint8_t *mapped, const std::vector<VkDeviceSize> &offsets, uint32_t bytes);
+	void Log_Static_Placement(const char *when);
+	uint64_t StaticLogFrame = 600;		// frame of the next Log_Static_Placement (600 after each level change)
 	// Highest frame ring / staging use and the mid-frame flushes (Flush_And_Wait) a full ring or staging
 	// buffer caused, since the last OPENW3D_PERF_LOG line.
 	VkDeviceSize PerfRingPeak = 0;
@@ -892,7 +914,8 @@ private:
 	{
 		VkBuffer Buffer = VK_NULL_HANDLE;
 		VmaAllocation Allocation = nullptr;
-		uint8_t *Mapped = nullptr;	// write only
+		uint8_t *Mapped = nullptr;	// write only; null when staged (Static_Write)
+		std::vector<VkDeviceSize> Killed;	// staged: colours to zero at the next draw (covered tufts)
 		bool Crystal = false;		// tiberium shards, not grass
 		bool Touched = false;		// written since the last flush
 		float Lo[2] = {}, Hi[2] = {};
@@ -1254,6 +1277,8 @@ private:
 	float SunDirection[3] = { 0.0f, 0.0f, 1.0f };
 	VkDeviceAddress Rt_Address(VkBuffer buffer) const;
 	bool Rt_Create_Buffer(VkDeviceSize size, VkBufferUsageFlags usage, bool host, VkDeviceSize alignment, RtBuffer &out);
+	// Write-once input (Create_Static_Buffer): out.Mapped is null when it is staged.
+	bool Rt_Create_Static_Buffer(VkDeviceSize size, VkBufferUsageFlags usage, VkDeviceSize alignment, RtBuffer &out);
 	void Rt_Destroy_Buffer(RtBuffer &buffer, bool deferred);
 	bool Create_Rt_Resources(void);
 	void Destroy_Rt_Resources(void);

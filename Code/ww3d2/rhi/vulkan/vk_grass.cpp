@@ -292,12 +292,15 @@ bool Device::Create_Grass_Resources(void)
 	if (vkCreateDescriptorSetLayout(Dev, &set_info, nullptr, &GrassSetLayout) != VK_SUCCESS ||
 		vkCreatePipelineLayout(Dev, &layout_info, nullptr, &GrassLayout) != VK_SUCCESS ||
 		vkCreateSampler(Dev, &sampler, nullptr, &GrassSampler) != VK_SUCCESS ||
-		!Grass_Create_Buffer(indices.size() * sizeof(uint16_t), VK_BUFFER_USAGE_INDEX_BUFFER_BIT, GrassIndices, GrassIndicesAllocation, mapped)) {
+		!Create_Static_Buffer(indices.size() * sizeof(uint16_t), VK_BUFFER_USAGE_INDEX_BUFFER_BIT, 0, 0, GrassIndices, GrassIndicesAllocation, mapped)) {
 		Log("Grass: resources could not be created%c", 10);
 		Destroy_Grass_Resources();
 		return false;
 	}
-	memcpy(mapped, indices.data(), indices.size() * sizeof(uint16_t));
+	uint8_t *index_data = Static_Write(GrassIndices, mapped, 0, indices.size() * sizeof(uint16_t));
+	if (index_data != nullptr) {
+		memcpy(index_data, indices.data(), indices.size() * sizeof(uint16_t));
+	}
 	vmaFlushAllocation(Allocator, GrassIndicesAllocation, 0, VK_WHOLE_SIZE);
 	Log("Grass: on (%.1f tufts per square metre, up to %.0f m)%c", GrassDensity, GrassDistance, 10);
 	return true;
@@ -339,6 +342,11 @@ void Device::Grass_Clear(void)
 
 void Device::LevelChanged(void)
 {
+	Log_Static_Placement("by the level that ends");		// (created since the last level change)
+	for (StaticClassStats &stats : StaticStats) {
+		stats = StaticClassStats();
+	}
+	StaticLogFrame = FrameNumber + 600;
 	Tree_Clear();
 	Grass_Clear();
 	Traces_Clear();
@@ -507,7 +515,11 @@ void Device::Grass_Add_Cover(const GrassDraw &draw)
 				for (uint32_t i = cell.First; i < cell.First + cell.Count; ++i) {
 					if (patch.Alive[i] && Covered(p, &patch.Roots[size_t(i) * 3], patch.Crystal ? SHARD_REACH : 0.0f)) {
 						patch.Alive[i] = 0;
-						reinterpret_cast<GrassTuft *>(patch.Mapped)[i].color = 0;		// the shader drops it
+						if (patch.Mapped != nullptr) {
+							reinterpret_cast<GrassTuft *>(patch.Mapped)[i].color = 0;		// the shader drops it
+						} else {
+							patch.Killed.push_back(VkDeviceSize(i) * sizeof(GrassTuft) + offsetof(GrassTuft, color));
+						}
 						patch.Touched = true;
 						TibDirty |= patch.Crystal;
 					}
@@ -636,12 +648,18 @@ void Device::Grass_Store(GrassPatch &patch, std::vector<GrassTuft> &tufts, uint3
 	for (size_t i = 0; i < tufts.size(); ++i) {
 		cells[Grid_Cell(tufts[i].position[0], tufts[i].position[1], GRASS_CELL)].push_back(uint32_t(i));
 	}
-	if (!Grass_Create_Buffer(tufts.size() * sizeof(GrassTuft), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, patch.Buffer, patch.Allocation, patch.Mapped)) {
+	if (!Create_Static_Buffer(tufts.size() * sizeof(GrassTuft), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, 0, 0, patch.Buffer, patch.Allocation, patch.Mapped)) {
+		return;
+	}
+	GrassTuft *out = reinterpret_cast<GrassTuft *>(Static_Write(patch.Buffer, patch.Mapped, 0, tufts.size() * sizeof(GrassTuft)));
+	if (out == nullptr) {
+		vmaDestroyBuffer(Allocator, patch.Buffer, patch.Allocation);		// (no command uses it yet)
+		patch.Buffer = VK_NULL_HANDLE;
+		patch.Allocation = nullptr;
 		return;
 	}
 	patch.Alive.assign(tufts.size(), 1);
 	patch.Roots.resize(tufts.size() * 3);
-	GrassTuft *out = reinterpret_cast<GrassTuft *>(patch.Mapped);
 	uint32_t written = 0;
 	for (int c = 0; c < 2; ++c) {
 		patch.Lo[c] = 1e30f;
@@ -1485,6 +1503,8 @@ void Device::Grass_Draw(void)
 		GrassPatch &patch = *item.Patch;
 		if (patch.Touched) {
 			vmaFlushAllocation(Allocator, patch.Allocation, 0, VK_WHOLE_SIZE);
+			Static_Zero(patch.Buffer, patch.Mapped, patch.Killed, uint32_t(sizeof(uint32_t)));		// staged: in the upload buffer
+			patch.Killed.clear();
 			patch.Touched = false;
 		}
 		GpuImage *image = item.Draw != nullptr ? item.Draw->Ground->Get_Gpu_Image() : &DummyTexture;

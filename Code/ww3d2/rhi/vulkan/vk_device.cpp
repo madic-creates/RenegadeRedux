@@ -547,6 +547,7 @@ bool Device::Create_Device_Objects(void)
 		Log("vmaCreateAllocator failed\n");
 		return false;
 	}
+	Init_Static_Memory();
 
 	// Per-frame objects
 	for (Frame &frame : Frames) {
@@ -933,10 +934,10 @@ void Device::Barrier_All(VkCommandBuffer cmd)
 	vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &barrier, 0, nullptr, 0, nullptr);
 }
 
-uint8_t *Device::Allocate_Staging(VkDeviceSize size, VkBuffer &buffer, VkDeviceSize &offset)
+uint8_t *Device::Allocate_Staging(VkDeviceSize size, VkBuffer &buffer, VkDeviceSize &offset, bool may_flush)
 {
 	size = (size + 15) & ~VkDeviceSize(15);
-	if (size > STAGING_SIZE) {
+	if (size > STAGING_SIZE || (!may_flush && Frames[FrameIndex].StagingUsed + size > STAGING_SIZE)) {
 		// Oversized request: a dedicated buffer, freed with this frame.
 		VkBufferCreateInfo buffer_info = { VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO };
 		buffer_info.size = size;
@@ -964,6 +965,161 @@ uint8_t *Device::Allocate_Staging(VkDeviceSize size, VkBuffer &buffer, VkDeviceS
 	frame->StagingUsed += size;
 	if (frame->StagingUsed > PerfStagingPeak) PerfStagingPeak = frame->StagingUsed;
 	return frame->StagingPtr + offset;
+}
+
+/*
+** Write-once GPU data (vk_static_buffer.h)
+*/
+void Device::Init_Static_Memory(void)
+{
+	const VkPhysicalDeviceMemoryProperties *props = nullptr;
+	vmaGetMemoryProperties(Allocator, &props);
+	StaticMemoryType types[VK_MAX_MEMORY_TYPES];
+	StaticMemoryHeap heaps[VK_MAX_MEMORY_HEAPS];
+	for (uint32_t i = 0; i < props->memoryTypeCount; ++i) {
+		types[i] = { uint32_t(props->memoryTypes[i].propertyFlags), props->memoryTypes[i].heapIndex };
+	}
+	for (uint32_t i = 0; i < props->memoryHeapCount; ++i) {
+		heaps[i] = { uint64_t(props->memoryHeaps[i].size), uint32_t(props->memoryHeaps[i].flags) };
+	}
+	StaticMode = Static_Memory_Mode(getenv("OPENW3D_STATIC_MEMORY"));
+	StaticBarBits = Static_Bar_Type_Bits(types, props->memoryTypeCount);
+	StaticStagedBits = Static_Staged_Type_Bits(types, props->memoryTypeCount);
+	StaticLargeBar = Static_Large_Bar(types, props->memoryTypeCount, heaps, props->memoryHeapCount);
+	Log("Memory: write-once data %s (%s BAR%s)%c", !StaticMode.Staging ? "mapped where VMA puts it (legacy)" :
+		(StaticLargeBar && !StaticMode.NoBar) ? "mapped in device-local memory" : "staged into device-local memory",
+		StaticLargeBar ? "large" : "small or no", StaticMode.NoBar ? ", BAR types excluded by OPENW3D_STATIC_MEMORY" : "", 10);
+}
+
+bool Device::Create_Static_Buffer(VkDeviceSize size, VkBufferUsageFlags usage, VkDeviceSize alignment, int what, VkBuffer &buffer,
+	VmaAllocation &allocation, uint8_t *&mapped)
+{
+	VkBufferCreateInfo info = { VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO };
+	info.size = size;
+	info.usage = usage | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+	const auto create = [&](const VmaAllocationCreateInfo &alloc) {
+		VmaAllocationInfo result = {};
+		const VkResult r = alignment > 1 ?
+			vmaCreateBufferWithAlignment(Allocator, &info, &alloc, alignment, &buffer, &allocation, &result) :
+			vmaCreateBuffer(Allocator, &info, &alloc, &buffer, &allocation, &result);
+		if (r != VK_SUCCESS) {
+			buffer = VK_NULL_HANDLE;
+			allocation = nullptr;
+			return false;
+		}
+		mapped = static_cast<uint8_t *>(result.pMappedData);
+		return true;
+	};
+	const VmaAllocationCreateFlags host_write = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+	bool ok = false;
+	if (StaticMode.Staging) {
+		VmaAllocationCreateInfo alloc = {};
+		alloc.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+		alloc.requiredFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+		if (StaticLargeBar && !StaticMode.NoBar) {
+			// All of VRAM is host-visible: write through the mapping.
+			alloc.flags = host_write;
+			alloc.requiredFlags |= VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
+			ok = create(alloc);
+			alloc.flags = 0;
+			alloc.requiredFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+		}
+		// Plain device-local memory, outside the small BAR window.
+		alloc.memoryTypeBits = StaticStagedBits;
+		ok = ok || create(alloc);
+		alloc.memoryTypeBits = 0;
+		ok = ok || (!StaticMode.NoBar && create(alloc));
+	}
+	if (!ok) {
+		// Legacy, and the last resort: mapped wherever VMA finds room (host memory once the BAR window is full).
+		VmaAllocationCreateInfo alloc = {};
+		alloc.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+		alloc.flags = host_write;
+		alloc.memoryTypeBits = StaticMode.NoBar ? ~StaticBarBits : 0u;
+		ok = create(alloc);
+	}
+	if (!ok) {
+		return false;
+	}
+	if (what >= 0 && what < 3) {
+		VkMemoryPropertyFlags flags = 0;
+		vmaGetAllocationMemoryProperties(Allocator, allocation, &flags);
+		const int where = (flags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) == 0 ? 2 : (mapped != nullptr ? 0 : 1);
+		StaticStats[what].Bytes[where] += size;
+		++StaticStats[what].Count[where];
+	}
+	return true;
+}
+
+uint8_t *Device::Static_Write(VkBuffer buffer, uint8_t *mapped, VkDeviceSize offset, VkDeviceSize size)
+{
+	if (mapped != nullptr) {
+		return mapped + offset;
+	}
+	VkBuffer staging;
+	VkDeviceSize staging_offset;
+	uint8_t *dst = Allocate_Staging(size, staging, staging_offset, false);
+	if (dst == nullptr) {
+		return nullptr;
+	}
+	const VkBufferCopy copy = { staging_offset, offset, size };
+	vkCmdCopyBuffer(Frames[FrameIndex].Upload, staging, buffer, 1, &copy);		// (the upload buffer ends with a barrier)
+	Frames[FrameIndex].HasUploads = true;
+	return dst;
+}
+
+void Device::Static_Zero(VkBuffer buffer, uint8_t *mapped, const std::vector<VkDeviceSize> &offsets, uint32_t bytes)
+{
+	if (offsets.empty() || bytes == 0 || bytes > 16) {
+		return;
+	}
+	if (mapped != nullptr) {
+		for (VkDeviceSize offset : offsets) {
+			memset(mapped + offset, 0, bytes);
+		}
+		return;
+	}
+	VkBuffer staging;
+	VkDeviceSize staging_offset;
+	uint8_t *zero = Allocate_Staging(16, staging, staging_offset, false);
+	if (zero == nullptr) {
+		return;
+	}
+	memset(zero, 0, 16);
+	std::vector<VkBufferCopy> copies(offsets.size());
+	for (size_t i = 0; i < offsets.size(); ++i) {
+		copies[i] = { staging_offset, offsets[i], bytes };
+	}
+	vkCmdCopyBuffer(Frames[FrameIndex].Upload, staging, buffer, uint32_t(copies.size()), copies.data());
+	Frames[FrameIndex].HasUploads = true;
+}
+
+void Device::Log_Static_Placement(const char *when)
+{
+	static const char *const names[3] = { "grass", "trees", "BLAS input" };
+	const double mb = 1.0 / (1024.0 * 1024.0);
+	for (int i = 0; i < 3; ++i) {
+		const StaticClassStats &s = StaticStats[i];
+		if (s.Count[0] + s.Count[1] + s.Count[2] == 0) {
+			continue;
+		}
+		Log("Memory: %s %s: device-local mapped %.1f MB (%u), device-local staged %.1f MB (%u), host %.1f MB (%u)%c", names[i], when,
+			double(s.Bytes[0]) * mb, s.Count[0], double(s.Bytes[1]) * mb, s.Count[1], double(s.Bytes[2]) * mb, s.Count[2], 10);
+	}
+	const VkPhysicalDeviceMemoryProperties *props = nullptr;
+	vmaGetMemoryProperties(Allocator, &props);
+	VmaBudget budgets[VK_MAX_MEMORY_HEAPS];
+	vmaGetHeapBudgets(Allocator, budgets);
+	for (uint32_t h = 0; h < props->memoryHeapCount; ++h) {
+		bool bar = false;
+		for (uint32_t t = 0; t < props->memoryTypeCount; ++t) {
+			bar = bar || ((StaticBarBits & (1u << t)) != 0 && props->memoryTypes[t].heapIndex == h);
+		}
+		if (bar) {
+			Log("Memory: BAR heap %u (%.0f MB): usage %.0f of %.0f MB budget, %.0f MB allocated by VMA%c", h, double(props->memoryHeaps[h].size) * mb,
+				double(budgets[h].usage) * mb, double(budgets[h].budget) * mb, double(budgets[h].statistics.allocationBytes) * mb, 10);
+		}
+	}
 }
 
 /*
@@ -1389,6 +1545,9 @@ HRESULT Device::Present(const RECT *, const RECT *, HWND, const RGNDATA *)
 
 	FrameIndex = (FrameIndex + 1) % FRAME_COUNT;
 	++FrameNumber;
+	if (FrameNumber == StaticLogFrame) {
+		Log_Static_Placement("in the level's first 600 frames");
+	}
 	Begin_Frame();
 	return DeviceLost ? D3DERR_DEVICELOST : D3D_OK;
 }

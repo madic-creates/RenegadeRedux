@@ -617,11 +617,19 @@ void Device::Tree_Build(TreeMesh &mesh, const uint8_t *vertices, uint32_t stride
 	mesh.IndexCount = uint32_t(out_indices.size());
 	mesh.IndexOffset = out.size() * sizeof(TreeVertex);
 	uint8_t *mapped = nullptr;
-	if (!Grass_Create_Buffer(mesh.IndexOffset + out_indices.size() * 4, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT, mesh.Buffer, mesh.Allocation, mapped)) {
+	const VkDeviceSize mesh_bytes = mesh.IndexOffset + out_indices.size() * 4;
+	if (!Create_Static_Buffer(mesh_bytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT, 0, 1, mesh.Buffer, mesh.Allocation, mapped)) {
 		return;
 	}
-	memcpy(mapped, out.data(), size_t(mesh.IndexOffset));
-	memcpy(mapped + mesh.IndexOffset, out_indices.data(), out_indices.size() * 4);
+	uint8_t *dst = Static_Write(mesh.Buffer, mapped, 0, mesh_bytes);
+	if (dst == nullptr) {
+		vmaDestroyBuffer(Allocator, mesh.Buffer, mesh.Allocation);		// (no command uses it yet)
+		mesh.Buffer = VK_NULL_HANDLE;
+		mesh.Allocation = nullptr;
+		return;
+	}
+	memcpy(dst, out.data(), size_t(mesh.IndexOffset));
+	memcpy(dst + mesh.IndexOffset, out_indices.data(), out_indices.size() * 4);
 	vmaFlushAllocation(Allocator, mesh.Allocation, 0, VK_WHOLE_SIZE);
 	// For the ray traced scene.
 	for (int k = 0; k < 3; ++k) {

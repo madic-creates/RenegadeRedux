@@ -792,6 +792,7 @@ bool Device::Create_Draw_Resources(void)
 
 void Device::Destroy_Draw_Resources(void)
 {
+	Log_Static_Placement("so far (resources rebuilt or exit)");
 	Finish_Pipeline_Prebuild(true);
 	Save_Pipeline_Manifest();
 	for (auto &entry : Pipelines) {
