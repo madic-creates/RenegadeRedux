@@ -67,6 +67,10 @@ layout(set = 0, binding = 0, std140) uniform DrawState
 	vec4 material;
 	vec4 material_sun;			// camera-space direction towards the sun
 	vec4 material_sun_color;	// rgb sun colour, w sky reflection strength
+
+	// Close-range detail tile (vk_detail.h, ffp.frag DETAIL; detail_tile): x strength (0: none), y tiles per metre, z scale
+	// of the fine layer, w 1 / fade end (m); inverse_view is valid when x > 0
+	vec4 detail;
 };
 
 // vs_flags.x bits

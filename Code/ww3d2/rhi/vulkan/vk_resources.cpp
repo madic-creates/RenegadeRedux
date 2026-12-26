@@ -574,6 +574,43 @@ bool Texture::Get_Glow_Color(float rgb[3])
 ** Generated material map (docs/RHI_DESIGN.md "Generated materials in shading"): the texture's <stem>_mat.png from the HD
 ** pack's materials folder, decoded (vk_png.h) and uploaded with a box-filtered mip chain. R roughness, G metalness, B AO.
 */
+// Reads an 8-bit RGB/RGBA PNG (vk_png.h) and uploads it with a box-filtered mip chain into 'image' (main thread, outside
+// rendering). False when the file is missing or cannot be decoded; 'what' names it in the log.
+static bool Upload_Png_File(Device *dev, const std::string &path, GpuImage &image, unsigned &w, unsigned &h, const char *what)
+{
+	FILE *f = fopen(path.c_str(), "rb");
+	if (f == nullptr) {
+		return false;
+	}
+	std::vector<uint8_t> bytes;
+	uint8_t block[65536];
+	for (size_t n; (n = fread(block, 1, sizeof(block), f)) > 0;) {
+		bytes.insert(bytes.end(), block, block + n);
+	}
+	fclose(f);
+	std::vector<uint8_t> rgba;
+	unsigned levels = 0;
+	w = h = 0;
+	if (!Png_Decode_Rgba8(bytes.data(), bytes.size(), rgba, w, h)) {
+		Log("%s: %s could not be decoded (8-bit RGB/RGBA PNG expected)%c", what, path.c_str(), 10);
+		return false;
+	}
+	const std::vector<uint32_t> chain = Png_Mip_Chain_Argb(rgba, w, h, levels);
+	if (levels == 0 || !dev->Create_Image(image, Get_Upload_Format(D3DFMT_A8R8G8B8), w, h, levels,
+		VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT)) {
+		return false;
+	}
+	unsigned lw = w, lh = h;
+	size_t offset = 0;
+	for (unsigned l = 0; l < levels; ++l) {
+		dev->Upload_Level(image, l, D3DFMT_A8R8G8B8, reinterpret_cast<const uint8_t *>(chain.data() + offset), lw * 4, lw, lh);
+		offset += size_t(lw) * lh;
+		lw = std::max(lw / 2, 1u);
+		lh = std::max(lh / 2, 1u);
+	}
+	return true;
+}
+
 GpuImage *Texture::Get_Material_Map(void)
 {
 	if (MaterialState == 1) {
@@ -587,34 +624,9 @@ GpuImage *Texture::Get_Material_Map(void)
 	if (!Material || Is_Render_Target() || !HDTextures::Find_Material_Map(Name.c_str(), &path)) {
 		return nullptr;
 	}
-	FILE *f = fopen(path.c_str(), "rb");
-	if (f == nullptr) {
+	unsigned w = 0, h = 0;
+	if (!Upload_Png_File(Dev, path, MaterialGpu, w, h, "Materials")) {
 		return nullptr;
-	}
-	std::vector<uint8_t> bytes;
-	uint8_t block[65536];
-	for (size_t n; (n = fread(block, 1, sizeof(block), f)) > 0;) {
-		bytes.insert(bytes.end(), block, block + n);
-	}
-	fclose(f);
-	std::vector<uint8_t> rgba;
-	unsigned w = 0, h = 0, levels = 0;
-	if (!Png_Decode_Rgba8(bytes.data(), bytes.size(), rgba, w, h)) {
-		Log("Materials: %s could not be decoded (8-bit RGB/RGBA PNG expected)%c", path.c_str(), 10);
-		return nullptr;
-	}
-	const std::vector<uint32_t> chain = Png_Mip_Chain_Argb(rgba, w, h, levels);
-	if (levels == 0 || !Dev->Create_Image(MaterialGpu, Get_Upload_Format(D3DFMT_A8R8G8B8), w, h, levels,
-		VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT)) {
-		return nullptr;
-	}
-	unsigned lw = w, lh = h;
-	size_t offset = 0;
-	for (unsigned l = 0; l < levels; ++l) {
-		Dev->Upload_Level(MaterialGpu, l, D3DFMT_A8R8G8B8, reinterpret_cast<const uint8_t *>(chain.data() + offset), lw * 4, lw, lh);
-		offset += size_t(lw) * lh;
-		lw = std::max(lw / 2, 1u);
-		lh = std::max(lh / 2, 1u);
 	}
 	MaterialState = 1;
 	static unsigned loaded = 0;		// (main thread)
@@ -622,6 +634,60 @@ GpuImage *Texture::Get_Material_Map(void)
 		Log("Materials: %u material maps loaded (%s %ux%u)%c", loaded, path.c_str(), w, h, 10);
 	}
 	return &MaterialGpu;
+}
+
+/*
+** Close-range detail tiles (docs/RHI_DESIGN.md "Close-range detail textures"): Data\HD\detail\<name>.png, made by
+** setup/hd/build_detail.py on the player's PC. A missing tile leaves its surfaces as before.
+*/
+GpuImage *Device::Get_Detail_Tile(int tile)
+{
+	if (tile < 0 || tile >= DETAIL_TILE_COUNT) {
+		return nullptr;
+	}
+	if (DetailTileState[tile] != 0) {
+		return DetailTileState[tile] > 0 ? &DetailTiles[tile] : nullptr;
+	}
+	DetailTileState[tile] = -1;
+	if (DetailSampler == VK_NULL_HANDLE) {
+		VkSamplerCreateInfo info = { VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO };
+		info.magFilter = VK_FILTER_LINEAR;
+		info.minFilter = VK_FILTER_LINEAR;
+		info.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
+		info.addressModeU = info.addressModeV = info.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+		info.anisotropyEnable = VK_TRUE;		// the ground is mostly seen at a flat angle
+		info.maxAnisotropy = 16.0f;
+		info.maxLod = VK_LOD_CLAMP_NONE;
+		if (vkCreateSampler(Dev, &info, nullptr, &DetailSampler) != VK_SUCCESS) {
+			DetailSampler = VK_NULL_HANDLE;
+			Log("Detail textures: sampler could not be made%c", 10);
+			return nullptr;
+		}
+	}
+	const std::string path = HDTextures::Detail_Tile_Path(Detail_Tile_Name(tile));
+	unsigned w = 0, h = 0;
+	if (!Upload_Png_File(this, path, DetailTiles[tile], w, h, "Detail textures")) {
+		Log("Detail textures: %s missing, its surfaces stay as before%c", path.c_str(), 10);
+		return nullptr;
+	}
+	DetailTileState[tile] = 1;
+	Log("Detail textures: %s loaded (%ux%u)%c", path.c_str(), w, h, 10);
+	return &DetailTiles[tile];
+}
+
+void Device::Destroy_Detail_Tiles(void)
+{
+	for (int i = 0; i < DETAIL_TILE_COUNT; ++i) {
+		if (DetailTiles[i].Image != VK_NULL_HANDLE) {
+			Destroy_Image_Deferred(DetailTiles[i]);
+		}
+		DetailTiles[i] = GpuImage();
+		DetailTileState[i] = 0;
+	}
+	if (DetailSampler != VK_NULL_HANDLE) {
+		vkDestroySampler(Dev, DetailSampler, nullptr);
+		DetailSampler = VK_NULL_HANDLE;
+	}
 }
 
 GpuImage *Texture::Get_Normal_Map(float strength)

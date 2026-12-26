@@ -76,6 +76,7 @@ int main()
 	CHECK(Rhi_Enhancement_Info(RhiEnhancement::SHADOW_MAPS).env != nullptr && std::strcmp(Rhi_Enhancement_Info(RhiEnhancement::SHADOW_MAPS).env, "OPENW3D_SHADOW_MAPS") == 0);
 	CHECK(Rhi_Enhancement_Info(RhiEnhancement::SCREEN_SPACE_AO).env != nullptr && std::strcmp(Rhi_Enhancement_Info(RhiEnhancement::SCREEN_SPACE_AO).env, "OPENW3D_SSAO") == 0);
 	CHECK(Rhi_Enhancement_Info(RhiEnhancement::MATERIALS).env != nullptr && std::strcmp(Rhi_Enhancement_Info(RhiEnhancement::MATERIALS).env, "OPENW3D_MATERIALS") == 0);
+	CHECK(Rhi_Enhancement_Info(RhiEnhancement::DETAIL_TEXTURES).env != nullptr && std::strcmp(Rhi_Enhancement_Info(RhiEnhancement::DETAIL_TEXTURES).env, "OPENW3D_DETAIL_TEXTURES") == 0);
 	CHECK(Rhi_Enhancement_Info(RhiEnhancement::DEPTH_OF_FIELD).env != nullptr && std::strcmp(Rhi_Enhancement_Info(RhiEnhancement::DEPTH_OF_FIELD).env, "OPENW3D_DOF") == 0);
 	{
 		std::set<std::string> envs;
@@ -87,7 +88,7 @@ int main()
 				CHECK(envs.insert(info.env).second);
 			}
 		}
-		CHECK(with_env == 19);
+		CHECK(with_env == 20);
 	}
 
 	// New rows of the visual upgrade, appended in this order.

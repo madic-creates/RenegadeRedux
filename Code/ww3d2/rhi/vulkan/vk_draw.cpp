@@ -117,8 +117,10 @@ struct DrawConstants
 	Vec4 material;				// generated material (ffp.frag MATERIALS): roughness scale, 0, strength (0 off), Fresnel weight
 	Vec4 material_sun;			// camera-space direction towards the sun, 0
 	Vec4 material_sun_color;	// rgb sun colour (SetSunColor), 0
+
+	Vec4 detail;				// close-range detail tile (vk_detail.h, ffp.frag DETAIL): strength (0 off), tiles per metre, fine scale, 1 / fade end
 };
-static_assert(sizeof(DrawConstants) == 64 * 5 + 16 * 13 + 16 * 11 + 112 * 4 + 64 + 16 + 64 + 48 + 48 + 48, "DrawConstants must match the std140 layout");
+static_assert(sizeof(DrawConstants) == 64 * 5 + 16 * 13 + 16 * 11 + 112 * 4 + 64 + 16 + 64 + 48 + 48 + 48 + 16, "DrawConstants must match the std140 layout");
 
 // Inverse of a rigid (rotation + translation) D3D row-vector matrix.
 D3DMATRIX Rigid_Inverse(const D3DMATRIX &m)
@@ -633,7 +635,7 @@ bool Device::Create_Draw_Resources(void)
 	vkGetPhysicalDeviceProperties(Ctx->Physical, &props);
 	UniformAlignment = std::max<VkDeviceSize>(16, props.limits.minUniformBufferOffsetAlignment);
 
-	VkDescriptorSetLayoutBinding bindings[8] = {};
+	VkDescriptorSetLayoutBinding bindings[9] = {};
 	bindings[0] = { 0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT |
 		VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT | VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT, nullptr };
 	bindings[1] = { 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr };
@@ -643,9 +645,10 @@ bool Device::Create_Draw_Resources(void)
 	bindings[5] = { 5, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr };	// sun shadow map (vk_shadowmap.cpp)
 	bindings[6] = { 6, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr };			// its ShadowState
 	bindings[7] = { 7, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr };	// stage 0's material map (vk_materials.h)
+	bindings[8] = { 8, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr };	// close-range detail tile (vk_detail.h)
 	VkDescriptorSetLayoutCreateInfo set_info = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
 	set_info.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR;
-	set_info.bindingCount = 8;
+	set_info.bindingCount = 9;
 	set_info.pBindings = bindings;
 	if (vkCreateDescriptorSetLayout(Dev, &set_info, nullptr, &SetLayout) != VK_SUCCESS) {
 		return false;
@@ -814,6 +817,7 @@ void Device::Destroy_Draw_Resources(void)
 	Destroy_Image_Deferred(SceneDepth);
 	Destroy_Image_Deferred(ObjectMotion);
 	Destroy_Image_Deferred(Reactive);
+	Destroy_Detail_Tiles();
 	Destroy_Rt_Resources();
 	Destroy_Shadow_Resources();
 	Destroy_Post_Resources();
@@ -934,7 +938,7 @@ VkPipeline Device::Get_Pipeline(D3DPRIMITIVETYPE type)
 		| (uint32_t(reactive) << vkrhi::FFP_REACTIVE_SHIFT) | (vertex_motion ? vkrhi::FFP_VERTEX_MOTION : 0)
 		| (PnDraw ? vkrhi::FFP_PN : 0) | (ParticleLitDraw ? vkrhi::FFP_PARTICLE_LIT : 0) | (RockDrawOn ? vkrhi::FFP_ROCK : 0)
 		| (lean ? vkrhi::FFP_LEAN : 0) | (ShadowMapsActive ? vkrhi::FFP_SHADOW_MAPS : 0)
-		| (MaterialsOn ? vkrhi::FFP_MATERIALS : 0);
+		| (MaterialsOn ? vkrhi::FFP_MATERIALS : 0) | (DetailOn ? vkrhi::FFP_DETAIL : 0);
 	const uint64_t key = vkrhi::Ffp_Pipeline_Key(desc);
 
 	auto found = Pipelines.find(key);
@@ -979,6 +983,7 @@ VkResult Device::Build_Ffp_Pipeline(const vkrhi::FfpPipelineDesc &desc, VkPipeli
 	const bool lean = (desc.Flags & vkrhi::FFP_LEAN) != 0;
 	const bool shadow_maps_on = (desc.Flags & vkrhi::FFP_SHADOW_MAPS) != 0;
 	const bool materials_on = (desc.Flags & vkrhi::FFP_MATERIALS) != 0;
+	const bool detail_on = (desc.Flags & vkrhi::FFP_DETAIL) != 0;
 	const VkShaderModule vertex_shader = particle_lit ? ParticleVertexShader : VertexShader;
 	const VkShaderModule fragment_shader = rock ? Rock_Shader() : (lean ? LeanFragmentShader : FragmentShader);
 	const VkPipelineLayout layout = particle_lit ? ParticlePipelineLayout : PipelineLayout;
@@ -1095,13 +1100,14 @@ VkResult Device::Build_Ffp_Pipeline(const vkrhi::FfpPipelineDesc &desc, VkPipeli
 	VkPipelineShaderStageCreateInfo stages[4] = {};
 	stages[0] = { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT,
 		vertex_shader, "main", nullptr };
-	// Sun shadow maps (shadow_map.glsl) and generated materials (ffp.frag): specialization constants 0 and 1, so pipelines
-	// without them stay as they were (the lean variant keeps its registers while materials are off).
-	const VkBool32 fragment_constants[2] = { shadow_maps_on ? VK_TRUE : VK_FALSE, materials_on ? VK_TRUE : VK_FALSE };
-	const VkSpecializationMapEntry fragment_entries[2] = { { 0, 0, sizeof(VkBool32) }, { 1, sizeof(VkBool32), sizeof(VkBool32) } };
-	const VkSpecializationInfo fragment_specialization = { 2, fragment_entries, sizeof(fragment_constants), fragment_constants };
+	// Sun shadow maps (shadow_map.glsl), generated materials and detail tiles (ffp.frag): specialization constants 0, 1 and 2,
+	// so pipelines without them stay as they were (the lean variant keeps its registers while they are off).
+	const VkBool32 fragment_constants[3] = { shadow_maps_on ? VK_TRUE : VK_FALSE, materials_on ? VK_TRUE : VK_FALSE, detail_on ? VK_TRUE : VK_FALSE };
+	const VkSpecializationMapEntry fragment_entries[3] = { { 0, 0, sizeof(VkBool32) }, { 1, sizeof(VkBool32), sizeof(VkBool32) },
+		{ 2, 2 * sizeof(VkBool32), sizeof(VkBool32) } };
+	const VkSpecializationInfo fragment_specialization = { 3, fragment_entries, sizeof(fragment_constants), fragment_constants };
 	stages[1] = { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT,
-		fragment_shader, "main", (shadow_maps_on || materials_on) ? &fragment_specialization : nullptr };
+		fragment_shader, "main", (shadow_maps_on || materials_on || detail_on) ? &fragment_specialization : nullptr };
 	stages[2] = { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT, PnControlShader, "main", nullptr };
 	stages[3] = { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT, PnEvalShader, "main", nullptr };
 
@@ -1256,6 +1262,13 @@ void Device::Prepare_Textures(void)
 	if (MaterialsOn && RenderStates[D3DRS_ALPHABLENDENABLE] == 0 && Textures[0] != nullptr && Textures[0]->GetType() == D3DRTYPE_TEXTURE &&
 		StageStates[0][D3DTSS_COLOROP] != D3DTOP_DISABLE && static_cast<Texture *>(Textures[0])->Material) {
 		DrawMaterialMap = static_cast<Texture *>(Textures[0])->Get_Material_Map();
+	}
+	// Close-range detail tile (vk_detail.h): draws whose stage 0 picture stands for ground, rock, sand, snow, ice or concrete;
+	// DrawIndexedPrimitive narrows it down.
+	DrawDetailTile = nullptr;
+	if (DetailOn && World_Redirect() && Textures[0] != nullptr && Textures[0]->GetType() == D3DRTYPE_TEXTURE &&
+		StageStates[0][D3DTSS_COLOROP] != D3DTOP_DISABLE && static_cast<Texture *>(Textures[0])->DetailTile >= 0) {
+		DrawDetailTile = Get_Detail_Tile(static_cast<Texture *>(Textures[0])->DetailTile);
 	}
 	for (unsigned stage = 0; stage < 2; ++stage) {
 		if (StageStates[stage][D3DTSS_COLOROP] == D3DTOP_DISABLE) {
@@ -1710,6 +1723,20 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 			c.particle_ambient = To_Vec4(D3DCOLOR(RtGlobalAmbient));		// (unused by material draws otherwise) the sky's light
 		}
 	}
+	// Close-range detail tile (vk_detail.h): world-space tiles on ground, rock, sand, snow, ice and concrete, blended in under
+	// DETAIL_FADE_END. Not on particles, the special materials (sky, falls, crystals, cracked soil), water, foliage and
+	// rock relief draws (their own surface).
+	bool detail_draw = false;
+	if (DrawDetailTile != nullptr && c.fall[0].x == 0.0f && particle_kind == 0 && !rock && c.stage_color[0].x > 1 &&
+		(StageStates[0][D3DTSS_TEXCOORDINDEX] >> 16) == 0) {
+		const Texture *t = static_cast<const Texture *>(Textures[0]);
+		if (Detail_Active(DetailOn, t->DetailTile, true) && t->Tree == 0 && !t->Water && !t->Fall && t->Sky == 0 && !t->Crystal) {
+			static const float strength = getenv("OPENW3D_DETAIL_STRENGTH") ? float(atof(getenv("OPENW3D_DETAIL_STRENGTH"))) : DETAIL_STRENGTH;
+			detail_draw = true;
+			c.detail = { strength, DETAIL_TILES_PER_METRE, DETAIL_FINE_SCALE, 1.0f / DETAIL_FADE_END };
+			c.inverse_view = Rigid_Inverse(view);		// camera -> world: the tiles are mapped in world space
+		}
+	}
 	if (!Debug_Draw()) {
 		const bool other_camera = HaveWorldCamera && memcmp(&view, &WorldView, sizeof(D3DMATRIX)) != 0;
 		c.ps_flags.w |= Shadow_Receiver_Flags(other_camera, particle_kind != 0 || sky_draw != 0 || fall != nullptr);
@@ -1927,7 +1954,8 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 	VkDescriptorBufferInfo shadow_state_info;
 	Shadow_Descriptors(constants_offset, shadow_map_info, shadow_state_info);
 	const VkDescriptorImageInfo material_info = { Get_Sampler(0), material_draw ? DrawMaterialMap->View : DummyTexture.View, VK_IMAGE_LAYOUT_GENERAL };
-	VkWriteDescriptorSet writes[8] = {};
+	const VkDescriptorImageInfo detail_info = { detail_draw ? DetailSampler : PointClamp, detail_draw ? DrawDetailTile->View : DummyTexture.View, VK_IMAGE_LAYOUT_GENERAL };
+	VkWriteDescriptorSet writes[9] = {};
 	writes[0] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 0, 0, 1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, nullptr, &constants_info, nullptr };
 	writes[1] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 1, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &image_infos[0], nullptr, nullptr };
 	writes[2] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 2, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &image_infos[1], nullptr, nullptr };
@@ -1936,8 +1964,9 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 	writes[5] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 5, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &shadow_map_info, nullptr, nullptr };
 	writes[6] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 6, 0, 1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, nullptr, &shadow_state_info, nullptr };
 	writes[7] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 7, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &material_info, nullptr, nullptr };
+	writes[8] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 8, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &detail_info, nullptr, nullptr };
 	const VkPipelineLayout draw_layout = particle_lit ? ParticlePipelineLayout : PipelineLayout;
-	vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, draw_layout, 0, 8, writes);
+	vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, draw_layout, 0, 9, writes);
 	if (particle_lit) {
 		vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, ParticlePipelineLayout, 1, 1, &ParticleSets[FrameIndex], 0, nullptr);
 	}
@@ -2025,9 +2054,10 @@ void Device::Fall_Draw_Spray(void)
 	VkDescriptorImageInfo shadow_map_info;
 	VkDescriptorBufferInfo shadow_state_info;
 	Shadow_Descriptors(constants_offset[0], shadow_map_info, shadow_state_info);
-	VkWriteDescriptorSet writes[8] = {};
+	VkWriteDescriptorSet writes[9] = {};
 	writes[0] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 0, 0, 1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, nullptr, &constants_info, nullptr };
 	writes[7] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 7, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &white, nullptr, nullptr };
+	writes[8] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 8, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &white, nullptr, nullptr };
 	for (uint32_t i = 1; i < 5; ++i) {
 		writes[i] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, i, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, i == 4 ? &depth : &white, nullptr, nullptr };
 	}
@@ -2040,7 +2070,7 @@ void Device::Fall_Draw_Spray(void)
 	for (int part = 0; part < 2; ++part) {
 		if (first[part + 1] > first[part]) {
 			constants_info.offset = constants_offset[part];
-			vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, PipelineLayout, 0, 8, writes);
+			vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, PipelineLayout, 0, 9, writes);
 			vkCmdDraw(cmd, first[part + 1] - first[part], 1, first[part], 0);
 		}
 	}

@@ -46,7 +46,7 @@ inline constexpr RhiEnhancementInfo RhiEnhancementTable[] = {
 	{ RhiEnhancement::SHADOW_MAPS,         "ShadowMaps",        "--shadow-maps",        "OPENW3D_SHADOW_MAPS",     true,  false, false },
 	{ RhiEnhancement::SCREEN_SPACE_AO,     "ScreenSpaceAO",     "--ssao",               "OPENW3D_SSAO",            true,  false, false },
 	{ RhiEnhancement::MATERIALS,           "Materials",         "--materials",          "OPENW3D_MATERIALS",       true,  false, false },
-	{ RhiEnhancement::DETAIL_TEXTURES,     "DetailTextures",    "--detail-textures",    nullptr,                   true,  false, false },
+	{ RhiEnhancement::DETAIL_TEXTURES,     "DetailTextures",    "--detail-textures",    "OPENW3D_DETAIL_TEXTURES", true,  false, false },
 	{ RhiEnhancement::LENS,                "Lens",              "--lens",               nullptr,                   false, false, false },
 	{ RhiEnhancement::SHARPEN,             "Sharpen",           "--sharpen",            "OPENW3D_SHARPEN",         true,  false, false },
 };

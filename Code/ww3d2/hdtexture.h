@@ -65,6 +65,10 @@ namespace HDTextures
 	// when materials.txt has an entry for it; path receives where the PNG should be (it may still be missing).
 	bool Find_Material_Map(const char* texture_name, std::string* path);
 
+	// Where a close-range detail tile should be (<dir>\detail\<stem>.png, setup/hd/build_detail.py; it may be missing).
+	// Independent of the HD switch, like the materials.
+	std::string Detail_Tile_Path(const char* stem);
+
 	// Number of replacements found in the override folder.
 	unsigned Get_Count();
 }

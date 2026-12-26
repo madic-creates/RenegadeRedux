@@ -1697,6 +1697,12 @@ void Device::SetTextureName(RhiBaseTexture *texture, const char *name)
 			has({ "metal", "metl", "mtl", "steel", "pipe", "hull" }) ? -0.45f :
 			has({ "sand", "snd", "beach", "mtn", "mnt", "mountn", "cliff", "rock", "rck", "drt", "dirt", "grass", "gras", "grs", "gravel", "scree",
 				"cave", "grnd", "mud", "snow", "snw", "ice", "cbble", "road", "tibgrnd" }) ? 1.0f : 0.0f;
+		// Close-range detail tile (vk_detail.h): kept whatever the option, the draw reads DetailOn.
+		named->DetailTile = Detail_Tile_For(Detail_Surface_For_Name(lower.c_str()));
+		if (named->DetailTile >= 0 && (++DetailTextures == 1 || DetailTextures % 100 == 0)) {
+			Log("Detail textures: %u textures named with a detail tile (%s: %s; %s)%c", DetailTextures, lower.c_str(),
+				Detail_Tile_Name(named->DetailTile), DetailOn ? "on" : "off", 10);
+		}
 		Rock_Kind(lower, named->Rock);
 		named->BumpScale = named->Cracked && GrassOn ? 0.0f :		// (its relief comes with the cracks)
 			named->Concrete ? 1.0f : has({ "bchsnd", "beach", "snd.", "sand", "snow" }) ? 0.0f :

@@ -95,6 +95,8 @@ int main()
 	// is set when the texture is named, so the textures are named again.
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::MATERIALS), true) == (REBUILD_FLAGS | REBUILD_TEXTURES));
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::MATERIALS), false) == (REBUILD_FLAGS | REBUILD_TEXTURES));
+	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::DETAIL_TEXTURES), true) == REBUILD_FLAGS);
+	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::DETAIL_TEXTURES), false) == REBUILD_FLAGS);
 
 	// Fog quality only matters while the fog is on.
 	{

@@ -13,6 +13,7 @@ layout(set = 0, binding = 2) uniform sampler2D tex1;
 layout(set = 0, binding = 3) uniform sampler2D normal_map;	// stage 0's generated normal map (stage_misc[0].z)
 layout(set = 0, binding = 4) uniform sampler2D particle_depth;	// soft particles: the world depth before blended draws
 layout(set = 0, binding = 7) uniform sampler2D material_map;	// stage 0's generated material map: R roughness, G metalness, B AO
+layout(set = 0, binding = 8) uniform sampler2D detail_tile;	// close-range detail tile of stage 0's surface type (vk_detail.h)
 
 layout(location = 0) in vec4 in_diffuse;
 layout(location = 1) in vec4 in_specular;
@@ -34,6 +35,8 @@ layout(location = 2) out vec4 out_reactive;
 // Generated materials (vk_materials.h, vk_draw.cpp): the sun's specular highlight from the texture's roughness and metalness.
 // Pipelines built without it (the option off) leave the whole path out, so the lean variant stays lean.
 layout(constant_id = 1) const bool MATERIALS = false;
+// Close-range detail tiles (vk_detail.h, vk_draw.cpp): off, the pipelines leave the path out.
+layout(constant_id = 2) const bool DETAIL = false;
 
 // D3DTA_*
 const int TA_DIFFUSE = 0;
@@ -237,6 +240,43 @@ float Grain(vec2 uv)
 		amount *= 0.9;
 	}
 	return 1.0 - sum * motion_misc.w * 1.6;
+}
+
+// Close-range detail (vk_detail.h): the surface type's tile, mapped in world space on the plane the surface faces most
+// (blended where it faces two), in two layers (coarse, and finer and turned against repetition), multiplied in as
+// 2 x tile under the fade end. Explicit gradients: the planes are picked per pixel. Returns the colour factor.
+vec3 Detail_Plane(vec2 p, vec2 dx, vec2 dy)
+{
+	const mat2 turn = mat2(0.8, 0.6, -0.6, 0.8);
+	vec2 fine = turn * p * detail.z;
+	vec3 coarse_texel = textureGrad(detail_tile, p, dx, dy).rgb;
+	vec3 fine_texel = textureGrad(detail_tile, fine, turn * dx * detail.z, turn * dy * detail.z).rgb;
+	return mix(coarse_texel, fine_texel, 0.4);
+}
+
+vec3 Detail_Factor()
+{
+	vec3 world = (inverse_view * vec4(in_view_position, 1.0)).xyz * detail.y;		// in tiles
+	vec3 dx = dFdx(world), dy = dFdy(world);
+	vec3 face = cross(dx, dy);
+	vec3 n = dot(in_view_normal, in_view_normal) > 1e-8 ? (inverse_view * vec4(in_view_normal, 0.0)).xyz : face;
+	vec3 w = abs(n) / max(length(n), 1e-6);
+	w = w * w * w * w;
+	w /= max(w.x + w.y + w.z, 1e-6);
+	vec3 tile = vec3(0.0);
+	if (w.z > 0.02) {
+		tile += w.z * Detail_Plane(world.xy, dx.xy, dy.xy);
+	}
+	if (w.x > 0.02) {
+		tile += w.x * Detail_Plane(world.yz, dx.yz, dy.yz);
+	}
+	if (w.y > 0.02) {
+		tile += w.y * Detail_Plane(world.xz, dx.xz, dy.xz);
+	}
+	tile /= max(dot(w, vec3(greaterThan(w, vec3(0.02)))), 1e-6);
+	float blend = 1.0 - smoothstep(0.0, 1.0, length(in_view_position) * detail.w);		// Detail_Blend
+	vec3 factor = mix(vec3(1.0), 2.0 * tile, blend * detail.x);
+	return any(isnan(factor)) || any(isinf(factor)) ? vec3(1.0) : factor;
 }
 
 // Generated materials: GGX distribution times the height-correlated Smith visibility times f0, times N.L and the strength,
@@ -642,6 +682,7 @@ void main()
 	vec4 crystal_color = crystal ? Crystal_Mesh() : vec4(0.0);
 	float ground = ground_mode > 0.0 ? Ground_Detail(Projected(in_tex0, tex_gen[0].z)) :
 		ground_mode < 0.0 ? Grain(Projected(in_tex0, tex_gen[0].z)) : 1.0;
+	vec3 detail_factor = DETAIL && detail.x > 0.0 ? Detail_Factor() : vec3(1.0);
 	g_current = in_diffuse;
 	g_temp = vec4(0.0);
 	vec3 albedo = vec3(1.0);		// stage 0's picture (generated materials)
@@ -677,6 +718,9 @@ void main()
 				g_texture.rgb = soil;
 			} else if (stage == 0 && ground_mode != 0.0) {
 				g_texture.rgb *= ground;
+			}
+			if (stage == 0) {
+				g_texture.rgb *= detail_factor;
 			}
 #ifdef ROCK
 			if (stage == 0 && fall[0].x > -1.5) {

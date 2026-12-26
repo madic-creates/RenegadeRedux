@@ -7,12 +7,13 @@ usage: python -I make_hd.py --game "<target folder>" [--progress <file>] [--only
 Reads <game>/Data/*.mix|*.dat (always.dat, Always2.dat, maps) and writes
   <game>/Data/HD/<stem>.dds                 HD textures (1239)
   <game>/Data/HD/materials/<stem>_mat.png   material maps (1333) + materials.txt + materials.json
+  <game>/Data/HD/detail/<name>.png          close-range detail tiles (6, procedural: build_detail.py; also without a GPU)
   <game>/Data/HD/version.txt                version of the generator (hd_version.txt), written last
   <game>/Data/mgwep_ag_2.w3d                repaired Weapons Factory monitor
 Work files go to <game>/_hd_work (deleted at the end; a rerun after an interruption continues there).
 
 --repair makes only the smaller levels (mipmaps) of the textures with an alpha channel again: version 1 had black patches
-there. It takes seconds, needs no GPU and can be interrupted and repeated. --listed leaves files alone that this generator
+there. It takes seconds, needs no GPU and can be interrupted and repeated. It also makes the detail tiles if they are missing. --listed leaves files alone that this generator
 does not make. A run with --game does the same first if it finds textures of version 1; if the set is complete, that is all.
 
 Prints "PROGRESS <done> <total> <stage>" lines (also written to --progress <file>, last line only).
@@ -30,7 +31,7 @@ from PIL import Image, ImageFilter
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import hd_fx, hd_materials, hd_mips, hd_monitor  # noqa: E402
+import build_detail, hd_fx, hd_materials, hd_mips, hd_monitor  # noqa: E402
 
 with open(os.path.join(HERE, 'hd_version.txt')) as _f:
     _v = _f.read().split()
@@ -646,8 +647,21 @@ def made_version(hd_dir, recipe):
         return 1 if any(os.path.exists(os.path.join(hd_dir, s + '.dds')) for s in recipe['hd']) else None
 
 
+def detail_tiles(hd_dir):
+    """The close-range detail tiles (build_detail.py) in <hd_dir>/detail, unless they are up to date. Procedural, no game
+    data and no GPU: a second or so. A failure only costs the detail (the renderer leaves the ground as before)."""
+    out = os.path.join(hd_dir, 'detail')
+    try:
+        if not build_detail.is_current(out):
+            build_detail.build(out)
+            print('make_hd: detail tiles written to', out, flush=True)
+    except Exception as e:      # noqa: BLE001
+        print('WARNING: detail tiles not made:', type(e).__name__, e, flush=True)
+
+
 def is_complete(hd_dir, recipe):
     want = [s + '.dds' for s in recipe['hd']] + [f'materials/{s}_mat.png' for s in recipe['materials']]
+    want += [f'detail/{n}.png' for n in build_detail.TILES]
     return all(os.path.exists(os.path.join(hd_dir, f)) for f in want + ['materials/materials.txt', 'materials/materials.json'])
 
 
@@ -715,6 +729,7 @@ def repair_set(hd_dir, recipe, listed, prog):
     if not os.path.isdir(hd_dir) or not TEXCONV:
         print('ERROR: no folder ' + hd_dir if TEXCONV else 'ERROR: texconv.exe not found next to make_hd.py', flush=True)
         return 1
+    detail_tiles(hd_dir)
     failed = repair(hd_dir, recipe, listed, prog)[1]
     if failed:
         print('ERROR: these HD textures could not be repaired and stay as they were:', ' '.join(failed), flush=True)
@@ -758,6 +773,7 @@ def main():
         shutil.rmtree(work, ignore_errors=True)
     # Textures of an older version that only need a repair: that is all for a complete set; otherwise the rest is made below.
     hd_dir = os.path.join(data, 'HD')
+    detail_tiles(hd_dir)                        # first: also players whose GPU cannot run the upscaler get them
     marker = os.path.join(work, 'version')      # the textures made with this work folder are of this version
     if not only and not os.path.exists(marker) and REPAIR_FROM <= (made_version(hd_dir, recipe) or 0) < VERSION:
         complete = is_complete(hd_dir, recipe) and os.path.exists(os.path.join(data, 'mgwep_ag_2.w3d'))

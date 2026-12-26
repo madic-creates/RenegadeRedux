@@ -266,6 +266,12 @@ bool HDTextures::Find_Material(const char* texture_name, float* roughness, float
 	return true;
 }
 
+std::string HDTextures::Detail_Tile_Path(const char* stem)
+{
+	Read_Environment();
+	return Directory + "\\detail\\" + (stem ? stem : "") + ".png";
+}
+
 bool HDTextures::Find_Material_Map(const char* texture_name, std::string* path)
 {
 	if (!Find_Material(texture_name, nullptr, nullptr, nullptr)) return false;

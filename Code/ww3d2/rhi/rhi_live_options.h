@@ -80,6 +80,9 @@ constexpr uint32_t Live_Enhancement_Rebuild(RhiEnhancement which)
 		// The draws read MaterialsOn (pipelines are keyed by it, ffp.frag MATERIALS); the RT reflection class of a texture is
 		// set when it is named (vk_raytrace.cpp Rt_Material_Surface), so the game names the textures again.
 		case RhiEnhancement::MATERIALS:          return REBUILD_FLAGS | REBUILD_TEXTURES;
+		// The draws read DetailOn (pipelines are keyed by it, ffp.frag DETAIL); a texture's tile is set when it is named,
+		// whatever the option, and the tiles are read on first use.
+		case RhiEnhancement::DETAIL_TEXTURES:    return REBUILD_FLAGS;
 		default:                                 return 0;
 	}
 }

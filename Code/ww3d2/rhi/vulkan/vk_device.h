@@ -23,6 +23,7 @@
 #include "vk_static_buffer.h"
 #include "vk_draw_state.h"
 #include "vk_soft_particles.h"
+#include "vk_detail.h"
 #include "vk_pipeline_manifest.h"
 #include "vk_rt_defaults.h"
 
@@ -131,6 +132,7 @@ public:
 	void Mark_Dirty(void) { Dirty = true; }
 	uint32_t SurfaceClass = 0;	// RT_SURFACE_* from the file name (SetTextureName): glossy reflections
 	bool Material = false;		// has a generated material (HDTextures::Find_Material, SetTextureName): ffp.frag's sun highlight
+	int DetailTile = -1;		// close-range detail tile (vk_detail.h, SetTextureName from the name): -1 none
 
 	// The generated per-pixel material map (Data\HD\materials\<stem>_mat.png, vk_png.h), made on first use (main thread,
 	// outside rendering); nullptr when the texture has none or it cannot be read.
@@ -918,6 +920,8 @@ private:
 	bool GrassOn = false;
 	bool MaterialsOn = false;		// RhiEnhancement::MATERIALS / OPENW3D_MATERIALS: generated materials in shading (vk_materials.h)
 	unsigned MaterialTextures = 0;	// textures named so far that have a generated material (logged)
+	bool DetailOn = false;			// RhiEnhancement::DETAIL_TEXTURES / OPENW3D_DETAIL_TEXTURES: close-range detail tiles (vk_detail.h)
+	unsigned DetailTextures = 0;	// textures named so far that get a detail tile (logged)
 	float GroundDetail = 0.0f;		// OPENW3D_GROUND_DETAIL: strength of the fine detail on soil and rock up close
 	float GrassDensity = 30.0f;		// OPENW3D_GRASS_DENSITY: tufts per square metre
 	float GrassDistance = 110.0f;	// OPENW3D_GRASS_DISTANCE (m)
@@ -1412,6 +1416,14 @@ private:
 	void Rt_Update_Particle_Set(void);
 	GpuImage *DrawNormalMap = nullptr;	// this draw's (Prepare_Textures)
 	GpuImage *DrawMaterialMap = nullptr;	// this draw's generated material map (Prepare_Textures, MaterialsOn)
+	// Close-range detail tiles (vk_detail.h, Data\HD\detail\<name>.png), read on first use (main thread, outside rendering);
+	// nullptr when the file is missing or cannot be read. Kept until the device goes (Destroy_Detail_Tiles).
+	GpuImage *Get_Detail_Tile(int tile);
+	void Destroy_Detail_Tiles(void);
+	GpuImage DetailTiles[vkrhi::DETAIL_TILE_COUNT];
+	int DetailTileState[vkrhi::DETAIL_TILE_COUNT] = {};	// 0 not tried, 1 made, -1 none
+	VkSampler DetailSampler = VK_NULL_HANDLE;	// trilinear, 16x anisotropic, repeat
+	GpuImage *DrawDetailTile = nullptr;		// this draw's detail tile (Prepare_Textures, DetailOn)
 	float BumpStrength = 1.0f;	// OPENW3D_BUMP / --bump: generated normal maps on lit surfaces (0 off)
 	VkDeviceSize UniformAlignment = 256;
 	VkPipeline BoundPipeline = VK_NULL_HANDLE;
