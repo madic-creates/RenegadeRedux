@@ -368,6 +368,9 @@ bool Device::Shadow_Ensure_Map(int size)
 		ShadowLayerViews.push_back(layer_view);
 	}
 	ShadowMapSize = size;
+	// Out of UNDEFINED right away, on the open frame's main buffer (no rendering is open at any caller): draws before
+	// the next world pass (menus, the options screen after a live toggle) already name it in their descriptors.
+	Shadow_Init_Layout(Frames[FrameIndex].Main);
 	if (size > 1) {
 		Log("Sun shadow maps: %d x %d per cascade (%.0f MB)%c", size, size, double(size) * size * 2.0 * SHADOW_LAYERS / (1024.0 * 1024.0), 10);
 	}
@@ -578,8 +581,9 @@ void Device::Shadow_Prepare_State(void)
 	ShadowStateView = WorldView;
 }
 
-// The descriptors of ffp.frag name the map (or the 1 x 1 dummy) in GENERAL layout on every world draw, so a new image
-// leaves UNDEFINED before the world pass, even while the pass is off and the map is never sampled.
+// The descriptors of ffp.frag name the map (or the 1 x 1 dummy) in GENERAL layout on every draw, so a new image leaves
+// UNDEFINED as soon as it is made (Shadow_Ensure_Map), even while the pass is off and the map is never sampled. The
+// calls before the world pass and in Shadow_End_World are then no-ops kept as a guard.
 void Device::Shadow_Init_Layout(VkCommandBuffer cmd)
 {
 	if (ShadowMap.Image == VK_NULL_HANDLE || ShadowMap.Initialized) {
