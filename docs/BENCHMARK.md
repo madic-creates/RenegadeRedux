@@ -751,6 +751,8 @@ All improvements of the visual upgrade phase 2 (`docs/plans/2026-12-25-visual-up
 
 Budget raised (user decision 2026-12-26, with VU-10): the running limit is now 3.5 ms per frame on either map; VU-10 may use the headroom.
 
+Sharpening is outside the running total (user decision 2026-12-26): it is a separate user request with its own switch (`--sharpen`, `SharpenStrength`, `ClarityStrength`), not one of VU-01 to VU-20. Its row in the table gives its cost; the running total column leaves it out and names the total with it in brackets.
+
 VU-18 runs inside the HDR tone map pass, which `--visual-defaults` left off at the time (HDR defaulted to off in code): its benches and captures add `--hdr on`. Since 2026-12-25 HDR defaults to on, so later runs need no `--hdr on`. Runs `vu18_<islands|field>_<on|off>` under `build/rrtest/`, copies in `~/renegade-captures/td-170d18/bench/`. The tone map has no row of its own in the `RT profile`; the few extra ALU per pixel do not show in the frame time.
 
 VU-01 is the first RT item that turns the RT lighting pipeline on by itself: with AO on, the RT scene, the surface pass, the lighting rays and the denoise filter run every frame (`Rt_Lighting_On`), so its cost is the whole pipeline, not only the AO rays. VU-02 (RT sun shadows) runs in the same lighting pass and pays only its extra rays on top.
@@ -799,8 +801,8 @@ VU-10 (generated materials, `docs/RHI_DESIGN.md` "Generated materials in shading
 | VU-07 cascaded sun shadow maps (only without ray queries; RT sun shadows win); **non-RT only, not counted** | `--shadow-maps` (on) | 0.10 (3.01 on / 2.90 off, `OPENW3D_RT=0`) | 0.21 (3.30 / 3.09, `OPENW3D_RT=0`) | 1.42 / 2.98 (unchanged) | 2026-12-26 | `943f34f4` |
 | VU-08 screen-space AO (only without the RT AO; needs HDR); **non-RT only, not counted** | `--ssao` (on) | 0.10 (3.11 on / 3.01 off, `OPENW3D_RT=0`) | 0.37 (3.67 / 3.30, `OPENW3D_RT=0`) | 1.42 / 2.98 (unchanged) | 2026-12-26 | `778afc1e` |
 | VU-09 RT water, waterfalls and wet ground (needs ray queries) | `--water` (on, was off) | 0.34 (4.43 on / 4.09 off; water+reflections 0.14, CPU in draws 2.07 vs 1.71, a transient: see the follow-up below the VU-09 paragraph) | 0.00 (5.67 / 5.74, -0.07, noise; no water at the spawn) | 1.76 / 2.98 | 2026-12-26 | `6c67d7de` |
-| Sharpening: Clarity + CAS after the upscaler (also without RT, HDR on or off) | `--sharpen` (on), `SharpenStrength` 45, `ClarityStrength` 40 | 0.34 (pass `sharpen` 0.34; frame 5.77 on / 5.64 off) | 0.34 (pass 0.34; 5.80 / 5.74) | 2.10 / 3.32 | 2026-12-26 | `4b5a105f` + tiled `sharpen.comp` |
-| VU-10 generated materials in shading (per-pixel roughness, metalness, AO from the HD pack's material maps; also without RT) | `--materials` (on) | 0.00 (4.09 on / 4.10 off, noise) | 0.24 (5.67 / 5.42 and 5.67 / 5.43; world raster GPU) | 2.10 / 3.56 (**over** the 3.5 ms limit, after Sharpening) | 2026-12-26 | `555b05f4` |
+| Sharpening: Clarity + CAS after the upscaler (also without RT, HDR on or off) | `--sharpen` (on), `SharpenStrength` 45, `ClarityStrength` 40 | 0.34 (pass `sharpen` 0.34; frame 5.77 on / 5.64 off) | 0.34 (pass 0.34; 5.80 / 5.74) | 1.76 / 2.98 (unchanged; not a VU item, **not counted**, 2.10 / 3.32 with it) | 2026-12-26 | `4b5a105f` + tiled `sharpen.comp` |
+| VU-10 generated materials in shading (per-pixel roughness, metalness, AO from the HD pack's material maps; also without RT) | `--materials` (on) | 0.00 (4.09 on / 4.10 off, noise) | 0.24 (5.67 / 5.42 and 5.67 / 5.43; world raster GPU) | 1.76 / 3.22 (2.10 / 3.56 with Sharpening) | 2026-12-26 | `555b05f4` |
 
 ## BLAS batch at level start (2026-12-26)
 
