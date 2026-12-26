@@ -529,8 +529,23 @@ Where the quality 3 march goes (temporary shader variants, not committed, DLSS 6
 Change: quality 3 uses 6 stretches (twice medium instead of four times), `vk_volumetric_quality.h`. -0.6 ms per frame with DLSS (fog cost 2.20 -> 1.60 ms), -1.5 ms native. Quality 1 and 2 are unchanged.
 
 - Image check (`rrtest.py diff --noise`, DLSS 67 %, two captures of 12 stretches as the noise reference): at most 0.006 % of the pixels above 8/255, mean error at most 0.07, max 44/255 (noise max 48/255). Outside the noise of a static capture (which is nearly zero away from foliage), but the fog itself changes the overview views by a mean error of 14-17 against fog off, so the difference is about 0.5 % of the effect: a different noise pattern of the shared shadow rays, averaged by DLSS and the 3 x 3 upsample.
-- What remains with fog on, at quality 3 new and DLSS: march 0.79, upsample 0.20, clouds (`weather`) 0.11 ms, and the world raster grows by 0.39 ms (0.94 ms native) for every quality level, so it is not the march (td follow-ups for the raster growth and the upsample).
+- What remains with fog on, at quality 3 new and DLSS: march 0.79, upsample 0.20, clouds (`weather`) 0.11 ms, and the world raster grows by 0.39 ms (0.94 ms native) for every quality level, so it is not the march (td follow-ups for the raster growth and the upsample). The raster growth was the clouds, see "Volumetric fog and the world raster" below.
 - Not tried: a lower-resolution froxel march with temporal reprojection. At 0.79 ms the march is no longer the larger part of the fog's cost at user settings.
+
+## Volumetric fog and the world raster (2026-12-26)
+
+The 0.39 ms (DLSS) / 0.94 ms (native) that the world raster grew with `--volumetric-fog on` in the runs above was the sky's cloud layer, not the fog. In the build measured there (`ab028f8`) the clouds were switched on by the fog (`CloudsOn = VolumetricOn` in `vk_weather.cpp`), and they are drawn in the world raster by the sky shader (nine steps through the cloud layer per sky pixel). Since `f7af3774` (VU-03) the clouds have their own option (`--clouds`, on by default), and nothing in the world phase depends on the fog switch any more: `VolumetricOn` is read only by the fog pass, the RT scene decision and the haze skip.
+
+Cross build of main `7ae3b2d`, `rrtest.py bench --seconds 30`, own INI, `--upscaler dlss --render-scale 0.67` (2293x960), `OPENW3D_RT_PROFILE=2`, C&C_Field spawn. Run names `td-9e3bb3_*` under `build/rrtest/`.
+
+| Run | Frame | `fog march` | `fog` + `fog resolve` | `weather` | world raster |
+|---|---:|---:|---:|---:|---:|
+| Fog off, clouds on | 6.74 ms | | | 0.09 ms | 1.08 ms |
+| Fog on (quality 2), clouds on | 8.01 ms | 1.03 ms | 0.27 ms | 0.10 ms | 1.08 ms |
+| Fog off, clouds off | 6.26 ms | | | | 0.71 ms |
+
+- The fog no longer changes the world raster (1.08 ms both ways). Clouds off takes it from 1.08 to 0.71 ms (-0.37 ms), the same amount the fog used to add, and matching the VU-03 row of the visual upgrade table (world raster 0.72 vs 0.33 ms on Field).
+- Nothing removed: the cloud cost is the Clouds option's own, already measured and tuned with VU-03 (twelve steps dropped to nine). Frame times of this day are about 2.5 ms higher than in the runs above at the same settings; compare only within this table.
 
 ## Volumetric fog lamp halos and history (2026-12-26)
 
