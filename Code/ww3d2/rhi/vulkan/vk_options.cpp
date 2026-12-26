@@ -25,6 +25,7 @@
 
 #include "vk_device.h"
 #include "vk_clouds.h"
+#include "vk_shadowmap.h"
 
 #include <algorithm>
 #include <chrono>
@@ -49,7 +50,8 @@ static_assert(int(RhiEnhancement::COUNT) <= 32, "Enhancement_Bit masks hold ever
 
 // In dependency order: CLOUDS before WATER_WEATHER (the weather pass is made for the clouds, vk_weather.cpp), HDR before
 // SMOKE_FIRE (the fire comes with HDR and the smoke pipeline reads FireOn, vk_smoke.cpp). REBUILD_FLAGS and REBUILD_HISTORY
-// are done by Apply_Options itself; REBUILD_TEXTURES by the game (WW3D::_Invalidate_Textures).
+// are done by Apply_Options itself, as REBUILD_SHADOW_MAPS (after the final flag read); REBUILD_TEXTURES by the game
+// (WW3D::_Invalidate_Textures).
 const GroupEntry Groups[] = {
 	{ REBUILD_PARTICLE_LIGHTING, &Device::Rebuild_Particle_Lighting },
 	{ REBUILD_TRACES_ROCKS, &Device::Rebuild_Traces_Rocks },
@@ -231,6 +233,32 @@ bool Device::Rebuild_Grass_Trees(RhiApplyResult &result)
 	return true;
 }
 
+bool Device::Rebuild_Shadow_Maps(RhiApplyResult &result)
+{
+	// Sampler, layouts, shaders and caster pipelines are made at start whatever the option says; only the decision
+	// changes. The world pipelines carry it in their key (bit 1024) and specialization (SHADOW_MAPS, vk_draw.cpp), so
+	// the next draws get matching ones. Going on: the map grows to its real size at the next Shadow_End_World and is
+	// sampled from the frame after. Going off: back to the 1 x 1 dummy the descriptors need, freeing the full map.
+	Read_Shadow_Map_Option();
+	const bool was_active = ShadowMapsActive;
+	const bool wanted = Shadow_Maps_Active(ShadowMapsOption, RtEnabled && RtShadowMode != 0);
+	const bool made = ShadowLayout != VK_NULL_HANDLE && ShadowVertexShader != VK_NULL_HANDLE && ShadowFragmentShader != VK_NULL_HANDLE;
+	const bool failed = wanted && (!made || Test_Fail_Group("shadowmaps"));
+	ShadowMapsActive = wanted && !failed;
+	if (ShadowMapsActive != was_active || failed) {
+		ShadowMapValid = false;
+		ShadowCasters.clear();
+		Shadow_Clear_Static(false);		// the device is idle here
+		if (!ShadowMapsActive && !Shadow_Ensure_Map(1)) {
+			Log("options: shadow map dummy could not be made%c", 10);
+		}
+	}
+	if (ShadowMapsActive != was_active) {
+		Log("options: sun shadow maps %s%c", ShadowMapsActive ? "on" : (ShadowMapsOption ? "off (ray traced sun shadows run)" : "off"), 10);
+	}
+	return Fail_Enhancements(result, failed ? Enhancement_Bit(RhiEnhancement::SHADOW_MAPS) : 0);
+}
+
 void Device::Read_Surface_Flags(void)
 {
 	BumpStrength = Rhi_Get_Enhancement(RhiEnhancement::BUMP_MAPS) ? 1.0f : 0.0f;
@@ -316,6 +344,15 @@ void Device::Apply_Options(RhiApplyResult &result)
 	}
 	Read_Option_Flags();
 	result.rebuilt |= set & REBUILD_FLAGS;
+	// Shadow maps stand in for RT sun shadows, so they follow the option, the RT shadow switch and RtEnabled, which any
+	// group above may have switched (fog, smoke, lights, water).
+	if ((set & REBUILD_SHADOW_MAPS) || RtEnabled != rt_was_enabled) {
+		if (Rebuild_Shadow_Maps(result)) {
+			result.rebuilt |= REBUILD_SHADOW_MAPS;
+		} else {
+			result.failed |= REBUILD_SHADOW_MAPS;
+		}
+	}
 	// A group that switched the RT scene on or off (fog, smoke, lights, water): the world pass targets are re-made, so
 	// SceneStorage follows RtEnabled as after a fresh start (vk_scene.cpp).
 	if ((set & REBUILD_HISTORY) || RtEnabled != rt_was_enabled) {

@@ -382,6 +382,8 @@ public:
 	bool Rebuild_Relight_Pipelines(RhiApplyResult &result);
 	bool Rebuild_Particle_Lighting(RhiApplyResult &result);
 	bool Rebuild_Grass_Trees(RhiApplyResult &result);
+	// Not in the group table: runs after the final flag read, since any group may switch RtEnabled (RT sun shadows win).
+	bool Rebuild_Shadow_Maps(RhiApplyResult &result);
 	// The failure contract: each enhancement in 'failed' (Enhancement_Bit) is switched off in the options and marked in
 	// the result. False when there was one.
 	bool Fail_Enhancements(RhiApplyResult &result, uint32_t failed);
@@ -598,6 +600,7 @@ private:
 	uint64_t ShadowCasterDraws = 0, ShadowFrames = 0;
 	bool Create_Shadow_Resources(void);
 	void Destroy_Shadow_Resources(void);
+	void Read_Shadow_Map_Option(void);	// ShadowMapsOption from the option and OPENW3D_SHADOW_MAPS
 	bool Shadow_Ensure_Map(int size);
 	VkPipeline Shadow_Pipeline(uint32_t stride, uint32_t uv_offset);
 	void Shadow_Record_Caster(VkDeviceSize vertex_offset, uint32_t first_index, uint32_t index_count, int32_t vertex_base, VkIndexType index_type,

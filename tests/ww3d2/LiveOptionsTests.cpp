@@ -87,6 +87,10 @@ int main()
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::SCREEN_SPACE_AO), true) == (REBUILD_FLAGS | REBUILD_HDR | REBUILD_HISTORY));
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::SCREEN_SPACE_AO), false) == (REBUILD_FLAGS | REBUILD_HDR | REBUILD_HISTORY));
 
+	// Sun shadow maps (no ray queries needed): their own group, also on a device without ray queries.
+	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::SHADOW_MAPS), true) == (REBUILD_FLAGS | REBUILD_SHADOW_MAPS));
+	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::SHADOW_MAPS), false) == (REBUILD_FLAGS | REBUILD_SHADOW_MAPS));
+
 	// Fog quality only matters while the fog is on.
 	{
 		RhiOptionState fog_off = a;
@@ -120,11 +124,16 @@ int main()
 		d.rt_ao = false;
 		d.rt_reflections = false;
 		d.rt_relight = false;
-		// RT AO on/off also decides whether SSAO runs (made with the HDR resources, vk_ssao.cpp).
-		CHECK(Live_Rebuild_Set(a, d, true) == (REBUILD_FLAGS | REBUILD_HISTORY | REBUILD_HDR));
+		// RT AO on/off also decides whether SSAO runs (made with the HDR resources, vk_ssao.cpp); RT sun shadows on/off
+		// whether the shadow maps run (they stand in for them, Shadow_Maps_Active).
+		CHECK(Live_Rebuild_Set(a, d, true) == (REBUILD_FLAGS | REBUILD_HISTORY | REBUILD_HDR | REBUILD_SHADOW_MAPS));
 		d.rt_ao = true;
-		CHECK(Live_Rebuild_Set(a, d, true) == (REBUILD_FLAGS | REBUILD_HISTORY));
+		CHECK(Live_Rebuild_Set(a, d, true) == (REBUILD_FLAGS | REBUILD_HISTORY | REBUILD_SHADOW_MAPS));
 		CHECK(Live_Rebuild_Set(a, d, false) == 0);
+
+		RhiOptionState e = a;
+		e.rt_reflections = false;
+		CHECK(Live_Rebuild_Set(a, e, true) == (REBUILD_FLAGS | REBUILD_HISTORY));
 	}
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::VOLUMETRIC_SMOKE), false) == 0);
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::DYNAMIC_LIGHTS), false) == 0);

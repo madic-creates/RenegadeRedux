@@ -50,6 +50,7 @@ enum RhiRebuild : uint32_t {
 	REBUILD_GRASS_TREES = 1u << 11,
 	REBUILD_TEXTURES = 1u << 12,			// WW3D::_Invalidate_Textures (game side)
 	REBUILD_FSR = 1u << 13,
+	REBUILD_SHADOW_MAPS = 1u << 14,			// sun shadow maps on/off (ShadowMapsActive, vk_shadowmap.cpp)
 };
 
 // Groups an enhancement rebuilds when it flips (REBUILD_FLAGS is added by Live_Rebuild_Set). 0: read every frame
@@ -75,6 +76,7 @@ constexpr uint32_t Live_Enhancement_Rebuild(RhiEnhancement which)
 		// SSAO is made with the HDR resources (vk_ssao.cpp, from Create_Hdr_Resources) and applies in place: SceneColor
 		// needs storage usage, which the scene targets re-made with the histories pick up (Ensure_Scene_Targets).
 		case RhiEnhancement::SCREEN_SPACE_AO:    return REBUILD_HDR | REBUILD_HISTORY;
+		case RhiEnhancement::SHADOW_MAPS:        return REBUILD_SHADOW_MAPS;
 		default:                                 return 0;
 	}
 }
@@ -112,6 +114,10 @@ inline uint32_t Live_Rebuild_Set(const RhiOptionState &old_state, const RhiOptio
 		// RT AO on/off also decides whether SSAO runs (made with the HDR resources, vk_ssao.cpp: RT AO wins).
 		if (old_state.rt_ao != new_state.rt_ao) {
 			set |= REBUILD_HDR;
+		}
+		// RT sun shadows on/off decides whether the shadow maps stand in for them (Shadow_Maps_Active, vk_shadowmap.h).
+		if (old_state.rt_shadows != new_state.rt_shadows) {
+			set |= REBUILD_SHADOW_MAPS;
 		}
 	}
 

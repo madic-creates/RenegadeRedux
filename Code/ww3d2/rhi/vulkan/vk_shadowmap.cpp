@@ -100,12 +100,17 @@ float Luma(const D3DCOLORVALUE &c)
 
 } // namespace
 
-bool Device::Create_Shadow_Resources(void)
+void Device::Read_Shadow_Map_Option(void)
 {
 	ShadowMapsOption = Rhi_Get_Enhancement(RhiEnhancement::SHADOW_MAPS);
 	if (const char *env = getenv("OPENW3D_SHADOW_MAPS")) {
 		ShadowMapsOption = atoi(env) != 0;
 	}
+}
+
+bool Device::Create_Shadow_Resources(void)
+{
+	Read_Shadow_Map_Option();
 	ShadowMapsActive = Shadow_Maps_Active(ShadowMapsOption, RtEnabled && RtShadowMode != 0);
 	ShadowMapValid = false;
 
@@ -172,7 +177,7 @@ void Device::Destroy_Shadow_Resources(void)
 	}
 	ShadowLayerViews.clear();
 	if (ShadowMap.View) vkDestroyImageView(Dev, ShadowMap.View, nullptr);
-	if (ShadowMap.Image) vmaDestroyImage(Allocator, ShadowMap.Image, ShadowMap.Allocation);
+	if (ShadowMap.Image) Destroy_Vma_Image(ShadowMap.Image, ShadowMap.Allocation);
 	ShadowMap = GpuImage();
 	ShadowMapSize = 0;
 	if (ShadowVertexShader) vkDestroyShaderModule(Dev, ShadowVertexShader, nullptr);
@@ -340,6 +345,7 @@ bool Device::Shadow_Ensure_Map(int size)
 		ShadowMap = GpuImage();
 		return false;
 	}
+	++LiveImages;		// (freed through Destroy_Vma_Image, deferred or in Destroy_Shadow_Resources)
 	ShadowMap.Format = SHADOW_FORMAT;
 	ShadowMap.Width = ShadowMap.Height = unsigned(size);
 	ShadowMap.Levels = 1;
