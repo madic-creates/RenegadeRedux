@@ -617,7 +617,7 @@ private:
 	GpuImage RtGiTexture;			// render res, RGBA16F: the surface's texture colour (remodulation)
 	float RtGiStrength = 0.0f;		// OPENW3D_RT_GI: indirect lighting strength (0 = off)
 	int RtGiSamples = 4;			// OPENW3D_RT_GI_SAMPLES: rays per pixel
-	float RtGiRange = 30.0f;		// OPENW3D_RT_GI_RANGE: ray length (metres)
+	float RtGiRange = RT_GI_RANGE;	// OPENW3D_RT_GI_RANGE: ray length (metres)
 	int RtGiDebug = 0;				// OPENW3D_RT_GI_DEBUG=1: show the indirect term
 	uint32_t RtGlobalAmbient = 0;	// D3DCOLOR of this frame's global ambient (sky radiance of GI misses)
 	// Ray traced level lighting (vk_raytrace.cpp, rt_relight.comp): the light on prelit level geometry is

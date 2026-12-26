@@ -456,7 +456,7 @@ bool Device::Create_Rt_Resources(void)
 		RtReflectStrength = std::min(std::max(float(atof(reflections)), 0.0f), 2.0f);	// 0 off, 1 default strength
 	}
 	RtReflectDebug = env_int("OPENW3D_RT_REFLECT_DEBUG", 0, 0, 2);
-	RtGiStrength = Rhi_Get_Ray_Traced_GI() ? 1.0f : 0.0f;
+	RtGiStrength = Rhi_Get_Ray_Traced_GI() ? RT_GI_STRENGTH : 0.0f;
 	if (const char *gi = getenv("OPENW3D_RT_GI")) {
 		RtGiStrength = std::min(std::max(float(atof(gi)), 0.0f), 2.0f);	// 0 off, 1 full replacement of the ambient term
 	}

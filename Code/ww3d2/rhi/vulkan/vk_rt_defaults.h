@@ -1,6 +1,6 @@
 #pragma once
 
-// Ray tracing defaults (docs/RHI_DESIGN.md "RT ambient occlusion by default", "RT sun shadows by default"). The CPU reference of
+// Ray tracing defaults (docs/RHI_DESIGN.md "RT ambient occlusion by default", "RT sun shadows by default", "RT indirect light by default"). The CPU reference of
 // what rt_lighting.comp does with the AO and sun shadow terms. Portable, no Vulkan: the tests use it.
 
 #include <algorithm>
@@ -84,5 +84,14 @@ inline float Shadow_Apply(float lit_fraction, float strength)
 {
 	return std::max(1.0f - strength * (1.0f - lit_fraction), RT_SHADOW_FLOOR);
 }
+
+// RT indirect light (RayTracedGI, on by default; OPENW3D_RT_GI overrides the strength, OPENW3D_RT_GI_RANGE the range). Acts on
+// dynamically lit surfaces only (characters, vehicles, doors, the held weapon): rt_gi.comp replaces their constant ambient term
+// with the light gathered from the scene, rt_gi_apply.comp adds the change x strength. Prelit level geometry keeps its bake.
+// Strength: 0 = off, 1 = the gathered light fully replaces the ambient term (the shader's floors keep at least 60 % of it).
+constexpr float RT_GI_STRENGTH = 1.0f;
+// Range: how far a gather ray looks (metres). 30 m crosses the largest Renegade interior (barracks hall, refinery) so a soldier
+// in a room takes the colour of its lit walls and doorway; beyond that the sky term (global ambient) stands in.
+constexpr float RT_GI_RANGE = 30.0f;
 
 } // namespace vkrhi

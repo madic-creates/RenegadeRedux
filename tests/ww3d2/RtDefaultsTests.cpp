@@ -81,6 +81,12 @@ int main()
 	// The shader keeps the darkening, not the factor: the cap on the mask's shadow term is 1 - floor.
 	Check(Rt_Shadow_Max() == 1.0f - RT_SHADOW_FLOOR, "Rt_Shadow_Max == 1 - RT_SHADOW_FLOOR");
 
+	// RT indirect light (VU-06): on by default for dynamically lit surfaces (characters, vehicles, doors). The strength scales the
+	// change of the ambient term (0 = off, 1 = the gathered light fully replaces it); the range reaches across a Renegade room.
+	Check(RT_GI_STRENGTH > 0.0f && RT_GI_STRENGTH <= 1.0f, "RT_GI_STRENGTH in (0, 1]");
+	Check(RT_GI_RANGE >= 10.0f, "RT_GI_RANGE >= 10 metres");
+	Check(RT_GI_RANGE <= 200.0f, "RT_GI_RANGE <= 200 metres (OPENW3D_RT_GI_RANGE clamp)");
+
 	if (Failures == 0) {
 		std::cout << "RtDefaultsTests: all passed\n";
 	}
