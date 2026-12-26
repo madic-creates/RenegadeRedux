@@ -106,6 +106,29 @@ inline float Particle_Raster_Glow(float sun_luma, float sun_term)
 	return std::min(share * (std::min(sun_term, PARTICLE_SUN_TERM_MAX) - 1.0f) * PARTICLE_GLOW, PARTICLE_GLOW_MAX);
 }
 
+// RT particle light (ffp_particle.vert, keep in step): the luma that light at a sprite is measured against (the authored
+// look). In full sun the sun is PARTICLE_SUN_SHARE of it; a dim sun or none keeps the full sun's reference, so the level's
+// lights count the same at night.
+inline float Particle_Rt_Reference_Luma(float sun_luma)
+{
+	const float s = sun_luma == sun_luma ? sun_luma : 0.0f;
+	return std::max(s, PARTICLE_FULL_SUN_LUMA) / PARTICLE_SUN_SHARE;
+}
+
+// RT particle light: the factor on a sprite's colour. sun_visible: 1 if the shadow ray towards the sun missed, 0 if it hit;
+// local_luma: luma of the level's lights at the sprite. The sun's share (as Particle_Raster_Light) goes in shadow, the rest
+// (the sky) stays; the device's global ambient is no measure of the sky (W3D keeps D3DRS_AMBIENT white). Unshadowed in full
+// sun with no lamps: 1. In PARTICLE_LIGHT_MIN..PARTICLE_SUN_TERM_MAX; NaN inputs count as no sun, sunlit, no lamps.
+inline float Particle_Rt_Base(float sun_luma, float sun_visible, float local_luma)
+{
+	const float sun = sun_luma > 0.0f ? sun_luma : 0.0f;
+	const float v = sun_visible == sun_visible ? std::min(std::max(sun_visible, 0.0f), 1.0f) : 1.0f;
+	const float local = local_luma > 0.0f ? local_luma : 0.0f;
+	const float share = PARTICLE_SUN_SHARE * std::min(sun / PARTICLE_FULL_SUN_LUMA, 1.0f);
+	const float base = 1.0f - share * (1.0f - v) + local / Particle_Rt_Reference_Luma(sun);
+	return std::min(std::max(base, PARTICLE_LIGHT_MIN), PARTICLE_SUN_TERM_MAX);
+}
+
 enum ParticleLightMode
 {
 	PARTICLE_LIGHT_NONE = 0,

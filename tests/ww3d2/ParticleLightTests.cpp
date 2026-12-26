@@ -100,6 +100,21 @@ int main()
 	Expect(Particle_Light_Mode(true, false, false) == PARTICLE_LIGHT_NONE, "OPENW3D_PARTICLE_LIGHT=0");
 	Expect(Particle_Light_Mode(true, true, false) == PARTICLE_LIGHT_NONE, "OPENW3D_PARTICLE_LIGHT=0, RT");
 
+	// RT particle light (ffp_particle.vert): a fixed sun share instead of the white global ambient as sky.
+	Near(Particle_Rt_Base(0.6f, 1.0f, 0.0f), 1.0f, "RT: unshadowed in full sun is the authored look");
+	Expect(Particle_Rt_Base(0.6f, 0.0f, 0.0f) < 0.45f, "RT: sun shadow darkens clearly (white ambient gave 0.66)");
+	Near(Particle_Rt_Base(0.6f, 0.0f, 0.0f), 1.0f - PARTICLE_SUN_SHARE, "RT: shadowed keeps the sky share");
+	Expect(Particle_Rt_Base(0.2f, 0.0f, 0.0f) > Particle_Rt_Base(0.6f, 0.0f, 0.0f), "RT: a dim sun shades less");
+	Near(Particle_Rt_Base(0.0f, 0.0f, 0.0f), 1.0f, "RT: no sun, no lights: unchanged");
+	Expect(Particle_Rt_Base(0.0f, 0.0f, 0.3f) > 1.2f, "RT: no sun, a lamp brightens");
+	Expect(Particle_Rt_Base(0.6f, 0.0f, 0.3f) > Particle_Rt_Base(0.6f, 0.0f, 0.0f), "RT: a lamp lights shadowed smoke");
+	Near(Particle_Rt_Base(0.6f, 1.0f, 9.0f), PARTICLE_SUN_TERM_MAX, "RT: cap");
+	Expect(Particle_Rt_Base(9.0f, 0.0f, 0.0f) >= PARTICLE_LIGHT_MIN, "RT: floor");
+	Near(Particle_Rt_Base(NAN, NAN, NAN), 1.0f, "RT: NaN: unchanged");
+	Near(Particle_Rt_Reference_Luma(0.2f), PARTICLE_FULL_SUN_LUMA / PARTICLE_SUN_SHARE, "RT: dim sun: fixed reference");
+	Near(Particle_Rt_Reference_Luma(0.0f), PARTICLE_FULL_SUN_LUMA / PARTICLE_SUN_SHARE, "RT: no sun: fixed reference");
+	Near(Particle_Rt_Reference_Luma(0.7f), 1.0f, "RT: bright sun: sun is its share of the reference");
+
 	if (Failures == 0) {
 		std::cout << "particle light tests passed\n";
 	}

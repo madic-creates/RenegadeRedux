@@ -717,8 +717,12 @@ when the device is created, so a change applies after a restart.
     alpha-blended draws, colour for additive ones.
   - **Lighting** (alpha-blended, unlit, normal-less draws: smoke, dust): the `ffp_particle.vert` variant
     scales the colour by the light at the vertex, relative to an unshadowed sunlit spot, clamped
-    0.25..1.5. The light is sky (global ambient) + the sun with one ray query + the level's lights from
-    the light grid. The ray tests against this frame slot's TLAS from `FRAME_COUNT` frames ago; it is
+    0.25..1.5. The sun has a fixed share of that spot's light (`PARTICLE_SUN_SHARE` 0.7, smaller for a
+    dim sun) and loses it where one ray query towards it hits; the rest (sky) always stays. The level's
+    lights from the light grid add their luma relative to a reference of `max(sun luma, 0.45) / 0.7`
+    (`Particle_Rt_Base`, `Particle_Rt_Reference_Luma` in `vk_particle_light.h`). The global ambient is no
+    sky estimate: W3D keeps `D3DRS_AMBIENT` white, so as sky it made the sun's ray change little (shadowed
+    smoke 0.66 instead of 0.3 on C&C_Field). The ray tests against this frame slot's TLAS from `FRAME_COUNT` frames ago; it is
     rebuilt only after the world pass, so particles after `Rt_End_World` are not lit. The descriptors
     are set 1 of `ParticlePipelineLayout`, written in `Rt_Begin_Frame`. Additive effects (fire, muzzle
     flashes) are emissive and stay as they are.

@@ -4,8 +4,10 @@
 
 // The fixed-function vertex stage for blended particles (soft particles option, ray tracing on): their
 // colour is scaled by the light at the vertex, relative to an unshadowed sunlit spot (the look they were
-// authored for): sky (global ambient) + the sun with one shadow ray against this slot's TLAS (built two
-// frames ago) + the level's lights from the light grid (no shadows).
+// authored for): the sun's fixed share with one shadow ray against this slot's TLAS (built two frames ago),
+// the rest (sky) always, + the level's lights from the light grid (no shadows). The global ambient is no sky
+// estimate: W3D keeps D3DRS_AMBIENT white and puts the ambient in its lights. Particle_Rt_Base and
+// Particle_Rt_Reference_Luma in vk_particle_light.h are the reference (tests/ww3d2/ParticleLightTests.cpp).
 
 #define LIT_PARTICLES 1
 
@@ -36,20 +38,28 @@ float Particle_Luma(vec3 c)
 	return dot(c, vec3(0.299, 0.587, 0.114));
 }
 
+const float PARTICLE_SUN_SHARE = 0.7;		// vk_particle_light.h
+const float PARTICLE_FULL_SUN_LUMA = 0.45;
+
+float Particle_Rt_Reference_Luma(float sun_luma)
+{
+	return max(sun_luma, PARTICLE_FULL_SUN_LUMA) / PARTICLE_SUN_SHARE;
+}
+
 vec3 Particle_Light(vec3 view_position)
 {
 	vec3 world = (inverse_view * vec4(view_position, 1.0)).xyz;
-	vec3 sky = particle_ambient.rgb;
-	vec3 reference = sky + (particle_sun.w > 0.5 ? rt_sun_color.rgb : vec3(0.0));
-	vec3 light = sky;
+	float sun_luma = particle_sun.w > 0.5 ? max(Particle_Luma(rt_sun_color.rgb), 0.0) : 0.0;
+	float sun_visible = 1.0;
+	vec3 light = vec3(0.0);		// the level's lights
 	if (particle_sun.w > 0.5) {
 		rayQueryEXT q;
 		rayQueryInitializeEXT(q, particle_scene, gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsOpaqueEXT, 0xF7u, world, 0.05,
 			particle_sun.xyz, 10000.0);
 		while (rayQueryProceedEXT(q)) {
 		}
-		if (rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT) {
-			light += rt_sun_color.rgb;
+		if (rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionNoneEXT) {
+			sun_visible = 0.0;
 		}
 	}
 	if (rt_grid_dims.x > 0) {
@@ -71,7 +81,9 @@ vec3 Particle_Light(vec3 view_position)
 			}
 		}
 	}
-	float base = clamp(Particle_Luma(light) / max(Particle_Luma(reference), 0.05), 0.25, 1.5);
+	float reference = Particle_Rt_Reference_Luma(sun_luma);
+	float share = PARTICLE_SUN_SHARE * min(sun_luma / PARTICLE_FULL_SUN_LUMA, 1.0);
+	float base = clamp(1.0 - share * (1.0 - sun_visible) + Particle_Luma(light) / reference, 0.25, 1.5);
 	// Dynamic lights (muzzle flashes, explosions; after the level's lights, unshadowed): coloured,
 	// relative to the same reference, so a blast lights the smoke around it.
 	vec3 flash = vec3(0.0);
@@ -84,7 +96,7 @@ vec3 Particle_Light(vec3 view_position)
 			flash += l.color.rgb * clamp((l.color.w - d) / max(l.color.w - l.position.w, 1e-3), 0.0, 1.0);
 		}
 	}
-	return min(vec3(base) + flash / max(Particle_Luma(reference), 0.05), vec3(max(base, 1.35)));
+	return min(vec3(base) + flash / reference, vec3(max(base, 1.35)));
 }
 
 #include "ffp_vert_body.glsl"
