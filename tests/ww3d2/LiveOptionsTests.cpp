@@ -37,6 +37,11 @@ static RhiOptionState Flipped(RhiEnhancement which)
 	return s;
 }
 
+// Fake environments for Env_Forces.
+static const char *Env_Zero(const char *) { return "0"; }
+static const char *Env_Unset(const char *) { return nullptr; }
+static const char *Env_Empty(const char *) { return ""; }
+
 static bool Has(uint32_t set, uint32_t bits)
 {
 	return (set & bits) == bits;
@@ -151,6 +156,41 @@ int main()
 	CHECK(Live_Upscaler_Possible(int(RhiUpscaler::FSR), false) == true);
 	CHECK(Live_Upscaler_Possible(int(RhiUpscaler::TAAU), false) == true);
 	CHECK(Live_Upscaler_Possible(int(RhiUpscaler::NONE), false) == true);
+
+	// Options forced by the command line: one entry per key.
+	{
+		RhiForcedOptions f;
+		CHECK(!f.Has("Hdr"));
+		CHECK(f.Count() == 0);
+		f.Mark("Hdr");
+		CHECK(f.Has("Hdr"));
+		CHECK(!f.Has("Grass"));
+		f.Mark("Hdr");
+		CHECK(f.Count() == 1);
+		f.Mark("Grass");
+		CHECK(f.Has("Grass"));
+		CHECK(f.Count() == 2);
+		f.Mark(nullptr);
+		CHECK(f.Count() == 2);
+		CHECK(!f.Has(nullptr));
+		// Keys are compared by text, not by pointer.
+		char key[] = "Grass";
+		CHECK(f.Has(key));
+	}
+
+	// An environment variable forces an option when it is set and not empty, whatever its value.
+	CHECK(Env_Forces("OPENW3D_HDR", Env_Zero) == true);
+	CHECK(Env_Forces("OPENW3D_HDR", Env_Unset) == false);
+	CHECK(Env_Forces("OPENW3D_HDR", Env_Empty) == false);
+	CHECK(Env_Forces(nullptr, Env_Zero) == false);
+
+	// The value a forced switch shows: as the device reads it (a number, > 0 is on).
+	CHECK(Env_Switch_On("1", false) == true);
+	CHECK(Env_Switch_On("0", true) == false);
+	CHECK(Env_Switch_On("1.5", false) == true);
+	CHECK(Env_Switch_On("0.5", false) == true);
+	CHECK(Env_Switch_On(nullptr, true) == true);
+	CHECK(Env_Switch_On(nullptr, false) == false);
 
 	if (Failures != 0) {
 		std::printf("%d failure(s)\n", Failures);

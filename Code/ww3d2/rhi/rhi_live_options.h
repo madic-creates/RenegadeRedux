@@ -7,6 +7,8 @@
 #include "rhi_enhancements.h"
 
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
 
 // How the world pass gets from the render resolution to the back buffer (Vulkan backend, Rhi_Set_Upscaler in rhi.h).
 //   NONE: bilinear blit, no jitter. TAAU: built-in temporal upscaler (jitter + motion vectors).
@@ -129,4 +131,56 @@ inline uint32_t Live_Rebuild_Set(const RhiOptionState &old_state, const RhiOptio
 constexpr bool Live_Upscaler_Possible(int upscaler, bool streamline_loaded)
 {
 	return upscaler != int(RhiUpscaler::DLSS) || streamline_loaded;
+}
+
+// Options a command-line flag forced for this run (keyed by INI key, cUserOptions). Their dialog controls are greyed
+// out and closing the options neither writes them to the INI nor changes them. Keys must outlive the set (string
+// literals or RhiEnhancementTable entries); they are compared by text.
+class RhiForcedOptions
+{
+public:
+	void Mark(const char *ini_key)
+	{
+		if (ini_key == nullptr || Has(ini_key) || KeyCount >= MAX_KEYS) {
+			return;
+		}
+		Keys[KeyCount++] = ini_key;
+	}
+
+	bool Has(const char *ini_key) const
+	{
+		if (ini_key == nullptr) {
+			return false;
+		}
+		for (int i = 0; i < KeyCount; ++i) {
+			if (std::strcmp(Keys[i], ini_key) == 0) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	int Count() const { return KeyCount; }
+
+private:
+	static constexpr int MAX_KEYS = 64;
+	const char *Keys[MAX_KEYS] = {};
+	int KeyCount = 0;
+};
+
+// Whether an environment variable forces its option: set and not empty (any value, "0" included).
+inline bool Env_Forces(const char *env_name, const char *(*get_env)(const char *))
+{
+	if (env_name == nullptr || get_env == nullptr) {
+		return false;
+	}
+	const char *value = get_env(env_name);
+	return value != nullptr && value[0] != 0;
+}
+
+// The on/off value of an environment switch as the device reads it (a number; above 0 is on, so a strength such as
+// OPENW3D_BUMP=1.5 counts as on); fallback when the variable is not set.
+inline bool Env_Switch_On(const char *text, bool fallback)
+{
+	return text != nullptr ? std::atof(text) > 0.0 : fallback;
 }
