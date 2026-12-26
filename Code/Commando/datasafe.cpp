@@ -37,6 +37,7 @@
 #include "always.h"
 #include "crandom.h"
 #include "datasafe.h"
+#include "datasafefault.h"
 #include "vector.h"
 
 #include <malloc.h>
@@ -569,7 +570,7 @@ void GenericDataSafeClass::Encrypt(void *data, int size, unsigned int key, bool 
 		}
 	} else {
 		for (int i = 0 ; i < (size / 4) ; i++) {
-			*data_ptr ^= key;
+			*data_ptr++ ^= key;
 		}
 	}
 }
@@ -1212,8 +1213,12 @@ void GenericDataSafeClass::Free_Handle_ID(int list, int id)
  *=============================================================================================*/
 void GenericDataSafeClass::Say_Security_Fault(void)
 {
+	const DataSafeFaultReport report = Select_Data_Safe_Fault_Report(cNetwork::I_Am_Server(), cNetwork::I_Am_Client());
+	if (report == DataSafeFaultReport::None) {
+		return;
+	}
 	WideStringClass text(TRANSLATION(IDS_DATASAFE_DETECTED_TAMPERING), true);
-	if (cNetwork::I_Am_Server()) {
+	if (report == DataSafeFaultReport::Host) {
 		text += U_CHAR("Host");
 		cScTextObj *event_obj = new cScTextObj;
 		event_obj->Init(text, TEXT_MESSAGE_PUBLIC, false, HOST_TEXT_SENDER, -1);
