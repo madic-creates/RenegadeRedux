@@ -1048,6 +1048,12 @@ VkResult Device::Build_Ffp_Pipeline(const vkrhi::FfpPipelineDesc &desc, VkPipeli
 	// the world image is a float target. Taken from the desc alone, so pipeline manifests stay valid.
 	const bool hdr_world = color_format == VK_FORMAT_R16G16B16A16_SFLOAT;
 	const bool ao_share = hdr_world && !blend;
+	// Additive blends (DESTBLEND ONE, op ADD, SRCBLEND ONE or SRCALPHA) into the world image: glow overlays among them raise the
+	// share under them (ffp.frag ADD_SHARE, vk_rt_defaults.h Ao_Overlay_Weight). SRCALPHA becomes ONE with the shader
+	// multiplying by alpha, so the alpha is free for the weight.
+	const bool additive_op = Blend_Op(blend_op) == VK_BLEND_OP_ADD;
+	const int add_share = !hdr_world || !blend || dest_blend != D3DBLEND_ONE || !additive_op ? 0 :
+		src_blend == D3DBLEND_ONE ? 1 : (src_blend == D3DBLEND_SRCALPHA ? 2 : 0);
 
 	VertexLayout vertex_layout = Decode_FVF(fvf);
 	VkVertexInputBindingDescription vertex_bindings[4] = {
@@ -1124,8 +1130,11 @@ VkResult Device::Build_Ffp_Pipeline(const vkrhi::FfpPipelineDesc &desc, VkPipeli
 		}
 		if (hdr_world) {
 			attachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
-			attachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+			attachment.dstAlphaBlendFactor = add_share != 0 ? VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA : VK_BLEND_FACTOR_ONE;
 			attachment.alphaBlendOp = VK_BLEND_OP_ADD;
+			if (add_share == 2) {
+				attachment.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;		// (the shader multiplied by alpha)
+			}
 		}
 	}
 	attachment.colorWriteMask = desc.ColorWrite & 0xF;
@@ -1161,14 +1170,14 @@ VkResult Device::Build_Ffp_Pipeline(const vkrhi::FfpPipelineDesc &desc, VkPipeli
 		vertex_shader, "main", nullptr };
 	// Sun shadow maps (shadow_map.glsl), generated materials and detail tiles (ffp.frag): specialization constants 0, 1 and 2,
 	// so pipelines without them stay as they were (the lean variant keeps its registers while they are off). 3: the emissive
-	// share in the world image's alpha (AO_SHARE).
-	const VkBool32 fragment_constants[4] = { shadow_maps_on ? VK_TRUE : VK_FALSE, materials_on ? VK_TRUE : VK_FALSE, detail_on ? VK_TRUE : VK_FALSE,
-		ao_share ? VK_TRUE : VK_FALSE };
-	const VkSpecializationMapEntry fragment_entries[4] = { { 0, 0, sizeof(VkBool32) }, { 1, sizeof(VkBool32), sizeof(VkBool32) },
-		{ 2, 2 * sizeof(VkBool32), sizeof(VkBool32) }, { 3, 3 * sizeof(VkBool32), sizeof(VkBool32) } };
-	const VkSpecializationInfo fragment_specialization = { 4, fragment_entries, sizeof(fragment_constants), fragment_constants };
+	// share in the world image's alpha (AO_SHARE). 4: additive overlays and that share (ADD_SHARE, an int).
+	const uint32_t fragment_constants[5] = { shadow_maps_on ? VK_TRUE : VK_FALSE, materials_on ? VK_TRUE : VK_FALSE, detail_on ? VK_TRUE : VK_FALSE,
+		ao_share ? VK_TRUE : VK_FALSE, uint32_t(add_share) };
+	const VkSpecializationMapEntry fragment_entries[5] = { { 0, 0, sizeof(VkBool32) }, { 1, sizeof(VkBool32), sizeof(VkBool32) },
+		{ 2, 2 * sizeof(VkBool32), sizeof(VkBool32) }, { 3, 3 * sizeof(VkBool32), sizeof(VkBool32) }, { 4, 4 * sizeof(VkBool32), sizeof(int32_t) } };
+	const VkSpecializationInfo fragment_specialization = { 5, fragment_entries, sizeof(fragment_constants), fragment_constants };
 	stages[1] = { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT,
-		fragment_shader, "main", (shadow_maps_on || materials_on || detail_on || ao_share) ? &fragment_specialization : nullptr };
+		fragment_shader, "main", (shadow_maps_on || materials_on || detail_on || ao_share || add_share != 0) ? &fragment_specialization : nullptr };
 	stages[2] = { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT, PnControlShader, "main", nullptr };
 	stages[3] = { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT, PnEvalShader, "main", nullptr };
 
@@ -1818,6 +1827,10 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 	} else if ((vs & VS_LIGHTING) == 0 && RenderStates[D3DRS_ALPHABLENDENABLE] == 0 && Textures[0] != nullptr &&
 			Textures[0]->GetType() == D3DRTYPE_TEXTURE && static_cast<Texture *>(Textures[0])->Glow) {
 		c.particle_params.w = 1.0f;		// an unlit lamp or screen picture: all its own light, AO spares it (ffp.frag AO_SHARE)
+	} else if (RenderStates[D3DRS_ALPHABLENDENABLE] != 0 && RenderStates[D3DRS_DESTBLEND] == D3DBLEND_ONE && Textures[0] != nullptr &&
+			Textures[0]->GetType() == D3DRTYPE_TEXTURE && (static_cast<Texture *>(Textures[0])->Glow ||
+			static_cast<Texture *>(Textures[0])->SelfLit || static_cast<Texture *>(Textures[0])->Halo)) {
+		c.particle_params.w = 1.0f;		// an additive glow overlay (lamp halo, screen or panel glow): AO spares it (ffp.frag ADD_SHARE)
 	}
 	c.ps_flags = { RenderStates[D3DRS_ALPHATESTENABLE] ? int(RenderStates[D3DRS_ALPHAFUNC]) : 0, fog ? 1 : 0,
 				   RenderStates[D3DRS_SPECULARENABLE] ? 1 : 0, Debug_Draw() ? 1 : 0 };

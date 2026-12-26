@@ -41,6 +41,10 @@ layout(constant_id = 2) const bool DETAIL = false;
 // (ssao_apply.comp, rt_composite.comp) leave self-lit surfaces alone (vk_rt_defaults.h Ao_Share_Alpha). Blended draws keep
 // the alpha under them (their pipelines blend alpha with ZERO, ONE).
 layout(constant_id = 3) const bool AO_SHARE = false;
+// Additive glow overlays in the HDR world image (vk_draw.cpp, vk_rt_defaults.h Ao_Overlay_Weight): 0 off, 1 the pipeline adds the
+// colour as it is (SRCBLEND ONE), 2 it added colour x alpha (SRCBLEND SRCALPHA, turned into ONE: the shader multiplies). The alpha
+// then carries the overlay's weight (blended ZERO, ONE_MINUS_SRC_ALPHA into the share under it); 0 for draws not marked as glows.
+layout(constant_id = 4) const int ADD_SHARE = 0;
 
 // D3DTA_*
 const int TA_DIFFUSE = 0;
@@ -962,6 +966,12 @@ void main()
 	out_color = color;
 	if (AO_SHARE) {
 		out_color.a = 1.0 - emissive_share;		// (vk_rt_defaults.h Ao_Share_Alpha; alpha test and blending are done with it)
+	}
+	if (ADD_SHARE != 0) {
+		if (ADD_SHARE == 2) {
+			out_color.rgb *= out_color.a;
+		}
+		out_color.a = particle_params.w > 0.5 ? clamp(max(out_color.r, max(out_color.g, out_color.b)) * 0.9, 0.0, 1.0) : 0.0;	// (Ao_Overlay_Weight)
 	}
 	out_motion = vec4(in_motion, vs_flags.w != 0 ? 0.75 : 1.0);		// (0.75: a thing that moves, no traces on it)
 #ifdef ROCK

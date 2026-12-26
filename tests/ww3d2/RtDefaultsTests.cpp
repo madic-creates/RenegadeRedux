@@ -134,6 +134,20 @@ int main()
 	Check(Ao_Spare(0.4f, 1.0f) == 1.0f, "share 1: no darkening");
 	Check(std::fabs(Ao_Spare(0.4f, 0.5f) - 0.7f) < 1e-5f, "share 0.5: half the darkening");
 	Check(Ao_Spare(Ao_Apply(1.0f, RT_AO_STRENGTH), 0.0f) == RT_AO_FLOOR, "the floor holds without emissive light");
+	// Additive glow overlays raise the share of the pixel under them by their own weight (as the reactive mask would).
+	Check(Ao_Overlay_Weight(0.0f) == 0.0f, "black overlay: no weight");
+	Check(std::fabs(Ao_Overlay_Weight(0.5f) - 0.5f * AO_OVERLAY_SCALE) < 1e-6f, "weight = brightest channel x scale");
+	Check(Ao_Overlay_Weight(3.0f) == 1.0f && Ao_Overlay_Weight(-1.0f) == 0.0f, "weight clamped to 0..1");
+	Check(Ao_Overlay_Alpha(0.8f, 0.0f) == 0.8f, "weight 0: alpha kept");
+	Check(Ao_Overlay_Alpha(0.8f, 1.0f) == 0.0f, "weight 1: all emissive");
+	Check(Ao_Overlay_Alpha(0.0f, 0.5f) == 0.0f, "the clear stays 0 (sky)");
+	{
+		const float factor = 0.4f, share = 0.25f, weight = 0.6f;
+		const float masked = factor + (1.0f - factor) * weight;		// ssao_apply.comp: mix(factor, 1, reactive), before the share
+		const float via_mask = Ao_Spare(masked, share);
+		const float via_alpha = Ao_Spare(factor, Ao_Share_From_Alpha(Ao_Overlay_Alpha(Ao_Share_Alpha(share), weight)));
+		Check(std::fabs(via_mask - via_alpha) < 1e-5f, "overlay weight in the alpha spares as the reactive mask does");
+	}
 
 	if (Failures == 0) {
 		std::cout << "RtDefaultsTests: all passed\n";

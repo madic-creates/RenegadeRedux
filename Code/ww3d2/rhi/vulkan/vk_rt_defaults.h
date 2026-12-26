@@ -119,6 +119,23 @@ inline float Ao_Spare(float factor, float share)
 	return factor + (1.0f - factor) * share;
 }
 
+// Additive glow overlays (lamp halos, screen and panel glows blended with DESTBLEND ONE over a surface): their light is their
+// own, so they raise the share of the pixel under them, with or without a temporal upscaler's reactive mask. The weight is
+// the reactive mask's (brightest channel of what the overlay adds x OPENW3D_REACTIVE_SCALE's default); the overlay's pipeline
+// blends the alpha with ZERO, ONE_MINUS_SRC_ALPHA, so the share's complement shrinks by it: Ao_Spare then gives exactly
+// mix(factor, 1, weight) on top of the surface's own share, as the AO passes do with the mask (ffp.frag ADD_SHARE).
+constexpr float AO_OVERLAY_SCALE = 0.9f;
+
+inline float Ao_Overlay_Weight(float added_max)
+{
+	return std::min(std::max(added_max * AO_OVERLAY_SCALE, 0.0f), 1.0f);
+}
+
+inline float Ao_Overlay_Alpha(float alpha_under, float weight)
+{
+	return alpha_under * (1.0f - weight);
+}
+
 // RT sun shadows (RayTracedShadows, on by default; OPENW3D_RT_SHADOW_STRENGTH overrides the strength).
 // Strength: how much of a prelit surface's colour a fully blocked sun removes (the engine's baked lighting does not say how much
 // of it came from the sun, so this is a guess; 0.5 before VU-02 left dynamic shadows on sunlit ground washed out).
