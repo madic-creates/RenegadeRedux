@@ -629,7 +629,7 @@ private:
 	GpuImage RtRelight[2];			// render res, RGBA16F: rgb light (FFP units), a view distance (-1: not relit)
 	GpuImage RtRelightBaked;		// render res, RGBA16F: rgb baked light (vertex colour)
 	float RtRelightStrength = 0.0f;	// OPENW3D_RT_RELIGHT: 0 off, 1 full replacement of the bake
-	int RtRelightSamples = 4;		// OPENW3D_RT_RELIGHT_SAMPLES: bounce rays per pixel (2 with a temporal upscaler)
+	int RtRelightSamples = RT_RELIGHT_SAMPLES;	// OPENW3D_RT_RELIGHT_SAMPLES: bounce rays per pixel (1 with a temporal upscaler, Rt_Relight_Samples)
 	float RtRelightBump = 8.0f;		// OPENW3D_RT_RELIGHT_BUMP: surface detail from the textures (0 off)
 	int RtRelightDebug = 0;			// OPENW3D_RT_RELIGHT_DEBUG: 1 light, 2 new / baked ratio
 	float SunColor[3] = { 1.0f, 1.0f, 1.0f };	// SetSunColor

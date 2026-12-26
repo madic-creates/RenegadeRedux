@@ -93,9 +93,9 @@ int main()
 	Check(Rt_Gi_Samples(true, 3) == 3, "Rt_Gi_Samples override wins");
 
 	// RT level relighting (VU-06, user decision 2026-12-26): on by default with GI so prelit walls and floors take the light of
-	// doorways and lamps. Strength 0..1 (1 = the bake fully replaced); two bounce rays under an upscaler, four without.
+	// doorways and lamps. Strength 0..1 (1 = the bake fully replaced); one bounce ray under an upscaler, four without.
 	Check(RT_RELIGHT_STRENGTH > 0.0f && RT_RELIGHT_STRENGTH <= 1.0f, "RT_RELIGHT_STRENGTH in (0, 1]");
-	Check(Rt_Relight_Samples(true, 0) == 2, "Rt_Relight_Samples(temporal) == 2");
+	Check(Rt_Relight_Samples(true, 0) == 1, "Rt_Relight_Samples(temporal) == 1");
 	Check(Rt_Relight_Samples(false, 0) == 4, "Rt_Relight_Samples(no upscaler) == 4");
 	Check(Rt_Relight_Samples(false, 1) == 1, "Rt_Relight_Samples override wins");
 

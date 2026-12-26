@@ -113,9 +113,10 @@ inline int Rt_Gi_Samples(bool temporal, int override_samples)
 // only touches dynamically lit surfaces (characters, vehicles, the held weapon) and was not visible.
 // Strength: 0 = the bake, 1 = the bake fully replaced (exposure-matched to the bake, rt_relight_apply.comp).
 constexpr float RT_RELIGHT_STRENGTH = 1.0f;
-// Bounce rays per pixel: two under a temporal upscaler, four without.
+// Bounce rays per pixel: one under a temporal upscaler, four without. One ray against two under DLSS 67 % measured 52-60 dB
+// PSNR on the interior views (mean error below 0.3 / 255, invisible) and saves 0.30 ms of relight rays at Field.
 constexpr int RT_RELIGHT_SAMPLES = 4;
-constexpr int RT_RELIGHT_SAMPLES_TEMPORAL = 2;
+constexpr int RT_RELIGHT_SAMPLES_TEMPORAL = 1;
 
 // temporal: a temporal upscaler is selected; override_samples: OPENW3D_RT_RELIGHT_SAMPLES (0 = not set).
 inline int Rt_Relight_Samples(bool temporal, int override_samples)
