@@ -270,6 +270,12 @@ const size_t RT_MAX_EMISSIVE_LIGHTS = 24;		// emissive surfaces (after the dynam
 
 } // namespace
 
+// For vk_shadowmap.cpp (alpha-tested shadow casters).
+bool Fvf_Texcoord_Offset(DWORD fvf, DWORD set, uint32_t &offset)
+{
+	return Rt_Texcoord_Offset(fvf, set, offset);
+}
+
 
 VkDeviceAddress Device::Rt_Address(VkBuffer buffer) const
 {
@@ -857,43 +863,16 @@ bool Device::Rt_Record_Draw(D3DPRIMITIVETYPE type, INT base_vertex, UINT min_ind
 		dynamic_lit, DrawLevel && !transient);
 	record.Mask = instance_class.Mask;
 	record.Custom = instance_class.Custom;
-	if (dynamic_lit && SunValid && RenderStates[D3DRS_LIGHTING] != 0) {
+	if (dynamic_lit) {
 		// The engine only adds the sun to the lights of objects that are in the sun (not indoors).
-		// Without it there is no sunlight on the surface to take away.
-		for (int i = 0; i < 8; ++i) {
-			const D3DLIGHT9 &light = Lights[i];
-			if (!LightEnabled[i] || light.Type != D3DLIGHT_DIRECTIONAL) {
-				continue;
-			}
-			const float length = std::sqrt(light.Direction.x * light.Direction.x + light.Direction.y * light.Direction.y + light.Direction.z * light.Direction.z);
-			if (length > 1e-6f && -(light.Direction.x * SunDirection[0] + light.Direction.y * SunDirection[1] + light.Direction.z * SunDirection[2]) > 0.99f * length) {
-				record.Custom |= RT_CUSTOM_SUNLIT;
-				++RtStats.Sunlit;
-				// The sun's share of this draw's light, for shadows that take away what it gives: its
-				// diffuse over the ambient term plus half the other lights' diffuse (their N.L is unknown).
-				// The material diffuse scales the sun and the other lights alike; the ambient term uses
-				// the material ambient relative to it.
-				auto luma = [](const D3DCOLORVALUE &c) { return 0.299f * c.r + 0.587f * c.g + 0.114f * c.b; };
-				const DWORD g = RenderStates[D3DRS_AMBIENT];
-				float ambient = (0.299f * float((g >> 16) & 255) + 0.587f * float((g >> 8) & 255) + 0.114f * float(g & 255)) / 255.0f;
-				float others = 0.0f;
-				for (int j = 0; j < 8; ++j) {
-					if (LightEnabled[j]) {
-						ambient += luma(Lights[j].Ambient);
-						if (j != i) {
-							others += luma(Lights[j].Diffuse);
-						}
-					}
-				}
-				const bool vertex_colors = RenderStates[D3DRS_COLORVERTEX] != 0 && (FVF & D3DFVF_DIFFUSE) != 0;
-				const bool material_ratio = !vertex_colors || (RenderStates[D3DRS_AMBIENTMATERIALSOURCE] != D3DMCS_COLOR1 &&
-					RenderStates[D3DRS_DIFFUSEMATERIALSOURCE] != D3DMCS_COLOR1);
-				if (material_ratio) {
-					ambient *= luma(Material.Ambient) / std::max(luma(Material.Diffuse), 0.05f);
-				}
-				record.SunRatio = luma(light.Diffuse) / std::max(ambient + 0.5f * others, 0.02f);
-				break;
-			}
+		// Without it there is no sunlight on the surface to take away. Draw_Sun_Light (vk_shadowmap.cpp) gives
+		// the sun's share of the draw's light, for shadows that take away what it gives.
+		int sun_slot = 0;
+		float sun_ratio = 0.0f;
+		if (Draw_Sun_Light(&sun_slot, &sun_ratio) >= 0) {
+			record.Custom |= RT_CUSTOM_SUNLIT;
+			++RtStats.Sunlit;
+			record.SunRatio = sun_ratio;
 		}
 	}
 	if (!RtSceneLightsValid && dynamic_lit && RenderStates[D3DRS_LIGHTING] != 0 && RtShadowMode != 0 && RtLocalShadowStrength > 0.0f) {

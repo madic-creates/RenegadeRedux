@@ -1,0 +1,599 @@
+/*
+** Command & Conquer Renegade(tm)
+** Copyright 2026 OpenW3D Contributors.
+**
+** This program is free software: you can redistribute it and/or modify
+** it under the terms of the GNU General Public License as published by
+** the Free Software Foundation, either version 3 of the License, or
+** (at your option) any later version.
+**
+** This program is distributed in the hope that it will be useful,
+** but WITHOUT ANY WARRANTY; without even the implied warranty of
+** MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+** GNU General Public License for more details.
+**
+** You should have received a copy of the GNU General Public License
+** along with this program.  If not, see <http://www.gnu.org/licenses/>.
+*/
+
+/*
+** Sun shadow maps for GPUs without ray tracing (RhiEnhancement::SHADOW_MAPS, --shadow-maps, default on; OPENW3D_SHADOW_MAPS=0/1
+** overrides it). RT sun shadows win where they run (Shadow_Maps_Active).
+**
+** The engine draws immediately, so there is no scene to render a shadow map from before the world. Instead every opaque,
+** depth-writing world draw is remembered as a caster (its vertices and indices are already in this frame's ring) and when
+** the world pass ends (Shadow_End_World, before the RT passes) the casters are drawn into a D16 2D array: three cascades
+** (vk_shadowmap.h) of static casters (layers 0..2) and of dynamic casters (characters, vehicles, doors; layers 3..5).
+** The next frame's world draws sample it in ffp.frag (shadow_map.glsl, specialization constant SHADOW_MAPS), one frame late:
+** the matrices take this frame's camera space to last frame's map, so only the casters lag by a frame, not the view.
+**
+** Receivers, as the RT sun shadows: prelit level geometry already has the static shadows in its bake, so it only gets
+** shadows of dynamic casters where no static caster blocks the sun (strength RT_SHADOW_STRENGTH); dynamically lit surfaces
+** with the sun among their lights lose the sun's share of their light. Both keep RT_SHADOW_FLOOR.
+** Overrides: OPENW3D_SHADOW_MAP_SIZE (texels per side), OPENW3D_SHADOW_DEBUG=1 (logs casters per frame once a second).
+*/
+
+#include "vk_device.h"
+#include "vk_shadowmap.h"
+
+#include "shadow_vert.h"
+#include "shadow_frag.h"
+
+#include <cmath>
+#include <cstdlib>
+#include <cstring>
+
+namespace vkrhi {
+
+bool Rt_Invert(const D3DMATRIX &in, D3DMATRIX &out);	// vk_upscale.cpp
+bool Fvf_Texcoord_Offset(DWORD fvf, DWORD set, uint32_t &offset);	// vk_raytrace.cpp
+
+namespace {
+
+constexpr int SHADOW_LAYERS = 2 * SHADOW_CASCADES;	// static casters 0..2, dynamic 3..5
+constexpr VkFormat SHADOW_FORMAT = VK_FORMAT_D16_UNORM;
+// Rasterizer bias of the casters (D16 units, slope factor) plus the receivers' normal offset (1.5 texels, shadow_map.glsl)
+// against acne on surfaces lit at a grazing angle.
+constexpr float SHADOW_BIAS_CONSTANT = 2.0f;
+constexpr float SHADOW_BIAS_SLOPE = 2.0f;
+constexpr float SHADOW_NORMAL_OFFSET_TEXELS = 1.5f;
+
+// ffp.frag's ShadowState (std140).
+struct ShadowStateData
+{
+	D3DMATRIX matrix[3];
+	float splits[4];
+	float params[4];
+	float offsets[4];
+};
+static_assert(sizeof(ShadowStateData) == 64 * 3 + 16 * 3, "ShadowState layout");
+
+struct ShadowPush
+{
+	D3DMATRIX world_light;
+	float alpha[4];
+};
+static_assert(sizeof(ShadowPush) == 80, "shadow push constants");
+
+D3DMATRIX Multiply4(const D3DMATRIX &a, const D3DMATRIX &b)
+{
+	D3DMATRIX r;
+	for (int i = 0; i < 4; ++i) {
+		for (int j = 0; j < 4; ++j) {
+			r.m[i][j] = a.m[i][0] * b.m[0][j] + a.m[i][1] * b.m[1][j] + a.m[i][2] * b.m[2][j] + a.m[i][3] * b.m[3][j];
+		}
+	}
+	return r;
+}
+
+float Luma(const D3DCOLORVALUE &c)
+{
+	return 0.299f * c.r + 0.587f * c.g + 0.114f * c.b;
+}
+
+} // namespace
+
+bool Device::Create_Shadow_Resources(void)
+{
+	ShadowMapsOption = Rhi_Get_Enhancement(RhiEnhancement::SHADOW_MAPS);
+	if (const char *env = getenv("OPENW3D_SHADOW_MAPS")) {
+		ShadowMapsOption = atoi(env) != 0;
+	}
+	ShadowMapsActive = Shadow_Maps_Active(ShadowMapsOption, RtEnabled && RtShadowMode != 0);
+	ShadowMapValid = false;
+
+	VkFormatProperties format_props = {};
+	vkGetPhysicalDeviceFormatProperties(Ctx->Physical, SHADOW_FORMAT, &format_props);
+	ShadowLinearFilter = (format_props.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) != 0;
+
+	VkSamplerCreateInfo sampler = { VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO };
+	sampler.magFilter = sampler.minFilter = ShadowLinearFilter ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
+	sampler.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+	sampler.addressModeU = sampler.addressModeV = sampler.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER;
+	sampler.borderColor = VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE;		// outside the map: depth 1, lit
+	sampler.compareEnable = VK_TRUE;
+	sampler.compareOp = VK_COMPARE_OP_LESS_OR_EQUAL;				// lit where the receiver is not behind the caster
+	sampler.maxLod = 0.0f;
+	if (vkCreateSampler(Dev, &sampler, nullptr, &ShadowSampler) != VK_SUCCESS) {
+		return false;
+	}
+
+	// The descriptors of ffp.frag need a valid array image even while the pass is off: a 1 x 1 dummy then.
+	if (!Shadow_Ensure_Map(1)) {
+		return false;
+	}
+
+	VkDescriptorSetLayoutBinding binding = { 0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr };
+	VkDescriptorSetLayoutCreateInfo set_info = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
+	set_info.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR;
+	set_info.bindingCount = 1;
+	set_info.pBindings = &binding;
+	VkPushConstantRange push = { VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(ShadowPush) };
+	VkPipelineLayoutCreateInfo layout_info = { VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO };
+	layout_info.setLayoutCount = 1;
+	layout_info.pSetLayouts = &ShadowSetLayout;
+	layout_info.pushConstantRangeCount = 1;
+	layout_info.pPushConstantRanges = &push;
+	VkShaderModuleCreateInfo vert = { VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, nullptr, 0, sizeof(shadow_vert_spv), shadow_vert_spv };
+	VkShaderModuleCreateInfo frag = { VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, nullptr, 0, sizeof(shadow_frag_spv), shadow_frag_spv };
+	if (vkCreateDescriptorSetLayout(Dev, &set_info, nullptr, &ShadowSetLayout) != VK_SUCCESS ||
+		vkCreatePipelineLayout(Dev, &layout_info, nullptr, &ShadowLayout) != VK_SUCCESS ||
+		vkCreateShaderModule(Dev, &vert, nullptr, &ShadowVertexShader) != VK_SUCCESS ||
+		vkCreateShaderModule(Dev, &frag, nullptr, &ShadowFragmentShader) != VK_SUCCESS) {
+		Log("Sun shadow maps: pipeline layout or shaders failed; off%c", 10);
+		ShadowMapsActive = false;
+		return true;
+	}
+	if (!ShadowMapsOption) {
+		Log("Sun shadow maps: off%c", 10);
+	} else if (!ShadowMapsActive) {
+		Log("Sun shadow maps: off (ray traced sun shadows run)%c", 10);
+	} else {
+		Log("Sun shadow maps: on (%d cascades over %.0f m, %s filtering)%c", SHADOW_CASCADES, SHADOW_DISTANCE, ShadowLinearFilter ? "linear" : "nearest", 10);
+	}
+	return true;
+}
+
+void Device::Destroy_Shadow_Resources(void)
+{
+	for (auto &entry : ShadowPipelines) {
+		vkDestroyPipeline(Dev, entry.second, nullptr);
+	}
+	ShadowPipelines.clear();
+	for (VkImageView view : ShadowLayerViews) {
+		vkDestroyImageView(Dev, view, nullptr);
+	}
+	ShadowLayerViews.clear();
+	if (ShadowMap.View) vkDestroyImageView(Dev, ShadowMap.View, nullptr);
+	if (ShadowMap.Image) vmaDestroyImage(Allocator, ShadowMap.Image, ShadowMap.Allocation);
+	ShadowMap = GpuImage();
+	ShadowMapSize = 0;
+	if (ShadowVertexShader) vkDestroyShaderModule(Dev, ShadowVertexShader, nullptr);
+	if (ShadowFragmentShader) vkDestroyShaderModule(Dev, ShadowFragmentShader, nullptr);
+	if (ShadowLayout) vkDestroyPipelineLayout(Dev, ShadowLayout, nullptr);
+	if (ShadowSetLayout) vkDestroyDescriptorSetLayout(Dev, ShadowSetLayout, nullptr);
+	if (ShadowSampler) vkDestroySampler(Dev, ShadowSampler, nullptr);
+	ShadowVertexShader = ShadowFragmentShader = VK_NULL_HANDLE;
+	ShadowLayout = VK_NULL_HANDLE;
+	ShadowSetLayout = VK_NULL_HANDLE;
+	ShadowSampler = VK_NULL_HANDLE;
+	ShadowCasters.clear();
+	ShadowMapValid = false;
+	ShadowMapsActive = false;
+}
+
+// (Re)creates the map at size x size per layer; the old one is freed once the GPU is done with it.
+bool Device::Shadow_Ensure_Map(int size)
+{
+	if (ShadowMapSize == size && ShadowMap.Image != VK_NULL_HANDLE) {
+		return true;
+	}
+	if (ShadowMap.Image != VK_NULL_HANDLE) {
+		std::lock_guard<std::mutex> lock(DeferredMutex);
+		Frames[FrameIndex].DeferredImages.push_back(ShadowMap);
+		for (VkImageView view : ShadowLayerViews) {
+			GpuImage view_only;
+			view_only.View = view;
+			Frames[FrameIndex].DeferredImages.push_back(view_only);
+		}
+	}
+	ShadowMap = GpuImage();
+	ShadowLayerViews.clear();
+	ShadowMapSize = 0;
+	ShadowMapValid = false;
+
+	VkImageCreateInfo info = { VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO };
+	info.imageType = VK_IMAGE_TYPE_2D;
+	info.format = SHADOW_FORMAT;
+	info.extent = { unsigned(size), unsigned(size), 1 };
+	info.mipLevels = 1;
+	info.arrayLayers = SHADOW_LAYERS;
+	info.samples = VK_SAMPLE_COUNT_1_BIT;
+	info.tiling = VK_IMAGE_TILING_OPTIMAL;
+	info.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+	info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+	VmaAllocationCreateInfo alloc = {};
+	alloc.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+	if (vmaCreateImage(Allocator, &info, &alloc, &ShadowMap.Image, &ShadowMap.Allocation, nullptr) != VK_SUCCESS) {
+		Log("Sun shadow maps: %d x %d x %d map could not be allocated%c", size, size, SHADOW_LAYERS, 10);
+		ShadowMap = GpuImage();
+		return false;
+	}
+	ShadowMap.Format = SHADOW_FORMAT;
+	ShadowMap.Width = ShadowMap.Height = unsigned(size);
+	ShadowMap.Levels = 1;
+	ShadowMap.Aspect = VK_IMAGE_ASPECT_DEPTH_BIT;
+	ShadowMap.Initialized = false;
+	VkImageViewCreateInfo view = { VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO };
+	view.image = ShadowMap.Image;
+	view.viewType = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
+	view.format = SHADOW_FORMAT;
+	view.subresourceRange = { VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, uint32_t(SHADOW_LAYERS) };
+	vkCreateImageView(Dev, &view, nullptr, &ShadowMap.View);
+	view.viewType = VK_IMAGE_VIEW_TYPE_2D;
+	for (int layer = 0; layer < SHADOW_LAYERS; ++layer) {
+		view.subresourceRange = { VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, uint32_t(layer), 1 };
+		VkImageView layer_view = VK_NULL_HANDLE;
+		vkCreateImageView(Dev, &view, nullptr, &layer_view);
+		ShadowLayerViews.push_back(layer_view);
+	}
+	ShadowMapSize = size;
+	if (size > 1) {
+		Log("Sun shadow maps: %d x %d per cascade (%.0f MB)%c", size, size, double(size) * size * 2.0 * SHADOW_LAYERS / (1024.0 * 1024.0), 10);
+	}
+	return true;
+}
+
+VkPipeline Device::Shadow_Pipeline(uint32_t stride, uint32_t uv_offset)
+{
+	const uint64_t key = uint64_t(stride) | (uint64_t(uv_offset) << 32);
+	auto found = ShadowPipelines.find(key);
+	if (found != ShadowPipelines.end()) {
+		return found->second;
+	}
+	const VkVertexInputBindingDescription bindings[2] = {
+		{ 0, stride, VK_VERTEX_INPUT_RATE_VERTEX },
+		{ 1, 0, VK_VERTEX_INPUT_RATE_VERTEX },		// DefaultAttributes: a constant uv for opaque casters
+	};
+	const VkVertexInputAttributeDescription attributes[2] = {
+		{ 0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0 },
+		uv_offset != 0 ? VkVertexInputAttributeDescription{ 1, 0, VK_FORMAT_R32G32_SFLOAT, uv_offset } :
+			VkVertexInputAttributeDescription{ 1, 1, VK_FORMAT_R32G32_SFLOAT, 0 },
+	};
+	VkPipelineVertexInputStateCreateInfo vertex_input = { VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO };
+	vertex_input.vertexBindingDescriptionCount = 2;
+	vertex_input.pVertexBindingDescriptions = bindings;
+	vertex_input.vertexAttributeDescriptionCount = 2;
+	vertex_input.pVertexAttributeDescriptions = attributes;
+	VkPipelineInputAssemblyStateCreateInfo input_assembly = { VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO };
+	input_assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+	VkPipelineViewportStateCreateInfo viewport = { VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO };
+	viewport.viewportCount = 1;
+	viewport.scissorCount = 1;
+	VkPipelineRasterizationStateCreateInfo raster = { VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO };
+	raster.polygonMode = VK_POLYGON_MODE_FILL;
+	raster.cullMode = VK_CULL_MODE_NONE;		// thin walls and both winding conventions cast alike
+	raster.depthBiasEnable = VK_TRUE;
+	raster.lineWidth = 1.0f;
+	VkPipelineMultisampleStateCreateInfo multisample = { VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO };
+	multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+	VkPipelineDepthStencilStateCreateInfo depth = { VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO };
+	depth.depthTestEnable = VK_TRUE;
+	depth.depthWriteEnable = VK_TRUE;
+	depth.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
+	VkPipelineColorBlendStateCreateInfo blend = { VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO };
+	const VkDynamicState dynamic_states[] = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_DEPTH_BIAS };
+	VkPipelineDynamicStateCreateInfo dynamic = { VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO };
+	dynamic.dynamicStateCount = 3;
+	dynamic.pDynamicStates = dynamic_states;
+	VkPipelineShaderStageCreateInfo stages[2] = {
+		{ VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, ShadowVertexShader, "main", nullptr },
+		{ VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT, ShadowFragmentShader, "main", nullptr },
+	};
+	VkPipelineRenderingCreateInfo rendering = { VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO };
+	rendering.depthAttachmentFormat = SHADOW_FORMAT;
+	VkGraphicsPipelineCreateInfo info = { VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO };
+	info.pNext = &rendering;
+	info.stageCount = uv_offset != 0 ? 2 : 1;		// opaque casters: depth only
+	info.pStages = stages;
+	info.pVertexInputState = &vertex_input;
+	info.pInputAssemblyState = &input_assembly;
+	info.pViewportState = &viewport;
+	info.pRasterizationState = &raster;
+	info.pMultisampleState = &multisample;
+	info.pDepthStencilState = &depth;
+	info.pColorBlendState = &blend;
+	info.pDynamicState = &dynamic;
+	info.layout = ShadowLayout;
+	VkPipeline pipeline = VK_NULL_HANDLE;
+	if (vkCreateGraphicsPipelines(Dev, PipelineCache, 1, &info, nullptr, &pipeline) != VK_SUCCESS) {
+		Log("Sun shadow maps: caster pipeline failed (stride %u, uv %u)%c", stride, uv_offset, 10);
+		pipeline = VK_NULL_HANDLE;
+	}
+	ShadowPipelines.emplace(key, pipeline);
+	return pipeline;
+}
+
+/*
+** Called by DrawIndexedPrimitive after the draw's vertices and indices are in the ring: keeps the draws that cast. The same
+** surfaces as the RT scene: opaque, depth-writing, transformed triangle lists of the world camera (not the first-person
+** weapon); shadow-only objects too. Alpha-tested ones keep their alpha test (shadow.frag).
+*/
+void Device::Shadow_Record_Caster(VkDeviceSize vertex_offset, uint32_t first_index, uint32_t index_count, int32_t vertex_base, VkIndexType index_type)
+{
+	if (!ShadowMapsActive || !World_Redirect() || !HaveWorldCamera || DepthStencil == nullptr || StreamStride < 12 ||
+		(FVF & D3DFVF_POSITION_MASK) == D3DFVF_XYZRHW || RenderStates[D3DRS_ZWRITEENABLE] == 0 || RenderStates[D3DRS_ALPHABLENDENABLE] != 0 ||
+		(TraceMode != RhiTraceMode::SHADOW_ONLY && (RenderStates[D3DRS_COLORWRITEENABLE] & 0xF) == 0) ||
+		memcmp(&Transforms[D3DTS_VIEW], &WorldView, sizeof(D3DMATRIX)) != 0) {
+		return;
+	}
+	ShadowCaster caster = {};
+	caster.VertexOffset = vertex_offset;
+	caster.FirstIndex = first_index;
+	caster.IndexCount = index_count;
+	caster.VertexBase = vertex_base;
+	caster.Stride = StreamStride;
+	caster.IndexType = index_type;
+	caster.Dynamic = (Stream != nullptr && (Stream->Desc.Usage & D3DUSAGE_DYNAMIC) != 0) || DrawLighting == RhiDrawLighting::DYNAMIC;
+	caster.World = Transforms[D3DTS_WORLD];
+	if (RenderStates[D3DRS_ALPHATESTENABLE] != 0) {
+		Texture *texture = static_cast<Texture *>(Textures[0]);
+		GpuImage *image = texture != nullptr && Textures[0]->GetType() == D3DRTYPE_TEXTURE ? texture->Get_Gpu_Image() : nullptr;
+		const DWORD tci = StageStates[0][D3DTSS_TEXCOORDINDEX];
+		uint32_t uv_offset = 0;
+		if (image == nullptr || image->View == VK_NULL_HANDLE || (tci >> 16) != 0 || StageStates[0][D3DTSS_TEXTURETRANSFORMFLAGS] != 0 ||
+			!Fvf_Texcoord_Offset(FVF, tci & 0xFFFF, uv_offset) || uv_offset + 8 > StreamStride) {
+			return;		// generated or transformed coordinates: left out, as in the RT scene
+		}
+		caster.UvOffset = uv_offset;
+		caster.Texture = image->View;
+		caster.Sampler = Get_Sampler(0);
+		caster.AlphaRef = float(RenderStates[D3DRS_ALPHAREF] & 0xFF) / 255.0f;
+	}
+	ShadowCasters.push_back(caster);
+}
+
+// ps_flags.w bits of a world draw that receives sun shadows (vk_shadowmap.h); 0 when it does not.
+int Device::Shadow_Receiver_Flags(bool other_camera, bool special)
+{
+	if (!ShadowMapsActive || !ShadowMapValid || ShadowStateFrame != FrameNumber || other_camera || special || !World_Redirect() ||
+		(FVF & D3DFVF_POSITION_MASK) == D3DFVF_XYZRHW || memcmp(&Transforms[D3DTS_VIEW], &ShadowStateView, sizeof(D3DMATRIX)) != 0) {
+		return 0;
+	}
+	// Opaque surfaces, and blended layers over them (terrain blends, decals on the level) that cover rather than multiply.
+	const bool opaque = RenderStates[D3DRS_ALPHABLENDENABLE] == 0 && RenderStates[D3DRS_ZWRITEENABLE] != 0;
+	const bool layer = SurfaceLayerDraw && RenderStates[D3DRS_SRCBLEND] == D3DBLEND_SRCALPHA && RenderStates[D3DRS_DESTBLEND] == D3DBLEND_INVSRCALPHA;
+	if (!opaque && !layer) {
+		return 0;
+	}
+	if (RenderStates[D3DRS_LIGHTING] == 0) {
+		return DrawLighting != RhiDrawLighting::DYNAMIC ? SHADOW_RECEIVE_PRELIT : 0;
+	}
+	int slot = 0;
+	float ratio = 0.0f;
+	if (Draw_Sun_Light(&slot, &ratio) < 0 || slot >= 4) {
+		return 0;		// no sun on it (indoors): nothing to take away
+	}
+	return SHADOW_RECEIVE_LIT | (slot << SHADOW_SUN_SLOT_SHIFT) | (Shadow_Encode_Ratio(ratio) << SHADOW_RATIO_SHIFT);
+}
+
+// ffp.frag's bindings 5 (map) and 6 (state). This frame's state is written once, at the first draw that needs it.
+void Device::Shadow_Descriptors(VkDeviceSize constants_offset, VkDescriptorImageInfo &map, VkDescriptorBufferInfo &state)
+{
+	map = { ShadowSampler, ShadowMap.View, VK_IMAGE_LAYOUT_GENERAL };
+	if (ShadowStateFrame == FrameNumber) {
+		state = { Frames[FrameIndex].Ring, ShadowStateOffset, sizeof(ShadowStateData) };
+	} else {
+		state = { Frames[FrameIndex].Ring, constants_offset, sizeof(ShadowStateData) };	// not read (no receiver flags)
+	}
+}
+
+// Before a world draw allocates its ring space: this frame's ShadowState (camera space of the world camera -> the map).
+void Device::Shadow_Prepare_State(void)
+{
+	if (!ShadowMapsActive || !ShadowMapValid || !HaveWorldCamera || !World_Redirect()) {
+		return;
+	}
+	if (ShadowStateFrame == FrameNumber && memcmp(&ShadowStateView, &WorldView, sizeof(D3DMATRIX)) == 0) {
+		return;
+	}
+	D3DMATRIX inverse_view;
+	if (!Rt_Invert(WorldView, inverse_view)) {
+		return;
+	}
+	VkDeviceSize offset = 0;
+	uint8_t *ptr = Allocate_Ring(sizeof(ShadowStateData), UniformAlignment, offset);
+	if (ptr == nullptr) {
+		return;
+	}
+	ShadowStateData data = {};
+	for (int c = 0; c < SHADOW_CASCADES; ++c) {
+		data.matrix[c] = Multiply4(inverse_view, ShadowLight[c]);
+		data.splits[c] = ShadowSplits[c];
+		data.offsets[c] = ShadowOffsets[c];
+	}
+	data.splits[3] = ShadowSplits[SHADOW_CASCADES - 1] * (1.0f - SHADOW_FADE);
+	data.params[0] = RT_SHADOW_STRENGTH;
+	data.params[1] = RT_SHADOW_FLOOR;
+	data.params[2] = 1.0f / float(std::max(ShadowMapSize, 1));
+	memcpy(ptr, &data, sizeof(data));
+	ShadowStateOffset = offset;
+	ShadowStateFrame = FrameNumber;
+	ShadowStateView = WorldView;
+}
+
+/*
+** End of the world pass (vk_scene.cpp, before the RT passes): the cascades around this frame's camera, then the casters into
+** them. The next frame samples the result.
+*/
+void Device::Shadow_End_World(VkCommandBuffer cmd)
+{
+	ShadowMapValid = false;
+	if (!ShadowMapsActive || !HaveWorldCamera || !SunValid || SceneColor.Height == 0) {
+		ShadowCasters.clear();
+		return;
+	}
+	int size = Shadow_Map_Size(int(SceneColor.Height));
+	if (const char *env = getenv("OPENW3D_SHADOW_MAP_SIZE")) {
+		size = std::min(std::max(atoi(env), 256), 8192);
+	}
+	if (!Shadow_Ensure_Map(size)) {
+		ShadowMapsActive = false;		// out of memory: stay off rather than fail every frame
+		ShadowCasters.clear();
+		return;
+	}
+	if (!ShadowMap.Initialized) {
+		VkImageMemoryBarrier barrier = { VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER };
+		barrier.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+		barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+		barrier.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+		barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+		barrier.image = ShadowMap.Image;
+		barrier.subresourceRange = { VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, uint32_t(SHADOW_LAYERS) };
+		vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+		ShadowMap.Initialized = true;
+	}
+
+	// Cascades: spheres around the view frustum slices (vk_shadowmap.h), seen from the sun.
+	D3DMATRIX inverse_view;
+	if (!Rt_Invert(WorldView, inverse_view) || std::fabs(WorldProjection._11) < 1e-6f || std::fabs(WorldProjection._22) < 1e-6f) {
+		ShadowCasters.clear();
+		return;
+	}
+	const float forward_sign = WorldProjection._34 < 0.0f ? -1.0f : 1.0f;		// D3D left-handed: +z ahead
+	const float eye[3] = { inverse_view._41, inverse_view._42, inverse_view._43 };
+	float ahead[3] = { inverse_view._31 * forward_sign, inverse_view._32 * forward_sign, inverse_view._33 * forward_sign };
+	const float tan_x = 1.0f / std::fabs(WorldProjection._11), tan_y = 1.0f / std::fabs(WorldProjection._22);
+	Cascade_Splits(SHADOW_NEAR, SHADOW_DISTANCE, SHADOW_CASCADES, SHADOW_SPLIT_LAMBDA, ShadowSplits);
+	for (int c = 0; c < SHADOW_CASCADES; ++c) {
+		const float d0 = c == 0 ? SHADOW_NEAR : ShadowSplits[c - 1];
+		float depth = 0.0f, radius = 0.0f;
+		Cascade_Sphere(d0, ShadowSplits[c], tan_x, tan_y, &depth, &radius);
+		const float centre[3] = { eye[0] + ahead[0] * depth, eye[1] + ahead[1] * depth, eye[2] + ahead[2] * depth };
+		float m[16];
+		Shadow_Cascade_Matrix(centre, radius, SunDirection, size, SHADOW_CASTER_REACH, m);
+		memcpy(&ShadowLight[c], m, sizeof(m));
+		ShadowOffsets[c] = SHADOW_NORMAL_OFFSET_TEXELS * 2.0f * radius / float(size);
+	}
+
+	const VkBuffer ring = Frames[FrameIndex].Ring;
+	for (int layer = 0; layer < SHADOW_LAYERS; ++layer) {
+		const int cascade = layer % SHADOW_CASCADES;
+		const bool dynamic_layer = layer >= SHADOW_CASCADES;
+		VkRenderingAttachmentInfo depth_attachment = { VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO };
+		depth_attachment.imageView = ShadowLayerViews[size_t(layer)];
+		depth_attachment.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+		depth_attachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+		depth_attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+		depth_attachment.clearValue.depthStencil = { 1.0f, 0 };
+		VkRenderingInfo info = { VK_STRUCTURE_TYPE_RENDERING_INFO };
+		info.renderArea = { { 0, 0 }, { unsigned(size), unsigned(size) } };
+		info.layerCount = 1;
+		info.pDepthAttachment = &depth_attachment;
+		vkCmdBeginRendering(cmd, &info);
+		const VkViewport vp = { 0.0f, 0.0f, float(size), float(size), 0.0f, 1.0f };
+		const VkRect2D scissor = { { 0, 0 }, { unsigned(size), unsigned(size) } };
+		vkCmdSetViewport(cmd, 0, 1, &vp);
+		vkCmdSetScissor(cmd, 0, 1, &scissor);
+		vkCmdSetDepthBias(cmd, SHADOW_BIAS_CONSTANT, 0.0f, SHADOW_BIAS_SLOPE);
+		VkPipeline bound = VK_NULL_HANDLE;
+		VkIndexType bound_index = VK_INDEX_TYPE_MAX_ENUM;
+		for (const ShadowCaster &caster : ShadowCasters) {
+			if (caster.Dynamic != dynamic_layer) {
+				continue;
+			}
+			VkPipeline pipeline = Shadow_Pipeline(caster.Stride, caster.UvOffset);
+			if (pipeline == VK_NULL_HANDLE) {
+				continue;
+			}
+			if (pipeline != bound) {
+				vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+				bound = pipeline;
+			}
+			ShadowPush push;
+			push.world_light = Multiply4(caster.World, ShadowLight[cascade]);
+			push.alpha[0] = caster.AlphaRef;
+			push.alpha[1] = push.alpha[2] = push.alpha[3] = 0.0f;
+			vkCmdPushConstants(cmd, ShadowLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(push), &push);
+			if (caster.UvOffset != 0) {
+				const VkDescriptorImageInfo image = { caster.Sampler, caster.Texture, VK_IMAGE_LAYOUT_GENERAL };
+				VkWriteDescriptorSet write = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 0, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &image, nullptr, nullptr };
+				vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, ShadowLayout, 0, 1, &write);
+			}
+			const VkBuffer buffers[2] = { ring, DefaultAttributes };
+			const VkDeviceSize offsets[2] = { caster.VertexOffset, 0 };
+			vkCmdBindVertexBuffers(cmd, 0, 2, buffers, offsets);
+			if (caster.IndexType != bound_index) {
+				vkCmdBindIndexBuffer(cmd, ring, 0, caster.IndexType);
+				bound_index = caster.IndexType;
+			}
+			vkCmdDrawIndexed(cmd, caster.IndexCount, 1, caster.FirstIndex, caster.VertexBase, 0);
+		}
+		vkCmdEndRendering(cmd);
+	}
+	Barrier_All(cmd);
+	Invalidate_Bound_State();
+	ShadowCasterDraws += ShadowCasters.size();
+	++ShadowFrames;
+	static const bool debug = getenv("OPENW3D_SHADOW_DEBUG") != nullptr && atoi(getenv("OPENW3D_SHADOW_DEBUG")) != 0;
+	if (debug && ShadowFrames % 60 == 0) {
+		size_t dynamic = 0;
+		for (const ShadowCaster &caster : ShadowCasters) {
+			dynamic += caster.Dynamic ? 1 : 0;
+		}
+		Log("Sun shadow maps: %zu casters (%zu dynamic), splits %.1f / %.1f / %.1f m, map %d%c", ShadowCasters.size(), dynamic,
+			ShadowSplits[0], ShadowSplits[1], ShadowSplits[2], size, 10);
+	}
+	ShadowCasters.clear();
+	ShadowMapValid = true;
+}
+
+int Device::Draw_Sun_Light(int *slot, float *ratio) const
+{
+	*slot = -1;
+	*ratio = 0.0f;
+	if (!SunValid || RenderStates[D3DRS_LIGHTING] == 0) {
+		return -1;
+	}
+	int enabled = 0;
+	for (int i = 0; i < 8; ++i) {
+		const D3DLIGHT9 &light = Lights[i];
+		if (!LightEnabled[i]) {
+			continue;
+		}
+		const int this_slot = enabled++;
+		if (light.Type != D3DLIGHT_DIRECTIONAL) {
+			continue;
+		}
+		const float length = std::sqrt(light.Direction.x * light.Direction.x + light.Direction.y * light.Direction.y + light.Direction.z * light.Direction.z);
+		if (length <= 1e-6f || -(light.Direction.x * SunDirection[0] + light.Direction.y * SunDirection[1] + light.Direction.z * SunDirection[2]) <= 0.99f * length) {
+			continue;
+		}
+		// The sun's share of this draw's light, for shadows that take away what it gives: its diffuse over the ambient term
+		// plus half the other lights' diffuse (their N.L is unknown). The material diffuse scales the sun and the other
+		// lights alike; the ambient term uses the material ambient relative to it.
+		const DWORD g = RenderStates[D3DRS_AMBIENT];
+		float ambient = (0.299f * float((g >> 16) & 255) + 0.587f * float((g >> 8) & 255) + 0.114f * float(g & 255)) / 255.0f;
+		float others = 0.0f;
+		for (int j = 0; j < 8; ++j) {
+			if (LightEnabled[j]) {
+				ambient += Luma(Lights[j].Ambient);
+				if (j != i) {
+					others += Luma(Lights[j].Diffuse);
+				}
+			}
+		}
+		const bool vertex_colors = RenderStates[D3DRS_COLORVERTEX] != 0 && (FVF & D3DFVF_DIFFUSE) != 0;
+		const bool material_ratio = !vertex_colors || (RenderStates[D3DRS_AMBIENTMATERIALSOURCE] != D3DMCS_COLOR1 &&
+			RenderStates[D3DRS_DIFFUSEMATERIALSOURCE] != D3DMCS_COLOR1);
+		if (material_ratio) {
+			ambient *= Luma(Material.Ambient) / std::max(Luma(Material.Diffuse), 0.05f);
+		}
+		*slot = this_slot;
+		*ratio = Luma(light.Diffuse) / std::max(ambient + 0.5f * others, 0.02f);
+		return i;
+	}
+	return -1;
+}
+
+} // namespace vkrhi

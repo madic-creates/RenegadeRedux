@@ -312,6 +312,7 @@ void Device::SetRenderPhase(RhiRenderPhase phase)
 		Rt_Mark_World(cmd);		// OPENW3D_RT_PROFILE: world raster time
 	} else if (SceneColor.Image != VK_NULL_HANDLE) {
 		Barrier_All(cmd);
+		Shadow_End_World(cmd);	// sun shadow maps without RT: this frame's casters, sampled by the next frame
 		Rt_End_World(cmd);		// acceleration structures for this frame + ray traced passes
 		Hdr_Resolve(cmd);		// HDR: bloom + tone map back into 0..1
 		if (!Run_Temporal_Upscaler(cmd)) {

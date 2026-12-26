@@ -28,6 +28,8 @@ layout(location = 1) out vec4 out_motion;
 // World pass only: reactive mask for the upscalers (blended effects; MAX-blended, opaque draws write 0).
 layout(location = 2) out vec4 out_reactive;
 
+#include "shadow_map.glsl"
+
 // D3DTA_*
 const int TA_DIFFUSE = 0;
 const int TA_CURRENT = 1;
@@ -594,7 +596,7 @@ void main()
 		out_reactive = vec4(clamp(water.a * motion_misc.y, 0.0, 1.0));
 		return;
 	}
-	if (ps_flags.w != 0) {	// debug draw
+	if ((ps_flags.w & 1) != 0) {	// debug draw (higher bits: shadow_map.glsl)
 		out_color = vec4(1.0, 0.0, 1.0, 1.0);
 		out_motion = vec4(0.0);
 		out_reactive = vec4(0.0);
@@ -602,6 +604,7 @@ void main()
 	}
 	// Before any branching: derivatives need the whole quad.
 	float bump = bumped ? Bump_Factor(Projected(in_tex0, tex_gen[0].z)) : 1.0;
+	float sun_shadow = SHADOW_MAPS ? Shadow_Factor() : 1.0;
 	bool crystal = kind > 4.5 && kind < 5.5;
 	vec4 crystal_color = crystal ? Crystal_Mesh() : vec4(0.0);
 	float ground = ground_mode > 0.0 ? Ground_Detail(Projected(in_tex0, tex_gen[0].z)) :
@@ -675,6 +678,7 @@ void main()
 	if (ps_flags.z != 0) {
 		color.rgb = clamp(color.rgb + in_specular.rgb, 0.0, 1.0);
 	}
+	color.rgb *= sun_shadow;
 	slope_water.a = max(slope_water.a, color.a * 0.97);
 	color = mix(color, slope_water, slope);
 	if (crystal) {

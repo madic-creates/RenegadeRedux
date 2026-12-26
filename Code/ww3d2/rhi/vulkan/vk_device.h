@@ -318,7 +318,9 @@ public:
 	void SetSceneLights(UINT count, const RhiLightSource *lights) override;
 	void SetDynamicLights(UINT count, const RhiLightSource *lights) override;
 	void SetTextureName(RhiBaseTexture *texture, const char *name) override;
-	bool HasRayTracedShadows() const override { return RtEnabled && RtShadowMode != 0; }
+	// Per-pixel sun shadows (RT or shadow maps): the engine then drops its projected shadows of dynamic objects and keeps the sun
+	// on objects across a shadow edge.
+	bool HasRayTracedShadows() const override { return (RtEnabled && RtShadowMode != 0) || ShadowMapsActive; }
 	void OpaqueWorldDone(void) override;
 	void SetTraceMode(RhiTraceMode mode) override { TraceMode = mode; }
 	void SetDrawLevel(bool level) override { DrawLevel = level; }
@@ -474,6 +476,51 @@ private:
 	bool Create_Haze_Resources(void);
 	void Destroy_Haze_Resources(void);
 	GpuImage &Haze_Pass(VkCommandBuffer cmd);
+	// Sun shadow maps without ray tracing (vk_shadowmap.cpp, RhiEnhancement::SHADOW_MAPS, vk_shadowmap.h): the world pass's
+	// opaque casters are drawn into a cascaded map when it ends; the next frame's ffp.frag samples it (SHADOW_MAPS).
+	struct ShadowCaster {
+		VkDeviceSize VertexOffset;	// in this frame's ring
+		uint32_t FirstIndex, IndexCount;
+		int32_t VertexBase;
+		uint32_t Stride, UvOffset;	// UvOffset 0: opaque (no fragment shader)
+		VkIndexType IndexType;
+		bool Dynamic;				// characters, vehicles, doors (dynamic layers 3..5)
+		float AlphaRef;
+		VkImageView Texture;
+		VkSampler Sampler;
+		D3DMATRIX World;
+	};
+	bool ShadowMapsOption = false;		// the option (ShadowMaps, --shadow-maps)
+	bool ShadowMapsActive = false;		// option on and no RT sun shadows (Shadow_Maps_Active)
+	bool ShadowMapValid = false;		// the map holds last frame's casters and ShadowLight matches it
+	bool ShadowLinearFilter = true;		// D16 comparison with linear filtering (hardware 2 x 2 PCF)
+	int ShadowMapSize = 0;				// texels per side of each layer (1: the dummy while inactive)
+	GpuImage ShadowMap;					// D16 2D array, 2 * SHADOW_CASCADES layers
+	std::vector<VkImageView> ShadowLayerViews;
+	VkSampler ShadowSampler = VK_NULL_HANDLE;
+	VkDescriptorSetLayout ShadowSetLayout = VK_NULL_HANDLE;
+	VkPipelineLayout ShadowLayout = VK_NULL_HANDLE;
+	VkShaderModule ShadowVertexShader = VK_NULL_HANDLE, ShadowFragmentShader = VK_NULL_HANDLE;
+	std::unordered_map<uint64_t, VkPipeline> ShadowPipelines;
+	std::vector<ShadowCaster> ShadowCasters;
+	D3DMATRIX ShadowLight[3] = {};		// world -> light clip of each cascade (the map's)
+	float ShadowSplits[3] = {}, ShadowOffsets[3] = {};
+	VkDeviceSize ShadowStateOffset = 0;	// this frame's ShadowState in the ring
+	uint64_t ShadowStateFrame = ~0ull;
+	D3DMATRIX ShadowStateView = {};
+	uint64_t ShadowCasterDraws = 0, ShadowFrames = 0;
+	bool Create_Shadow_Resources(void);
+	void Destroy_Shadow_Resources(void);
+	bool Shadow_Ensure_Map(int size);
+	VkPipeline Shadow_Pipeline(uint32_t stride, uint32_t uv_offset);
+	void Shadow_Record_Caster(VkDeviceSize vertex_offset, uint32_t first_index, uint32_t index_count, int32_t vertex_base, VkIndexType index_type);
+	int Shadow_Receiver_Flags(bool other_camera, bool special);
+	void Shadow_Descriptors(VkDeviceSize constants_offset, VkDescriptorImageInfo &map, VkDescriptorBufferInfo &state);
+	void Shadow_Prepare_State(void);
+	void Shadow_End_World(VkCommandBuffer cmd);
+	// The sun among the draw's enabled lights: its D3D light index (-1 none), slot among the enabled lights (ffp.frag's
+	// lights[]) and its share of the draw's light (diffuse over ambient + half the others').
+	int Draw_Sun_Light(int *slot, float *ratio) const;
 	// Motion blur and depth of field (vk_post.cpp, --motion-blur / --depth-of-field).
 	VkPipeline PostFocusPipeline = VK_NULL_HANDLE, PostDofPipeline = VK_NULL_HANDLE, PostBlurPipeline = VK_NULL_HANDLE;
 	GpuImage PostColor[2], PostFocus;	// output size RGBA16F ping-pong; 1x1 focus distance

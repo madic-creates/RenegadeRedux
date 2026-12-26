@@ -42,7 +42,7 @@ layout(set = 0, binding = 0, std140) uniform DrawState
 	ivec4 stage_color[2];	// op, arg1, arg2, arg0
 	ivec4 stage_alpha[2];	// op, arg1, arg2, arg0
 	ivec4 stage_misc[2];	// result arg, texture bound, [0] generated normal map bound / [1] smooth silhouettes, [1] viewport height
-	ivec4 ps_flags;			// x: alpha func (0 = test off), y: fog on, z: specular add, w: 0
+	ivec4 ps_flags;			// x: alpha func (0 = test off), y: fog on, z: specular add, w: bit 0 debug draw, higher bits sun shadow receiver (vk_shadowmap.h)
 
 	Light lights[4];
 
