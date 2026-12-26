@@ -67,7 +67,7 @@ bool Device::Create_Volumetric_Pipeline(void)
 	const VolumetricQuality level = Volumetric_Quality(quality);
 	VolumetricTemporal = env_int("OPENW3D_VOLUMETRIC_TEMPORAL", 1, 0, 1) != 0;
 	RtFogHistoryValid = false;
-	// Fixed settings as specialization constants (rt_volumetric.comp ids 0..9 and 12..18).
+	// Fixed settings as specialization constants (rt_volumetric.comp ids 0..9 and 12..19).
 	struct
 	{
 		int32_t steps;
@@ -87,6 +87,7 @@ bool Device::Create_Volumetric_Pipeline(void)
 		float shaft_cover_min;
 		float shaft_lit_max;
 		float shaft_eye_clear;
+		float lamp_eye_far;
 	} data = {
 		env_int("OPENW3D_VOLUMETRIC_STEPS", level.Steps, 4, 64),
 		env_float("OPENW3D_VOLUMETRIC_SUN_G", 0.4f, -0.9f, 0.95f),
@@ -105,18 +106,19 @@ bool Device::Create_Volumetric_Pipeline(void)
 		env_float("OPENW3D_VOLUMETRIC_SHAFT_COVER", FOG_SHAFT_COVER_MIN, 0.0f, 1.0f),
 		env_float("OPENW3D_VOLUMETRIC_SHAFT_LIT", FOG_SHAFT_LIT_MAX, 0.0f, 1.0f),
 		env_float("OPENW3D_VOLUMETRIC_SHAFT_CLEAR", FOG_SHAFT_EYE_CLEAR_M, 0.0f, 100.0f),
+		env_float("OPENW3D_VOLUMETRIC_LAMP_EYE_FAR", FOG_LAMP_EYE_FAR, 0.0f, 20.0f),
 	};
-	const VkSpecializationMapEntry entries[17] = { { 0, 0, 4 }, { 1, 4, 4 }, { 2, 8, 4 }, { 3, 12, 4 }, { 4, 16, 4 }, { 5, 20, 4 }, { 6, 24, 4 },
-		{ 7, 28, 4 }, { 8, 32, 4 }, { 9, 36, 4 }, { 12, 40, 4 }, { 13, 44, 4 }, { 14, 48, 4 }, { 15, 52, 4 }, { 16, 56, 4 }, { 17, 60, 4 }, { 18, 64, 4 } };	// (10, 11: rt_tiles.glsl)
-	const VkSpecializationInfo spec = { 17, entries, sizeof(data), &data };
+	const VkSpecializationMapEntry entries[18] = { { 0, 0, 4 }, { 1, 4, 4 }, { 2, 8, 4 }, { 3, 12, 4 }, { 4, 16, 4 }, { 5, 20, 4 }, { 6, 24, 4 },
+		{ 7, 28, 4 }, { 8, 32, 4 }, { 9, 36, 4 }, { 12, 40, 4 }, { 13, 44, 4 }, { 14, 48, 4 }, { 15, 52, 4 }, { 16, 56, 4 }, { 17, 60, 4 }, { 18, 64, 4 }, { 19, 68, 4 } };	// (10, 11: rt_tiles.glsl)
+	const VkSpecializationInfo spec = { 18, entries, sizeof(data), &data };
 	RtVolumetricPipeline = Rt_Compute_Pipeline(Dev, RtLayout, rt_volumetric_comp_spv, sizeof(rt_volumetric_comp_spv), &spec);
 	if (RtVolumetricPipeline == VK_NULL_HANDLE) {
 		Log("RT: volumetric fog pipeline creation failed%c", 10);
 		return false;
 	}
 	Log("RT: volumetric fog pipeline (quality %d: %d steps, %d x 2 rays, sun g %.2f, light g %.2f, height fall-off %.3f, near ramp %.0f m, "
-		"haze share %.2f, lamp halo %.2f/m to %.1f m, shafts x %.0f to %.0f m under cover (sky %.2f, sunlit air <= %.2f, clear %.0f m at a sunlit eye), history %s alpha %.2f clip %.1f)%c", quality, data.steps,
-		std::min(data.rays, data.steps), data.sun_g, data.light_g, data.height_falloff, data.near_ramp, data.haze_share, data.lamp_halo, data.halo_radius,
+		"haze share %.2f, lamp halo %.2f/m to %.1f m (seen from %.1f x out), shafts x %.0f to %.0f m under cover (sky %.2f, sunlit air <= %.2f, clear %.0f m at a sunlit eye), history %s alpha %.2f clip %.1f)%c", quality, data.steps,
+		std::min(data.rays, data.steps), data.sun_g, data.light_g, data.height_falloff, data.near_ramp, data.haze_share, data.lamp_halo, data.halo_radius, data.lamp_eye_far,
 		data.shaft_boost, data.shaft_range, data.shaft_cover_min, data.shaft_lit_max, data.shaft_eye_clear, VolumetricTemporal ? "on" : "off", data.history_alpha, data.history_clip, 10);
 	return true;
 }

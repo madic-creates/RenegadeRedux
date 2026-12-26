@@ -54,6 +54,7 @@ layout(constant_id = 15) const float HALO_RADIUS = 8.0;	// the lamp medium fills
 layout(constant_id = 16) const float SHAFT_COVER_MIN = 0.75;	// shafts: at least this share of the sky above the eye covered (FOG_SHAFT_COVER_MIN)
 layout(constant_id = 17) const float SHAFT_LIT_MAX = 0.75;	// ... and at most this share of the air around the eye sunlit (FOG_SHAFT_LIT_MAX)
 layout(constant_id = 18) const float SHAFT_EYE_CLEAR = 10.0;	// with a sunlit eye the boost rises from the eye to full here (FOG_SHAFT_EYE_CLEAR_M)
+layout(constant_id = 19) const float LAMP_EYE_FAR = 2.0;	// a lamp's halo: none with the eye inside it, full from this x its radius, 0 = no fade (FOG_LAMP_EYE_FAR)
 const uint RT_MASK_STATIC = 1u;		// vk_raytrace.cpp: prelit level geometry
 
 layout(set = 0, binding = 0) uniform sampler2D scene_depth;
@@ -450,14 +451,19 @@ void main()
 		uint first, last;
 		rt_light_cell(x, first, last);
 		// Near a lamp the light medium is up to LAMP_HALO thicker, fading to none at min(range, HALO_RADIUS)
-		// (Fog_Lamp_Density, Fog_Lamp_Halo_Radius): halos that gather around the lamp, no lit veil around the eye.
+		// (Fog_Lamp_Density, Fog_Lamp_Halo_Radius): halos that gather around the lamp, no lit veil around the eye. Seen
+		// from outside only: none with the eye inside the halo, full from LAMP_EYE_FAR x the radius (Fog_Lamp_Eye_Fade).
 		float halo = 0.0;
 		for (uint e = first; e < last; ++e) {
 			RtLight light = rt_lights[int(rt_light_grid[e])];
 			vec3 to_light = light.position.xyz - x;
 			float radius = min(light.color.w, HALO_RADIUS);
 			float q = 1.0 - dot(to_light, to_light) / max(radius * radius, 1e-4);
-			halo = max(halo, q > 0.0 ? q * q : 0.0);
+			if (q > 0.0) {
+				float eye_fade = LAMP_EYE_FAR > 0.0
+					? smoothstep(radius, max(radius * LAMP_EYE_FAR, radius) + 1e-3, length(light.position.xyz - pc.eye.xyz)) : 1.0;
+				halo = max(halo, q * q * eye_fade);
+			}
 		}
 		float lamp_share = share;
 		if (halo > 0.0 && LAMP_HALO > 0.0) {

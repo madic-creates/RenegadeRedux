@@ -102,6 +102,24 @@ inline float Fog_Lamp_Density(float veil, float distance_m, float radius_m)
 	return veil + FOG_LAMP_HALO_DENSITY * q * q;
 }
 
+// A lamp's halo is seen from outside: its medium x this, none while the eye is within the halo radius, full from
+// FOG_LAMP_EYE_FAR x the radius on (smoothstep). The light medium adds light and veils nothing, so with the eye inside
+// a building's overlapping halos every view ray gathered about the full lamp light: walls washed out and speckled by the
+// one shadow ray per stretch (C&C_Field weapons factory and refinery interiors). Street lamps seen from the street keep
+// their halos.
+constexpr float FOG_LAMP_EYE_FAR = 2.0f;
+
+inline float Fog_Lamp_Eye_Fade(float eye_distance_m, float radius_m)
+{
+	const float span = radius_m * (FOG_LAMP_EYE_FAR - 1.0f);
+	if (!(span > 0.0f)) {
+		return eye_distance_m > radius_m ? 1.0f : 0.0f;
+	}
+	float t = (eye_distance_m - radius_m) / span;
+	t = t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t);
+	return t * t * (3.0f - 2.0f * t);
+}
+
 // Shafts need an enclosed space with openings (rt_volumetric.comp shaft_cover, estimated once per workgroup from 64 rays):
 //   - cover: the share of cosine-weighted rays over the upper hemisphere from the eye (the sky overhead counts most) that hit
 //     level geometry (static TLAS instances); at least FOG_SHAFT_COVER_MIN. Under the roof openings of the snow cave of

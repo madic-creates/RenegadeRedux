@@ -97,6 +97,31 @@ int main()
 		std::cerr << "Fog_Lamp_Halo_Radius(20) = " << vkrhi::Fog_Lamp_Halo_Radius(20.0f) << ", expected the cap\n";
 		++Failures;
 	}
+	// A lamp's halo is seen from outside: none while the eye is inside its sphere, full from twice the radius on. Inside
+	// a building the eye stood in many overlapping halos and every view ray gathered the full lamp light: overexposed,
+	// speckled walls (C&C_Field weapons factory, refinery).
+	if (vkrhi::Fog_Lamp_Eye_Fade(0.0f, radius) != 0.0f || vkrhi::Fog_Lamp_Eye_Fade(radius, radius) != 0.0f) {
+		std::cerr << "Fog_Lamp_Eye_Fade with the eye inside the halo = " << vkrhi::Fog_Lamp_Eye_Fade(radius, radius) << ", expected 0\n";
+		++Failures;
+	}
+	if (vkrhi::Fog_Lamp_Eye_Fade(2.0f * radius, radius) != 1.0f || vkrhi::Fog_Lamp_Eye_Fade(50.0f, radius) != 1.0f) {
+		std::cerr << "Fog_Lamp_Eye_Fade at twice the halo radius = " << vkrhi::Fog_Lamp_Eye_Fade(2.0f * radius, radius) << ", expected 1\n";
+		++Failures;
+	}
+	previous = 0.0f;
+	for (float d = 0.0f; d <= 3.0f * radius; d += 0.25f) {
+		float here = vkrhi::Fog_Lamp_Eye_Fade(d, radius);
+		if (here < previous || !std::isfinite(here)) {
+			std::cerr << "Fog_Lamp_Eye_Fade falls as the eye moves away from the lamp at " << d << " m\n";
+			++Failures;
+			break;
+		}
+		previous = here;
+	}
+	if (!std::isfinite(vkrhi::Fog_Lamp_Eye_Fade(0.0f, 0.0f))) {
+		std::cerr << "Fog_Lamp_Eye_Fade with a zero radius is not finite\n";
+		++Failures;
+	}
 	// Shafts need an enclosed space with openings: most (cosine-weighted) rays up from the eye hit level geometry, so an
 	// open alley between tall walls (cover 0.5 to 0.7) does not count, and the air around the
 	// eye is not mostly sunlit. A roof that does not block the sun (open overhangs, cave roofs missing from the RT scene)
