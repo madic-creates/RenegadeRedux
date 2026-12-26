@@ -265,26 +265,6 @@ void Device::Fire_Add_Dust(void)
 	FireRings.resize(kept);
 }
 
-/*
-** Whether this frame's fire covers so much of the picture (an explosion close by) that one ray in four has to do.
-*/
-bool Device::Fire_Fills_View(const float *eye) const
-{
-	static const char *half_text = getenv("OPENW3D_FIRE_HALF");		// 0 never, 1 always
-	if (half_text != nullptr) {
-		return atoi(half_text) != 0;
-	}
-	float covered = 0.0f;
-	const float scale = 0.785f * std::fabs(WorldProjection.m[0][0] * WorldProjection.m[1][1]);		// of the picture's area
-	for (const RhiVolumeParticle &p : RtSmokeParticles) {
-		if (p.Fire > 0.5f && p.Fire < 3.5f) {
-			const float d[3] = { p.Position[0] - eye[0], p.Position[1] - eye[1], p.Position[2] - eye[2] };
-			covered += std::min(p.Radius * p.Radius * scale / std::max(d[0] * d[0] + d[1] * d[1] + d[2] * d[2], 0.01f), 1.0f);
-		}
-	}
-	return covered > 0.30f;
-}
-
 VkPipeline Device::Fire_Spark_Pipeline(void)
 {
 	const bool motion = Temporal_Active() && ObjectMotion.Image != VK_NULL_HANDLE && Reactive.Image != VK_NULL_HANDLE;

@@ -1045,7 +1045,7 @@ default on, applies after a restart), `--volumetric-smoke on|off`, `OPENW3D_SMOK
     self-shadowed detail (softened for light-coloured smoke, a cheap multiple-scattering term),
     forward scattering (`_SUN_G` 0.35). Dark smoke colours are lifted a little
     (colour^0.6 x `_ALBEDO` 0.85) so the shading shows. Composite: scene x transmittance + in-scatter.
-  - `OPENW3D_SMOKE_STEPS` (32), `OPENW3D_SMOKE_DEBUG` = 1 sun light, 2 sky + lamps, 3 noise, `OPENW3D_SMOKE_TILE_CULL=0` no culling per workgroup (see "Volumetric smoke: particles culled per workgroup").
+  - `OPENW3D_SMOKE_STEPS` (32), `OPENW3D_SMOKE_DEBUG` = 1 sun light, 2 sky + lamps, 3 noise, `OPENW3D_SMOKE_TILE_CULL=0` no culling per workgroup (see "Volumetric smoke: particles culled per workgroup"), `OPENW3D_SMOKE_HALF_COVERAGE` (0.35; 0 = only fire halves the march, see "Volumetric smoke: half-resolution march when smoke covers the view").
     `OPENW3D_RT_LOG` logs the particle count, mean opacity, radius and colour every 30 frames.
   - Cost at 1280x720 with a wreck plume in view: about 0.1 ms GPU.
 - **Test hook.** `OPENW3D_CAPTURE_EMITTER=<emitter>` (with `OPENW3D_CAPTURE_EFFECTS`) also places that
@@ -1091,8 +1091,9 @@ the other passes); `OPENW3D_FIRE=0` turns all of it off, `OPENW3D_FIRE_SHIMMER` 
   shrinks as it cools; soot comes first outside and on top. `fire_color` exceeds 1 only there, keeping red, green and blue in
   step: too much red alone is bleached to pink by the tone mapping. Close to the eye fire is thin and loses the white core, so
   an explosion in the face is not brighter than the sprites were. With `FIRE` the noise comes from a 32^3 table (`FireNoise`).
-- **Cost:** when the fire covers more than 30 % of the picture (`Fire_Fills_View`; `OPENW3D_FIRE_HALF` = 0 never, 1
-  always), one ray in four is marched into `RtFogHalf` and spread by depth. `OPENW3D_RT_LOG` logs "smoke and fire" times.
+- **Cost:** when the fire covers more than 30 % of the picture (`OPENW3D_FIRE_HALF` = 0 never, 1 always), or smoke much
+  of the view (see "Volumetric smoke: half-resolution march when smoke covers the view"), one ray in four is marched into
+  `RtFogHalf` and spread by depth. `OPENW3D_RT_LOG` logs "smoke and fire" times.
 - **Smoke** next to it is lit by the fire; explosion smoke drawn with the screen blend is no longer held at full white;
   with `FIRE` lamps light smoke no brighter than lit particles (a white blot near lamps at night).
 - **Blasts** (`Combat/blasteffects.cpp` -> `RhiDevice::AddBlast`, `vk_fire.cpp`): up to 1024 sparks and chunks simulated
@@ -1350,6 +1351,17 @@ The main pass of `rt_smoke.comp` tested every pixel's view ray against every smo
 - **Switch:** `OPENW3D_SMOKE_TILE_CULL=0` (specialization constant 3) tests every particle per pixel as before.
 - **Result:** 64 plumes (277 particles) 4.15 -> 1.25 ms natively at 3440x1440, 1.54 -> 0.37 ms at 1080p, 2.10 -> 0.74 ms with DLSS 67 %; one plume unchanged.
 - **Left out** (td follow-ups): composite in place instead of the full-image `Copy_Image` + `Barrier_All`, and the half-resolution march when smoke (not only fire) fills the view; with a plume over the camera the march is now the cost. Not checked: the Khronos validation layer, AMD/Intel GPUs.
+
+## Volumetric smoke: half-resolution march when smoke covers the view (2026-12-26)
+
+With the particles culled per workgroup the smoke pass's cost is the march (32 lit samples per pixel that meets a particle): one wreck plume (12 particles) took 0.2-2.4 ms per 60-frame profile natively at 3440x1440 as it drifted past the camera. The half-resolution path of `rt_smoke.comp` (mode 1 marches one ray in four into `RtFogHalf` with 1.5x the steps, mode 2 tests every full-resolution ray for a hit and spreads the half-resolution result by depth) only ran when fire filled the view.
+
+- **Trigger** (`vk_smoke_half.h`, `Device::Smoke_Half_Resolution` in `vk_smoke.cpp`): the share of the view the particles cover. Per particle the exact bounds of its sphere on each screen axis (the two rays from the eye that touch it in the plane of that axis and the view direction, in view space, clipped to the view) give a rectangle, times pi/4 for the disc; particles behind or beside the camera count nothing, one around the eye the whole view. Shares are combined as a union (`1 - prod(1 - share)`), since the particles of one plume overlap. Half resolution above 0.35, back to full below 0.25 (hysteresis, so the mode does not flip every frame). Fire keeps its trigger (summed share of the fire particles above 0.30).
+- **Why not simpler:** the projected-area sum of the fire trigger counted particles behind and beside the camera (5x the picture with one plume next to it, so always half, which raised the floor from 0.21 to 0.28 ms when the plume was out of view); projecting only the sphere's centre missed a big sphere close beside the camera that reaches into the view.
+- **Shader:** the mode no longer needs the `FIRE` specialization constant; mode 2 reads the fire table only with `FIRE`.
+- **Switches:** `OPENW3D_SMOKE_HALF_COVERAGE` (default 0.35, off threshold 0.7 x that; 0 = only the fire trigger, the old behaviour), `OPENW3D_FIRE_HALF` = 0 never / 1 always as before. `OPENW3D_RT_LOG` adds the share and the mode to the "volumetric smoke" line. Volumetric smoke as a whole stays switchable as before.
+- **Result** (`docs/BENCHMARK.md`, "Volumetric smoke: half-resolution march for smoke coverage"): native 3440x1440 one plume march 0.68 -> 0.49 ms (worst profile 2.43 -> 1.26 ms, frame p99 5.6 -> 4.5 ms), 64 plumes 1.07 -> 0.83 ms; DLSS / TAAU 67 % one plume 0.33 -> 0.25 ms; at 1920x1080 within 0.03 ms (the extra dispatch about equals the saved march there, the worst profile still drops).
+- **Image:** see the benchmark section. Not checked: AMD/Intel, the Khronos validation layer.
 
 ## Lean FFP fragment shader for plain draws (2026-12-25)
 

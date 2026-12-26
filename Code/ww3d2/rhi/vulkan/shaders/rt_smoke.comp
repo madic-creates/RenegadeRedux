@@ -371,7 +371,7 @@ void main()
 	ivec2 p = ivec2(gl_GlobalInvocationID.xy);
 	bool inside = p.x < int(pc.render.x) && p.y < int(pc.render.y);
 	ivec2 pc_p = min(p, ivec2(pc.render.xy) - 1);
-	int mode = FIRE != 0 ? int(pc.params.y + 0.5) : 0;
+	int mode = int(pc.params.y + 0.5);
 	ivec2 half_size = ivec2(pc.render.xy) / 2;
 	ivec2 half_offset = ivec2(int(pc.eye.w) & 1, (int(pc.eye.w) >> 1) & 1);
 	if (mode == 1) {
@@ -493,7 +493,7 @@ void main()
 			for (int k = 0; k < n; ++k) {
 				vec4 s = s_sphere[k];
 				vec3 oc = pc.eye.xyz - s.xyz;
-				if (s_fire[k].x > 0.5 && s_fire[k].x < 3.5) {
+				if (FIRE != 0 && s_fire[k].x > 0.5 && s_fire[k].x < 3.5) {
 					add_haze(k, oc, view_dir, distance, haze, haze_at, haze_size);
 				}
 				if (hits != 0) {

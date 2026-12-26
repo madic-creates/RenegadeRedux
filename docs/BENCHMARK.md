@@ -366,6 +366,26 @@ How does the smoke pass (`rt_smoke.comp`, on by default) scale with the number o
 - Image check (`rrtest.py diff --noise`, 25 plumes, native 3440x1440): culling on vs off within run-to-run noise in all 8 views (at most 0.015 % of the pixels above 8/255, mean error at most 0.008, against noise of up to 33 % in the views full of drifting smoke). The culling only drops particles a ray cannot meet, so any difference is the smoke's run-to-run motion.
 - Proxy limits: AMD and Intel (shared memory atomics, occupancy) not measured; native 1080p stands in for a weaker GPU.
 
+## Volumetric smoke: half-resolution march for smoke coverage (2026-12-26)
+
+Does marching the smoke at half resolution when smoke covers much of the view (not only when fire fills it) pay off? Same setup as "Volumetric smoke against particle count" (cross build, `rrtest.py bench --seconds 40`, Reflex off, C&C_Field spawn, `--ini td-f5ed7f_def1440.ini` / `td-f5ed7f_def1080.ini`, `OPENW3D_CAPTURE_EFFECTS=Explosion_Barrel_Toxic OPENW3D_CAPTURE_EMITTER=e_dsp_smokebig OPENW3D_CAPTURE_EMITTER_COUNT=n OPENW3D_RT_LOG=1`). One build; "full" = `OPENW3D_SMOKE_HALF_COVERAGE=0` (the old behaviour: no fire here, so always full resolution), "new" = default (half above 0.35 of the view covered, back below 0.25). "Smoke march" = mean of the RT profile's "smoke march" (both dispatches of the half path), "worst" = the highest 60-frame profile of the run; "half" = share of the `volumetric smoke` log lines in half resolution. Run names `td-dd922f_v3_<1440|1080|1440dlss|1440taau>_n<n>_cov<0|def>` under `build/rrtest/`.
+
+| Run | Particles | March full | March new | Worst full | Worst new | Half | Frame full / new | Frame p99 full / new |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Native 3440x1440, 1 plume | 12 | 0.68 ms | 0.49 ms | 2.43 ms | 1.26 ms | 75 % | 3.98 / 3.77 ms | 5.6 / 4.5 ms |
+| Native 3440x1440, 64 plumes | 277 | 1.07 ms | 0.83 ms | 2.75 ms | 1.48 ms | 100 % | 4.27 / 3.82 ms | 6.0 / 4.5 ms |
+| Native 1920x1080, 1 plume | 12 | 0.12 ms | 0.12 ms | 0.48 ms | 0.40 ms | 4 % | 1.89 / 1.87 ms | 2.2 / 2.2 ms |
+| Native 1920x1080, 64 plumes | 278 | 0.20 ms | 0.23 ms | 0.77 ms | 0.49 ms | 100 % | 1.94 / 1.93 ms | 2.3 / 2.3 ms |
+| DLSS 67 % (2293x960), 1 plume | 12 | 0.33 ms | 0.25 ms | 1.18 ms | 0.63 ms | 76 % | 4.02 / 3.82 ms | 4.8 / 4.3 ms |
+| DLSS 67 %, 64 plumes | 278 | 0.49 ms | 0.39 ms | 1.37 ms | 0.72 ms | 100 % | 4.17 / 4.07 ms | 5.0 / 4.4 ms |
+| TAAU 67 % (2305x965), 1 plume | 12 | 0.32 ms | 0.24 ms | 1.17 ms | 0.60 ms | 76 % | 2.68 / 2.58 ms | 3.4 / 3.0 ms |
+
+- At 3440x1440 and with DLSS/TAAU the half path halves the worst profiles (a plume drifting past the camera: 2.4 -> 1.3 ms natively) and lowers the mean by 0.1-0.2 ms; frame p99 drops by about 1 ms natively. The floor with the plume out of view stays at about 0.2 ms (it runs at full resolution then).
+- At 1920x1080 the gain is gone: the extra dispatch and the depth-aware spread cost about what the quarter of the march saves (64 plumes +0.03 ms mean, the worst profile still 0.77 -> 0.49 ms). The 1080 aspect also puts the plume beside the camera out of view more often (one plume half in 4 % of the frames, against 75 % at 21:9).
+- A first trigger with the fire's measure (projected areas summed over all particles, wherever they lie) read 4.5-5.3 views with one plume beside the camera, so it was always half and raised the floor from 0.21 to 0.28 ms; see RHI_DESIGN.md for the view-clipped measure that replaced it.
+- Image check (`rrtest.py diff --noise`, native 3440x1440, 8 views): with 25 plumes two full-resolution captures are identical (noise 0), and the default build differs in three views by at most 0.027 % of the pixels above 8/255 (mean error at most 0.21, `OPENW3D_FIRE_HALF=1` the same): a faint, even softening of the smoke's billows, no edge artifacts, not visible side by side (spawn_n, plume in front of the camera). With one plume and with DLSS 67 % the run-to-run noise (drifting smoke, up to 32 % of the pixels) covers any difference; all views within it. Captures `td-dd922f_cap_<1440|dlss>_n<n>_<never_a|never_b|always|def>`.
+- Not measured: DLSS ghosting in motion (stills only; the smoke pass writes no reactive mask, as before with fire), AMD/Intel.
+
 ## FFP fragment shader: register count and a lean variant (2026-12-25)
 
 Every world draw used one fragment module (`ffp.frag`) that holds all special materials (sky clouds, waterfalls, crystals, cracked soil, tiberium ground, soft particles) behind uniform branches, so ordinary draws paid for the worst path's register allocation. Measured with the new switches: `OPENW3D_RT_PROFILE` now also logs the `world raster` time (`vk_profile.cpp`), `OPENW3D_PIPELINE_STATS=1` logs the driver's statistics of the fragment stage of each new FFP pipeline (`VK_KHR_pipeline_executable_properties`, works under Proton). Cross build with the tool, C&C_Field spawn, own settings, `--upscaler dlss --render-scale 0.67` (2293x960) unless noted.

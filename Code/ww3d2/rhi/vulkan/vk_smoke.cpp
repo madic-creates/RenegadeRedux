@@ -29,9 +29,11 @@
 
 #include "vk_device.h"
 #include "rt_smoke_comp.h"
+#include "vk_smoke_half.h"
 #include "vk_smoke_time.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 
@@ -110,12 +112,53 @@ void Device::AddVolumeParticles(RhiBaseTexture * /*texture*/, UINT count, const 
 }
 
 /*
+** Whether the march runs at half resolution (rt_smoke.comp modes 1/2): fire that fills the view, or smoke that covers
+** much of the screen (vk_smoke_half.h). OPENW3D_FIRE_HALF=0 never, 1 always; OPENW3D_SMOKE_HALF_COVERAGE: the smoke
+** threshold (summed screen share of the particles), 0 = only the fire trigger.
+*/
+bool Device::Smoke_Half_Resolution(const float *eye, float &fire, float &smoke)
+{
+	fire = smoke = 0.0f;
+	static const char *half_text = getenv("OPENW3D_FIRE_HALF");
+	if (half_text != nullptr) {
+		return atoi(half_text) != 0;
+	}
+	static const SmokeHalfParams params = [] {
+		SmokeHalfParams p;
+		const char *text = getenv("OPENW3D_SMOKE_HALF_COVERAGE");
+		if (text != nullptr) {
+			p.smoke_on = std::min(std::max(float(atof(text)), 0.0f), 100.0f);
+			p.smoke_off = 0.7f * p.smoke_on;
+		}
+		return p;
+	}();
+	const float scale = 0.785f * std::fabs(WorldProjection.m[0][0] * WorldProjection.m[1][1]);		// of the picture's area
+	// View space (row vectors); the projection's w is the distance ahead (m34 = -1 here: the camera looks down -z).
+	const D3DMATRIX &v = WorldView;
+	const float forward = WorldProjection.m[2][3] < 0.0f ? -1.0f : 1.0f;
+	for (const RhiVolumeParticle &p : RtSmokeParticles) {
+		const float d[3] = { p.Position[0] - eye[0], p.Position[1] - eye[1], p.Position[2] - eye[2] };
+		if (p.Fire > 0.5f && p.Fire < 3.5f) {
+			fire += Smoke_Screen_Share(p.Radius, d[0] * d[0] + d[1] * d[1] + d[2] * d[2], scale);
+		}
+		const float *x = p.Position;
+		const float view_x = x[0] * v.m[0][0] + x[1] * v.m[1][0] + x[2] * v.m[2][0] + v.m[3][0];
+		const float view_y = x[0] * v.m[0][1] + x[1] * v.m[1][1] + x[2] * v.m[2][1] + v.m[3][1];
+		const float view_z = x[0] * v.m[0][2] + x[1] * v.m[1][2] + x[2] * v.m[2][2] + v.m[3][2];
+		smoke = Smoke_Union(smoke, Smoke_View_Share(view_x, view_y, forward * view_z, p.Radius, WorldProjection.m[0][0], WorldProjection.m[1][1]));
+	}
+	SmokeHalf = Smoke_Half_Decide(SmokeHalf, fire, smoke, params);
+	return SmokeHalf;
+}
+
+/*
 ** prepass (params.x = -count), then the march (params.x = count); params.zw = the buffer's address.
 */
 void Device::Rt_Smoke_Pass(VkCommandBuffer cmd)
 {
 	if (RtSmokeParticles.empty() || RtSmokePipeline == VK_NULL_HANDLE) {
 		RtSmokeParticles.clear();
+		SmokeHalf = false;
 		return;
 	}
 	RtFrameData &frame = RtFrames[FrameIndex];
@@ -164,6 +207,8 @@ void Device::Rt_Smoke_Pass(VkCommandBuffer cmd)
 		out += SMOKE_PARTICLE / sizeof(float);
 	}
 	vmaFlushAllocation(Allocator, frame.Smoke.Allocation, 0, VK_WHOLE_SIZE);
+	float fire_share = 0.0f, smoke_share = 0.0f;
+	const bool half = Smoke_Half_Resolution(constants.eye, fire_share, smoke_share);
 	static const bool log_smoke = getenv("OPENW3D_RT_LOG") != nullptr;
 	if (log_smoke && (SmokeFrames % 30) == 0) {
 		float alpha = 0.0f, radius = 0.0f, luma = 0.0f;
@@ -173,10 +218,10 @@ void Device::Rt_Smoke_Pass(VkCommandBuffer cmd)
 			luma += 0.3f * p.Color[0] + 0.59f * p.Color[1] + 0.11f * p.Color[2];
 		}
 		const float n = float(count);
-		Log("RT: volumetric smoke, %u particles (mean opacity %.2f, radius %.2f m, colour %.2f) at %.1f %.1f %.1f%c", count, alpha / n, radius / n, luma / n,
-			RtSmokeParticles[0].Position[0], RtSmokeParticles[0].Position[1], RtSmokeParticles[0].Position[2], 10);
+		Log("RT: volumetric smoke, %u particles (mean opacity %.2f, radius %.2f m, colour %.2f) at %.1f %.1f %.1f, screen share %.2f (fire %.2f), %s resolution%c",
+			count, alpha / n, radius / n, luma / n, RtSmokeParticles[0].Position[0], RtSmokeParticles[0].Position[1], RtSmokeParticles[0].Position[2],
+			smoke_share, fire_share, half ? "half" : "full", 10);
 	}
-	const bool half = FireOn && Fire_Fills_View(constants.eye);
 	RtSmokeParticles.clear();
 
 	Init_Layout(cmd, RtOutput);

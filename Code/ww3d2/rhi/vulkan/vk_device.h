@@ -801,11 +801,13 @@ private:
 	float SmokeErosion = 1.0f;		// OPENW3D_SMOKE_EROSION: how much the noise eats into it
 	float SmokeContrast = 0.9f;		// OPENW3D_SMOKE_CONTRAST: density / brightness variation of the billows
 	uint32_t SmokeFrames = 0;
+bool SmokeHalf = false;			// last frame marched at half resolution (vk_smoke_half.h hysteresis)
 	std::vector<RhiVolumeParticle> RtSmokeParticles;	// this frame's, from AddVolumeParticles
 	GpuImage RtFogHalf;				// volumetric fog: in-scatter, transmittance (a) in the top left quarter
 	bool Create_Smoke_Pipeline(void);
 	void Destroy_Smoke_Pipeline(void);
 	void Rt_Smoke_Pass(VkCommandBuffer cmd);
+bool Smoke_Half_Resolution(const float *eye, float &fire, float &smoke);
 	// Fire, sparks, dust rings, heat shimmer (vk_fire.cpp, with --hdr / OPENW3D_FIRE).
 	struct FireRing { RhiBlast Blast; float Born; uint32_t Seed; };
 	bool FireOn = false;
@@ -829,7 +831,6 @@ private:
 	void Create_Fire(void);
 	void Destroy_Fire(void);
 	void Fire_Add_Dust(void);
-	bool Fire_Fills_View(const float *eye) const;
 	VkPipeline Fire_Spark_Pipeline(void);
 	void Fire_Sparks_Pass(VkCommandBuffer cmd);
 	// Grass (vk_grass.cpp, --grass / OPENW3D_GRASS).
