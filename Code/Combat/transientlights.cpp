@@ -282,9 +282,11 @@ void TransientLights::Add_Explosion(const Vector3 &pos, const char *explosion_na
 	// Heavy blasts light a larger area and brighter, capped (transientlights_scale.h).
 	float radius = Explosion_Light_Radius(damage_radius);
 	float life = Explosion_Light_Life(damage_radius);
+	float height = Explosion_Light_Height(damage_radius);
 	if (!Ion(name)) {
 		color *= Explosion_Light_Gain(damage_radius);
 	} else {
+		height = EXPLOSION_LIGHT_MIN_HEIGHT;
 		radius = 170.0f;		// the strike's burst
 		life = 2.5f;
 		color *= 1.8f;
@@ -292,8 +294,8 @@ void TransientLights::Add_Explosion(const Vector3 &pos, const char *explosion_na
 	if (Has(name, "harmless")) {
 		radius *= 0.7f;
 	}
-	// A little above the ground point, so the light reaches over the ground.
-	Add(pos + Vector3(0.0f, 0.0f, 0.6f), color, radius, life);
+	// Above the ground point, so the light reaches over the ground: a little for small blasts, in the fireball for heavy ones.
+	Add(pos + Vector3(0.0f, 0.0f, height), color, radius, life);
 }
 
 void TransientLights::Add_Beam(const Vector3 &p0, const Vector3 &p1, const Vector3 &beam_color, float seconds)

@@ -37,6 +37,11 @@ constexpr float EXPLOSION_LIGHT_MAX_RADIUS = 45.0f;
 constexpr float EXPLOSION_LIGHT_GAIN_START = 4.0f;
 constexpr float EXPLOSION_LIGHT_GAIN_FULL = 12.0f;
 constexpr float EXPLOSION_LIGHT_MAX_GAIN = 2.5f;
+// Height of the light above the ground point (metres), over the same ramp. The light is a point with N.L shading: at
+// 0.6 m it grazes the ground a few metres out (N.L about 0.04 at 15 m) and lights only the smoke; in the fireball of a
+// heavy blast it lights the ground and walls around it (N.L about 0.26 at 15 m from 4 m).
+constexpr float EXPLOSION_LIGHT_MIN_HEIGHT = 0.6f;
+constexpr float EXPLOSION_LIGHT_MAX_HEIGHT = 4.0f;
 
 // Negative and NaN radii as 0.
 inline float Explosion_Damage_Radius_Sane(float damage_radius)
@@ -53,11 +58,21 @@ inline float Explosion_Light_Radius(float damage_radius)
 	return std::min(EXPLOSION_LIGHT_OLD_MAX_RADIUS + (r - EXPLOSION_LIGHT_HEAVY_RADIUS) * 1.5f, EXPLOSION_LIGHT_MAX_RADIUS);
 }
 
-inline float Explosion_Light_Gain(float damage_radius)
+// 0 up to EXPLOSION_LIGHT_GAIN_START, 1 from EXPLOSION_LIGHT_GAIN_FULL: how heavy the blast is.
+inline float Explosion_Heaviness(float damage_radius)
 {
 	const float r = Explosion_Damage_Radius_Sane(damage_radius);
-	const float t = std::min(std::max((r - EXPLOSION_LIGHT_GAIN_START) / (EXPLOSION_LIGHT_GAIN_FULL - EXPLOSION_LIGHT_GAIN_START), 0.0f), 1.0f);
-	return 1.0f + t * (EXPLOSION_LIGHT_MAX_GAIN - 1.0f);
+	return std::min(std::max((r - EXPLOSION_LIGHT_GAIN_START) / (EXPLOSION_LIGHT_GAIN_FULL - EXPLOSION_LIGHT_GAIN_START), 0.0f), 1.0f);
+}
+
+inline float Explosion_Light_Gain(float damage_radius)
+{
+	return 1.0f + Explosion_Heaviness(damage_radius) * (EXPLOSION_LIGHT_MAX_GAIN - 1.0f);
+}
+
+inline float Explosion_Light_Height(float damage_radius)
+{
+	return EXPLOSION_LIGHT_MIN_HEIGHT + Explosion_Heaviness(damage_radius) * (EXPLOSION_LIGHT_MAX_HEIGHT - EXPLOSION_LIGHT_MIN_HEIGHT);
 }
 
 // Seconds the light lasts (it fades over them): 0.35 s, 0.04 s more per metre of damage radius up to 10 m.
