@@ -312,6 +312,10 @@ public:
 	// Lighting class of the draws that follow (until changed). Ray traced shadows use it so prelit
 	// surfaces, whose baked lighting has the static shadows already, only get shadows of dynamic objects.
 	virtual void SetDrawLighting(RhiDrawLighting) {}
+	// Whether the draws that follow (until changed) are static level geometry (terrain, cave walls, tiles: not
+	// units, not animated level objects). Ray tracing counts them as static occluders even when they are lit at
+	// run time, like Glacier's mountain and ice cave.
+	virtual void SetDrawLevel(bool) {}
 	// Sources of light slots 0..count-1 just set with SetLight (directional stand-ins for point and spot
 	// lights); slots from count on have none. Used by ray traced local light shadows.
 	virtual void SetLightSources(UINT /*count*/, const RhiLightSource * /*sources*/) {}

@@ -384,12 +384,19 @@ consumes them, both as the vendor-neutral fallback and to validate the inputs.
   - Builds and the TLAS run when the world pass ends (`Rt_End_World`), before the upscaler.
   - Dynamic vertex buffers (CPU-skinned characters) get a BLAS built for the frame that drew them
     (`PREFER_FAST_BUILD`), freed after it.
-  - Prelit instances stay in the TLAS for 600 frames after they were last drawn, so level geometry
-    outside the view (the roof overhead) still blocks the sun.
+  - Prelit and level instances stay in the TLAS for 600 frames after they were last drawn, so level
+    geometry outside the view (the roof overhead) still blocks the sun.
   - Draws made with another camera than the world camera (the first-person weapon) are left out.
   - Instances carry the surface's lighting class (`SetDrawLighting`, from the mesh's `PRELIT_MASK`):
-    mask 1 = prelit/unknown, mask 2 = dynamically lit. Custom-index bit 2 marks dynamically lit draws
-    whose D3D lights include the sun.
+    mask 1 = prelit/unknown/level geometry, mask 2 = dynamically lit units. Custom-index bit 1 marks dynamically lit
+    draws, bit 2 those whose D3D lights include the sun. Level geometry (`SetDrawLevel`: the model belongs to a
+    `StaticPhysClass` that is not a `StaticAnimPhysClass`, flagged `RenderObjClass::IS_LEVEL_GEOMETRY`) is mask 1
+    even when it is lit at run time: C&C_Glacier_Flying's mountain and ice caves (`l02_mnt02`) are not prelit, so
+    they used to be mask 2, and the rays that ask for static geometry only (the fog's "eye under cover" test, the
+    "already in the baked shadow" gates for prelit receivers, the weather's roof test) did not see the cave roofs.
+    Rays with `RT_CASTS` saw them all along, so RT sun shadows and relighting do not change (A/B on the visual set:
+    noise level); with volumetric fog on, the Nod cave (`snow_obelisk`) gets its light shafts. `vk_rt_instance.h`
+    (`Rt_Instance_Class`, `Rt_Instance_Persists`), tests in `tests/ww3d2/RtInstanceMaskTests.cpp`.
   - Alpha-tested draws (fences, foliage, grates) are traced with an any-hit alpha test (see below).
     Draws whose stage-0 coordinates are generated or transformed stay out.
   - The scene is only built when a ray-traced pass is enabled; normal play pays nothing.

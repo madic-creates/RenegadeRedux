@@ -231,6 +231,10 @@ void StaticPhysClass::Update_Cached_Model_Parameters(void)
 	// if the model is a light-mapped mesh, we want to exclude it from the static lights
 	Enable_Is_Pre_Lit(Is_Model_Pre_Lit());
 
+	// Level geometry that never moves is a static occluder for ray tracing, lit at run time or not
+	// (animated level objects such as doors and elevators move, so they stay dynamic casters).
+	Model->Set_Level_Geometry(As_StaticAnimPhysClass() == nullptr);
+
 	// if our model is a mesh and its in world space, enable the world-space-mesh optimizations
 	if ((Model->Class_ID() == RenderObjClass::CLASSID_MESH) && (Get_Transform() == Matrix3D::Identity)) {
 		Enable_Is_World_Space_Mesh(true);

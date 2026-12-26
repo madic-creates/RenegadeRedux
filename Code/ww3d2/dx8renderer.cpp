@@ -1846,6 +1846,12 @@ void DX8TextureCategoryClass::Render(void)
 				DX8Wrapper::Set_Motion_Object(vertex_motion ? nullptr : mesh, &mesh->Get_Transform());
 				DX8Wrapper::Set_Draw_Lighting(mesh->Peek_Model()->Get_Flag(MeshGeometryClass::PRELIT_MASK) != 0 ?
 					RhiDrawLighting::BAKED : RhiDrawLighting::DYNAMIC);
+				// Static level geometry (the model, or the hierarchy it is part of, belongs to a StaticPhysClass).
+				bool level = false;
+				for (const RenderObjClass *obj = mesh; obj != nullptr && !level; obj = obj->Get_Container()) {
+					level = obj->Is_Level_Geometry() != 0;
+				}
+				DX8Wrapper::Set_Draw_Level(level);
 				// The weapon held in first person (and its hands) casts no shadow of its own.
 				const RenderObjClass *view_model = DX8MeshRendererClass::ViewModel;
 				const RenderObjClass *root = view_model != nullptr ? mesh : nullptr;
@@ -1866,6 +1872,7 @@ void DX8TextureCategoryClass::Render(void)
 					}
 				}
 				DX8Wrapper::Set_Draw_Lighting(RhiDrawLighting::UNKNOWN);
+				DX8Wrapper::Set_Draw_Level(false);
 				DX8Wrapper::Set_Motion_Object(nullptr, nullptr);
 			}
 		}

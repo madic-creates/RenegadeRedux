@@ -459,6 +459,8 @@ public:
 	// Lighting class of the following draws (see RhiDevice::SetDrawLighting).
 	static void Set_Draw_Lighting(RhiDrawLighting lighting) { if (D3DDevice) D3DDevice->SetDrawLighting(lighting); }
 	static void Set_Trace_Mode(RhiTraceMode mode) { if (D3DDevice) D3DDevice->SetTraceMode(mode); }
+	// The following draws are static level geometry (see RhiDevice::SetDrawLevel).
+	static void Set_Draw_Level(bool level) { if (D3DDevice) D3DDevice->SetDrawLevel(level); }
 	static bool Has_Ray_Traced_Shadows(void) { return D3DDevice != nullptr && D3DDevice->HasRayTracedShadows(); }
 	static RhiInterface* _Get_D3D8() { return D3DInterface; }
 

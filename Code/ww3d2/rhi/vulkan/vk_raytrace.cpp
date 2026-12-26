@@ -30,8 +30,10 @@
 ** - Dynamic vertex buffers (CPU-skinned characters) change every frame: their BLASes are built for
 **   the frame that drew them and freed after it (PREFER_FAST_BUILD).
 ** - Draws made with another camera than the world camera (the first-person weapon) are left out.
-** - Instances carry the surface's lighting class (RhiDrawLighting): mask RT_MASK_STATIC for prelit
-**   and unknown surfaces, RT_MASK_DYNAMIC for dynamically lit ones (custom index bit RT_CUSTOM_DYNAMIC).
+** - Instances carry the surface's lighting class (RhiDrawLighting) and whether it is level geometry
+**   (RhiDevice::SetDrawLevel), see vk_rt_instance.h: mask RT_MASK_STATIC for prelit, unknown and level
+**   surfaces (Glacier's runtime-lit mountain included), RT_MASK_DYNAMIC for dynamically lit units; custom
+**   index bit RT_CUSTOM_DYNAMIC for every dynamically lit surface.
 ** - The TLAS is rebuilt every frame from the instances seen in that frame (deduplicated: multi-pass
 **   materials draw the same mesh several times).
 ** - Builds and the TLAS run when the world pass ends, before the upscaler, so the passes that trace
@@ -39,6 +41,7 @@
 */
 
 #include "vk_device.h"
+#include "vk_rt_instance.h"
 #include "../../hdtexture.h"
 #include "rt_debug_comp.h"
 #include "rt_lighting_comp.h"
@@ -65,9 +68,6 @@ VkPipeline Rt_Compute_Pipeline(VkDevice device, VkPipelineLayout layout, const u
 namespace {
 
 const uint32_t RT_EVICT_FRAMES = 600;
-const uint32_t RT_MASK_STATIC = 1;		// prelit / unknown surfaces
-const uint32_t RT_MASK_DYNAMIC = 2;		// dynamically lit surfaces (characters, vehicles)
-const uint32_t RT_CUSTOM_DYNAMIC = 1;
 const uint32_t RT_CUSTOM_SUNLIT = 2;		// drawn with the sun among its lights
 const uint32_t RT_PERSIST_FRAMES = 600;
 const uint32_t RT_REFLECT_WATER = 1;		// mirror-like: Fresnel blend towards the reflection
@@ -852,9 +852,11 @@ bool Device::Rt_Record_Draw(D3DPRIMITIVETYPE type, INT base_vertex, UINT min_ind
 		record.Flags = flip ? VK_GEOMETRY_INSTANCE_TRIANGLE_FLIP_FACING_BIT_KHR : 0;
 	}
 	const bool dynamic_lit = transient || DrawLighting == RhiDrawLighting::DYNAMIC;
-	record.Mask = TraceMode == RhiTraceMode::SHADOW_ONLY ? 4u : TraceMode == RhiTraceMode::VIEW_MODEL ? 8u :	// rt_common.glsl RT_SEEN, RT_CASTS
-		(dynamic_lit ? RT_MASK_DYNAMIC : RT_MASK_STATIC);
-	record.Custom = dynamic_lit ? RT_CUSTOM_DYNAMIC : 0;
+	// Level geometry lit at run time (not skins) is a static occluder all the same (vk_rt_instance.h).
+	const RtInstanceClass instance_class = Rt_Instance_Class(TraceMode == RhiTraceMode::SHADOW_ONLY, TraceMode == RhiTraceMode::VIEW_MODEL,
+		dynamic_lit, DrawLevel && !transient);
+	record.Mask = instance_class.Mask;
+	record.Custom = instance_class.Custom;
 	if (dynamic_lit && SunValid && RenderStates[D3DRS_LIGHTING] != 0) {
 		// The engine only adds the sun to the lights of objects that are in the sun (not indoors).
 		// Without it there is no sunlight on the surface to take away.
@@ -1008,8 +1010,8 @@ bool Device::Rt_Record_Draw(D3DPRIMITIVETYPE type, INT base_vertex, UINT min_ind
 			instance_key = Mix(instance_key, bits);
 		}
 	}
-	// Alpha-tested instances are not kept (the instance key would need their texture).
-	if (!transient && !alpha && DrawLighting == RhiDrawLighting::BAKED) {
+	// Prelit and level geometry is kept after it leaves the view (vk_rt_instance.h).
+	if (Rt_Instance_Persists(transient, alpha, DrawLighting == RhiDrawLighting::BAKED, DrawLevel)) {
 		RtPersistentInstance &persistent = RtPersistent[instance_key];
 		persistent.Record = record;
 		persistent.LastFrame = RtFrameCounter;

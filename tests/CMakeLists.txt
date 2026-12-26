@@ -67,6 +67,10 @@ w3d_add_test(ww3d2_volumetric_quality_tests
     SOURCES ww3d2/VolumetricQualityTests.cpp)
 target_include_directories(ww3d2_volumetric_quality_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan")
 
+w3d_add_test(ww3d2_rt_instance_mask_tests
+    SOURCES ww3d2/RtInstanceMaskTests.cpp)
+target_include_directories(ww3d2_rt_instance_mask_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan")
+
 w3d_add_test(ww3d2_filmic_tests
     SOURCES ww3d2/FilmicTests.cpp)
 target_include_directories(ww3d2_filmic_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan")

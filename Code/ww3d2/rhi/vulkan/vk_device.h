@@ -321,6 +321,7 @@ public:
 	bool HasRayTracedShadows() const override { return RtEnabled && RtShadowMode != 0; }
 	void OpaqueWorldDone(void) override;
 	void SetTraceMode(RhiTraceMode mode) override { TraceMode = mode; }
+	void SetDrawLevel(bool level) override { DrawLevel = level; }
 	void LevelChanged(void) override;
 	bool WantsVolumeParticles(const D3DMATRIX &view) const override;
 	void AddVolumeParticles(RhiBaseTexture *texture, UINT count, const RhiVolumeParticle *particles) override;
@@ -1076,6 +1077,7 @@ private:
 	int RtShadowDebug = 0;			// OPENW3D_RT_SHADOW_DEBUG=1: show the shadow pass's classification
 	RhiDrawLighting DrawLighting = RhiDrawLighting::UNKNOWN;
 	RhiTraceMode TraceMode = RhiTraceMode::NORMAL;
+	bool DrawLevel = false;		// SetDrawLevel: static level geometry
 	bool SunValid = false;
 	float SunDirection[3] = { 0.0f, 0.0f, 1.0f };
 	VkDeviceAddress Rt_Address(VkBuffer buffer) const;
