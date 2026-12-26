@@ -580,7 +580,7 @@ consumes them, both as the vendor-neutral fallback and to validate the inputs.
     vertex-colour material sources are flagged). BLASes also keep vertex normals now.
   - Survey (`OPENW3D_RT_LOG=7/8` at the time): dynamic draws use global ambient ≈ (0.45, 0.45, 0.53) ×
     material ambient 1, no light ambient; prelit draws have lighting off and are texture × vertex colour.
-  - `rt_gi.comp`: `OPENW3D_RT_GI_SAMPLES` (default 4) cosine rays around the interpolated vertex normal,
+  - `rt_gi.comp`: `OPENW3D_RT_GI_SAMPLES` (default 4; 1 with a temporal upscaler, `Rt_Gi_Samples`) cosine rays around the interpolated vertex normal,
     up to `OPENW3D_RT_GI_RANGE` (30 m). Hit radiance: the frame's colour where the hit is visible on screen;
     else texture × vertex colour for prelit hits (their baked light); else texture × (ambient + sun N·L) for
     dynamic hits. Misses return the engine's global ambient (the sky stand-in), so in the open nothing
@@ -614,14 +614,14 @@ consumes them, both as the vendor-neutral fallback and to validate the inputs.
     interiors (2.5–6% of the pixels change in the spawn views). Cost: ~0.2–0.27 ms for all RT work with
     reflections on at 720p.
 - **Level relighting** (Phase 6; Video option "Ray traced level lighting", `--rt-relight on|off`,
-  registry `RayTracedRelight`, default off; `OPENW3D_RT_RELIGHT=0..1` sets the strength):
+  registry `RayTracedRelight`, default on since 2026-12-26 ("RT indirect light by default"); `OPENW3D_RT_RELIGHT=0..1` sets the strength):
   - Receivers: prelit draws (lighting off, vertex colour) whose stage 0 is texture × diffuse or diffuse
     alone (`RT_MATERIAL_RELIGHT`). Their vertex colour is the baked light, in the units the engine lights
     dynamic objects with.
   - `rt_relight.comp` recomputes that light per pixel: the sun (`SetSunColor`, the scene sun's diffuse,
     from `Combat`) with one ray to the sun disc; one of the cell's level lights picked in proportion to
     what it sends, one shadow ray, weighted by 1 / its probability (stops 0.3 m short of the lamp); and
-    `OPENW3D_RT_RELIGHT_SAMPLES` (4; 2 with a temporal upscaler) cosine bounce rays (hit = screen colour where visible, else
+    `OPENW3D_RT_RELIGHT_SAMPLES` (4; 1 with a temporal upscaler, `Rt_Relight_Samples`) cosine bounce rays (hit = screen colour where visible, else
     texture × vertex colour or texture × (ambient + sun); miss = the global ambient). The GI denoiser
     filters it.
   - `rt_relight_apply.comp` scales the pixel by luminance(new × exposure) / luminance(baked), limited to
@@ -1460,6 +1460,16 @@ Task 2 of `docs/plans/2026-12-26-live-graphics-options.md`: an option set by a c
 - **Dialog:** a forced control on the Enhancements and Visual upgrade tabs is disabled and shows the value of this run (`Rhi_Get_*`, or the environment value as the device reads it, `Env_Switch_On`); `On_Destroy` skips it, so the INI keeps the player's value and nothing is set (this also covers motion blur and depth of field, which used to be written over a flag). The volumetric fog combo is forced when either `VolumetricFog` or `VolumetricFogQuality` is.
 - **Hint:** `IDC_FORCED_NOTE` "Greyed out: set by the command line or an environment variable." (German and French in `localtext.cpp`), visible only when the tab has a forced control. On the Enhancements tab it sits in the free rows right of Debris (x 92, y 190, two lines) instead of a new row: the page is 223 units tall and a page over 241 draws below the screen. On the Visual upgrade tab it is the row above the restart note (y 40). A static needs `WS_VISIBLE` in its resource style to render at all (`DialogTextClass::Render`), so the note has it and `On_Init_Dialog` hides it.
 - **Checked:** menu shots with `--motion-blur on --hdr off`, `OPENW3D_RT_GI=0` (three greyed controls, forced values, hint), `OPENW3D_FILMIC=0` on the Visual upgrade tab, nothing forced (no hint); a run with `--ini` holding `MotionBlur=0` and `--motion-blur on` keeps `MotionBlur=0` after the screen closes while the other options are written. Captures: `~/renegade-captures/td-844eb8/`.
+
+## RT indirect light by default (2026-12-26)
+
+VU-06 of the visual upgrade (`docs/visual-audit.md`, finding 3): interiors lit by their doorways and lamps where ray tracing exists.
+
+- **What it does:** two existing RT features now default on together. RT indirect light (`rt_gi.comp`, `RayTracedGI`) replaces the constant ambient term of dynamically lit surfaces (characters, vehicles, doors, the held weapon) with the light gathered from the scene. RT level relighting (`rt_relight.comp`, `RayTracedRelight`) replaces the baked vertex light of prelit level geometry with traced light (sun, the cell's level lights, one bounce), exposure-matched to the bake. GI alone was tried first and was not visible: only the held weapon changed (diff mean error at most 1.5 / 255), because walls and floors are prelit. User decision 2026-12-26: relighting on as well, GI at one ray under a temporal upscaler, the 3 ms budget may be exceeded if the look needs it (it was not, see the result).
+- **Toggle and default:** INI `RayTracedGI` and `RayTracedRelight`, `--rt-gi` and `--rt-relight`, both on (were off); Options > Video "Ray traced indirect lighting" and "Ray traced level lighting" (restart). Without ray queries nothing changes (`RtEnabled` stays false). `OPENW3D_RT_GI`, `OPENW3D_RT_RELIGHT` override the strengths, `OPENW3D_RT_GI_SAMPLES`, `OPENW3D_RT_RELIGHT_SAMPLES` the ray counts, `OPENW3D_RT_GI_RANGE` the range.
+- **RT / non-RT:** RT only. Non-RT is unchanged (VU-08 screen-space AO is the raster help there). With relighting on, `rt_lighting.comp` leaves relit pixels alone, so the sun shadow and AO rays shrink on interiors and part of the cost comes back (Field shadow rays 0.23 ms on vs 0.68 off).
+- **Constants** (`vk_rt_defaults.h`): `RT_GI_STRENGTH` 1 and `RT_RELIGHT_STRENGTH` 1 (full replacement: the user rule is a clearly visible effect; the toggles protect readability); `RT_GI_RANGE` 30 m (crosses the barracks hall and refinery). Rays per pixel with a temporal upscaler: GI 1 (`RT_GI_SAMPLES_TEMPORAL`), relighting 1 (`RT_RELIGHT_SAMPLES_TEMPORAL`, was 2); without one 4 and 4. One relight ray against two measured 52-60 dB PSNR on the interior views under DLSS 67 % (mean error below 0.3 / 255) and saved 0.30 ms on Field.
+- **Result:** changes over noise in every interior and Islands view. Doorway light lands on the barracks floor, the terminals light the wall behind them green, the refinery and War Factory rooms are much brighter (`int_wf_mct` mean error 74, texture detail kept), on Islands buildings cast soft shading on the sunlit grass. Cost Field +0.38 ms, Islands +0.20 ms RT time (`docs/BENCHMARK.md`, "Visual upgrade budget"); running total Field 2.98 ms. Captures: `~/renegade-captures/td-d10b34/vu06b/`.
 
 ## Verification
 
