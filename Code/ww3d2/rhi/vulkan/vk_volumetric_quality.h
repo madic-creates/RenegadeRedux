@@ -67,4 +67,92 @@ inline float Fog_Density_Near(float distance_m)
 // halos) are not scaled.
 constexpr float FOG_HAZE_SHARE = 0.6f;
 
+// The light medium: what the sun and the level's lamps scatter towards the eye is integrated with its own, denser
+// medium (its own transmittance, so the light stays bounded), while the scene is veiled only by the thin medium above.
+// The thin medium alone (0.0013/m at C&C_Field, 0.0022/m at C&C_Glacier_Flying) scattered about 0.001 of an 8 m lamp
+// and 0.003 of a 10 m wide shaft: no halos, no shafts.
+//   - lamps: at one of the level's lights the medium is FOG_LAMP_HALO_DENSITY thicker, fading smoothly to none at
+//     Fog_Lamp_Halo_Radius (halos; Fog_Lamp_Density);
+//   - the sun: with the eye under cover (Fog_Shaft_Cover: a roof straight above it and the eye in the sun's shadow,
+//     rt_volumetric.comp), FOG_SHAFT_BOOST x thicker near the eye, back to the thin medium at FOG_SHAFT_RANGE_M (light
+//     shafts in caves and halls; in the open, under a roof the sun gets past and in sunlit overhangs unchanged).
+constexpr float FOG_LAMP_HALO_DENSITY = 0.3f;	// per metre, at the lamp
+// The halo medium fills a lamp's range up to this radius. The Field street lamps (range 2 to 8 m) keep their whole
+// sphere; building lights with ranges of 20 m and more filled the air around the player with lit medium, a grey veil
+// over whole views (C&C_Glacier_Flying next to the refineries).
+constexpr float FOG_LAMP_HALO_RADIUS_M = 8.0f;
+constexpr float FOG_SHAFT_BOOST = 20.0f;
+constexpr float FOG_SHAFT_RANGE_M = 60.0f;
+
+inline float Fog_Lamp_Halo_Radius(float range_m)
+{
+	return range_m < FOG_LAMP_HALO_RADIUS_M ? range_m : FOG_LAMP_HALO_RADIUS_M;
+}
+
+// The halo medium at distance_m from a lamp whose halo radius is radius_m: FOG_LAMP_HALO_DENSITY x (1 - (d / r)^2)^2,
+// densest at the lamp, none at the radius. A flat sphere lit the air evenly once the eye was inside a lamp's sphere (a
+// grey veil); with the fall-off the glow gathers around the lamp. Through the centre it integrates to 8/15 of a flat
+// sphere of the same peak, hence the peak of 0.3/m (the flat sphere had 0.15/m).
+inline float Fog_Lamp_Density(float veil, float distance_m, float radius_m)
+{
+	if (!(distance_m < radius_m)) {
+		return veil;
+	}
+	const float q = 1.0f - (distance_m * distance_m) / (radius_m * radius_m);
+	return veil + FOG_LAMP_HALO_DENSITY * q * q;
+}
+
+// Shafts need an enclosed space with openings: level geometry straight above the eye, and the eye itself in the sun's
+// shadow. A roof alone is not enough: where it does not block the sun (an overhang, a cave roof missing from the RT
+// scene) the whole boosted volume near the eye is sunlit and washes the view grey.
+inline bool Fog_Shaft_Cover(bool roof_above, bool eye_in_shadow)
+{
+	return roof_above && eye_in_shadow;
+}
+
+inline float Fog_Sun_Density(float veil, float distance_m, bool covered)
+{
+	if (!covered || distance_m >= FOG_SHAFT_RANGE_M) {
+		return veil;
+	}
+	// Full boost to half the range, then a smooth fade to none at the range.
+	const float half = FOG_SHAFT_RANGE_M * 0.5f;
+	float fade = 1.0f;
+	if (distance_m > half) {
+		const float t = (distance_m - half) / half;
+		fade = 1.0f - t * t * (3.0f - 2.0f * t);
+	}
+	return veil * (1.0f + (FOG_SHAFT_BOOST - 1.0f) * fade);
+}
+
+// Temporal accumulation of the half-resolution fog (rt_volumetric.comp, the resolve run): one lamp picked per march
+// stretch and sample makes halos noisy (fireflies where many lights overlap), so each frame's march is blended into a
+// history reprojected from the last frame. A fresh history (just disoccluded, first frame) takes the plain average of
+// the frames so far, a full one FOG_HISTORY_ALPHA of the new frame (about 1 / alpha frames averaged).
+constexpr float FOG_HISTORY_ALPHA = 0.04f;
+
+// Weight of this frame's march, with 'frames' frames already in the history (0: none).
+inline float Fog_History_Weight(float frames)
+{
+	const float average = 1.0f / (frames + 1.0f);
+	return average > FOG_HISTORY_ALPHA ? average : FOG_HISTORY_ALPHA;
+}
+
+// A history texel is reused only where it saw the same surface: the view depth stored with it and the one this frame's
+// pixel had there within FOG_HISTORY_DEPTH_TOLERANCE (relative) + 0.1 m. Sky is stored as a negative depth: sky with sky.
+constexpr float FOG_HISTORY_DEPTH_TOLERANCE = 0.05f;
+
+// The history is clipped to this frame's 3 x 3 neighbourhood mean +- FOG_HISTORY_CLIP standard deviations (a flash or a
+// light switched on shows within a few frames). Wide: the neighbourhood is noisy itself.
+constexpr float FOG_HISTORY_CLIP = 2.0f;
+
+inline bool Fog_History_Match(float stored_depth, float expected_depth)
+{
+	if (stored_depth < 0.0f || expected_depth < 0.0f) {
+		return stored_depth < 0.0f && expected_depth < 0.0f;
+	}
+	const float difference = stored_depth > expected_depth ? stored_depth - expected_depth : expected_depth - stored_depth;
+	return difference <= expected_depth * FOG_HISTORY_DEPTH_TOLERANCE + 0.1f;
+}
+
 } // namespace vkrhi

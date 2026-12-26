@@ -627,6 +627,9 @@ void Device::Destroy_Rt_Resources(void)
 	Destroy_Image_Deferred(RtRelight[1]);
 	Destroy_Image_Deferred(RtRelightBaked);
 	Destroy_Image_Deferred(RtFogHalf);
+	Destroy_Image_Deferred(RtFogHistory[0]);
+	Destroy_Image_Deferred(RtFogHistory[1]);
+	RtFogHistoryValid = false;
 	Destroy_Surface_Pipelines();
 	RtTransientKeys.clear();
 	RtPersistent.clear();
@@ -1972,6 +1975,33 @@ void Device::Rt_Write_Materials(std::vector<RtInstanceRecord> &records, std::vec
 		RtStats.Emissive = uint32_t(extra.size() - first_emissive);
 	}
 	RtFrameDynamicLights = uint32_t(extra.size());
+	// OPENW3D_RT_LIGHTS_DUMP=1: the level's lights (each time they change, a few times) and every 300 frames the
+	// glowing surfaces picked as lights near the camera, with positions: which lamps the lighting and the fog get.
+	static const bool lights_dump = getenv("OPENW3D_RT_LIGHTS_DUMP") != nullptr;
+	if (lights_dump) {
+		static unsigned scene_dumps = 0, emissive_dumps = 0, calls = 0;
+		if (RtLightsChanged && scene_dumps < 4) {
+			++scene_dumps;
+			Log("RT lights dump: %zu level lights, grid %d x %d x %d cells of %.1f m; fog %d %.0f..%.0f m, medium %.4f/m to %.0f m, sun %d %.2f %.2f %.2f colour %.2f %.2f %.2f%c",
+				RtFrameLights.size(), RtGridDims[0], RtGridDims[1], RtGridDims[2], RtGridCell, int(RtFogValid), RtFogStart, RtFogEnd, VolumetricDensity,
+				VolumetricMaxDistance, int(SunValid), SunDirection[0], SunDirection[1], SunDirection[2], SunColor[0], SunColor[1], SunColor[2], 10);
+			for (size_t i = 0; i < RtFrameLights.size(); ++i) {
+				const RtLight &l = RtFrameLights[i];
+				Log("  level %zu at %.1f %.1f %.1f colour %.2f %.2f %.2f range %.1f..%.1f spot %.2f%c", i, l.position[0], l.position[1], l.position[2],
+					l.color[0], l.color[1], l.color[2], l.atten_start, l.atten_end, l.spot_cos, 10);
+			}
+		}
+		if ((calls++ % 300) == 0 && emissive_dumps < 40) {
+			++emissive_dumps;
+			Log("RT lights dump: frame %u, %u dynamic, %u glowing surfaces (of %zu candidates); fog %d %.0f..%.0f m, medium %.4f/m to %.0f m, sun %d %.2f %.2f %.2f colour %.2f %.2f %.2f%c",
+				RtFrameCounter, RtFrameDynamicLights - RtStats.Emissive, RtStats.Emissive, RtEmissive.size(), int(RtFogValid), RtFogStart, RtFogEnd,
+				VolumetricDensity, VolumetricMaxDistance, int(SunValid), SunDirection[0], SunDirection[1], SunDirection[2], SunColor[0], SunColor[1], SunColor[2], 10);
+			for (size_t i = extra.size() - RtStats.Emissive; i < extra.size(); ++i) {
+				const RtLight &l = extra[i];
+				Log("  glow at %.1f %.1f %.1f colour %.2f %.2f %.2f range %.1f%c", l.position[0], l.position[1], l.position[2], l.color[0], l.color[1], l.color[2], l.atten_end, 10);
+			}
+		}
+	}
 	// OPENW3D_RT_LIGHTS_LOG=1: every 60 frames the mean and highest number of dynamic lights and of glowing surfaces
 	// that the lights pass shaded (benchmarks relate the pass time to them).
 	static const bool lights_log = getenv("OPENW3D_RT_LIGHTS_LOG") != nullptr;

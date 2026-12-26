@@ -19,10 +19,19 @@
 //     metres (a unit next to the player is never veiled), the segment integrated analytically
 //     (in-scatter x (1 - exp(-sigma dt)) x transmittance so far, energy conserving). In-scatter is
 //     the fog colour (ambient) + (sun + lamps) x strength.
+//   - the light medium: what the sun and the lamps scatter towards the eye is integrated with a denser medium of its
+//     own (its own transmittance, so the light stays bounded; the scene is not veiled by it): up to LAMP_HALO per metre
+//     more at a lamp, fading to none at min(range, HALO_RADIUS) (halos), and with the eye under cover (level geometry
+//     straight above it, the eye in the sun's shadow) the sun's SHAFT_BOOST x thicker near the eye, back to the thin medium at
+//     SHAFT_RANGE (shafts in caves). vk_volumetric_quality.h.
 // The march stops once the transmittance is low. The scene's FFP fog is already in the colour, so the
 // composite stays subtle: result = scene x transmittance + in-scatter.
-//   scene_color (binding 3)   the world image (SceneColor)
-//   result      (binding 2)   composited colour, a = 1
+// Runs (pc.sun.w = sun valid + 2 x run):
+//   0 march    one sample per 2 x 2 pixels -> result's top left quarter (rgb in-scatter, a transmittance)
+//   2, 3       resolve with / without a history (resolve_fog): the march blended into last frame's fog, reprojected
+//   1 apply    upsample (half_fog: the march or the resolved history) and composite -> result, a = 1
+//   scene_color (binding 3)   the world image (SceneColor); in the resolve last frame's history
+//   result      (binding 2)   see the runs
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
@@ -34,6 +43,13 @@ layout(constant_id = 4) const float SUN_ANGLE = 0.02;	// angular radius of the s
 layout(constant_id = 5) const int RAYS = 3;				// stretches of the march that share one ray to the sun and one to a lamp
 layout(constant_id = 6) const float NEAR_RAMP = 40.0;	// density x smoothstep(0, NEAR_RAMP, t): no fog right at the player (vk_volumetric_quality.h)
 layout(constant_id = 7) const float HAZE_SHARE = 0.6;	// share of the ambient in-scatter (fog colour over distance) in the composite
+layout(constant_id = 8) const float LAMP_HALO = 0.3;	// light medium at a lamp, per metre, fading to 0 at its halo radius (FOG_LAMP_HALO_DENSITY)
+layout(constant_id = 9) const float SHAFT_BOOST = 20.0;	// sun's light medium x this near the eye under cover (FOG_SHAFT_BOOST)
+layout(constant_id = 12) const float SHAFT_RANGE = 60.0;	// ... fading back to x 1 at this distance (FOG_SHAFT_RANGE_M)
+layout(constant_id = 13) const float HISTORY_ALPHA = 0.04;	// weight of this frame's march in a full history (FOG_HISTORY_ALPHA)
+layout(constant_id = 14) const float HISTORY_CLIP = 2.0;	// history clipped to the neighbourhood's mean +- this x sigma (FOG_HISTORY_CLIP)
+layout(constant_id = 15) const float HALO_RADIUS = 8.0;	// the lamp medium fills a lamp's range up to this radius (FOG_LAMP_HALO_RADIUS_M)
+const uint RT_MASK_STATIC = 1u;		// vk_raytrace.cpp: prelit level geometry
 
 layout(set = 0, binding = 0) uniform sampler2D scene_depth;
 layout(set = 0, binding = 1) uniform accelerationStructureEXT scene;
@@ -46,9 +62,11 @@ layout(push_constant) uniform Constants
 	mat4 inverse_vp;	// inverse of the current view-projection (D3D layout)
 	vec4 eye;			// camera position (world), w = noise seed
 	vec4 render;		// width, height, jitter x, jitter y (render pixels)
-	vec4 sun;			// towards the sun (world, unit), w = 1 if valid, + 2 in the second run (upsample and apply)
+	vec4 sun;			// towards the sun (world, unit), w = 1 if valid, + 2 x the run (see above)
 	vec4 params;		// x = extinction per metre, y = in-scatter strength, z = fog colour (D3DCOLOR bits), w = max distance
 } pc;
+// In the resolve inverse_vp is this frame's clip -> last frame's clip and params column 4 of this frame's inverse
+// view-projection (1 / view depth of a clip position); sun.xyz, eye and the other params are not used.
 
 const float PI = 3.14159265;
 
@@ -85,6 +103,27 @@ void basis(vec3 n, out vec3 t, out vec3 b)
 {
 	t = normalize(abs(n.z) < 0.9 ? cross(n, vec3(0, 0, 1)) : cross(n, vec3(1, 0, 0)));
 	b = cross(n, t);
+}
+
+// Is there level geometry (not units, not the player) above the eye: under a roof, in a cave.
+bool covered_eye()
+{
+	rayQueryEXT q;
+	rayQueryInitializeEXT(q, scene, gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsCullNoOpaqueEXT, RT_MASK_STATIC,
+		pc.eye.xyz + vec3(0.0, 0.0, 0.5), 0.02, vec3(0.0, 0.0, 1.0), 120.0);
+	while (rayQueryProceedEXT(q)) {
+	}
+	return rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionNoneEXT;
+}
+
+// The sun's light medium: x SHAFT_BOOST to half SHAFT_RANGE under cover, a smooth fade to x 1 at SHAFT_RANGE (Fog_Sun_Density).
+float sun_density(float veil, float t, bool covered)
+{
+	if (!covered || t >= SHAFT_RANGE) {
+		return veil;
+	}
+	float fade = 1.0 - smoothstep(SHAFT_RANGE * 0.5, SHAFT_RANGE, t);
+	return veil * (1.0 + (SHAFT_BOOST - 1.0) * fade);
 }
 
 bool blocked(vec3 origin, vec3 direction, float range)
@@ -160,13 +199,90 @@ void apply_fog(ivec2 p)
 	imageStore(result, p, vec4(color.rgb * (1.0 - veiled * HAZE_SHARE) + medium.rgb + ambient_light * (veiled * HAZE_SHARE), color.a));
 }
 
+// Same as vk_volumetric_quality.h Fog_History_Match: the history texel saw the same surface (view depths), sky with sky.
+bool history_match(float stored, float expected)
+{
+	if (stored < 0.0 || expected < 0.0) {
+		return stored < 0.0 && expected < 0.0;
+	}
+	return abs(stored - expected) <= expected * 0.05 + 0.1;
+}
+
+// Resolve: this frame's march (half_fog) blended into last frame's history (scene_color, same layout as result): per
+// cell the left half rgb in-scatter, a transmittance; the right half r view depth (sky -1), g frames averaged.
+void resolve_fog(ivec2 cell, bool history)
+{
+	ivec2 cells = (ivec2(pc.render.xy) + 1) / 2;
+	if (cell.x >= cells.x || cell.y >= cells.y) {
+		return;
+	}
+	vec4 current = texelFetch(half_fog, cell, 0);
+	// This frame's 3 x 3 neighbourhood: mean and standard deviation, to clip the history (flashes, lights turned on).
+	vec4 m1 = vec4(0.0), m2 = vec4(0.0);
+	for (int k = 0; k < 9; ++k) {
+		vec4 c = texelFetch(half_fog, clamp(cell + ivec2(k % 3 - 1, k / 3 - 1), ivec2(0), cells - 1), 0);
+		m1 += c;
+		m2 += c * c;
+	}
+	m1 /= 9.0;
+	vec4 sigma = sqrt(max(m2 / 9.0 - m1 * m1, vec4(0.0)));
+	// The cell's surface (the march's pixel) in clip space, its view depth.
+	ivec2 p = cell * 2;
+	float depth = texelFetch(scene_depth, p, 0).r;
+	vec2 screen = vec2(p) - pc.render.zw;
+	vec4 clip = vec4(2.0 * screen.x / pc.render.x - 1.0, 1.0 - 2.0 * screen.y / pc.render.y, min(depth, 1.0), 1.0);
+	bool sky = depth >= 1.0;
+	float view_depth = sky ? -1.0 : 1.0 / max(dot(pc.params, clip), 1e-9);
+	vec4 result_fog = current;
+	float frames = 0.0;
+	vec4 previous = pc.inverse_vp * clip;	// last frame's clip position / this frame's view depth
+	if (history && previous.w > 1e-9) {
+		vec2 ndc = previous.xy / previous.w;
+		// Last frame's cell coordinates (its march sampled pixel 2 x cell; this frame's jitter put back, last frame's unknown).
+		vec2 at = (vec2((ndc.x + 1.0) * 0.5, (1.0 - ndc.y) * 0.5) * pc.render.xy + pc.render.zw) * 0.5;
+		float expected = sky ? -1.0 : previous.w * view_depth;
+		ivec2 base = ivec2(floor(at));
+		vec2 f = at - vec2(base);
+		vec4 sum = vec4(0.0);
+		float frame_sum = 0.0, total = 0.0;
+		for (int k = 0; k < 4; ++k) {
+			ivec2 o = ivec2(k & 1, k >> 1);
+			ivec2 q = base + o;
+			if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, cells))) {
+				continue;
+			}
+			vec4 info = texelFetch(scene_color, q + ivec2(cells.x, 0), 0);
+			if (!history_match(info.r, expected)) {
+				continue;
+			}
+			float w = (o.x == 1 ? f.x : 1.0 - f.x) * (o.y == 1 ? f.y : 1.0 - f.y);
+			sum += texelFetch(scene_color, q, 0) * w;
+			frame_sum += info.g * w;
+			total += w;
+		}
+		if (total > 0.01) {
+			vec4 old = clamp(sum / total, m1 - sigma * HISTORY_CLIP, m1 + sigma * HISTORY_CLIP);
+			frames = frame_sum / total;
+			result_fog = mix(old, current, max(HISTORY_ALPHA, 1.0 / (frames + 1.0)));	// Fog_History_Weight
+		}
+	}
+	frames = min(frames + 1.0, 1.0 / HISTORY_ALPHA);
+	imageStore(result, cell, result_fog);
+	imageStore(result, cell + ivec2(cells.x, 0), vec4(view_depth, frames, 0.0, 1.0));
+}
+
 void main()
 {
 	ivec2 p = ivec2(gl_GlobalInvocationID.xy);
 	if (p.x >= int(pc.render.x) || p.y >= int(pc.render.y)) {
 		return;
 	}
-	if (pc.sun.w > 1.5) {
+	int run = int(pc.sun.w + 0.5) >> 1;
+	if (run >= 2) {
+		resolve_fog(p, run == 2);
+		return;
+	}
+	if (run == 1) {
 		apply_fog(p);
 		return;
 	}
@@ -208,7 +324,7 @@ void main()
 	float fog_luma = dot(fog, vec3(0.299, 0.587, 0.114));
 	vec3 tint = fog_luma > 0.02 ? mix(vec3(1.0), fog / fog_luma, 0.5) : vec3(1.0);
 
-	bool sun_on = pc.sun.w > 0.5;		// (1 here, 3 in the second run)
+	bool sun_on = pc.sun.w > 0.5;		// (0 or 1 in the march)
 	vec3 sun_radiance = rt_sun_color.rgb * phase_hg(dot(view_dir, pc.sun.xyz), SUN_G);
 	sun_on = sun_on && dot(sun_radiance, vec3(1.0)) > 1e-4;
 	vec3 sun_t, sun_b;
@@ -222,6 +338,9 @@ void main()
 	float transmittance = 1.0;
 	vec3 inscatter = vec3(0.0);
 	int rays = clamp(RAYS, 1, steps);
+	// Fog_Shaft_Cover: a roof above the eye and the eye in the sun's shadow; a roof the sun gets past would wash the view grey.
+	bool covered = sun_on && SHAFT_BOOST > 1.0 && covered_eye() && blocked(pc.eye.xyz + vec3(0.0, 0.0, 0.5), pc.sun.xyz, 10000.0);
+	float sun_transmittance = 1.0, lamp_transmittance = 1.0;	// of the light media
 	// Of the present stretch: what scatters in all its samples, and the picked sample (and lamp).
 	float sun_sum = 0.0, lamp_sum = 0.0, lamp_weight = 0.0;
 	vec3 sun_at = vec3(0.0), lamp_at = vec3(0.0), lamp_color = vec3(0.0);
@@ -240,17 +359,36 @@ void main()
 		float share = transmittance * (1.0 - exp(-sigma_full * dt));	// of the light scattered at x that the eye gets
 
 		if (sun_on) {
-			sun_sum += share;
-			if (random2(p, 17u + uint(k)).x * sun_sum <= share) {
+			float sigma_sun = sun_density(sigma_full, t, covered);
+			float sun_share = transmittance * sun_transmittance * (1.0 - exp(-sigma_sun * dt));
+			sun_transmittance *= exp(-(sigma_sun - sigma_full) * dt);
+			sun_sum += sun_share;
+			if (random2(p, 17u + uint(k)).x * sun_sum <= sun_share) {
 				sun_at = x;
 			}
 		}
 		uint first, last;
 		rt_light_cell(x, first, last);
+		// Near a lamp the light medium is up to LAMP_HALO thicker, fading to none at min(range, HALO_RADIUS)
+		// (Fog_Lamp_Density, Fog_Lamp_Halo_Radius): halos that gather around the lamp, no lit veil around the eye.
+		float halo = 0.0;
+		for (uint e = first; e < last; ++e) {
+			RtLight light = rt_lights[int(rt_light_grid[e])];
+			vec3 to_light = light.position.xyz - x;
+			float radius = min(light.color.w, HALO_RADIUS);
+			float q = 1.0 - dot(to_light, to_light) / max(radius * radius, 1e-4);
+			halo = max(halo, q > 0.0 ? q * q : 0.0);
+		}
+		float lamp_share = share;
+		if (halo > 0.0 && LAMP_HALO > 0.0) {
+			float sigma_halo = LAMP_HALO * halo;
+			lamp_share = transmittance * lamp_transmittance * (1.0 - exp(-(sigma_full + sigma_halo) * dt));
+			lamp_transmittance *= exp(-sigma_halo * dt);
+		}
 		for (uint e = first; e < last; ++e) {
 			int i = int(rt_light_grid[e]);
 			vec3 l;
-			vec3 c = light_at(i, x, l) * (phase_hg(dot(view_dir, l), LIGHT_G) * share);
+			vec3 c = light_at(i, x, l) * (phase_hg(dot(view_dir, l), LIGHT_G) * lamp_share);
 			float wl = dot(c, vec3(0.299, 0.587, 0.114));
 			if (wl <= 0.0) {
 				continue;

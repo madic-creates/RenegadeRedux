@@ -642,6 +642,15 @@ private:
 	int VolumetricFogQuality = 2;	// 1 low, 2 medium, 3 high
 	float VolumetricMaxDistance = 300.0f;
 	float RtFogStart = 0.0f, RtFogEnd = 0.0f;	// this frame's world fog range
+	// Temporal accumulation of the half-resolution fog (OPENW3D_VOLUMETRIC_TEMPORAL, on by default): per half-res cell
+	// the left half holds rgb in-scatter, a transmittance; the right half r the view depth (sky -1), g the frames averaged.
+	bool VolumetricTemporal = true;
+	GpuImage RtFogHistory[2];
+	unsigned RtFogHistoryIndex = 0;
+	bool RtFogHistoryValid = false;
+	uint32_t RtFogHistoryFrame = 0;		// RtFrameCounter of the frame that wrote it
+	D3DMATRIX RtFogPreviousVp = {};		// that frame's view-projection
+	bool Rt_Ensure_Fog_History(GpuImage &image);
 	bool Create_Volumetric_Pipeline(void);
 	void Destroy_Volumetric_Pipeline(void);
 	void Rt_Volumetric_Pass(VkCommandBuffer cmd);

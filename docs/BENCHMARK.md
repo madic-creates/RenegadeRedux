@@ -497,6 +497,18 @@ Change: quality 3 uses 6 stretches (twice medium instead of four times), `vk_vol
 - What remains with fog on, at quality 3 new and DLSS: march 0.79, upsample 0.20, clouds (`weather`) 0.11 ms, and the world raster grows by 0.39 ms (0.94 ms native) for every quality level, so it is not the march (td follow-ups for the raster growth and the upsample).
 - Not tried: a lower-resolution froxel march with temporal reprojection. At 0.79 ms the march is no longer the larger part of the fog's cost at user settings.
 
+## Volumetric fog lamp halos and history (2026-12-26)
+
+Light medium (lamp halos) plus the temporal resolve of the half-resolution fog (`docs/RHI_DESIGN.md`, "Volumetric fog: lamp halos and temporal accumulation"). Cross build, `rrtest.py bench` (60 s, C&C_Field), `--upscaler dlss --render-scale 0.67 --visual-defaults --volumetric-fog on` (quality 2), `OPENW3D_RT_PROFILE=1`. "Without" is the same build with `OPENW3D_VOLUMETRIC_TEMPORAL=0 OPENW3D_VOLUMETRIC_LAMP_HALO=0 OPENW3D_VOLUMETRIC_SHAFT_BOOST=1` (the shader of the parent commit).
+
+| Run (DLSS 67 %, 2293x960) | Frame avg | p99 | `fog` |
+|---|---:|---:|---:|
+| Without halos and history | 5.77 ms | 5.90 ms | 0.76 ms |
+| With, first version (flat halo sphere over the lamp's range) | 5.90 ms | 6.00 ms | 0.88 ms |
+| With (default of the option: halo fading from the lamp to min(range, 8 m)) | 6.00 ms | 6.20 ms | 0.97 ms |
+
++0.21 ms of fog; the fall-off looks at every lamp of the light-grid cell per sample where the flat sphere stopped at the first one. Option, default off: not counted in the visual upgrade budget. Results: `~/renegade-captures/td-e3b8a4/bench_*`, `rework/bench_rework`.
+
 ## Feature cost sweep part 2: trees, smoke, fire, water, dynamic lights (2026-12-25)
 
 The first sweep (above) found no tree, fire, smoke, water or fight at the Field and Islands spawns. This one benches a scene that has them all. Cross build of main 2026-12-25 (commit 9f28f40 plus the bench options below), `rrtest.py bench --seconds 45`, own `openw3d.ini` (as in the first sweep: water off, grass and trees on, draw distance 150), Reflex off, user settings (`--upscaler dlss --render-scale 0.67`, 2293x960) and native (`--upscaler none --render-scale 1`, 3440x1440).
