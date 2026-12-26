@@ -5,7 +5,7 @@ usage: python -I build_detail.py --out "<game>/Data/HD/detail" [--size 256]
 Writes six seamless (tileable) RGB pictures, <out>/<name>.png, in the order of vk_detail.h Detail_Tile_Name:
   gravel    pebbles and dirt (dirt, mud, grass ground, tiberium fields)
   rock      ridged, cracked rock
-  sand      fine grain and wind ripples
+  sand      fine grain and faint, bent wind ripples
   snow      soft drifts, sparse sparkle, a slight blue
   ice       smooth with thin cracks, blue
   concrete  speckle, pores and blotches (concrete and asphalt)
@@ -19,7 +19,7 @@ import argparse, os, sys
 import numpy as np
 from PIL import Image, PngImagePlugin
 
-VERSION = 1                 # raise when the pictures change (make_hd.py writes them again)
+VERSION = 2                 # raise when the pictures change (make_hd.py writes them again)
 SIZE = 256
 SEED = 0x5EED_DE7A
 TILES = ("gravel", "rock", "sand", "snow", "ice", "concrete")
@@ -113,12 +113,19 @@ def rock(size, rng):
 
 
 def sand(size, rng):
-    warp = fbm(size, 4, 3, rng)
+    """Fine grain with faint, bent wind ripples. No feature at the scale of the whole tile and no straight waves: the tile
+    repeats every 2 m on the ground, and straight parallel ripples (version 1) read as a regular grid on the beach."""
+    warp = fbm(size, 3, 4, rng)
+    warp2 = fbm(size, 8, 3, rng)
     x = np.arange(size)[None, :] / size
     y = np.arange(size)[:, None] / size
-    ripples = 0.5 + 0.5 * np.sin(2 * np.pi * (7 * x + 2 * y + 0.6 * warp))   # whole waves across the tile: seamless
-    grain = value_noise(size, size // 2, rng)
-    lum = 0.55 * ripples + 0.45 * grain
+    # whole waves across the tile (seamless), crests bent by two periodic noises of a few waves' worth
+    ripples = np.sin(2 * np.pi * (14 * x + 4 * y + 2.5 * (warp - 0.5) + 2.0 * (warp2 - 0.5)))
+    ripples = np.sign(ripples) * np.abs(ripples) ** 0.7
+    strength = 0.5 + 0.5 * fbm(size, 8, 3, rng)                     # ripples fade in and out, in small patches
+    grain = fbm(size, 64, 3, rng, gain=0.6)
+    speck = value_noise(size, size // 2, rng)
+    lum = 0.20 * ripples * strength + 0.90 * (grain - 0.5) + 0.70 * (speck - 0.5)
     return normalise(lum, 0.10), (1.03, 1.0, 0.95)
 
 

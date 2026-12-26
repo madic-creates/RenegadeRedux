@@ -80,6 +80,16 @@ class BuildDetailTests(unittest.TestCase):
             self.assertAlmostEqual(luma.mean(), 0.5, delta=0.04, msg=name)
             self.assertGreater(luma.std(), 0.03, name)
 
+    def test_no_dominant_stripe(self):
+        # A tile repeats every 2 m on the ground (and again finer and turned): a single strong frequency, such as straight
+        # parallel ripples, reads as a regular grid on the beach. No one frequency (with its mirror) may carry more than
+        # a third of a tile's contrast, at the size the player's PC makes.
+        for name in self.bd.TILES:
+            a = self.bd.make(name, self.bd.SIZE).astype(np.float64).mean(axis=2)
+            power = np.abs(np.fft.fft2(a - a.mean())) ** 2
+            power[0, 0] = 0.0
+            self.assertLess(2.0 * power.max() / power.sum(), 0.33, name)
+
     def test_snow_and_ice_lean_blue_and_snow_sparkles(self):
         for name in ("snow", "ice"):
             a = self.images[name]
