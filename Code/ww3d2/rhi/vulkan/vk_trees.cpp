@@ -1049,7 +1049,7 @@ VkPipeline Device::Tree_Pipeline(bool motion)
 	info.pDynamicState = &dynamic;
 	info.layout = TreeLayout;
 	VkPipeline pipeline = VK_NULL_HANDLE;
-	if (vkCreateGraphicsPipelines(Dev, PipelineCache, 1, &info, nullptr, &pipeline) != VK_SUCCESS) {
+	if (Create_Graphics_Pipeline("trees", info, PipelineCache, &pipeline) != VK_SUCCESS) {
 		Log("Trees: pipeline creation failed%c", 10);
 	}
 	for (VkShaderModule module : modules) {

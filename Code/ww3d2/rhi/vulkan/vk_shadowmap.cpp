@@ -427,7 +427,7 @@ VkPipeline Device::Shadow_Pipeline(uint32_t stride, uint32_t uv_offset)
 	info.pDynamicState = &dynamic;
 	info.layout = ShadowLayout;
 	VkPipeline pipeline = VK_NULL_HANDLE;
-	if (vkCreateGraphicsPipelines(Dev, PipelineCache, 1, &info, nullptr, &pipeline) != VK_SUCCESS) {
+	if (Create_Graphics_Pipeline("shadow", info, PipelineCache, &pipeline) != VK_SUCCESS) {
 		Log("Sun shadow maps: caster pipeline failed (stride %u, uv %u)%c", stride, uv_offset, 10);
 		pipeline = VK_NULL_HANDLE;
 	}

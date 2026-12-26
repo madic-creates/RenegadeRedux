@@ -383,7 +383,7 @@ VkPipeline Device::Trace_Pipeline(bool embers)
 	info.pDynamicState = &dynamic;
 	info.layout = TraceData->Layout;
 	VkPipeline pipeline = VK_NULL_HANDLE;
-	if (vkCreateGraphicsPipelines(Dev, PipelineCache, 1, &info, nullptr, &pipeline) != VK_SUCCESS) {
+	if (Create_Graphics_Pipeline("traces", info, PipelineCache, &pipeline) != VK_SUCCESS) {
 		Log("Traces: pipeline creation failed%c", 10);
 	}
 	for (VkShaderModule module : modules) {

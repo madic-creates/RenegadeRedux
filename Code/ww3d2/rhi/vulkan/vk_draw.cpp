@@ -702,6 +702,20 @@ uint8_t *Device::Allocate_Ring(VkDeviceSize size, VkDeviceSize alignment, VkDevi
 /*
 ** Pipelines and samplers
 */
+VkResult Device::Create_Graphics_Pipeline(const char *kind, const VkGraphicsPipelineCreateInfo &info, VkPipelineCache cache, VkPipeline *pipeline)
+{
+	const auto start = std::chrono::steady_clock::now();
+	const VkResult result = vkCreateGraphicsPipelines(Dev, cache, 1, &info, nullptr, pipeline);
+	const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+	PipelineBuildMs += ms;
+	PipelineBuilds++;
+	// One line per build (a session builds 1 to ~50): cold-cache stalls show up with the frame they hit.
+	if (PipelineBuilds <= 300) {
+		Log("Pipeline built: %s %.1f ms (frame %llu, #%u)%c", kind, ms, (unsigned long long)FrameNumber, PipelineBuilds, 10);
+	}
+	return result;
+}
+
 VkPipeline Device::Get_Pipeline(D3DPRIMITIVETYPE type)
 {
 	GpuImage *color = Color_Target();
@@ -871,14 +885,12 @@ VkPipeline Device::Get_Pipeline(D3DPRIMITIVETYPE type)
 	info.layout = ParticleLitDraw ? ParticlePipelineLayout : PipelineLayout;
 
 	VkPipeline pipeline = VK_NULL_HANDLE;
-	const auto build_start = std::chrono::steady_clock::now();
 	if (PipelineStats) {
 		info.flags |= VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR;
 	}
 	// (No pipeline cache with statistics: a cached pipeline need not carry them.)
-	VkResult build_result = vkCreateGraphicsPipelines(Dev, PipelineStats ? VK_NULL_HANDLE : PipelineCache, 1, &info, nullptr, &pipeline);
-	PipelineBuildMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - build_start).count();
-	PipelineBuilds++;
+	VkResult build_result = Create_Graphics_Pipeline(RockDrawOn ? "rock" : (lean ? "ffp lean" : "ffp"), info,
+		PipelineStats ? VK_NULL_HANDLE : PipelineCache, &pipeline);
 	if (build_result != VK_SUCCESS) {
 		Log("vkCreateGraphicsPipelines failed (fvf 0x%lx, stride %u)\n", (unsigned long)FVF, StreamStride);
 	} else if (PipelineStats) {

@@ -1232,7 +1232,7 @@ VkPipeline Device::Grass_Pipeline(int kind)
 	info.pDynamicState = &dynamic;
 	info.layout = GrassLayout;
 	VkPipeline pipeline = VK_NULL_HANDLE;
-	if (vkCreateGraphicsPipelines(Dev, PipelineCache, 1, &info, nullptr, &pipeline) != VK_SUCCESS) {
+	if (Create_Graphics_Pipeline("grass", info, PipelineCache, &pipeline) != VK_SUCCESS) {
 		Log("Grass: pipeline creation failed%c", 10);
 	}
 	for (VkShaderModule module : modules) {

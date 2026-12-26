@@ -1316,6 +1316,8 @@ private:
 	double PipelineBuildMs = 0.0;		// time spent creating them
 	unsigned PipelineBuildsSeen = 0, PipelineBuildsSaved = 0, PipelineQuietFrames = 0;
 	void Save_Pipeline_Cache(void);
+	// Every lazily built graphics pipeline goes through here: counts and times it, logs it with the frame number.
+	VkResult Create_Graphics_Pipeline(const char *kind, const VkGraphicsPipelineCreateInfo &info, VkPipelineCache cache, VkPipeline *pipeline);
 	std::unordered_map<uint64_t, VkPipeline> Pipelines;
 	std::vector<uint64_t> ParticleLitPipelineKeys;		// those of Pipelines made with the particle lighting layout
 	std::unordered_map<uint64_t, VkSampler> Samplers;
