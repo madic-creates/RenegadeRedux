@@ -1425,7 +1425,7 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 	// Waterfalls (part of the Water option): the blended sheets get their own shading, mist and foam.
 	FallMesh *fall = nullptr;
 	static const bool falls_on = getenv("OPENW3D_FALLS") == nullptr || atoi(getenv("OPENW3D_FALLS")) != 0;
-	if (falls_on && WaterOn && World_Redirect() && HaveWorldCamera && type == D3DPT_TRIANGLELIST && (FVF & D3DFVF_POSITION_MASK) == D3DFVF_XYZ &&
+	if (falls_on && (WaterOn || Water_Raster_Active(WaterWanted, WaterOn)) && World_Redirect() && HaveWorldCamera && type == D3DPT_TRIANGLELIST && (FVF & D3DFVF_POSITION_MASK) == D3DFVF_XYZ &&
 		Textures[0] != nullptr && Textures[0]->GetType() == D3DRTYPE_TEXTURE && !Debug_Draw() && TraceMode != RhiTraceMode::SHADOW_ONLY) {
 		const Texture *texture = static_cast<Texture *>(Textures[0]);
 		const D3DMATRIX &scroll = Transforms[D3DTS_TEXTURE0];
@@ -1479,6 +1479,34 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 		Fall_Draw_Spray();
 	}
 
+	// Raster water (vk_water_raster.h): where the ray traced water does not run, the level's water planes get waves, the
+	// reflected sky, depth colour, shore foam and the sun's glint in ffp.frag (special material 9). The same surfaces as the
+	// ray traced pass picks (vk_raytrace.cpp): not dynamically lit, animated texture coordinates, large, flat and level.
+	bool water_raster = false;
+	if (fall == nullptr && sky_draw == 0 && !rock && Water_Raster_Active(WaterWanted, WaterOn) && World_Redirect() && HaveWorldCamera &&
+		type == D3DPT_TRIANGLELIST && (FVF & D3DFVF_POSITION_MASK) == D3DFVF_XYZ && DrawLighting != RhiDrawLighting::DYNAMIC &&
+		Textures[0] != nullptr && Textures[0]->GetType() == D3DRTYPE_TEXTURE && !Debug_Draw() && TraceMode != RhiTraceMode::SHADOW_ONLY &&
+		(StageStates[0][D3DTSS_TEXTURETRANSFORMFLAGS] != 0 || StageStates[1][D3DTSS_TEXTURETRANSFORMFLAGS] != 0) &&
+		!(RenderStates[D3DRS_ALPHABLENDENABLE] != 0 && RenderStates[D3DRS_DESTBLEND] == D3DBLEND_ONE) &&
+		memcmp(&Transforms[D3DTS_VIEW], &WorldView, sizeof(D3DMATRIX)) == 0) {
+		uint64_t key = Hash(Stream->Storage.Id, Stream->Storage.Version);
+		key = Hash(Hash(key, vertex_begin), num_vertices);
+		uint32_t world[12];
+		for (int row = 0; row < 4; ++row) {
+			memcpy(&world[row * 3], &Transforms[D3DTS_WORLD].m[row][0], 12);
+		}
+		for (uint32_t value : world) {
+			key = Hash(key, value);
+		}
+		water_raster = Water_Raster_Plane(key, Stream->Storage.Data.data() + vertex_begin, StreamStride, num_vertices);
+		if (water_raster && (++WaterRasterDraws == 1 || WaterRasterDraws % 5000 == 0)) {
+			const Texture *texture = static_cast<Texture *>(Textures[0]);
+			Log("Raster water: %u draws (%s; blend %u src %u dst %u zwrite %u, lighting %d, stages %u/%u)%c", WaterRasterDraws, texture->Name.c_str(),
+				unsigned(RenderStates[D3DRS_ALPHABLENDENABLE]), unsigned(RenderStates[D3DRS_SRCBLEND]), unsigned(RenderStates[D3DRS_DESTBLEND]),
+				unsigned(RenderStates[D3DRS_ZWRITEENABLE]), int(DrawLighting), unsigned(StageStates[0][D3DTSS_COLOROP]), unsigned(StageStates[1][D3DTSS_COLOROP]), 10);
+		}
+	}
+
 	// Soft particles: blended, depth-tested draws without depth writes or bias in the world pass. The world
 	// depth is copied at the first one of a frame, and again if world depth was written since (vk_soft_particles.h).
 	int particle_kind = 0;		// SoftParticleKind (vk_soft_particles.h): 1 alpha blend (fade alpha), 2 additive or screen (fade colour)
@@ -1507,7 +1535,9 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 		RenderStates[D3DRS_DEPTHBIAS] == 0 && RenderStates[D3DRS_SLOPESCALEDEPTHBIAS] == 0 && !Debug_Draw()) {
 		particle_kind = Soft_Particle_Kind(RenderStates[D3DRS_SRCBLEND], RenderStates[D3DRS_DESTBLEND]);
 	}
-	if (particle_kind != 0 || fall != nullptr) {
+	// (the raster water's shore foam and depth colour read the depth behind it too, when it is drawn into the scene depth)
+	bool water_depth = water_raster && SceneDepth.Image != VK_NULL_HANDLE && Depth_Target() == &SceneDepth;
+	if (particle_kind != 0 || fall != nullptr || water_depth) {
 		if (Particle_Depth_Copy_Needed(ParticleDepthCopy, FrameNumber)) {
 			End_Rendering();
 			VkCommandBuffer copy_cmd = Frames[FrameIndex].Main;
@@ -1528,6 +1558,7 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 		if (!Particle_Depth_Copied_This_Frame(ParticleDepthCopy, FrameNumber)) {
 			particle_kind = 0;
 			fall = nullptr;
+			water_depth = false;
 		}
 		particle_lit = particle_kind == 1 && LitParticles && !RtWorldEnded && ParticleSetValid[FrameIndex] && (FVF & D3DFVF_NORMAL) == 0 &&
 			RenderStates[D3DRS_LIGHTING] == 0;
@@ -1815,6 +1846,22 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 			c.motion_misc.w = 0.0f;		// its own fine detail instead
 		}
 	}
+	if (water_raster) {
+		// (ffp_common.glsl fall[]: 9 raster water; material_sun_color carries the sun's colour, material.z stays 0)
+		static const float strength = getenv("OPENW3D_WATER_RASTER_STRENGTH") ? float(atof(getenv("OPENW3D_WATER_RASTER_STRENGTH"))) : 1.0f;
+		const float fallback_horizon[3] = { 0.55f, 0.60f, 0.68f }, fallback_sky[3] = { 0.30f, 0.42f, 0.60f };
+		const float *horizon = WeatherValid ? Weather.horizon : fallback_horizon;
+		const float *zenith = WeatherValid ? Weather.sky : fallback_sky;
+		c.inverse_view = Rigid_Inverse(view);
+		c.particle_sun = { SunDirection[0], SunDirection[1], SunDirection[2], SunValid ? 1.0f : 0.0f };
+		const bool alpha_blended = RenderStates[D3DRS_ALPHABLENDENABLE] != 0 && RenderStates[D3DRS_SRCBLEND] == D3DBLEND_SRCALPHA &&
+			RenderStates[D3DRS_DESTBLEND] == D3DBLEND_INVSRCALPHA;
+		c.fall[0] = { 9.0f, Rt_Wave_Time(), (water_depth ? 1.0f : 0.0f) + (alpha_blended ? 2.0f : 0.0f), strength };
+		c.fall[1] = { horizon[0], horizon[1], horizon[2], WaterClarity };
+		c.fall[2] = { zenith[0], zenith[1], zenith[2], WaterWaves };
+		c.material_sun_color = { SunColor[0], SunColor[1], SunColor[2], WeatherValid && Weather.night ? 1.0f : 0.0f };
+		c.motion_misc.w = 0.0f;		// (no ground detail on it)
+	}
 	memcpy(constants_ptr, &c, sizeof(c));
 
 	/*
@@ -1949,7 +1996,7 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 	if (rock) {
 		normal_info = { Get_Sampler(0), Rock_Map()->View, VK_IMAGE_LAYOUT_GENERAL };
 	}
-	VkDescriptorImageInfo particle_depth_info = { PointClamp, particle_kind != 0 || fall != nullptr ? ParticleDepth.View : DummyTexture.View, VK_IMAGE_LAYOUT_GENERAL };
+	VkDescriptorImageInfo particle_depth_info = { PointClamp, particle_kind != 0 || fall != nullptr || water_depth ? ParticleDepth.View : DummyTexture.View, VK_IMAGE_LAYOUT_GENERAL };
 	VkDescriptorImageInfo shadow_map_info;
 	VkDescriptorBufferInfo shadow_state_info;
 	Shadow_Descriptors(constants_offset, shadow_map_info, shadow_state_info);

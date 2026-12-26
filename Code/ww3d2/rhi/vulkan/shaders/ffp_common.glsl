@@ -60,6 +60,8 @@ layout(set = 0, binding = 0, std140) uniform DrawState
 	// coordinate grows downstream, -1 = shrinks | range across, metres per unit across and along | z of the pool, z of the top, texture scroll
 	// Tiberium: x = 5: a crystal mesh (y = 1: crystal all over, 0: where its picture is green), 6: the ground it grows on (y = 1: soil, dried out and cracked; z = 1: tex1 is the
 	// ground around the field, at uv = fall[1].xy * world.xy + fall[2].x, .zw and .y for v; w = 1: normal_map is TibMap); inverse_view and particle_sun are valid.
+	// Raster water (vk_water_raster.h, ffp.frag Water_Raster): x = 9; y time (s), z 1 = particle_depth valid + 2 = alpha blended, w strength | horizon colour,
+	// clarity (m) | sky colour, wave strength; inverse_view and particle_sun are valid, material_sun_color carries the sun's colour (w 1 = night).
 	vec4 fall[3];
 
 	// Generated materials (vk_materials.h, ffp.frag MATERIALS; roughness and metalness per pixel from material_map): x roughness

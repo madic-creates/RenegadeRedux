@@ -312,6 +312,15 @@ void Device::Read_Surface_Flags(void)
 	if (const char *materials = getenv("OPENW3D_MATERIALS")) {
 		MaterialsOn = atoi(materials) != 0;
 	}
+	// Water: the ray traced pass reads it again with its pipelines (Create_Water_Weather); the raster water (vk_water_raster.h)
+	// takes over where that is not running, with the same wave and clarity settings.
+	WaterWanted = Enhancement_Wanted(RhiEnhancement::WATER);
+	if (const char *waves = getenv("OPENW3D_WATER_WAVES")) {
+		WaterWaves = std::min(std::max(float(atof(waves)), 0.0f), 4.0f);
+	}
+	if (const char *clarity = getenv("OPENW3D_WATER_CLARITY")) {
+		WaterClarity = std::min(std::max(float(atof(clarity)), 0.0f), 50.0f);
+	}
 	DetailOn = Rhi_Get_Enhancement(RhiEnhancement::DETAIL_TEXTURES);
 	if (const char *detail = getenv("OPENW3D_DETAIL_TEXTURES")) {
 		DetailOn = atoi(detail) != 0;

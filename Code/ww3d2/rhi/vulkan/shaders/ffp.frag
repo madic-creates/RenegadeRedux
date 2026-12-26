@@ -451,6 +451,94 @@ vec4 Fall_Foam(void)
 	return Fogged(vec4(Fall_Light(in_diffuse.rgb) * vec3(0.86, 0.92, 0.96), foam * 0.8));
 }
 
+// Raster water (vk_water_raster.h; special material 9, vk_draw.cpp) where rt_water.comp does not run: the same waves,
+// Fresnel and glint as that pass, the reflected sky from the sky's colours instead of a mirror ray, and the depth behind
+// the surface (the soft particles' depth copy) instead of a refraction ray for the shallows and the shore foam.
+// fall[0]: y time (s), z 1 = depth known + 2 = alpha blended, w strength; fall[1]: horizon colour, clarity (m);
+// fall[2]: sky colour, wave strength; material_sun_color: sun colour, w 1 = night. Keep in step with vk_water_raster.h.
+vec2 Water_Slope(vec2 x, float time, float distance)
+{
+	const vec2 dirs[6] = vec2[6](vec2(0.94, 0.34), vec2(0.62, -0.78), vec2(-0.37, 0.93), vec2(0.17, 0.98), vec2(0.86, -0.51), vec2(-0.71, -0.70));
+	const float lengths[6] = float[6](9.0, 6.3, 4.1, 2.7, 1.1, 0.7);
+	const float heights[6] = float[6](0.10, 0.07, 0.045, 0.03, 0.008, 0.005);
+	vec2 slope = vec2(0.0);
+	for (int i = 0; i < 6; ++i) {
+		float k = 6.2831853 / lengths[i];
+		float speed = sqrt(9.81 / k);
+		float fade = clamp(1.0 - distance / (lengths[i] * 12.0), 0.0, 1.0);		// short waves go first (aliasing)
+		float phase = k * dot(dirs[i], x) - speed * k * time;
+		slope += dirs[i] * (heights[i] * k * cos(phase) * fade);
+	}
+	return slope * fall[2].w / (1.0 + distance / 60.0);		// (far swells would band the reflected sky)
+}
+
+vec4 Water_Raster(vec4 base, float sun_shadow)
+{
+	float time = fall[0].y;
+	bool have_depth = mod(fall[0].z, 2.0) > 0.5;
+	bool blended = fall[0].z > 1.5;
+	vec3 world = (inverse_view * vec4(in_view_position, 1.0)).xyz;
+	vec3 eye = (inverse_view * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+	vec3 to_surface = world - eye;
+	float distance = length(to_surface);
+	vec3 view_dir = to_surface / max(distance, 1e-4);
+	vec2 slope = Water_Slope(world.xy, time, distance);
+	vec3 normal = normalize(vec3(-slope, 1.0));
+	float cosine = clamp(dot(-view_dir, normal), 0.0, 1.0);
+	float m = 1.0 - cosine;
+	float fresnel = 0.02 + 0.98 * m * m * m * m * m;		// Water_Fresnel
+
+	// The sky in the waves: horizon colour low, the sky's colour higher up.
+	vec3 direction = reflect(view_dir, normal);
+	direction.z = max(direction.z, 0.02);
+	direction = normalize(direction);
+	vec3 reflection = mix(fall[1].rgb, fall[2].rgb, sqrt(clamp(direction.z, 0.0, 1.0)));
+
+	// How deep the water is along the vertical, from the depth behind the surface (Behind is along the view axis).
+	float depth = 1e6;
+	if (have_depth) {
+		float along = abs(normalize(in_view_position).z);
+		depth = max(Behind(), 0.0) / max(along, 0.05) * max(-view_dir.z, 0.0);
+	}
+	float clarity = fall[1].w;
+	float transmit = clarity > 0.0 ? exp(-depth / clarity) : 0.0;		// Water_Transmittance
+	vec3 deep = base.rgb * vec3(0.50, 0.68, 0.72);		// the game's water colour, deeper and blue-green
+	vec3 body;
+	float alpha = 1.0;
+	if (blended) {
+		// The ground behind shows through the shallows by the blend.
+		body = deep;
+		alpha = 1.0 - transmit * (1.0 - fresnel);
+	} else {
+		body = mix(deep, base.rgb * 1.15, transmit);		// opaque: the shallows keep the picture's own light colour
+	}
+	vec3 water = mix(body, reflection, fresnel * 0.8);		// (the sky's colour stands in for a mirror: not all of it)
+
+	// Shore foam (Shore_Foam), broken up by drifting noise.
+	if (have_depth && depth < 1.5) {
+		float t = clamp(depth / 1.5, 0.0, 1.0);
+		float edge = 1.0 - t * t * (3.0 - 2.0 * t);
+		float n = Value_Noise(world.xy * 2.2 + vec2(time * 0.35, -time * 0.21)) * 0.6 + Value_Noise(world.xy * 6.1 - vec2(time * 0.5, time * 0.4)) * 0.4;
+		float foam = smoothstep(0.55, 0.75, n + edge * 0.6) * edge;
+		vec3 light = particle_sun.w > 0.5 && material_sun_color.w < 0.5 ? vec3(0.65) + material_sun_color.rgb * 0.35 : vec3(0.35);
+		water = mix(water, light * mix(0.6, 1.0, sun_shadow), foam * 0.8);
+		alpha = max(alpha, foam * 0.8);
+	}
+
+	// The sun's glint, where the sun shadow maps (if on) leave the sun.
+	if (particle_sun.w > 0.5) {
+		vec3 sun = normalize(particle_sun.xyz);
+		float c = max(dot(direction, sun), 0.0);
+		float spec = pow(c, 600.0) * 6.0 + pow(c, 60.0) * 0.15;
+		vec3 glint = material_sun_color.rgb * spec * fresnel * 4.0 * sun_shadow;
+		water += glint;
+		alpha = max(alpha, clamp(Luma(glint), 0.0, 1.0));
+	}
+	vec4 result = vec4(water, blended ? alpha : base.a);
+	result = mix(base, result, clamp(fall[0].w, 0.0, 1.0));
+	return any(isnan(result)) || any(isinf(result)) ? base : result;
+}
+
 // The level's own tiberium crystals: a few large triangles with a painted picture. The picture says where the
 // crystal is bright (and, on "tiber_02", what is crystal at all: green); each triangle is cut into smaller facets.
 vec4 Crystal_Mesh(void)
@@ -802,6 +890,8 @@ void main()
 		color.rgb = mix(color.rgb, crystal_color.rgb, crystal_color.a);
 	} else if (cracked) {
 		color.rgb = max(color.rgb, color.rgb + soil_glow * max(vec3(1.0) - color.rgb * 0.85, vec3(0.12)));		// (in the sun there is less room above the ground)
+	} else if (kind > 8.5 && kind < 9.5) {
+		color = Water_Raster(color, sun_shadow);
 	} else if (kind > 7.5) {
 		color.rgb *= fall[0].y;		// the sun behind clouds (vk_weather.cpp)
 	} else if (kind > 5.5) {

@@ -264,7 +264,8 @@ void Device::Destroy_Weather(void)
 
 int Device::WantsWeather(void) const
 {
-	return (CloudsOn ? 1 : 0) | (WetOn ? 2 : 0) | (HazeOn ? 4 : 0);		// 4: the aerial haze takes the horizon colour
+	// 4: the aerial haze and the raster water (its reflected sky, vk_water_raster.h) take the horizon and sky colours
+	return (CloudsOn ? 1 : 0) | (WetOn ? 2 : 0) | (HazeOn || Water_Raster_Active(WaterWanted, WaterOn) ? 4 : 0);
 }
 
 void Device::SetWeather(const RhiWeather &weather)

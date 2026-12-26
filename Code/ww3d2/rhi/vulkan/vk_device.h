@@ -24,6 +24,7 @@
 #include "vk_draw_state.h"
 #include "vk_soft_particles.h"
 #include "vk_detail.h"
+#include "vk_water_raster.h"
 #include "vk_pipeline_manifest.h"
 #include "vk_rt_defaults.h"
 
@@ -1104,6 +1105,12 @@ private:
 	bool WaterOn = false;
 	float WaterWaves = 1.0f;		// OPENW3D_WATER_WAVES
 	float WaterClarity = 4.0f;		// OPENW3D_WATER_CLARITY (m)
+	// Raster water (vk_water_raster.h, ffp.frag special material 9): the option (Read_Surface_Flags), on its own when the ray
+	// traced water is not running (Water_Raster_Active). The water planes it found, by draw (Water_Raster_Plane).
+	bool WaterWanted = false;
+	std::unordered_map<uint64_t, bool> WaterPlanes;
+	unsigned WaterRasterDraws = 0;		// logged
+	bool Water_Raster_Plane(uint64_t key, const uint8_t *vertices, UINT stride, UINT count);
 	bool Create_Water_Pipeline(void);
 	void Destroy_Water_Pipeline(void);
 	void Rt_Water_Pass(VkCommandBuffer cmd);

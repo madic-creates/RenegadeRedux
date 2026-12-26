@@ -516,6 +516,41 @@ void Device::Fall_Build_Spray(const FallMesh &fall, std::vector<FallVertex> &out
 	}
 }
 
+/*
+** Raster water (vk_water_raster.h): is this draw a water plane? Its vertices in world space, measured once per draw (the
+** key holds the buffer, its version, the range and the world matrix); sorted draws get new buffers, but water is few.
+*/
+bool Device::Water_Raster_Plane(uint64_t key, const uint8_t *vertices, UINT stride, UINT count)
+{
+	const auto found = WaterPlanes.find(key);
+	if (found != WaterPlanes.end()) {
+		return found->second;
+	}
+	if (WaterPlanes.size() > 4096) {
+		WaterPlanes.clear();
+	}
+	bool plane = false;
+	if (stride >= 12 && count >= 3) {
+		const D3DMATRIX &m = Transforms[D3DTS_WORLD];
+		float lo[3] = { 1e30f, 1e30f, 1e30f }, hi[3] = { -1e30f, -1e30f, -1e30f };
+		bool finite = true;
+		for (UINT v = 0; v < count && finite; ++v) {
+			float p[3];
+			memcpy(p, vertices + size_t(v) * stride, 12);
+			const float at[3] = { p[0] * m._11 + p[1] * m._21 + p[2] * m._31 + m._41, p[0] * m._12 + p[1] * m._22 + p[2] * m._32 + m._42,
+				p[0] * m._13 + p[1] * m._23 + p[2] * m._33 + m._43 };
+			for (int axis = 0; axis < 3; ++axis) {
+				finite = finite && std::isfinite(at[axis]) && std::fabs(at[axis]) < 1e6f;
+				lo[axis] = std::min(lo[axis], at[axis]);
+				hi[axis] = std::max(hi[axis], at[axis]);
+			}
+		}
+		plane = finite && Water_Raster_Surface(std::max(hi[0] - lo[0], hi[1] - lo[1]), hi[2] - lo[2]);
+	}
+	WaterPlanes.emplace(key, plane);
+	return plane;
+}
+
 void Device::Rt_Water_Pass(VkCommandBuffer cmd)
 {
 	if (RtWaterPipeline == VK_NULL_HANDLE) {
