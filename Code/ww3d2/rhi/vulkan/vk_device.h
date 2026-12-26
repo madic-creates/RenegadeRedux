@@ -1345,9 +1345,11 @@ private:
 	VkResult Build_Tree_Pipeline(const std::vector<uint32_t> &params, VkPipelineCache cache, bool timed, VkPipeline *pipeline);
 	VkResult Build_Shadow_Pipeline(const std::vector<uint32_t> &params, VkPipelineCache cache, bool timed, VkPipeline *pipeline);
 	VkResult Build_Manifest_Pipeline(const vkrhi::PipelineManifestEntry &entry, VkPipeline *pipeline);
-	// Pipeline manifest (vk_pipeline_manifest.h): what this player's sessions built, prebuilt into PipelineCache by
+	// Pipeline manifest (vk_pipeline_manifest.h): what this player's sessions built (plus the shipped default list), prebuilt into PipelineCache by
 	// worker threads when a level starts loading. OPENW3D_PIPELINE_PREBUILD=0: recorded, never prebuilt.
 	vkrhi::PipelineManifest Manifest;
+	vkrhi::PipelineManifest ShippedManifest;	// vk_pipeline_manifest_default.txt of the game folder, read only
+	vkrhi::PipelineManifest SessionManifest;	// built this session (OPENW3D_PIPELINE_MANIFEST_OUT), kept across option applies
 	void Note_Manifest_Entry(const vkrhi::PipelineManifestEntry &entry);
 	void Save_Pipeline_Manifest(void);
 	std::vector<std::thread> PrebuildThreads;

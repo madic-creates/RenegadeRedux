@@ -87,6 +87,32 @@ int main()
 	}
 	Expect(capped.Entries().size() == PipelineManifest::MAX_ENTRIES, "capped at MAX_ENTRIES");
 
+	// Shipped default manifest: the prebuild list is the player's own entries first, then the shipped ones they lack.
+	PipelineManifest own;
+	own.Add(Entry("ffp", { 1u }));
+	own.Add(Entry("traces", { 2u }));
+	PipelineManifest shipped;
+	shipped.Add(Entry("traces", { 2u }));
+	shipped.Add(Entry("grass", { 3u }));
+	shipped.Add(Entry("ffp", { 4u }));
+	const std::vector<vkrhi::PipelineManifestEntry> list = vkrhi::Prebuild_Entries(own, shipped);
+	Expect(list.size() == 4, "merged list has own plus the new shipped entries");
+	Expect(list.size() == 4 && list[0] == Entry("ffp", { 1u }) && list[1] == Entry("traces", { 2u }),
+		"own entries first, in order");
+	Expect(list.size() == 4 && list[2] == Entry("grass", { 3u }) && list[3] == Entry("ffp", { 4u }),
+		"shipped entries after, duplicates dropped");
+	Expect(vkrhi::Prebuild_Entries(PipelineManifest(), shipped) == shipped.Entries(), "first session: the shipped list");
+	Expect(vkrhi::Prebuild_Entries(own, PipelineManifest()) == own.Entries(), "nothing shipped: the own list");
+	Expect(own.Entries().size() == 2 && !shipped.Entries().empty(), "merging changes neither manifest");
+	PipelineManifest big;
+	PipelineManifest big_shipped;
+	for (uint32_t i = 0; i < PipelineManifest::MAX_ENTRIES; ++i) {
+		big.Add(Entry("ffp", { i }));
+		big_shipped.Add(Entry("ffp", { i + PipelineManifest::MAX_ENTRIES }));
+	}
+	Expect(vkrhi::Prebuild_Entries(big, big_shipped).size() == 2 * PipelineManifest::MAX_ENTRIES,
+		"own and shipped each keep their own cap");
+
 	// The FFP state description: the key is stable and depends on every field.
 	vkrhi::FfpPipelineDesc desc = {};
 	desc.Fvf = 0x142;

@@ -239,6 +239,50 @@ class HelperTests(unittest.TestCase):
         self.assertNotIn("weather", table)
 
 
+class DefaultManifestTests(unittest.TestCase):
+    H = "OpenW3D pipeline manifest 1"
+
+    def test_merge_keeps_order_and_drops_duplicates(self):
+        a = f"{self.H}\nffp 1 2\ntraces 3\n"
+        b = f"{self.H}\r\ntraces 3\r\ngrass 4\r\n\r\n"
+        self.assertEqual(rr.merge_manifests([a, b]), f"{self.H}\nffp 1 2\ntraces 3\ngrass 4\n")
+
+    def test_merge_refuses_mixed_or_missing_versions(self):
+        with self.assertRaises(rr.ToolError):
+            rr.merge_manifests([f"{self.H}\nffp 1\n", "OpenW3D pipeline manifest 2\nffp 1\n"])
+        with self.assertRaises(rr.ToolError):
+            rr.merge_manifests(["garbage\nffp 1\n"])
+        with self.assertRaises(rr.ToolError):
+            rr.merge_manifests([])
+
+    def test_merge_caps_at_max_entries(self):
+        text = self.H + "\n" + "".join(f"ffp {i:x}\n" for i in range(rr.MANIFEST_MAX_ENTRIES + 5))
+        self.assertEqual(len(rr.merge_manifests([text]).splitlines()), rr.MANIFEST_MAX_ENTRIES + 1)
+
+    def test_manifest_ini_overrides_and_adds_keys(self):
+        base = "[Options]\r\nHDR=1\r\nUpscaler=1\r\nGrass=1\r\n"
+        out = rr.manifest_ini(base, {"HDR": "0", "Water": "0"})
+        self.assertIn("HDR=0", out)
+        self.assertNotIn("HDR=1", out)
+        self.assertIn("Upscaler=1", out)
+        self.assertIn("Water=0", out)
+        self.assertTrue(out.startswith("[Options]"))
+
+    def test_parse_combo(self):
+        self.assertEqual(rr.parse_combo(""), {})
+        self.assertEqual(rr.parse_combo("HDR=0,Upscaler=0"), {"HDR": "0", "Upscaler": "0"})
+        with self.assertRaises(rr.ToolError):
+            rr.parse_combo("HDR")
+
+    def test_manifest_runs_cover_every_map_and_combos_on_their_maps(self):
+        runs = rr.manifest_runs(["A.mix", "B.mix", "C.mix"], ["", "HDR=0"], ["B.mix"])
+        self.assertEqual([(r["map"], r["options"]) for r in runs],
+                         [("A.mix", {}), ("B.mix", {}), ("C.mix", {}), ("B.mix", {"HDR": "0"})])
+        self.assertEqual(len({r["key"] for r in runs}), 4)
+        for r in runs:
+            rr.check_run_name(r["key"])
+
+
 class LockTests(unittest.TestCase):
     def test_lock_is_exclusive_and_reports_holder(self):
         with tempfile.TemporaryDirectory() as d:

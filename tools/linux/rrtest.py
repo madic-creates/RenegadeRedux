@@ -15,6 +15,7 @@ Subcommands (run with `python -I tools/linux/rrtest.py <command> --help` for det
   diff <a> <b>                rendiff.py of two captures, plus max pixel diff; --noise <c> <d> for a noise reference
   diff-set <a> <b>            diff of two capture-set runs, one row per view in <out>/summary.md
   live-check <key> <value> --from <old>  change an option mid-run, compare with fresh starts (verdict.json)
+  default-manifest <name>     capture runs of every map that make the shipped pipeline manifest
   compare <a> <b>             side-by-side table of two bench summaries
 
 <tree> is the checkout this script lives in (main tree or a git worktree). Every game start holds a global
@@ -1599,6 +1600,124 @@ def cmd_live_check(cfg: Config, args) -> int:
     return 0 if good else 1
 
 
+# default-manifest: the pipeline manifest shipped in the game folder (vk_pipeline_manifest_default.txt), so the first
+# session after install prebuilds its pipelines too (docs/RHI_DESIGN.md, "Shipped default pipeline manifest").
+MANIFEST_HEADER = "OpenW3D pipeline manifest "
+MANIFEST_MAX_ENTRIES = 1024          # vkrhi::PipelineManifest::MAX_ENTRIES
+DEFAULT_MANIFEST = "setup/installer/files/vk_pipeline_manifest_default.txt"
+DEFAULT_MANIFEST_INI = "setup/installer/files/openw3d.ini"   # the settings a fresh install starts with
+MANIFEST_MAPS = ("C&C_Canyon.mix", "C&C_City.mix", "C&C_City_Flying.mix", "C&C_Complex.mix", "C&C_Field.mix",
+                 "C&C_Glacier_Flying.mix", "C&C_Hourglass.mix", "C&C_Islands.mix", "C&C_Mesa.mix", "C&C_Under.mix",
+                 "C&C_Volcano.mix", "C&C_Walls.mix", "C&C_Walls_Flying.mix")
+# Settings that change render target formats or pipeline flags, each run on MANIFEST_COMBO_MAPS only: the pipelines a
+# setting adds are mostly the same on every map. "" is the default INI, run on every map.
+MANIFEST_COMBOS = ("", "HDR=0", "Upscaler=0",
+                   "RayTracedShadows=0,RayTracedAO=0,RayTracedReflections=0,RayTracedGI=0,RayTracedRelight=0")
+MANIFEST_COMBO_MAPS = ("C&C_Islands.mix", "C&C_Field.mix", "C&C_Glacier_Flying.mix")
+
+
+def merge_manifests(texts) -> str:
+    """Union of pipeline manifest texts (vk_pipeline_manifest.h format) in order, duplicates dropped, capped at
+    MANIFEST_MAX_ENTRIES. All must carry the same version header."""
+    version = None
+    entries = []
+    seen = set()
+    for text in texts:
+        lines = [l.rstrip("\r") for l in text.split("\n")]
+        if not lines or not lines[0].startswith(MANIFEST_HEADER):
+            raise ToolError("not a pipeline manifest (no header)")
+        if version is not None and lines[0] != version:
+            raise ToolError(f"manifests of different versions: {version!r} and {lines[0]!r}")
+        version = lines[0]
+        for line in lines[1:]:
+            line = line.strip()
+            if line and line not in seen and len(entries) < MANIFEST_MAX_ENTRIES:
+                seen.add(line)
+                entries.append(line)
+    if version is None:
+        raise ToolError("no manifests to merge")
+    return version + "\n" + "".join(e + "\n" for e in entries)
+
+
+def manifest_ini(base: str, options: dict) -> str:
+    """The INI text 'base' with each [Options] key of 'options' set (replaced, or added at the end)."""
+    out = []
+    done = set()
+    for line in base.splitlines():
+        key = line.split("=", 1)[0].strip()
+        if "=" in line and key in options:
+            out.append(f"{key}={options[key]}")
+            done.add(key)
+        else:
+            out.append(line)
+    out += [f"{k}={v}" for k, v in options.items() if k not in done]
+    return "\r\n".join(out) + "\r\n"
+
+
+def parse_combo(text: str) -> dict:
+    """"K=V,K=V" -> dict ("" is the default INI)."""
+    options = {}
+    for item in filter(None, (p.strip() for p in text.split(","))):
+        key, sep, value = item.partition("=")
+        if not sep or not key:
+            raise ToolError(f"settings combo expects K=V[,K=V...], got {text!r}")
+        options[key] = value
+    return options
+
+
+def manifest_runs(maps, combos, combo_maps) -> list[dict]:
+    """Every map with the first combo, then each further combo on combo_maps (that are in maps)."""
+    runs = []
+    for i, combo in enumerate(combos):
+        for m in (maps if i == 0 else [m for m in combo_maps if m in maps]):
+            key = re.sub(r"[^A-Za-z0-9._-]", "_", f"{len(runs):02d}_{Path(m).stem}_{combo or 'default'}")
+            runs.append({"key": key, "map": m, "options": parse_combo(combo)})
+    return runs
+
+
+def cmd_default_manifest(cfg: Config, args) -> int:
+    cfg.require_game()
+    maps = args.map or list(MANIFEST_MAPS)
+    combos = args.combo if args.combo is not None else list(MANIFEST_COMBOS)
+    runs = manifest_runs(maps, combos or [""], args.combo_map or list(MANIFEST_COMBO_MAPS))
+    out = _results_path(cfg, args.name, args.force)
+    base_ini = (cfg.tree / DEFAULT_MANIFEST_INI).read_text(errors="replace")
+    texts = []
+    failed = []
+    tag = f"dm{os.getpid()}"
+    for run in runs:
+        ini = f"rrtest_ini_{tag}_{run['key']}.ini"
+        manifest = f"rrtest_manifest_{tag}_{run['key']}.txt"
+        (cfg.game_dir / ini).write_text(manifest_ini(base_ini, run["options"]))
+        env = {"OPENW3D_CONFIG_INI": ini, "OPENW3D_PIPELINE_MANIFEST_OUT": manifest, "OPENW3D_PIPELINE_PREBUILD": "0"}
+        env.update(parse_env(args.env))
+        try:
+            run_capture(cfg, args, out / run["key"], f"{args.name}/{run['key']}", run["map"], env, None, f"{tag}_{run['key']}")
+            src = cfg.game_dir / manifest
+            if src.is_file():
+                shutil.move(str(src), str(out / run["key"] / "manifest.txt"))
+        finally:
+            _unstage(cfg, ini)
+            _unstage(cfg, manifest)
+        got = out / run["key"] / "manifest.txt"
+        if got.is_file():
+            texts.append(got.read_text(errors="replace"))
+            print(f"rrtest: {run['key']}: {len(texts[-1].splitlines()) - 1} pipelines", flush=True)
+        else:
+            failed.append(run["key"])
+            print(f"rrtest: {run['key']}: no manifest written", flush=True)
+    if not texts:
+        raise ToolError("no run wrote a manifest")
+    merged = merge_manifests(texts)
+    (out / "vk_pipeline_manifest_default.txt").write_text(merged)
+    target = Path(args.write).expanduser() if args.write else None
+    if target:
+        target.write_text(merged)
+    print(f"rrtest: {len(merged.splitlines()) - 1} pipelines from {len(texts)} runs in {out}"
+          + (f", written to {target}" if target else "") + (f"; FAILED: {', '.join(failed)}" if failed else ""))
+    return 1 if failed else 0
+
+
 def _set_keys(path: Path) -> dict[str, Path]:
     return {p.name: p for p in sorted(path.iterdir()) if p.is_dir() and any(p.glob("*.tga"))}
 
@@ -1813,6 +1932,26 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--wrapper", metavar="CMD", help="command put before `proton run ...` (see capture)")
     p.set_defaults(func=cmd_live_check)
 
+    p = sub.add_parser("default-manifest", help="capture runs of every map that make the shipped pipeline manifest",
+                       description="One capture per map with the setup's default openw3d.ini (%s, private copy per "
+                                   "run), each further settings combo on the combo maps only. Each run writes the "
+                                   "pipelines it built (OPENW3D_PIPELINE_MANIFEST_OUT); the union goes to "
+                                   "<results>/<name>/vk_pipeline_manifest_default.txt and, with --write, to that file "
+                                   "(the shipped one is %s)." % (DEFAULT_MANIFEST_INI, DEFAULT_MANIFEST))
+    p.add_argument("name", help="run name")
+    p.add_argument("--map", action="append", help="map (repeatable, default: all %d)" % len(MANIFEST_MAPS))
+    p.add_argument("--combo", action="append", metavar="K=V[,K=V]",
+                   help="settings combo (repeatable; the first runs on every map, use '' for the default INI). "
+                        "Default: %s" % ", ".join(repr(c) for c in MANIFEST_COMBOS))
+    p.add_argument("--combo-map", action="append", help="map for the further combos (repeatable, default: %s)"
+                   % ", ".join(MANIFEST_COMBO_MAPS))
+    p.add_argument("--write", metavar="FILE", help=f"also write the merged manifest there (e.g. {DEFAULT_MANIFEST})")
+    p.add_argument("--env", action="append", default=[], metavar="K=V", help="extra environment for every run (repeatable)")
+    p.add_argument("--exe", help="deployed exe to start (default: this tree's)")
+    p.add_argument("--force", action="store_true", help="overwrite an existing result folder")
+    p.add_argument("--wrapper", metavar="CMD", help="command put before `proton run ...` (see capture)")
+    p.set_defaults(func=cmd_default_manifest)
+
     p = sub.add_parser("compare", help="side-by-side table of two bench summaries")
     p.add_argument("a")
     p.add_argument("b")
@@ -1823,8 +1962,9 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv=None) -> int:
     tool_args, game_args = split_game_args(sys.argv[1:] if argv is None else argv)
     args = build_parser().parse_args(tool_args)
-    if game_args and args.command not in ("bench", "capture", "capture-set", "live-check"):
-        print("rrtest: error: game arguments after '--' only apply to bench, capture, capture-set and live-check", file=sys.stderr)
+    if game_args and args.command not in ("bench", "capture", "capture-set", "live-check", "default-manifest"):
+        print("rrtest: error: game arguments after '--' only apply to bench, capture, capture-set, live-check and "
+              "default-manifest", file=sys.stderr)
         return 2
     args.game_args = game_args
     try:

@@ -475,9 +475,30 @@ static bool Pipeline_Prebuild_Enabled(void)
 	return value == nullptr || atoi(value) != 0;
 }
 
-static void Load_Pipeline_Manifest(vkrhi::PipelineManifest &manifest)
+// The default manifest shipped in the game folder (setup/installer/files): what capture runs of every map with the
+// default settings built, so the first session after install prebuilds too.
+static std::string Shipped_Pipeline_Manifest_Path(void)
 {
-	std::string path = Pipeline_Manifest_Path();
+	char exe[MAX_PATH] = {};
+	const DWORD len = GetModuleFileNameA(nullptr, exe, MAX_PATH);
+	if (len == 0 || len >= MAX_PATH) return std::string();
+	std::string dir(exe);
+	const size_t slash = dir.find_last_of("\\/");
+	dir = slash == std::string::npos ? std::string(".") : dir.substr(0, slash);
+	return dir + "/vk_pipeline_manifest_default.txt";
+}
+
+// OPENW3D_PIPELINE_MANIFEST_OUT=<file>: also write the entries this session built, and only those, to that file
+// (rrtest.py default-manifest makes the shipped manifest from these).
+static std::string Session_Pipeline_Manifest_Path(void)
+{
+	const char *value = getenv("OPENW3D_PIPELINE_MANIFEST_OUT");
+	return value ? std::string(value) : std::string();
+}
+
+// Reads 'path' into 'manifest'. Another version or garbage leaves it empty; a missing file leaves it as it was.
+static void Load_Pipeline_Manifest(const std::string &path, vkrhi::PipelineManifest &manifest)
+{
 	FILE *f = path.empty() ? nullptr : fopen(path.c_str(), "rb");
 	if (!f) return;
 	std::string text;
@@ -487,34 +508,49 @@ static void Load_Pipeline_Manifest(vkrhi::PipelineManifest &manifest)
 		text.append(buffer, got);
 	}
 	fclose(f);
-	manifest.Parse(text);		// another version or garbage: starts empty
+	manifest.Parse(text);
+}
+
+// Writes via a temporary file and a rename, so a crash mid-write never leaves a torn manifest.
+static bool Write_Pipeline_Manifest(const std::string &path, const vkrhi::PipelineManifest &manifest)
+{
+	const std::string text = manifest.Format();
+	std::string tmp = path + ".tmp";
+	FILE *f = fopen(tmp.c_str(), "wb");
+	if (!f) {
+		Log("Pipeline manifest: cannot write %s%c", tmp.c_str(), 10);
+		return false;
+	}
+	bool ok = fwrite(text.data(), 1, text.size(), f) == text.size();
+	ok = (fclose(f) == 0) && ok;
+	if (ok && MoveFileExA(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+		return true;
+	}
+	Log("Pipeline manifest: writing %s failed (error %lu)%c", path.c_str(), GetLastError(), 10);
+	DeleteFileA(tmp.c_str());
+	return false;
 }
 
 void Device::Note_Manifest_Entry(const vkrhi::PipelineManifestEntry &entry)
 {
 	Manifest.Add(entry);
+	SessionManifest.Add(entry);
 }
 
 void Device::Save_Pipeline_Manifest(void)
 {
+	const std::string session_path = Session_Pipeline_Manifest_Path();
+	if (!session_path.empty() && SessionManifest.Dirty() && Write_Pipeline_Manifest(session_path, SessionManifest)) {
+		Log("Pipeline manifest: %zu entries of this session written to %s%c", SessionManifest.Entries().size(),
+			session_path.c_str(), 10);
+		SessionManifest.Clear_Dirty();
+	}
 	if (!Manifest.Dirty()) return;
 	std::string path = Pipeline_Manifest_Path();
 	if (path.empty()) return;
-	const std::string text = Manifest.Format();
-	std::string tmp = path + ".tmp";
-	FILE *f = fopen(tmp.c_str(), "wb");
-	if (!f) {
-		Log("Pipeline manifest: cannot write %s%c", tmp.c_str(), 10);
-		return;
-	}
-	bool ok = fwrite(text.data(), 1, text.size(), f) == text.size();
-	ok = (fclose(f) == 0) && ok;
-	if (ok && MoveFileExA(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+	if (Write_Pipeline_Manifest(path, Manifest)) {
 		Log("Pipeline manifest saved: %zu entries%c", Manifest.Entries().size(), 10);
 		Manifest.Clear_Dirty();
-	} else {
-		Log("Pipeline manifest: writing %s failed (error %lu)%c", path.c_str(), GetLastError(), 10);
-		DeleteFileA(tmp.c_str());
 	}
 }
 
@@ -527,7 +563,7 @@ void Device::Start_Pipeline_Prebuild(void)
 	if (!Pipeline_Prebuild_Enabled()) {
 		return;
 	}
-	PrebuildList = Manifest.Entries();
+	PrebuildList = vkrhi::Prebuild_Entries(Manifest, ShippedManifest);
 	if (PrebuildList.empty() || PipelineCache == VK_NULL_HANDLE) {
 		return;
 	}
@@ -664,8 +700,10 @@ bool Device::Create_Draw_Resources(void)
 	vkGetPipelineCacheData(Dev, PipelineCache, &PipelineCacheSize, nullptr);
 	PipelineBuilds = PipelineBuildsSeen = PipelineBuildsSaved = PipelineQuietFrames = 0;
 	PipelineBuildMs = 0.0;
-	Load_Pipeline_Manifest(Manifest);
-	Log("Pipeline manifest: %zu entries%s%c", Manifest.Entries().size(),
+	Load_Pipeline_Manifest(Pipeline_Manifest_Path(), Manifest);
+	Load_Pipeline_Manifest(Shipped_Pipeline_Manifest_Path(), ShippedManifest);
+	Log("Pipeline manifest: %zu entries, %zu shipped (%zu prebuild entries)%s%c", Manifest.Entries().size(),
+		ShippedManifest.Entries().size(), vkrhi::Prebuild_Entries(Manifest, ShippedManifest).size(),
 		Pipeline_Prebuild_Enabled() ? "" : " (prebuild off, OPENW3D_PIPELINE_PREBUILD=0)", 10);
 	PrebuildLevel.clear();
 

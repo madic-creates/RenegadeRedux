@@ -149,6 +149,30 @@ private:
 };
 
 /*
+** What a level load prebuilds: the player's own manifest first (their maps and settings), then the entries of the
+** default manifest shipped in the game folder that they lack. The shipped one covers the first session after install,
+** when the own manifest is still empty. Neither manifest changes: the shipped entries are never written to the
+** player's file, so each keeps its own MAX_ENTRIES and an updated shipped list replaces the old one whole.
+*/
+inline std::vector<PipelineManifestEntry> Prebuild_Entries(const PipelineManifest &own, const PipelineManifest &shipped)
+{
+	std::vector<PipelineManifestEntry> list = own.Entries();
+	for (const PipelineManifestEntry &entry : shipped.Entries()) {
+		bool known = false;
+		for (const PipelineManifestEntry &mine : own.Entries()) {
+			if (mine == entry) {
+				known = true;
+				break;
+			}
+		}
+		if (!known) {
+			list.push_back(entry);
+		}
+	}
+	return list;
+}
+
+/*
 ** What Device::Get_Pipeline (vk_draw.cpp) builds an FFP pipeline from: the state Vulkan cannot change dynamically.
 ** The draw path and the prebuild both build from this, so a prebuilt pipeline matches the live one in the cache.
 */
