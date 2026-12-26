@@ -294,11 +294,15 @@ vec4 Fogged(vec4 color)
 	return color;
 }
 
-// How far behind this fragment the opaque world is (m, along the view axis).
+// How far behind this fragment the opaque world is (m, along the view axis). d = (z p22 + p32) / (z p23) in both
+// handednesses: the game's camera is right-handed (p23 = -1, view z negative in front). Reference and tests:
+// Soft_Particle_Behind in vk_soft_particles.h.
 float Behind(void)
 {
 	float d = texelFetch(particle_depth, ivec2(gl_FragCoord.xy), 0).r;
-	return proj[3][2] / max(d - proj[2][2], 1e-6) - in_view_position.z;
+	float q = d * proj[2][3] - proj[2][2];
+	float scene_z = proj[3][2] / (abs(q) < 1e-7 ? (proj[2][3] < 0.0 ? 1e-7 : -1e-7) : q);
+	return (scene_z - in_view_position.z) * proj[2][3];
 }
 
 vec3 Fall_Light(vec3 baked)
@@ -767,9 +771,7 @@ void main()
 	}
 	// Soft particles: fade where the particle comes close to the geometry behind it.
 	if (soft > 0.0) {
-		float d = texelFetch(particle_depth, ivec2(gl_FragCoord.xy), 0).r;
-		float scene_z = proj[3][2] / max(d - proj[2][2], 1e-6);	// D3D projection: d = p22 + p32 / z
-		float fade = clamp((scene_z - in_view_position.z) / particle_params.x, 0.0, 1.0);
+		float fade = clamp(Behind() / particle_params.x, 0.0, 1.0);		// (Soft_Particle_Fade)
 		if (particle_params.y > 1.5) {
 			color.rgb *= fade;
 		} else {

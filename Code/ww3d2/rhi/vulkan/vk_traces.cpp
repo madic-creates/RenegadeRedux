@@ -418,6 +418,7 @@ void Device::OpaqueWorldDone(void)
 {
 	Traces_Trample_Upload();
 	Grass_Draw();
+	Particle_Depth_Note_Write(ParticleDepthCopy, FrameNumber);		// grass and trees write depth (vk_soft_particles.h)
 	Traces_Draw();
 }
 

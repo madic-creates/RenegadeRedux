@@ -1428,8 +1428,8 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 	}
 
 	// Soft particles: blended, depth-tested draws without depth writes or bias in the world pass. The world
-	// depth is copied once per frame, at the first one (later opaque draws are rare at that point).
-	int particle_kind = 0;		// 1 alpha blend (fade alpha), 2 additive (fade colour)
+	// depth is copied at the first one of a frame, and again if world depth was written since (vk_soft_particles.h).
+	int particle_kind = 0;		// SoftParticleKind (vk_soft_particles.h): 1 alpha blend (fade alpha), 2 additive or screen (fade colour)
 	bool particle_lit = false;
 	static const bool particle_log = getenv("OPENW3D_PARTICLE_LOG") != nullptr;
 	if (particle_log && RenderStates[D3DRS_ALPHABLENDENABLE] != 0) {
@@ -1453,11 +1453,10 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 		!(Textures[0] != nullptr && Textures[0]->GetType() == D3DRTYPE_TEXTURE && static_cast<Texture *>(Textures[0])->Halo) &&	// (nor a lamp's halo)
 		RenderStates[D3DRS_ALPHABLENDENABLE] != 0 && RenderStates[D3DRS_ZWRITEENABLE] == 0 && RenderStates[D3DRS_ZENABLE] != D3DZB_FALSE &&
 		RenderStates[D3DRS_DEPTHBIAS] == 0 && RenderStates[D3DRS_SLOPESCALEDEPTHBIAS] == 0 && !Debug_Draw()) {
-		const DWORD dst = RenderStates[D3DRS_DESTBLEND];
-		particle_kind = dst == D3DBLEND_ONE ? 2 : (dst == D3DBLEND_INVSRCALPHA ? 1 : 0);
+		particle_kind = Soft_Particle_Kind(RenderStates[D3DRS_SRCBLEND], RenderStates[D3DRS_DESTBLEND]);
 	}
 	if (particle_kind != 0 || fall != nullptr) {
-		if (ParticleDepthFrame != FrameNumber) {
+		if (Particle_Depth_Copy_Needed(ParticleDepthCopy, FrameNumber)) {
 			End_Rendering();
 			VkCommandBuffer copy_cmd = Frames[FrameIndex].Main;
 			if (ParticleDepth.Image == VK_NULL_HANDLE || ParticleDepth.Width != SceneDepth.Width || ParticleDepth.Height != SceneDepth.Height ||
@@ -1468,17 +1467,22 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 				Create_Image(ParticleDepth, SceneDepth.Format, SceneDepth.Width, SceneDepth.Height, 1, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
 			}
 			if (ParticleDepth.Image != VK_NULL_HANDLE) {
+				Barrier_All(copy_cmd);		// the depth written so far; earlier particles' reads of the last copy
 				Copy_Image(copy_cmd, SceneDepth, ParticleDepth);
 				Barrier_All(copy_cmd);
-				ParticleDepthFrame = FrameNumber;
+				Particle_Depth_Copied(ParticleDepthCopy, FrameNumber);
 			}
 		}
-		if (ParticleDepthFrame != FrameNumber) {
+		if (!Particle_Depth_Copied_This_Frame(ParticleDepthCopy, FrameNumber)) {
 			particle_kind = 0;
 			fall = nullptr;
 		}
 		particle_lit = particle_kind == 1 && LitParticles && !RtWorldEnded && ParticleSetValid[FrameIndex] && (FVF & D3DFVF_NORMAL) == 0 &&
 			RenderStates[D3DRS_LIGHTING] == 0;
+	}
+	if (Writes_Particle_Depth(World_Redirect(), Depth_Target() == &SceneDepth, RenderStates[D3DRS_ZENABLE] != D3DZB_FALSE,
+		RenderStates[D3DRS_ZWRITEENABLE] != 0, RenderStates[D3DRS_ALPHABLENDENABLE] != 0)) {
+		Particle_Depth_Note_Write(ParticleDepthCopy, FrameNumber);		// the next particle copies again
 	}
 
 	// Smooth silhouettes: indexed triangle lists of dynamically lit meshes (XYZ + normal), whole vertices.
@@ -1921,7 +1925,7 @@ void Device::Fall_Draw_Spray(void)
 {
 	FallMesh *fall = FallPending;
 	FallPending = nullptr;
-	if (fall == nullptr || !World_Redirect() || !HaveWorldCamera || DepthStencil == nullptr || ParticleDepthFrame != FrameNumber) {
+	if (fall == nullptr || !World_Redirect() || !HaveWorldCamera || DepthStencil == nullptr || !Particle_Depth_Copied_This_Frame(ParticleDepthCopy, FrameNumber)) {
 		return;
 	}
 	size_t foam_vertices = 0;

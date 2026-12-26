@@ -21,6 +21,7 @@
 #include "vk_common.h"
 #include "vk_draw_perf.h"
 #include "vk_draw_state.h"
+#include "vk_soft_particles.h"
 #include "vk_pipeline_manifest.h"
 #include "vk_rt_defaults.h"
 
@@ -1372,8 +1373,8 @@ private:
 	bool LitParticles = false;			// particle lighting set up (needs ray tracing)
 	bool ParticleLitDraw = false;		// this draw (Get_Pipeline key)
 	bool RtWorldEnded = false;			// Rt_End_World ran this frame: the slot's TLAS is being rebuilt
-	GpuImage ParticleDepth;				// world depth copied before the first blended draw
-	uint64_t ParticleDepthFrame = ~0ull;
+	GpuImage ParticleDepth;				// world depth copied before the first blended draw (again once stale)
+	ParticleDepthState ParticleDepthCopy;
 	VkShaderModule ParticleVertexShader = VK_NULL_HANDLE;	// ffp_particle.vert
 	VkDescriptorSetLayout ParticleSetLayout = VK_NULL_HANDLE;
 	VkPipelineLayout ParticlePipelineLayout = VK_NULL_HANDLE;
