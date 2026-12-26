@@ -31,6 +31,7 @@
 #include "vk_dlss.h"
 #include "vk_fsr.h"
 #include "vk_rt_exposure.h"
+#include "vk_upscale_usage.h"
 
 #include "motion_comp.h"
 #include "taau_comp.h"
@@ -55,6 +56,8 @@ struct UpscaleConstants
 	D3DMATRIX inverse_vp;	// motion.comp: inverse current view-projection
 };
 static_assert(sizeof(UpscaleConstants) == 224, "push constant layout");
+static_assert(IMAGE_USAGE_TRANSFER_SRC == VK_IMAGE_USAGE_TRANSFER_SRC_BIT && IMAGE_USAGE_TRANSFER_DST == VK_IMAGE_USAGE_TRANSFER_DST_BIT &&
+	IMAGE_USAGE_SAMPLED == VK_IMAGE_USAGE_SAMPLED_BIT && IMAGE_USAGE_STORAGE == VK_IMAGE_USAGE_STORAGE_BIT, "vk_upscale_usage.h out of step with Vulkan");
 
 } // namespace
 
@@ -458,14 +461,13 @@ bool Device::Run_Temporal_Upscaler(VkCommandBuffer cmd)
 		return false;
 	}
 	GpuImage *back = BackBuffer->Get_Gpu_Image();
-	const VkImageUsageFlags usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
 	bool fresh = false;
-	if (!Ensure_Image(this, MotionVectors, VK_FORMAT_R16G16_SFLOAT, SceneColor.Width, SceneColor.Height, usage)) {
+	if (!Ensure_Image(this, MotionVectors, VK_FORMAT_R16G16_SFLOAT, SceneColor.Width, SceneColor.Height, UPSCALE_MOTION_USAGE)) {
 		return false;
 	}
 	for (GpuImage &history : History) {
 		const bool existed = history.Image != VK_NULL_HANDLE && history.Width == back->Width && history.Height == back->Height;
-		if (!Ensure_Image(this, history, VK_FORMAT_R16G16B16A16_SFLOAT, back->Width, back->Height, usage)) {
+		if (!Ensure_Image(this, history, VK_FORMAT_R16G16B16A16_SFLOAT, back->Width, back->Height, UPSCALE_HISTORY_USAGE)) {
 			return false;
 		}
 		fresh |= !existed;

@@ -39,6 +39,7 @@
 
 #include "vk_dlss.h"
 #include "vk_reflex.h"
+#include "vk_upscale_usage.h"
 
 #ifdef W3D_RHI_DLSS
 
@@ -344,8 +345,8 @@ bool Dlss_Evaluate(const UpscaleFrame &frame)
 
 	sl::Resource color = Resource_Of(*frame.Color, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
 	sl::Resource depth = Resource_Of(*frame.Depth, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
-	sl::Resource motion = Resource_Of(*frame.Motion, VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
-	sl::Resource output = Resource_Of(*frame.Output, VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
+	sl::Resource motion = Resource_Of(*frame.Motion, UPSCALE_MOTION_USAGE);
+	sl::Resource output = Resource_Of(*frame.Output, UPSCALE_HISTORY_USAGE);	// NGX clears it: needs TRANSFER_DST
 	sl::Resource reactive = Resource_Of(*frame.Reactive, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
 	const sl::Extent render_extent = { 0, 0, frame.Color->Width, frame.Color->Height };
 	const sl::Extent output_extent = { 0, 0, frame.Output->Width, frame.Output->Height };
