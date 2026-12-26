@@ -290,7 +290,9 @@ void Device::Apply_Options(RhiApplyResult &result)
 	}
 	const auto start = std::chrono::steady_clock::now();
 
-	// Nothing of the old resources may still be in use: close the open frame, submit it, wait for everything.
+	// Nothing of the old resources may still be in use: close the open frame, submit it, wait for everything
+	// (also the pipeline prebuild, which reads the shader modules and layouts a rebuild replaces).
+	Finish_Pipeline_Prebuild(true);
 	End_Rendering();
 	Flush_And_Wait();
 	vkDeviceWaitIdle(Dev);

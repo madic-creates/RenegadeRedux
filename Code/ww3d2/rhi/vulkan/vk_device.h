@@ -21,11 +21,14 @@
 #include "vk_common.h"
 #include "vk_draw_perf.h"
 #include "vk_draw_state.h"
+#include "vk_pipeline_manifest.h"
 #include "vk_rt_defaults.h"
 
 #include <chrono>
 #include <atomic>
 #include <mutex>
+#include <string>
+#include <thread>
 #include <list>
 #include <array>
 #include <unordered_map>
@@ -1318,6 +1321,23 @@ private:
 	void Save_Pipeline_Cache(void);
 	// Every lazily built graphics pipeline goes through here: counts and times it, logs it with the frame number.
 	VkResult Create_Graphics_Pipeline(const char *kind, const VkGraphicsPipelineCreateInfo &info, VkPipelineCache cache, VkPipeline *pipeline);
+	VkResult Build_Ffp_Pipeline(const vkrhi::FfpPipelineDesc &desc, VkPipelineCache cache, VkPipelineCreateFlags flags,
+		bool timed, VkPipeline *pipeline);
+	// Pipeline manifest (vk_pipeline_manifest.h): what this player's sessions built, prebuilt into PipelineCache by
+	// worker threads when a level starts loading. OPENW3D_PIPELINE_PREBUILD=0: recorded, never prebuilt.
+	vkrhi::PipelineManifest Manifest;
+	void Note_Manifest_Entry(const vkrhi::PipelineManifestEntry &entry);
+	void Save_Pipeline_Manifest(void);
+	std::vector<std::thread> PrebuildThreads;
+	std::vector<vkrhi::PipelineManifestEntry> PrebuildList;
+	std::atomic<unsigned> PrebuildNext{ 0 }, PrebuildBuilt{ 0 }, PrebuildFailed{ 0 }, PrebuildRunning{ 0 };
+	std::atomic<bool> PrebuildCancel{ false };
+	std::atomic<uint64_t> PrebuildCpuUs{ 0 };
+	std::chrono::steady_clock::time_point PrebuildStart;
+	std::string PrebuildLevel;		// the level the last prebuild was started for
+	void Start_Pipeline_Prebuild(void);
+	void Prebuild_Worker(void);
+	void Finish_Pipeline_Prebuild(bool wait);	// joins the workers once done (or at once, cancelling, with wait)
 	std::unordered_map<uint64_t, VkPipeline> Pipelines;
 	std::vector<uint64_t> ParticleLitPipelineKeys;		// those of Pipelines made with the particle lighting layout
 	std::unordered_map<uint64_t, VkSampler> Samplers;

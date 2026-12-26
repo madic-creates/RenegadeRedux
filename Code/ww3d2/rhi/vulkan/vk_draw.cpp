@@ -31,6 +31,7 @@
 
 #include "vk_boundary.h"
 #include "vk_device.h"
+#include "vk_pipeline_manifest.h"
 
 #include "ffp_vert.h"
 #include "ffp_frag.h"
@@ -455,6 +456,140 @@ void Device::Save_Pipeline_Cache(void)
 	}
 }
 
+static std::string Pipeline_Manifest_Path(void)
+{
+	std::string path = Pipeline_Cache_Path();
+	if (path.empty()) return path;
+	return path.substr(0, path.rfind('/') + 1) + "vk_pipeline_manifest.txt";
+}
+
+static bool Pipeline_Prebuild_Enabled(void)
+{
+	const char *value = getenv("OPENW3D_PIPELINE_PREBUILD");
+	return value == nullptr || atoi(value) != 0;
+}
+
+static void Load_Pipeline_Manifest(vkrhi::PipelineManifest &manifest)
+{
+	std::string path = Pipeline_Manifest_Path();
+	FILE *f = path.empty() ? nullptr : fopen(path.c_str(), "rb");
+	if (!f) return;
+	std::string text;
+	char buffer[4096];
+	size_t got;
+	while ((got = fread(buffer, 1, sizeof(buffer), f)) > 0 && text.size() < 1024 * 1024) {
+		text.append(buffer, got);
+	}
+	fclose(f);
+	manifest.Parse(text);		// another version or garbage: starts empty
+}
+
+void Device::Note_Manifest_Entry(const vkrhi::PipelineManifestEntry &entry)
+{
+	Manifest.Add(entry);
+}
+
+void Device::Save_Pipeline_Manifest(void)
+{
+	if (!Manifest.Dirty()) return;
+	std::string path = Pipeline_Manifest_Path();
+	if (path.empty()) return;
+	const std::string text = Manifest.Format();
+	std::string tmp = path + ".tmp";
+	FILE *f = fopen(tmp.c_str(), "wb");
+	if (!f) {
+		Log("Pipeline manifest: cannot write %s%c", tmp.c_str(), 10);
+		return;
+	}
+	bool ok = fwrite(text.data(), 1, text.size(), f) == text.size();
+	ok = (fclose(f) == 0) && ok;
+	if (ok && MoveFileExA(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+		Log("Pipeline manifest saved: %zu entries%c", Manifest.Entries().size(), 10);
+		Manifest.Clear_Dirty();
+	} else {
+		Log("Pipeline manifest: writing %s failed (error %lu)%c", path.c_str(), GetLastError(), 10);
+		DeleteFileA(tmp.c_str());
+	}
+}
+
+// A level started loading: build every manifest pipeline into PipelineCache on worker threads while the loading screen
+// is up, so its draws later find them there (a cache hit is ~0.1 ms instead of 100-400 ms of compiling). The pipelines
+// are destroyed again at once: the workers never touch Pipelines, the draw path's own map.
+void Device::Start_Pipeline_Prebuild(void)
+{
+	PrebuildList.clear();
+	if (!Pipeline_Prebuild_Enabled()) {
+		return;
+	}
+	for (const vkrhi::PipelineManifestEntry &entry : Manifest.Entries()) {
+		if (entry.Kind == "ffp") {
+			PrebuildList.push_back(entry);
+		}
+	}
+	if (PrebuildList.empty() || PipelineCache == VK_NULL_HANDLE) {
+		return;
+	}
+	const unsigned hc = std::thread::hardware_concurrency();
+	unsigned count = hc > 2 ? hc - 2 : 1;		// leave the loader and the main thread a core each
+	count = std::min(count, 4u);
+	count = std::min<unsigned>(count, unsigned(PrebuildList.size()));
+	PrebuildNext = PrebuildBuilt = PrebuildFailed = 0;
+	PrebuildCpuUs = 0;
+	PrebuildCancel = false;
+	PrebuildRunning = count;
+	PrebuildStart = std::chrono::steady_clock::now();
+	Log("Pipeline prebuild: %zu manifest entries on %u threads (frame %llu)%c", PrebuildList.size(), count,
+		(unsigned long long)FrameNumber, 10);
+	for (unsigned i = 0; i < count; ++i) {
+		PrebuildThreads.emplace_back(&Device::Prebuild_Worker, this);
+	}
+}
+
+void Device::Prebuild_Worker(void)
+{
+	for (;;) {
+		const unsigned index = PrebuildNext++;
+		if (index >= PrebuildList.size() || PrebuildCancel) {
+			break;
+		}
+		vkrhi::FfpPipelineDesc desc = {};
+		if (!vkrhi::Ffp_From_Manifest_Entry(PrebuildList[index], desc)) {
+			continue;
+		}
+		const auto start = std::chrono::steady_clock::now();
+		VkPipeline pipeline = VK_NULL_HANDLE;
+		if (Build_Ffp_Pipeline(desc, PipelineCache, 0, false, &pipeline) == VK_SUCCESS && pipeline != VK_NULL_HANDLE) {
+			vkDestroyPipeline(Dev, pipeline, nullptr);
+			++PrebuildBuilt;
+		} else {
+			++PrebuildFailed;		// e.g. the rock shader is off this session
+		}
+		PrebuildCpuUs += uint64_t(std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count());
+	}
+	--PrebuildRunning;
+}
+
+void Device::Finish_Pipeline_Prebuild(bool wait)
+{
+	if (PrebuildThreads.empty() || (!wait && PrebuildRunning != 0)) {
+		return;
+	}
+	if (wait) {
+		PrebuildCancel = true;
+	}
+	for (std::thread &thread : PrebuildThreads) {
+		thread.join();
+	}
+	PrebuildThreads.clear();
+	Log("Pipeline prebuild: %u built, %u skipped in %.1f ms (%.1f ms on the workers, frame %llu)%s%c",
+		PrebuildBuilt.load(), PrebuildFailed.load(),
+		std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - PrebuildStart).count(),
+		PrebuildCpuUs.load() / 1000.0, (unsigned long long)FrameNumber, PrebuildCancel ? ", cancelled" : "", 10);
+	if (!PrebuildCancel && PrebuildBuilt != 0) {
+		Save_Pipeline_Cache();		// the next session starts warm even if it never draws these
+	}
+}
+
 bool Device::Create_Draw_Resources(void)
 {
 	VkPhysicalDeviceProperties props;
@@ -525,6 +660,10 @@ bool Device::Create_Draw_Resources(void)
 	Log("Pipeline cache: %s (%zu KB)%c", cache_data.empty() ? "empty" : "loaded from disk", cache_data.size() / 1024, 10);
 	PipelineBuilds = PipelineBuildsSeen = PipelineBuildsSaved = PipelineQuietFrames = 0;
 	PipelineBuildMs = 0.0;
+	Load_Pipeline_Manifest(Manifest);
+	Log("Pipeline manifest: %zu entries%s%c", Manifest.Entries().size(),
+		Pipeline_Prebuild_Enabled() ? "" : " (prebuild off, OPENW3D_PIPELINE_PREBUILD=0)", 10);
+	PrebuildLevel.clear();
 
 	// Default attributes (read with stride 0 for components the vertex format lacks).
 	{
@@ -611,6 +750,8 @@ bool Device::Create_Draw_Resources(void)
 
 void Device::Destroy_Draw_Resources(void)
 {
+	Finish_Pipeline_Prebuild(true);
+	Save_Pipeline_Manifest();
 	for (auto &entry : Pipelines) {
 		vkDestroyPipeline(Dev, entry.second, nullptr);
 	}
@@ -720,47 +861,99 @@ VkPipeline Device::Get_Pipeline(D3DPRIMITIVETYPE type)
 {
 	GpuImage *color = Color_Target();
 	GpuImage *depth = Depth_Target();
-	const VkFormat depth_format = depth ? depth->Format : VK_FORMAT_UNDEFINED;
 
+	vkrhi::FfpPipelineDesc desc = {};
 	const bool blend = RenderStates[D3DRS_ALPHABLENDENABLE] != 0;
 	const bool lean = LeanDraw && !RockDrawOn && LeanFragmentShader != VK_NULL_HANDLE;
-	uint64_t key = Hash(0, FVF);
-	key = Hash(key, StreamStride);
-	key = Hash(key, type);
-	key = Hash(key, blend ? 1 : 0);
+	desc.Fvf = uint32_t(FVF);
+	desc.Stride = StreamStride;
+	desc.Type = uint32_t(type);
+	desc.Blend = blend ? 1 : 0;
 	if (blend) {
-		key = Hash(key, RenderStates[D3DRS_SRCBLEND]);
-		key = Hash(key, RenderStates[D3DRS_DESTBLEND]);
-		key = Hash(key, RenderStates[D3DRS_BLENDOP]);
+		desc.SrcBlend = RenderStates[D3DRS_SRCBLEND];
+		desc.DestBlend = RenderStates[D3DRS_DESTBLEND];
+		desc.BlendOp = RenderStates[D3DRS_BLENDOP];
 	}
-	key = Hash(key, RenderStates[D3DRS_COLORWRITEENABLE]);
-	key = Hash(key, RenderStates[D3DRS_FILLMODE]);
-	key = Hash(key, color->Format);
-	key = Hash(key, depth_format);
+	desc.ColorWrite = RenderStates[D3DRS_COLORWRITEENABLE];
+	desc.FillMode = RenderStates[D3DRS_FILLMODE];
+	desc.ColorFormat = uint32_t(color->Format);
+	desc.DepthFormat = uint32_t(depth ? depth->Format : VK_FORMAT_UNDEFINED);
+	desc.DepthStencil = depth && (depth->Aspect & VK_IMAGE_ASPECT_STENCIL_BIT) ? 1 : 0;
 	const bool object_motion = Object_Motion_Attached();
 	const bool writes_motion = object_motion && Writes_Object_Motion();
 	const int reactive = object_motion ? Reactive_Mode() : 0;
 	const bool vertex_motion = object_motion && VertexMotionDraw;
-	key = Hash(key, (object_motion ? 1 : 0) | (writes_motion ? 2 : 0) | (reactive << 2) | (vertex_motion ? 32 : 0) | (PnDraw ? 64 : 0) | (ParticleLitDraw ? 128 : 0) | (RockDrawOn ? 256 : 0) | (lean ? 512 : 0) | (ShadowMapsActive ? 1024 : 0));
+	desc.Flags = (object_motion ? vkrhi::FFP_OBJECT_MOTION : 0) | (writes_motion ? vkrhi::FFP_WRITES_MOTION : 0)
+		| (uint32_t(reactive) << vkrhi::FFP_REACTIVE_SHIFT) | (vertex_motion ? vkrhi::FFP_VERTEX_MOTION : 0)
+		| (PnDraw ? vkrhi::FFP_PN : 0) | (ParticleLitDraw ? vkrhi::FFP_PARTICLE_LIT : 0) | (RockDrawOn ? vkrhi::FFP_ROCK : 0)
+		| (lean ? vkrhi::FFP_LEAN : 0) | (ShadowMapsActive ? vkrhi::FFP_SHADOW_MAPS : 0);
+	const uint64_t key = vkrhi::Ffp_Pipeline_Key(desc);
 
 	auto found = Pipelines.find(key);
 	if (found != Pipelines.end()) {
 		return found->second;
 	}
 
-	VertexLayout layout = Decode_FVF(FVF);
+	VkPipeline pipeline = VK_NULL_HANDLE;
+	// (No pipeline cache with statistics: a cached pipeline need not carry them.)
+	VkResult build_result = Build_Ffp_Pipeline(desc, PipelineStats ? VK_NULL_HANDLE : PipelineCache,
+		PipelineStats ? VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR : 0, true, &pipeline);
+	if (build_result != VK_SUCCESS) {
+		Log("vkCreateGraphicsPipelines failed (fvf 0x%lx, stride %u)\n", (unsigned long)FVF, StreamStride);
+	} else {
+		if (PipelineStats) {
+			Log_Fragment_Statistics(pipeline, RockDrawOn ? "rock" : (lean ? "ffp lean" : "ffp"), object_motion, blend);
+		}
+		Note_Manifest_Entry(vkrhi::Ffp_Manifest_Entry(desc));
+	}
+	Pipelines.emplace(key, pipeline);
+	if (ParticleLitDraw) {
+		ParticleLitPipelineKeys.push_back(key);		// (dropped when the particle lighting is re-made, vk_options.cpp)
+	}
+	return pipeline;
+}
+
+// Builds the FFP pipeline 'desc' describes. Reads only handles made at device creation or by an options rebuild (which
+// waits for the prebuild first), so the prebuild workers call it too ('timed' false: they keep their own counts).
+VkResult Device::Build_Ffp_Pipeline(const vkrhi::FfpPipelineDesc &desc, VkPipelineCache cache, VkPipelineCreateFlags flags,
+	bool timed, VkPipeline *pipeline)
+{
+	const DWORD fvf = desc.Fvf;
+	const uint32_t stride = desc.Stride;
+	const bool blend = desc.Blend != 0;
+	const bool object_motion = (desc.Flags & vkrhi::FFP_OBJECT_MOTION) != 0;
+	const bool writes_motion = (desc.Flags & vkrhi::FFP_WRITES_MOTION) != 0;
+	const int reactive = int((desc.Flags >> vkrhi::FFP_REACTIVE_SHIFT) & 7);
+	const bool vertex_motion = (desc.Flags & vkrhi::FFP_VERTEX_MOTION) != 0;
+	const bool pn = (desc.Flags & vkrhi::FFP_PN) != 0;
+	const bool particle_lit = (desc.Flags & vkrhi::FFP_PARTICLE_LIT) != 0;
+	const bool rock = (desc.Flags & vkrhi::FFP_ROCK) != 0;
+	const bool lean = (desc.Flags & vkrhi::FFP_LEAN) != 0;
+	const bool shadow_maps_on = (desc.Flags & vkrhi::FFP_SHADOW_MAPS) != 0;
+	const VkShaderModule vertex_shader = particle_lit ? ParticleVertexShader : VertexShader;
+	const VkShaderModule fragment_shader = rock ? Rock_Shader() : (lean ? LeanFragmentShader : FragmentShader);
+	const VkPipelineLayout layout = particle_lit ? ParticlePipelineLayout : PipelineLayout;
+	if (vertex_shader == VK_NULL_HANDLE || fragment_shader == VK_NULL_HANDLE || layout == VK_NULL_HANDLE) {
+		*pipeline = VK_NULL_HANDLE;
+		return VK_ERROR_INITIALIZATION_FAILED;
+	}
+	const VkFormat color_format = VkFormat(desc.ColorFormat);
+	const VkFormat depth_format = VkFormat(desc.DepthFormat);
+	const DWORD src_blend = desc.SrcBlend, dest_blend = desc.DestBlend, blend_op = desc.BlendOp;
+
+	VertexLayout vertex_layout = Decode_FVF(fvf);
 	VkVertexInputBindingDescription vertex_bindings[4] = {
-		{ 0, StreamStride, VK_VERTEX_INPUT_RATE_VERTEX },
+		{ 0, stride, VK_VERTEX_INPUT_RATE_VERTEX },
 		{ 1, 0, VK_VERTEX_INPUT_RATE_VERTEX },
 		{ 2, 3 * sizeof(float), VK_VERTEX_INPUT_RATE_VERTEX },
 		{ 3, 4 * sizeof(float), VK_VERTEX_INPUT_RATE_VERTEX },	// welded normals (smooth silhouettes)
 	};
-	std::vector<VkVertexInputAttributeDescription> attributes(layout.Attributes, layout.Attributes + layout.AttributeCount);
-	if (!layout.HasNormal) attributes.push_back({ 1, 1, VK_FORMAT_R32G32B32_SFLOAT, offsetof(DefaultAttributeData, Normal) });
-	if (!layout.HasDiffuse) attributes.push_back({ 2, 1, VK_FORMAT_B8G8R8A8_UNORM, offsetof(DefaultAttributeData, Diffuse) });
-	if (!layout.HasSpecular) attributes.push_back({ 3, 1, VK_FORMAT_B8G8R8A8_UNORM, offsetof(DefaultAttributeData, Specular) });
+	std::vector<VkVertexInputAttributeDescription> attributes(vertex_layout.Attributes, vertex_layout.Attributes + vertex_layout.AttributeCount);
+	if (!vertex_layout.HasNormal) attributes.push_back({ 1, 1, VK_FORMAT_R32G32B32_SFLOAT, offsetof(DefaultAttributeData, Normal) });
+	if (!vertex_layout.HasDiffuse) attributes.push_back({ 2, 1, VK_FORMAT_B8G8R8A8_UNORM, offsetof(DefaultAttributeData, Diffuse) });
+	if (!vertex_layout.HasSpecular) attributes.push_back({ 3, 1, VK_FORMAT_B8G8R8A8_UNORM, offsetof(DefaultAttributeData, Specular) });
 	for (uint32_t i = 0; i < 4; ++i) {
-		if (layout.TexCoordCounts[i] == 0) {
+		if (vertex_layout.TexCoordCounts[i] == 0) {
 			attributes.push_back({ 4 + i, 1, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(DefaultAttributeData, Tex) });
 		}
 	}
@@ -772,20 +965,20 @@ VkPipeline Device::Get_Pipeline(D3DPRIMITIVETYPE type)
 	}
 
 	// Welded normals (tessellated draws) from their own stream, else (0, 0, 0, 1): weight read as 1 but unused.
-	if (PnDraw || RockDrawOn) {
+	if (pn || rock) {
 		attributes.push_back({ 9, 3, VK_FORMAT_R32G32B32A32_SFLOAT, 0 });
 	} else {
 		attributes.push_back({ 9, 1, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(DefaultAttributeData, Tex) });
 	}
 
 	VkPipelineVertexInputStateCreateInfo vertex_input = { VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO };
-	vertex_input.vertexBindingDescriptionCount = PnDraw || RockDrawOn ? 4 : (vertex_motion ? 3 : 2);
+	vertex_input.vertexBindingDescriptionCount = pn || rock ? 4 : (vertex_motion ? 3 : 2);
 	vertex_input.pVertexBindingDescriptions = vertex_bindings;
 	vertex_input.vertexAttributeDescriptionCount = uint32_t(attributes.size());
 	vertex_input.pVertexAttributeDescriptions = attributes.data();
 
 	VkPipelineInputAssemblyStateCreateInfo input_assembly = { VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO };
-	input_assembly.topology = PnDraw ? VK_PRIMITIVE_TOPOLOGY_PATCH_LIST : Topology(type);
+	input_assembly.topology = pn ? VK_PRIMITIVE_TOPOLOGY_PATCH_LIST : Topology(D3DPRIMITIVETYPE(desc.Type));
 	VkPipelineTessellationStateCreateInfo tessellation = { VK_STRUCTURE_TYPE_PIPELINE_TESSELLATION_STATE_CREATE_INFO };
 	tessellation.patchControlPoints = 3;
 
@@ -794,8 +987,8 @@ VkPipeline Device::Get_Pipeline(D3DPRIMITIVETYPE type)
 	viewport.scissorCount = 1;
 
 	VkPipelineRasterizationStateCreateInfo raster = { VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO };
-	raster.polygonMode = RenderStates[D3DRS_FILLMODE] == D3DFILL_WIREFRAME ? VK_POLYGON_MODE_LINE :
-		RenderStates[D3DRS_FILLMODE] == D3DFILL_POINT ? VK_POLYGON_MODE_POINT : VK_POLYGON_MODE_FILL;
+	raster.polygonMode = desc.FillMode == D3DFILL_WIREFRAME ? VK_POLYGON_MODE_LINE :
+		desc.FillMode == D3DFILL_POINT ? VK_POLYGON_MODE_POINT : VK_POLYGON_MODE_FILL;
 	raster.lineWidth = 1.0f;
 
 	VkPipelineMultisampleStateCreateInfo multisample = { VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO };
@@ -805,22 +998,24 @@ VkPipeline Device::Get_Pipeline(D3DPRIMITIVETYPE type)
 
 	VkPipelineColorBlendAttachmentState attachment = {};
 	attachment.blendEnable = blend ? VK_TRUE : VK_FALSE;
-	attachment.srcColorBlendFactor = Blend_Factor(RenderStates[D3DRS_SRCBLEND]);
-	attachment.dstColorBlendFactor = Blend_Factor(RenderStates[D3DRS_DESTBLEND]);
-	attachment.colorBlendOp = Blend_Op(RenderStates[D3DRS_BLENDOP]);
-	// D3D9 without SEPARATEALPHABLENDENABLE blends alpha with the colour factors.
-	attachment.srcAlphaBlendFactor = attachment.srcColorBlendFactor;
-	attachment.dstAlphaBlendFactor = attachment.dstColorBlendFactor;
-	attachment.alphaBlendOp = attachment.colorBlendOp;
-	// BOTHSRCALPHA / BOTHINVSRCALPHA (D3D7 legacy): src = srcalpha, dst = 1 - srcalpha
-	if (RenderStates[D3DRS_SRCBLEND] == D3DBLEND_BOTHSRCALPHA) {
-		attachment.srcColorBlendFactor = attachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
-		attachment.dstColorBlendFactor = attachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
-	} else if (RenderStates[D3DRS_SRCBLEND] == D3DBLEND_BOTHINVSRCALPHA) {
-		attachment.srcColorBlendFactor = attachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
-		attachment.dstColorBlendFactor = attachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+	if (blend) {
+		attachment.srcColorBlendFactor = Blend_Factor(src_blend);
+		attachment.dstColorBlendFactor = Blend_Factor(dest_blend);
+		attachment.colorBlendOp = Blend_Op(blend_op);
+		// D3D9 without SEPARATEALPHABLENDENABLE blends alpha with the colour factors.
+		attachment.srcAlphaBlendFactor = attachment.srcColorBlendFactor;
+		attachment.dstAlphaBlendFactor = attachment.dstColorBlendFactor;
+		attachment.alphaBlendOp = attachment.colorBlendOp;
+		// BOTHSRCALPHA / BOTHINVSRCALPHA (D3D7 legacy): src = srcalpha, dst = 1 - srcalpha
+		if (src_blend == D3DBLEND_BOTHSRCALPHA) {
+			attachment.srcColorBlendFactor = attachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+			attachment.dstColorBlendFactor = attachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+		} else if (src_blend == D3DBLEND_BOTHINVSRCALPHA) {
+			attachment.srcColorBlendFactor = attachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+			attachment.dstColorBlendFactor = attachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+		}
 	}
-	attachment.colorWriteMask = RenderStates[D3DRS_COLORWRITEENABLE] & 0xF;
+	attachment.colorWriteMask = desc.ColorWrite & 0xF;
 
 	// Object motion attachment: no blending; written only by opaque, depth-writing draws.
 	VkPipelineColorBlendAttachmentState attachments[3] = { attachment, {}, {} };
@@ -850,30 +1045,31 @@ VkPipeline Device::Get_Pipeline(D3DPRIMITIVETYPE type)
 
 	VkPipelineShaderStageCreateInfo stages[4] = {};
 	stages[0] = { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT,
-		ParticleLitDraw ? ParticleVertexShader : VertexShader, "main", nullptr };
+		vertex_shader, "main", nullptr };
 	// Sun shadow maps (shadow_map.glsl): specialization constant 0, so pipelines without them stay as they were.
-	const VkBool32 shadow_maps = ShadowMapsActive ? VK_TRUE : VK_FALSE;
+	const VkBool32 shadow_maps = shadow_maps_on ? VK_TRUE : VK_FALSE;
 	const VkSpecializationMapEntry shadow_entry = { 0, 0, sizeof(VkBool32) };
 	const VkSpecializationInfo shadow_specialization = { 1, &shadow_entry, sizeof(shadow_maps), &shadow_maps };
 	stages[1] = { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT,
-		RockDrawOn ? Rock_Shader() : (lean ? LeanFragmentShader : FragmentShader), "main", ShadowMapsActive ? &shadow_specialization : nullptr };
+		fragment_shader, "main", shadow_maps_on ? &shadow_specialization : nullptr };
 	stages[2] = { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT, PnControlShader, "main", nullptr };
 	stages[3] = { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT, PnEvalShader, "main", nullptr };
 
 	VkPipelineRenderingCreateInfo rendering = { VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO };
-	const VkFormat color_formats[3] = { color->Format, VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R8G8B8A8_UNORM };
+	const VkFormat color_formats[3] = { color_format, VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R8G8B8A8_UNORM };
 	rendering.colorAttachmentCount = object_motion ? 3 : 1;
 	rendering.pColorAttachmentFormats = color_formats;
 	rendering.depthAttachmentFormat = depth_format;
-	if (depth && (depth->Aspect & VK_IMAGE_ASPECT_STENCIL_BIT)) {
+	if (desc.DepthStencil) {
 		rendering.stencilAttachmentFormat = depth_format;
 	}
 
 	VkGraphicsPipelineCreateInfo info = { VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO };
 	info.pNext = &rendering;
-	info.stageCount = PnDraw ? 4 : 2;
+	info.flags = flags;
+	info.stageCount = pn ? 4 : 2;
 	info.pStages = stages;
-	info.pTessellationState = PnDraw ? &tessellation : nullptr;
+	info.pTessellationState = pn ? &tessellation : nullptr;
 	info.pVertexInputState = &vertex_input;
 	info.pInputAssemblyState = &input_assembly;
 	info.pViewportState = &viewport;
@@ -882,25 +1078,12 @@ VkPipeline Device::Get_Pipeline(D3DPRIMITIVETYPE type)
 	info.pDepthStencilState = &depth_stencil;
 	info.pColorBlendState = &color_blend;
 	info.pDynamicState = &dynamic;
-	info.layout = ParticleLitDraw ? ParticlePipelineLayout : PipelineLayout;
+	info.layout = layout;
 
-	VkPipeline pipeline = VK_NULL_HANDLE;
-	if (PipelineStats) {
-		info.flags |= VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR;
+	if (timed) {
+		return Create_Graphics_Pipeline(rock ? "rock" : (lean ? "ffp lean" : "ffp"), info, cache, pipeline);
 	}
-	// (No pipeline cache with statistics: a cached pipeline need not carry them.)
-	VkResult build_result = Create_Graphics_Pipeline(RockDrawOn ? "rock" : (lean ? "ffp lean" : "ffp"), info,
-		PipelineStats ? VK_NULL_HANDLE : PipelineCache, &pipeline);
-	if (build_result != VK_SUCCESS) {
-		Log("vkCreateGraphicsPipelines failed (fvf 0x%lx, stride %u)\n", (unsigned long)FVF, StreamStride);
-	} else if (PipelineStats) {
-		Log_Fragment_Statistics(pipeline, RockDrawOn ? "rock" : (lean ? "ffp lean" : "ffp"), object_motion, blend);
-	}
-	Pipelines.emplace(key, pipeline);
-	if (ParticleLitDraw) {
-		ParticleLitPipelineKeys.push_back(key);		// (dropped when the particle lighting is re-made, vk_options.cpp)
-	}
-	return pipeline;
+	return vkCreateGraphicsPipelines(Dev, cache, 1, &info, nullptr, pipeline);
 }
 
 // OPENW3D_PIPELINE_STATS=1: what the driver reports for the fragment stage of a new pipeline (NVIDIA: registers per thread, ...).
