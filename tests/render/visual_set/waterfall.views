@@ -1,0 +1,9 @@
+# Visual test set views: name eye_x eye_y eye_z target_x target_y target_z (rendercapture.cpp --capture-views).
+# C&C_Field waterfall (sheet at about -38 -33, faces -0.70 -0.72, lands near -45 -39 at z -15.8): sheet streaks and
+# foam, ragged sides, the soft fade where rocks cut through the sheet and the mist at its foot (Fall_Sheet, Fall_Mist).
+fall_side    -39 -62 -8    -42 -38 -6
+fall_side_lo -42 -52 -12   -44 -39 -12
+fall_base    -53 -50 -11   -44 -39 -13
+fall_top     -55 -50 24    -36 -31 20
+fall_other   -60 -36 -10   -43 -38 -8
+fall_mid     -50 -46 0     -40 -35 2

@@ -26,6 +26,8 @@
        "OPENW3D_CAPTURE_RAIN": "2",
        "OPENW3D_WATER": "1"
      },
-     "note": "Islands in rain: wet ground and puddles; wet ground needs the Water option (off by code default), so the entry turns it on; some views repeat islands.views for dry/wet side by sides"}
+     "note": "Islands in rain: wet ground and puddles; wet ground needs the Water option (off by code default), so the entry turns it on; some views repeat islands.views for dry/wet side by sides"},
+    {"key": "waterfall", "map": "C&C_Field.mix", "views": "waterfall.views",
+     "note": "the Field waterfall: sheet streaks and foam, ragged sides, the soft fade where rocks cut through the sheet and the mist at its foot (both read the scene depth through Behind() in ffp.frag)"}
   ]
 }
