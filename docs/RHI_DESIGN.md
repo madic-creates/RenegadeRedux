@@ -1646,6 +1646,7 @@ Graphics pipelines are built the first time a draw needs a state combination. Wi
 - **Result:** Field cold, second session: 0 in-game builds over 3 ms (first in-game frame 1688 -> 2.7 ms, later 340 -> 0.6 ms), no play frame over 20 ms. Prebuild 2.1-2.3 s of worker CPU inside the ~8 s loading screen; warm about 10 ms. Images bit-identical to the base build on Field and the interior and effects sets.
 - **Not covered:** the main menu's pipelines at startup (670 ms cold, before any level; by decision the prebuild runs at level load only), and the first session after install (no manifest yet; a shipped default manifest is a follow-up). AMD/Intel not measured.
 - **Switches:** `OPENW3D_PIPELINE_PREBUILD=0` records the manifest but never prebuilds. `OPENW3D_PIPELINE_CACHE=0` (cache neither loaded nor saved) leaves the manifest on, which is how the cold numbers were measured (with `__GL_SHADER_DISK_CACHE=0` for NVIDIA's own cache).
+
 ## Generated materials in shading (2026-12-26)
 
 VU-10 of the visual upgrade (`docs/visual-audit.md`): the material maps the HD pack generates on the player's PC (`setup/hd/hd_materials.py`, `Data\HD\materials\<stem>_mat.png`: R roughness, G metalness, B ambient occlusion, at most 256 px) give lit and prelit world surfaces a highlight of the sun and a reflection of the sky, per pixel.

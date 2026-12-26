@@ -87,7 +87,7 @@ int main()
 				CHECK(envs.insert(info.env).second);
 			}
 		}
-		CHECK(with_env == 18);
+		CHECK(with_env == 19);
 	}
 
 	// New rows of the visual upgrade, appended in this order.
