@@ -33,7 +33,9 @@ constexpr bool Filmic_Active(bool hdr_on, bool filmic_on)
 // Overexposure: the tone map pass mixes a colour towards grey (its brightest channel) by the excess of its brightest HDR
 // channel over 1, times the blend, at most 0.6. The old blend 0.5 turned a fireball's core plus its bloom into a flat
 // white disc (docs/visual-audit.md finding 14); 0.25 keeps the core coloured. hdr_tonemap.comp gets it in params.w
-// (with FILMIC on; with it off the old 0.5 stays, so that path is unchanged).
+// (with FILMIC on; with it off the old 0.5 stays, so that path is unchanged). The bigger part of the white disc was the
+// pass's "white is white" mix (any pixel with every channel over 0.8 goes to grey-white): it tested scene plus bloom,
+// so bloom over bright smoke bleached the whole explosion. With FILMIC it tests the scene's light alone.
 constexpr float HDR_WHITE_BLEND = 0.25f;
 constexpr float HDR_WHITE_BLEND_OLD = 0.5f;
 

@@ -7,7 +7,8 @@
 // white like an overexposed film.
 // Filmic (grade.w = 1, RhiEnhancement::FILMIC, vk_filmic.h): an ACES-style curve over the whole range instead of the
 // shoulder (same channel-max scaling), then the level's grade: saturation, contrast around mid-grey 0.18, white
-// balance and a black floor. With grade.w = 0 the output is the old one bit for bit.
+// balance and a black floor; the white blend is weaker (vk_filmic.h HDR_WHITE_BLEND, in params.w) and the "white is
+// white" mix looks at the scene's light without the bloom. With grade.w = 0 the output is the old one bit for bit.
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
@@ -59,7 +60,8 @@ void main()
 		c = vec4(0.0, 0.0, 0.0, 1.0);
 	}
 	vec2 uv = (vec2(p) + 0.5) / pc.size.xy;
-	vec3 hdr = max(c.rgb, vec3(0.0)) * pc.params.z + textureLod(bloom, uv, 0.0).rgb * pc.params.x;
+	vec3 lit = max(c.rgb, vec3(0.0)) * pc.params.z;
+	vec3 hdr = lit + textureLod(bloom, uv, 0.0).rgb * pc.params.x;
 	float m = max(hdr.r, max(hdr.g, hdr.b));
 	bool film = pc.grade.w > 0.5;
 	vec3 mapped = m > 1e-5 ? hdr * ((film ? filmic(m) : shoulder(m)) / m) : hdr;
@@ -68,7 +70,10 @@ void main()
 	mapped = mix(mapped, vec3(max(mapped.r, max(mapped.g, mapped.b))), excess * 0.6);
 	// White is white: screen-blended light stops at 1 per channel while what is behind it doesn't (the ion
 	// cannon's beam over the sky came out pink).
-	mapped = mix(mapped, vec3(max(mapped.r, max(mapped.g, mapped.b))), smoothstep(0.8, 1.0, min(hdr.r, min(hdr.g, hdr.b))));
+	// With FILMIC the scene's own light decides, not the bloom over it: bloom on bright smoke lifted every channel
+	// over 0.8 and the whole explosion turned into a flat white disc (docs/visual-audit.md finding 14).
+	vec3 white_test = film ? lit : hdr;
+	mapped = mix(mapped, vec3(max(mapped.r, max(mapped.g, mapped.b))), smoothstep(0.8, 1.0, min(white_test.r, min(white_test.g, white_test.b))));
 	if (film) {
 		float luma = dot(mapped, vec3(0.2126, 0.7152, 0.0722));
 		mapped = max(mix(vec3(luma), mapped, pc.grade.y), vec3(0.0));
