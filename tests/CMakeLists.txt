@@ -162,3 +162,7 @@ endif()
 w3d_add_test(ww3d2_shadow_map_tests
     SOURCES ww3d2/ShadowMapTests.cpp)
 target_include_directories(ww3d2_shadow_map_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan")
+
+w3d_add_test(ww3d2_ssao_tests
+    SOURCES ww3d2/SsaoTests.cpp)
+target_include_directories(ww3d2_ssao_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan")
