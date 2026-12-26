@@ -233,6 +233,11 @@ w3d_add_test(commando_startup_movies_tests
     SOURCES Commando/StartupMoviesTests.cpp)
 target_include_directories(commando_startup_movies_tests PRIVATE "${code_dir}/Commando")
 
+# Initial data safe keys, different every run (they were constant: aaaaaaaa / 55555555), portable.
+w3d_add_test(commando_datasafe_keys_tests
+    SOURCES Commando/DataSafeKeysTests.cpp)
+target_include_directories(commando_datasafe_keys_tests PRIVATE "${code_dir}/Commando")
+
 w3d_add_test(ww3d2_materials_tests
     SOURCES ww3d2/MaterialsTests.cpp)
 target_include_directories(ww3d2_materials_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan")

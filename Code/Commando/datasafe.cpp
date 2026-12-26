@@ -39,6 +39,7 @@
 #include "datasafe.h"
 #include "datasafefault.h"
 #include "datasafedebug.h"
+#include "datasafekeys.h"
 #include "vector.h"
 
 #include <malloc.h>
@@ -155,8 +156,10 @@ GenericDataSafeClass::GenericDataSafeClass(void)
 		SimpleKey = 0x80000000;
 		HandleKey = 0x40000000;
 #else	//FIXED_KEY
-		SimpleKey = 0x55555555 ^ TIMEGETTIME() ^ FreeRandom.Get_Int(0, 0xffffffff);
-		HandleKey = 0xaaaaaaaa ^ (TIMEGETTIME()*2) ^ FreeRandom.Get_Int(0, 0xffffffff);
+		// Not from TIMEGETTIME() and FreeRandom: both are constant during static init (see datasafekeys.h).
+		const DataSafeKeys keys = Make_Data_Safe_Keys();
+		SimpleKey = keys.Simple;
+		HandleKey = keys.Handle;
 #endif	//FIXED_KEY
 		NumLists = 0;
 		Checksum = ~SimpleKey;
