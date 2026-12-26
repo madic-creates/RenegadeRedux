@@ -1,0 +1,137 @@
+#pragma once
+
+// Cascaded sun shadow maps for GPUs without ray tracing (docs/RHI_DESIGN.md "Sun shadow maps without ray tracing"). The
+// portable math of vk_shadowmap.cpp and the CPU reference of what ffp.frag does with the map. No Vulkan: the tests use it.
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+
+namespace vkrhi {
+
+// Three cascades over the first 150 m of the view: the first sharp around the player (under 25 m), the last reaching
+// buildings and rocks across the field. Beyond 150 m the baked lighting alone shades.
+constexpr int SHADOW_CASCADES = 3;
+constexpr float SHADOW_DISTANCE = 150.0f;
+constexpr float SHADOW_NEAR = 0.5f;
+// Practical split scheme: 0.7 of the logarithmic split plus 0.3 of the uniform one (17 m / 46 m / 150 m).
+constexpr float SHADOW_SPLIT_LAMBDA = 0.7f;
+// How far toward the sun beyond a cascade's sphere a caster may stand and still be drawn (a tall building or cliff
+// outside the view casting into it).
+constexpr float SHADOW_CASTER_REACH = 200.0f;
+// The last fraction of the shadow distance fades into the baked lighting, so no hard edge at 150 m.
+constexpr float SHADOW_FADE = 0.1f;
+
+// Practical split scheme (Zhang et al.): the far end of each cascade, out_splits[count - 1] == far_m.
+inline void Cascade_Splits(float near_m, float far_m, int count, float lambda, float out_splits[])
+{
+	for (int i = 1; i <= count; ++i) {
+		const float f = float(i) / float(count);
+		const float log_split = near_m * std::pow(far_m / near_m, f);
+		const float uniform = near_m + (far_m - near_m) * f;
+		out_splits[i - 1] = lambda * log_split + (1.0f - lambda) * uniform;
+	}
+	out_splits[count - 1] = far_m;
+}
+
+// Square map per cascade: 2048 up to a render height of 1080 rows, 4096 above (render size, not window size: DLSS 67 % of
+// 1440 rows renders 965 and gets 2048).
+inline int Shadow_Map_Size(int render_height)
+{
+	return render_height <= 1080 ? 2048 : 4096;
+}
+
+// RT sun shadows win when they run; otherwise the option decides.
+constexpr bool Shadow_Maps_Active(bool option_on, bool rt_shadows_running)
+{
+	return option_on && !rt_shadows_running;
+}
+
+// Bounding sphere of the view frustum between the depths d0 and d1 (tan_x, tan_y: half-angle tangents of the view). The
+// centre lies on the view axis at *depth, where the near and far corners are equally far; the result only depends on
+// the slice and the field of view, so the sphere does not breathe while the camera turns (stable shadow edges).
+inline void Cascade_Sphere(float d0, float d1, float tan_x, float tan_y, float *depth, float *radius)
+{
+	const float k = tan_x * tan_x + tan_y * tan_y;
+	const float z = std::min(0.5f * (d0 + d1) * (1.0f + k), d1);
+	*depth = z;
+	*radius = std::sqrt((d1 - z) * (d1 - z) + d1 * d1 * k);
+}
+
+// Light view-projection of one cascade in D3D layout (row vector times matrix, row-major out[16]): an orthographic box
+// around the sphere (centre, radius) seen from the sun, extended by `reach` toward it for casters outside the view.
+// x, y in -1..1 over the sphere; depth 0 at the sun side .. 1 at the far side. The centre is snapped to whole texels of a
+// map_size map, so the shadow edges do not shimmer as the camera moves.
+inline void Shadow_Cascade_Matrix(const float centre[3], float radius, const float toward_sun[3], int map_size, float reach, float out[16])
+{
+	float f[3] = { -toward_sun[0], -toward_sun[1], -toward_sun[2] };		// the direction the light travels
+	const float fl = std::sqrt(f[0] * f[0] + f[1] * f[1] + f[2] * f[2]);
+	for (float &v : f) {
+		v = fl > 1e-6f ? v / fl : 0.0f;
+	}
+	if (fl <= 1e-6f) {
+		f[2] = -1.0f;
+	}
+	const bool zenith = std::fabs(f[2]) > 0.99f;		// world z is up; with the sun overhead y serves
+	const float up[3] = { 0.0f, zenith ? 1.0f : 0.0f, zenith ? 0.0f : 1.0f };
+	float r[3] = { up[1] * f[2] - up[2] * f[1], up[2] * f[0] - up[0] * f[2], up[0] * f[1] - up[1] * f[0] };
+	const float rl = std::sqrt(r[0] * r[0] + r[1] * r[1] + r[2] * r[2]);
+	for (float &v : r) {
+		v /= rl;
+	}
+	const float u[3] = { f[1] * r[2] - f[2] * r[1], f[2] * r[0] - f[0] * r[2], f[0] * r[1] - f[1] * r[0] };
+
+	const float texel = 2.0f * radius / float(std::max(map_size, 1));
+	const float cx = std::floor((centre[0] * r[0] + centre[1] * r[1] + centre[2] * r[2]) / texel) * texel;
+	const float cy = std::floor((centre[0] * u[0] + centre[1] * u[1] + centre[2] * u[2]) / texel) * texel;
+	const float cz = centre[0] * f[0] + centre[1] * f[1] + centre[2] * f[2];
+	const float depth_range = 2.0f * radius + reach;
+
+	for (int i = 0; i < 3; ++i) {
+		out[i * 4 + 0] = r[i] / radius;
+		out[i * 4 + 1] = u[i] / radius;
+		out[i * 4 + 2] = f[i] / depth_range;
+		out[i * 4 + 3] = 0.0f;
+	}
+	out[12] = -cx / radius;
+	out[13] = -cy / radius;
+	out[14] = (radius + reach - cz) / depth_range;
+	out[15] = 1.0f;
+}
+
+// Lit surfaces (characters, vehicles, doors) lose the sun's share of their light, as the RT sun shadows do:
+// S N.L / (S N.L + 1), S = the sun's diffuse over the rest of the draw's light (Rt_Record_Draw's SunRatio).
+inline float Shadow_Sun_Share(float sun_ratio, float n_dot_l)
+{
+	const float s = std::max(sun_ratio, 0.0f) * std::max(n_dot_l, 0.0f);
+	return s / (s + 1.0f);
+}
+
+// lit_fraction: 0 = the map says fully shadowed, 1 = in the sun. Result multiplies the pixel's colour, never below the RT
+// readability floor (RT_SHADOW_FLOOR, 0.3; ffp.frag gets it in the shadow state).
+inline float Shadow_Lit_Factor(float sun_share, float lit_fraction)
+{
+	return std::max(1.0f - sun_share * (1.0f - lit_fraction), 0.3f);
+}
+
+// The sun ratio travels in ps_flags.w bits 8..31 as a fixed-point number (1/256).
+constexpr float SHADOW_RATIO_MAX = 60000.0f;
+inline int32_t Shadow_Encode_Ratio(float ratio)
+{
+	const float r = std::min(std::max(ratio, 0.0f), SHADOW_RATIO_MAX);
+	return int32_t(r * 256.0f + 0.5f);
+}
+inline float Shadow_Decode_Ratio(int32_t bits)
+{
+	return float(bits) / 256.0f;
+}
+
+// ps_flags.w bits (ffp.frag): bit 0 debug draw (existing), bit 1 prelit receiver (shadows of dynamic casters where no static
+// caster blocks the sun), bit 2 lit receiver with the sun in its lights, bits 3..4 the sun's light slot, bits 8..31 the
+// sun ratio.
+constexpr int32_t SHADOW_RECEIVE_PRELIT = 2;
+constexpr int32_t SHADOW_RECEIVE_LIT = 4;
+constexpr int SHADOW_SUN_SLOT_SHIFT = 3;
+constexpr int SHADOW_RATIO_SHIFT = 8;
+
+} // namespace vkrhi

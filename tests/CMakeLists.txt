@@ -154,3 +154,7 @@ if(Python3_Interpreter_FOUND)
         add_test(NAME rrtest_tests COMMAND Python3::Interpreter -I "${CMAKE_CURRENT_SOURCE_DIR}/linux/test_rrtest.py")
     endif()
 endif()
+
+w3d_add_test(ww3d2_shadow_map_tests
+    SOURCES ww3d2/ShadowMapTests.cpp)
+target_include_directories(ww3d2_shadow_map_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan")
