@@ -353,6 +353,50 @@ Live graphics options load Streamline at start whenever its DLL is there, so DLS
 
 - +0.02 ms per frame on average (4.359 -> 4.378 ms), against a run-to-run spread of 0.01 ms: below the 0.1 ms the plan allows, so Streamline stays loaded by default. `OPENW3D_STREAMLINE=0` keeps the old rule (loaded only when DLSS or Reflex is asked for at start; DLSS then needs a restart).
 
+## Live option apply times (2026-12-26)
+
+Time of `Device::Apply_Options` per option (the `options: applied ... in <ms> ms` line of `vulkan.log`: GPU wait, group rebuilds, flag reads), from the Task 8 sweep of `docs/plans/2026-12-26-live-graphics-options.md` (`docs/RHI_DESIGN.md`, "Live graphics options: full sweep and the live/restart split"). Main `86cb354b`, RTX 5060 Ti, 3440x1440, `--upscaler dlss --render-scale 0.67 --visual-defaults` (upscaler rows without `--upscaler`, render scale row without `--render-scale`), C&C_Islands `islands_beach_n` unless named, validation layer on (`OPENW3D_VK_VALIDATION=1`), one run each. "Off" values marked "earlier task" are from the live checks of Tasks 3 to 6 on earlier builds (`~/renegade-captures/td-9024bc/`, `td-cdbcad/`, `td-a1d7f5/`, `td-b7478d/`); the off direction of this sweep was not run for those (time), and "-" means no off run at all. "skipped": the option is read every frame or set on the game side, the device has nothing to rebuild (`options: apply skipped`).
+
+| Option | On, or to the right-hand value (ms) | Off, or back (ms) |
+|---|---:|---:|
+| Aerial haze | 1.5 | 1.2 |
+| Screen-space AO (RT AO off) | 0.8 | 1.4 |
+| Shadow maps (RT sun shadows off) | 0.3 | 0.4 |
+| Materials | 0.2 | - |
+| Detail textures | 0.2 | - |
+| Sharpening | skipped | - |
+| Motion blur | skipped | - |
+| Depth of field | skipped | - |
+| RT AO strength 100 <-> 30 | 0.2 | - |
+| Smooth silhouettes | 0.2 | 0.2 (earlier task) |
+| Filmic | 0.2 | 0.2 (earlier task) |
+| RT shadows | 0.5 | 0.2 (earlier task) |
+| RT AO | 0.6 | 0.2 (earlier task) |
+| RT reflections | 0.3 | 0.2 (earlier task) |
+| RT GI | 0.2 | 0.2 (earlier task) |
+| RT relight | 0.2 | 0.2 (earlier task) |
+| HDR | 3.1 | 0.8 (earlier task) |
+| Volumetric fog | 0.8 | 0.2 (earlier task) |
+| Volumetric fog quality 1 <-> 3 | 0.7 | 0.6 (earlier task) |
+| Dynamic lights (effects view) | 0.8 | 0.2 (earlier task) |
+| Emissive lights (`int_ref_mct`) | 0.6 | 0.2 (earlier task) |
+| Water | 1.5 | 0.6 (earlier task) |
+| Volumetric smoke (effects view) | 1.3 | 1.4 (earlier task) |
+| Clouds | 0.9 | 0.4 (earlier task) |
+| Bump maps | 2.0 | 0.7 (earlier task) |
+| Soft particles (effects view) | 1.4 | 0.3 (earlier task) |
+| Grass | 0.8 | 1.8 (earlier task) |
+| Render scale 67 <-> 100 % (DLAA) | 0.1 | 0.1 (earlier task) |
+| Upscaler none <-> TAAU | 0.6 | 0.8 (earlier task) |
+| Upscaler TAAU <-> DLSS | 0.7 | 1.8 (earlier task) |
+| Upscaler DLSS <-> FSR | 2.4 | 4.3 (earlier task) |
+| HD textures (`islands_cliff_rock`) | 0.2 | 0.2 (earlier task) |
+| Lit decals | skipped | - |
+
+- Largest: DLSS from FSR 4.3 ms, FSR from DLSS 2.4 ms, HDR on 3.1 ms, bump maps on 2.0 ms. All far below the plan's 2 s per apply; the "please wait" frame costs more than the apply itself.
+- Not in these numbers: work the apply only starts. HD textures, grass and materials reload or re-name textures on their next use (`REBUILD_TEXTURES`), grass plants its tufts again within its per-frame budget, and the shadow map grows at the next `Shadow_End_World`, so part of their cost lands in the frames after the apply. Not measured as a frame-time spike here.
+- Leak runs (20 flips, `--repeat 20`): GPU memory and live image count do not grow for any group (`docs/RHI_DESIGN.md`).
+
 ## Volumetric smoke against particle count (2026-12-25)
 
 How does the smoke pass (`rt_smoke.comp`, on by default) scale with the number of smoke particles, and what does culling the particles per workgroup gain? Cross build, `rrtest.py bench --seconds 40`, Reflex off, C&C_Field spawn, default settings (`--ini td-f5ed7f_def1080.ini` / `td-f5ed7f_def1440.ini`, see "RT scene with default settings": smoke is the only RT feature). Scene: `OPENW3D_CAPTURE_EFFECTS=Explosion_Barrel_Toxic OPENW3D_CAPTURE_EMITTER=e_dsp_smokebig` plus `OPENW3D_CAPTURE_EMITTER_COUNT=n` (n wreck plumes 4 m apart in a row across the view, about 12 particles each when settled; 64 is the knob's maximum). Particle count = median of the `RT: volumetric smoke, N particles` lines (`OPENW3D_RT_LOG=1`). "Old" = main before the change, "new" = with tile culling; `OPENW3D_SMOKE_TILE_CULL=0` on the new build gives the old cost (3.77 / 5.22 ms in two runs of 64 plumes, the first after removing a shared index list that cost occupancy, see RHI_DESIGN.md). Run names `td-8d4a2b_<1440|1080|1440dlss|1440taau>_n<n>` (old) and `td-8d4a2b_v2_*` (new) under `build/rrtest/`.
