@@ -3,7 +3,7 @@
 
 // Screen-space AO (vk_ssao.cpp): upsamples the blurred half-resolution occlusion to the render size (bilinear weights times
 // a depth test against the four nearest AO pixels; the nearest in depth when none passes) and darkens the HDR world image
-// in place: colour x max(1 - strength x occlusion, floor), the same factor as the RT AO (vk_rt_defaults.h Ao_Apply).
+// in place: colour x max(1 - strength x occlusion, floor), the occlusion taken past its dead zone (vk_ssao.h Ssao_Occlusion); the same factor as the RT AO (vk_rt_defaults.h Ao_Apply).
 // Sky pixels are left alone; where the upscaler's reactive mask marks blended effects (fire, smoke, muzzle flashes over a
 // darkened wall) the darkening fades out by it.
 
@@ -51,6 +51,7 @@ void main()
 		}
 	}
 	float occlusion = weight > 1e-4 ? sum / weight : nearest;
+	occlusion = clamp((occlusion - pc.fade.w) / (1.0 - pc.fade.w), 0.0, 1.0);		// dead zone (vk_ssao.h Ssao_Occlusion)
 	float factor = max(1.0 - pc.apply.x * occlusion, pc.apply.y);
 	if (pc.fade.z > 0.5) {
 		factor = mix(factor, 1.0, clamp(texelFetch(reactive, p, 0).r, 0.0, 1.0));

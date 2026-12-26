@@ -26,7 +26,8 @@
 **   ssao_blur.comp   depth-aware 5 x 5 blur -> SsaoBlur
 **   ssao_apply.comp  depth-aware upsample, SceneColor x max(1 - strength x occlusion, RT_AO_FLOOR) in place
 ** As the RT AO (rt_composite.comp) it darkens the whole colour of what the depth shows; blended effects drawn over a
-** darkened wall are spared by the upscaler's reactive mask where one runs. The half-resolution images follow the render
+** darkened wall are spared by the upscaler's reactive mask where one runs. Grass blades and leaves (GrassHeight) never occlude
+** and grass is shaded like its ground. The half-resolution images follow the render
 ** size (recreated on a resize or render scale change). Overrides: OPENW3D_SSAO_STRENGTH, OPENW3D_SSAO_RADIUS (metres),
 ** OPENW3D_SSAO_DEBUG=1 (the AO factor as grey).
 */
@@ -38,6 +39,7 @@
 #include "ssao_apply_comp.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 
 namespace vkrhi {
@@ -55,9 +57,10 @@ struct SsaoConstants
 	float size[4];		// AO size, render size
 	float params[4];	// radius (m), projection scale, max radius (AO pixels), noise seed
 	float apply[4];		// strength, floor, debug, blur depth tolerance
-	float fade[4];		// near fade start / end (m), reactive mask valid, spare
+	float fade[4];		// near fade start / end (m), reactive mask valid, occlusion dead zone
+	float up[4];		// world up in view space
 };
-static_assert(sizeof(SsaoConstants) == 128, "push constant layout");
+static_assert(sizeof(SsaoConstants) == 144, "push constant layout");
 
 float Env_Float(const char *name, float value, float low, float high)
 {
@@ -148,6 +151,16 @@ void Device::Ssao_Pass(VkCommandBuffer cmd)
 	constants.fade[0] = SSAO_NEAR_FADE_START;
 	constants.fade[1] = SSAO_NEAR_FADE_END;
 	constants.fade[2] = reactive ? 1.0f : 0.0f;
+	constants.fade[3] = SSAO_OCCLUSION_DEAD_ZONE;
+	// World up (z) in view space: the third row of the view matrix (D3D row vectors), normalised.
+	const float up_len = std::sqrt(WorldView._31 * WorldView._31 + WorldView._32 * WorldView._32 + WorldView._33 * WorldView._33);
+	if (up_len > 1e-6f) {
+		constants.up[0] = WorldView._31 / up_len;
+		constants.up[1] = WorldView._32 / up_len;
+		constants.up[2] = WorldView._33 / up_len;
+	}
+	const bool grass = GrassHeightFrame == FrameNumber && GrassHeight.View != VK_NULL_HANDLE && GrassHeight.Width == SceneColor.Width &&
+		GrassHeight.Height == SceneColor.Height;
 
 	Init_Layout(cmd, SceneColor);
 	Init_Layout(cmd, SceneDepth);
@@ -156,12 +169,16 @@ void Device::Ssao_Pass(VkCommandBuffer cmd)
 	if (reactive) {
 		Init_Layout(cmd, Reactive);
 	}
+	if (grass) {
+		Init_Layout(cmd, GrassHeight);
+	}
 	const VkDescriptorImageInfo depth_info = { PointClamp, SceneDepth.View, VK_IMAGE_LAYOUT_GENERAL };
 	const VkDescriptorImageInfo raw_read = { PointClamp, SsaoRaw.View, VK_IMAGE_LAYOUT_GENERAL };
 	const VkDescriptorImageInfo raw_write = { VK_NULL_HANDLE, SsaoRaw.View, VK_IMAGE_LAYOUT_GENERAL };
 	const VkDescriptorImageInfo blur_read = { PointClamp, SsaoBlur.View, VK_IMAGE_LAYOUT_GENERAL };
 	const VkDescriptorImageInfo blur_write = { VK_NULL_HANDLE, SsaoBlur.View, VK_IMAGE_LAYOUT_GENERAL };
 	const VkDescriptorImageInfo scene_info = { VK_NULL_HANDLE, SceneColor.View, VK_IMAGE_LAYOUT_GENERAL };
+	const VkDescriptorImageInfo grass_info = { PointClamp, (grass ? GrassHeight : DummyTexture).View, VK_IMAGE_LAYOUT_GENERAL };
 	const VkDescriptorImageInfo reactive_info = { PointClamp, (reactive ? Reactive : DummyTexture).View, VK_IMAGE_LAYOUT_GENERAL };
 	const auto sampled = [](uint32_t binding, const VkDescriptorImageInfo *info) {
 		return VkWriteDescriptorSet{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, binding, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, info, nullptr, nullptr };
@@ -171,10 +188,10 @@ void Device::Ssao_Pass(VkCommandBuffer cmd)
 	};
 	const uint32_t groups_x = uint32_t(ao_w + 7) / 8, groups_y = uint32_t(ao_h + 7) / 8;
 
-	// 1. Horizon search: depth -> SsaoRaw.
-	const VkWriteDescriptorSet search_writes[2] = { sampled(1, &depth_info), storage(2, &raw_write) };
+	// 1. Horizon search: depth (+ grass height) -> SsaoRaw.
+	const VkWriteDescriptorSet search_writes[3] = { sampled(1, &depth_info), storage(2, &raw_write), sampled(3, &grass_info) };
 	vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, SsaoPipeline);
-	vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, ComputeLayout, 0, 2, search_writes);
+	vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, ComputeLayout, 0, 3, search_writes);
 	vkCmdPushConstants(cmd, ComputeLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(constants), &constants);
 	vkCmdDispatch(cmd, groups_x, groups_y, 1);
 	Barrier_All(cmd);

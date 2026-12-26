@@ -56,6 +56,13 @@ int main()
 	Check(Ssao_Apply(0.0f, SSAO_STRENGTH) == 1.0f, "open: untouched");
 	Check(SSAO_STRENGTH > 1.0f, "strength amplifies (as RT_AO_STRENGTH): the floor bounds the darkening");
 
+	// Dead zone: the faint occlusion of gently curved terrain (a few percent) stays untouched, a corner keeps its range.
+	Check(Ssao_Occlusion(SSAO_OCCLUSION_DEAD_ZONE) == 0.0f, "dead zone: open terrain untouched");
+	Check(Ssao_Occlusion(0.0f) == 0.0f, "open: 0");
+	Check(Ssao_Occlusion(1.0f) == 1.0f, "closed: 1");
+	Check(Ssao_Occlusion(0.5f) > 0.4f && Ssao_Occlusion(0.5f) < 0.5f, "corner: slightly less, still strong");
+	Check(SSAO_OCCLUSION_DEAD_ZONE > 0.0f && SSAO_OCCLUSION_DEAD_ZONE <= 0.15f, "dead zone small");
+
 	// The first-person weapon and the player's body (nearer than SSAO_NEAR_FADE_END) get no AO; the fade is a ramp.
 	Check(Ssao_Near_Fade(0.1f) == 0.0f, "weapon depth: no AO");
 	Check(Ssao_Near_Fade(SSAO_NEAR_FADE_END) == 1.0f, "past the fade: full AO");

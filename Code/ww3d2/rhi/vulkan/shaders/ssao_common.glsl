@@ -7,7 +7,8 @@ layout(push_constant) uniform Constants
 	vec4 size;			// x, y = AO size (half resolution), z, w = render size
 	vec4 params;		// x = radius (m), y = projection scale (AO pixels at 1 m per metre), z = max radius (AO pixels), w = noise seed
 	vec4 apply;			// x = strength, y = floor, z = debug (1: show the factor), w = blur depth tolerance
-	vec4 fade;			// x, y = near fade start / end (m), z = 1: the reactive mask is valid, w = spare
+	vec4 fade;			// x, y = near fade start / end (m), z = 1: the reactive mask is valid, w = occlusion dead zone
+	vec4 up;			// xyz = world up in view space (the ground normal of grass pixels)
 } pc;
 
 // View-space position of a render pixel centre (render pixel coordinates) at depth d.

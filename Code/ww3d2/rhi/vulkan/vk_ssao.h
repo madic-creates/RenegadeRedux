@@ -30,6 +30,10 @@ constexpr int SSAO_STEPS = 6;
 // own body is right at the camera: no AO in front of SSAO_NEAR_FADE_START metres, full AO from SSAO_NEAR_FADE_END on.
 constexpr float SSAO_NEAR_FADE_START = 0.6f;
 constexpr float SSAO_NEAR_FADE_END = 1.2f;
+// Occlusion below this is taken as open: a heightfield's gentle bends and the depth noise of grazing views give a few
+// percent of horizon occlusion everywhere, which SSAO_STRENGTH would turn into a global dimming of open ground (islands
+// beach, sRGB 218 -> 208 without it). Above it the occlusion is rescaled to keep its full range (Ssao_Occlusion).
+constexpr float SSAO_OCCLUSION_DEAD_ZONE = 0.1f;
 // Depth-aware blur and upsample: a neighbour whose view depth differs by more than this fraction of the centre's does not
 // count (no AO bleeding across silhouettes).
 constexpr float SSAO_BLUR_DEPTH_TOLERANCE = 0.05f;
@@ -65,6 +69,12 @@ constexpr bool Ssao_Active(bool option_on, bool rt_ao_running, bool hdr_on)
 inline float Ssao_Apply(float occlusion, float strength)
 {
 	return Ao_Apply(occlusion, strength);
+}
+
+// The dead zone: 0 up to SSAO_OCCLUSION_DEAD_ZONE, then linear to 1 (ssao_apply.comp, before Ssao_Apply).
+inline float Ssao_Occlusion(float occlusion)
+{
+	return std::min(std::max((occlusion - SSAO_OCCLUSION_DEAD_ZONE) / (1.0f - SSAO_OCCLUSION_DEAD_ZONE), 0.0f), 1.0f);
 }
 
 // 0 in front of SSAO_NEAR_FADE_START (weapon, own body), 1 from SSAO_NEAR_FADE_END on, linear in between.

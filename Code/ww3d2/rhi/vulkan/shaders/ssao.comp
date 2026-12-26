@@ -7,6 +7,9 @@
 // the AO radius (metres, falling off over its outer 60 %), and the visible arc between the two horizons, projected on the
 // surface normal (from the depth), is the visibility. Out: r = occlusion (0 open, 1 closed, 0 in front of the near fade),
 // g = distance to the camera (for the depth-aware blur and upsample). Sky pixels get 0.
+// Grass blades and tree leaves (vk_grass.cpp / vk_trees.cpp GrassHeight: > 0 blade, < 0 leaf) write depth but are thin and
+// noisy: they never occlude (a lawn would read as one deep crevice and go black), and a grass pixel is shaded like the
+// ground under it (world up as its normal), so it still darkens at a wall's base.
 
 #include "ssao_common.glsl"
 
@@ -17,6 +20,18 @@ layout(constant_id = 1) const int STEPS = 6;		// vk_ssao.h SSAO_STEPS
 
 layout(set = 0, binding = 1) uniform sampler2D depth;		// point clamp, render size
 layout(set = 0, binding = 2, rgba16f) uniform writeonly image2D result;
+layout(set = 0, binding = 3) uniform sampler2D grass_height;	// render size, R16F (1 x 1 dummy without grass this frame)
+
+// A grass blade or leaf pixel (GrassHeight != 0).
+bool foliage_at(vec2 render_pixel)
+{
+	ivec2 size = textureSize(grass_height, 0);
+	if (size.x <= 1) {
+		return false;
+	}
+	ivec2 q = clamp(ivec2(render_pixel), ivec2(0), size - 1);
+	return texelFetch(grass_height, q, 0).r != 0.0;
+}
 
 const float PI = 3.14159265;
 const float HALF_PI = 1.57079633;
@@ -83,6 +98,9 @@ void main()
 		return;
 	}
 	N /= n_len;
+	if (foliage_at(q) && dot(pc.up.xyz, pc.up.xyz) > 0.5) {
+		N = pc.up.xyz;		// grass and leaves: the ground's normal
+	}
 	if (dot(N, V) < 0.0) {
 		N = -N;
 	}
@@ -126,19 +144,21 @@ void main()
 			float t = (float(s) + step_noise) / float(STEPS);
 			float offset = max(t * t * radius_px, float(s) + 1.0);		// quadratic: denser near the pixel, at least a pixel apart
 			vec2 delta = omega * (2.0 * offset);		// AO pixels -> render pixels
-			vec2 a = q + delta;
-			vec2 b = q - delta;
+			// Snapped to render pixel centres: the depth fetched belongs to the centre, so the position must too (otherwise a
+			// sloped surface puts its own taps above its plane and open ground reads as occluded).
+			vec2 a = floor(q + delta) + 0.5;
+			vec2 b = floor(q - delta) + 0.5;
 			float da = depth_at(a);
 			float db = depth_at(b);
 			vec3 sa = ssao_view_at(a, da) - P;
 			vec3 sb = ssao_view_at(b, db) - P;
 			float la = length(sa);
 			float lb = length(sb);
-			if (la > 1e-6 && !ssao_sky(da)) {
+			if (la > 1e-6 && !ssao_sky(da) && !foliage_at(a)) {
 				float h = dot(sa / la, V);
 				horizon0 = max(horizon0, mix(low0, h, clamp(la * falloff_mul + falloff_add, 0.0, 1.0)));
 			}
-			if (lb > 1e-6 && !ssao_sky(db)) {
+			if (lb > 1e-6 && !ssao_sky(db) && !foliage_at(b)) {
 				float h = dot(sb / lb, V);
 				horizon1 = max(horizon1, mix(low1, h, clamp(lb * falloff_mul + falloff_add, 0.0, 1.0)));
 			}
