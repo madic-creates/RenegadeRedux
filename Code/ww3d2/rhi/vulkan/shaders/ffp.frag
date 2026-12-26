@@ -256,7 +256,7 @@ float Material_Highlight(vec3 n, vec3 v, vec3 l, float roughness, float f0, floa
 	float vd = nl * sqrt(nv * nv * (1.0 - a2) + a2) + nv * sqrt(nl * nl * (1.0 - a2) + a2);
 	float vh = clamp(dot(v, normalize(l + v)), 0.0, 1.0);
 	float f = mix(f0, f0 + (1.0 - f0) * pow(1.0 - vh, 5.0), fresnel);
-	return min(d * (0.5 / max(vd, 1e-5)) * max(f, 0.0) * nl * strength, 1.5);		// MATERIAL_MAX_HIGHLIGHT
+	return min(d * (0.5 / max(vd, 1e-5)) * max(f, 0.0) * nl * strength, 0.6);		// MATERIAL_MAX_HIGHLIGHT
 }
 
 bool Alpha_Test(float alpha)
@@ -744,7 +744,7 @@ void main()
 		vec3 sky = max(particle_ambient.rgb, fog_color.rgb * 0.5);
 		vec3 reflected = sky * (f0 * ab.x + ab.y) * clamp(light, 0.0, 1.0) * material_sun_color.w * texel_material.b;
 		if (!isnan(highlight) && !isinf(highlight) && !any(isnan(reflected))) {
-			color.rgb += (material_sun_color.rgb * highlight + reflected) * tint;
+			color.rgb += clamp((material_sun_color.rgb * highlight + reflected) * tint, 0.0, 0.6);		// Material_Added, MATERIAL_MAX_ADDED
 		}
 	}
 	color.rgb *= sun_shadow;

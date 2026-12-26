@@ -1648,16 +1648,17 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 			for (int j = 0; j < 3; ++j) {		// world -> camera (D3D row vectors: rotation part of the view matrix)
 				sun[j] = SunDirection[0] * view.m[0][j] + SunDirection[1] * view.m[1][j] + SunDirection[2] * view.m[2][j];
 			}
-			// Tuning: OPENW3D_MATERIALS_STRENGTH, OPENW3D_MATERIALS_ROUGHNESS (scale), OPENW3D_MATERIALS_FRESNEL (weight).
+			// Tuning overrides of the vk_materials.h constants: OPENW3D_MATERIALS_STRENGTH, OPENW3D_MATERIALS_ROUGHNESS (scale),
+			// OPENW3D_MATERIALS_FRESNEL (weight), OPENW3D_MATERIALS_ENV (sky reflection).
 			static const float strength = getenv("OPENW3D_MATERIALS_STRENGTH") ? float(atof(getenv("OPENW3D_MATERIALS_STRENGTH"))) : MATERIAL_STRENGTH;
 			static const float rough_scale = getenv("OPENW3D_MATERIALS_ROUGHNESS") ? float(atof(getenv("OPENW3D_MATERIALS_ROUGHNESS"))) : 1.0f;
-			static const float fresnel = getenv("OPENW3D_MATERIALS_FRESNEL") ? float(atof(getenv("OPENW3D_MATERIALS_FRESNEL"))) : 0.0f;
-			static const float env = getenv("OPENW3D_MATERIALS_ENV") ? float(atof(getenv("OPENW3D_MATERIALS_ENV"))) : 0.0f;
+			static const float fresnel = getenv("OPENW3D_MATERIALS_FRESNEL") ? float(atof(getenv("OPENW3D_MATERIALS_FRESNEL"))) : MATERIAL_FRESNEL;
+			static const float env = getenv("OPENW3D_MATERIALS_ENV") ? float(atof(getenv("OPENW3D_MATERIALS_ENV"))) : MATERIAL_SKY;
 			static bool logged = false;
 			if (!logged) {
 				logged = true;
-				Log("Materials: sun colour %.2f %.2f %.2f, strength %.2f, roughness scale %.2f, fresnel %.2f%c", SunColor[0], SunColor[1], SunColor[2],
-					strength, rough_scale, fresnel, 10);
+				Log("Materials: sun colour %.2f %.2f %.2f, strength %.2f, roughness scale %.2f, fresnel %.2f, sky %.2f%c", SunColor[0], SunColor[1], SunColor[2],
+					strength, rough_scale, fresnel, env, 10);
 			}
 			material_draw = true;
 			c.material = { rough_scale, 0.0f, strength, fresnel };

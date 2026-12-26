@@ -66,6 +66,14 @@ int main()
 	// The highlight added to a pixel is bounded (readability: no white-out of a soldier in front of a sheet of metal).
 	Check(Material_Highlight(1.0f, 1.0f, 1.0f, MATERIAL_MIN_ROUGHNESS, 1.0f, 1.0f) <= MATERIAL_MAX_HIGHLIGHT,
 		"Material_Highlight capped at MATERIAL_MAX_HIGHLIGHT");
+
+	// What a pixel gains in all (sun highlight plus sky, per channel) is capped, so bare metal facing the low sun keeps its
+	// colour instead of turning white (user decision 2026-12-26: no blown-out metal), while faint sheens pass unchanged.
+	Check(Material_Added(5.0f, 5.0f) == MATERIAL_MAX_ADDED, "Material_Added caps a metal peak");
+	Check(std::fabs(Material_Added(0.1f, 0.05f) - 0.15f) < 1e-6f, "Material_Added keeps a faint sheen as it is");
+	Check(Material_Added(-1.0f, 0.0f) == 0.0f, "Material_Added never darkens");
+	Check(MATERIAL_MAX_ADDED <= 0.75f, "the cap keeps a soldier in front of a lit panel readable");
+	Check(MATERIAL_MAX_HIGHLIGHT <= MATERIAL_MAX_ADDED, "the lobe cap is inside the total cap");
 	Check(Material_Highlight(1.0f, 0.0f, 1.0f, 0.5f, 0.04f, 1.0f) == 0.0f, "Material_Highlight: no light from behind");
 	Check(Material_Highlight(1.0f, 0.8f, 0.8f, 0.5f, 0.04f, 0.0f) == 0.0f, "Material_Highlight: strength 0 adds nothing");
 	// Metal visibly catches the sun, rough concrete barely does.
