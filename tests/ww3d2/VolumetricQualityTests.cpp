@@ -195,6 +195,71 @@ int main()
 		std::cerr << "Fog_Sun_Density in the open with a sunlit eye is not the veil\n";
 		++Failures;
 	}
+	// The boost stays in the enclosure (Fog_Shaft_Span: FOG_SHAFT_ENCLOSURE x the mean distance of the cover rays' hits, at most
+	// half the shaft range): under the Field bridge (roof about 2.7 m away) the open, moonlit land outside got the cave medium
+	// (a grey veil over the night sky, field_wf_exterior); the snow caves (11 to 48 m) keep the full span.
+	if (vkrhi::Fog_Shaft_Span(40.0f) != vkrhi::FOG_SHAFT_RANGE_M * 0.5f || vkrhi::Fog_Shaft_Span(11.0f) != vkrhi::FOG_SHAFT_RANGE_M * 0.5f) {
+		std::cerr << "Fog_Shaft_Span of the snow caves (11, 40 m) = " << vkrhi::Fog_Shaft_Span(11.0f) << ", " << vkrhi::Fog_Shaft_Span(40.0f)
+			<< ", expected half the shaft range\n";
+		++Failures;
+	}
+	if (!(vkrhi::Fog_Shaft_Span(2.7f) <= 10.0f && vkrhi::Fog_Shaft_Span(2.7f) >= 5.0f)) {
+		std::cerr << "Fog_Shaft_Span under a bridge (2.7 m) = " << vkrhi::Fog_Shaft_Span(2.7f) << ", expected 5 .. 10 m\n";
+		++Failures;
+	}
+	for (float d = 0.0f; d <= 100.0f; d += 1.0f) {
+		if (vkrhi::Fog_Sun_Density(veil, d, true, false, 40.0f) != vkrhi::Fog_Sun_Density(veil, d, true, false)) {
+			std::cerr << "Fog_Sun_Density in a big enclosure differs at " << d << " m from the full span\n";
+			++Failures;
+			break;
+		}
+	}
+	{
+		const float span = vkrhi::Fog_Shaft_Span(2.7f);
+		if (!(vkrhi::Fog_Sun_Density(veil, span * 0.5f, true, false, 2.7f) >= veil * 10.0f)) {
+			std::cerr << "Fog_Sun_Density under a bridge within the span is not boosted\n";
+			++Failures;
+		}
+		if (vkrhi::Fog_Sun_Density(veil, span * 2.0f, true, false, 2.7f) != veil || vkrhi::Fog_Sun_Density(veil, 50.0f, true, false, 2.7f) != veil) {
+			std::cerr << "Fog_Sun_Density under a bridge beyond twice the span is not the veil\n";
+			++Failures;
+		}
+	}
+	// The sun's phase per unit of light medium (Fog_Sun_Phase): the thin medium alone keeps the forward peaked phase of the
+	// sun; the shaft medium (the boost above the veil) scatters FOG_SHAFT_GAIN x a flatter phase, so a shaft seen from the
+	// side (sun overhead, view level: snow cave hall of C&C_Glacier_Flying) is several times brighter, one looked along
+	// towards the sun at most twice as bright as before (snow_overhang_light).
+	{
+		const float g = 0.4f;
+		for (float c = -1.0f; c <= 1.0f; c += 0.25f) {
+			if (std::fabs(vkrhi::Fog_Sun_Phase(veil, veil, c, g) - vkrhi::Fog_Phase_HG(c, g)) > 1e-7f) {
+				std::cerr << "Fog_Sun_Phase without a shaft medium at cos " << c << " is not the sun's phase\n";
+				++Failures;
+				break;
+			}
+		}
+		const float shaft = vkrhi::Fog_Sun_Density(veil, 10.0f, true, false);
+		const float side_old = vkrhi::Fog_Phase_HG(-0.1f, g), side_new = vkrhi::Fog_Sun_Phase(veil, shaft, -0.1f, g);
+		if (!(side_new >= 3.0f * side_old)) {
+			std::cerr << "Fog_Sun_Phase of a shaft seen from the side = " << side_new << ", expected >= 3 x the sun's phase " << side_old << "\n";
+			++Failures;
+		}
+		const float along_old = vkrhi::Fog_Phase_HG(0.85f, g), along_new = vkrhi::Fog_Sun_Phase(veil, shaft, 0.85f, g);
+		if (!(along_new >= 0.8f * along_old && along_new <= 2.0f * along_old)) {
+			std::cerr << "Fog_Sun_Phase of a shaft looked along towards the sun = " << along_new << ", expected within 0.8 .. 2 x "
+				<< along_old << "\n";
+			++Failures;
+		}
+		// HG integrates to 1 over the sphere (midpoint rule over cos theta: 2 pi sum p dcos).
+		float integral = 0.0f;
+		for (int i = 0; i < 2000; ++i) {
+			integral += vkrhi::Fog_Phase_HG(-1.0f + (float(i) + 0.5f) / 1000.0f, g) * 6.2831853f / 1000.0f;
+		}
+		if (std::fabs(integral - 1.0f) > 0.01f) {
+			std::cerr << "Fog_Phase_HG integrates to " << integral << ", expected 1\n";
+			++Failures;
+		}
+	}
 	// Temporal accumulation of the half-resolution fog: a fresh history takes this frame whole, then the average of all
 	// frames so far, down to FOG_HISTORY_ALPHA once full (an exponential average of about 1 / alpha frames).
 	if (vkrhi::Fog_History_Weight(0.0f) != 1.0f) {

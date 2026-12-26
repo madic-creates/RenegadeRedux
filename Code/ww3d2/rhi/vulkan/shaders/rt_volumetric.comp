@@ -23,8 +23,8 @@
 //     own (its own transmittance, so the light stays bounded; the scene is not veiled by it): up to LAMP_HALO per metre
 //     more at a lamp, fading to none at min(range, HALO_RADIUS) (halos), and with the eye under cover (most of the sky above
 //     it level geometry, the air around it not mostly sunlit: shaft_cover) the sun's SHAFT_BOOST x thicker near the eye, back
-//     to the thin medium at SHAFT_RANGE (shafts in caves; with the eye itself in a shaft the boost starts SHAFT_EYE_CLEAR
-//     away). vk_volumetric_quality.h.
+//     to the thin medium at twice the enclosure's span, at most SHAFT_RANGE (shafts in caves; with the eye itself in a shaft the boost starts SHAFT_EYE_CLEAR
+//     away), its phase flatter and SHAFT_GAIN x stronger so shafts seen from the side show (Fog_Sun_Phase). vk_volumetric_quality.h.
 // The march stops once the transmittance is low. The scene's FFP fog is already in the colour, so the
 // composite stays subtle: result = scene x transmittance + in-scatter.
 // Runs (pc.sun.w = sun valid + 2 x run):
@@ -55,6 +55,9 @@ layout(constant_id = 16) const float SHAFT_COVER_MIN = 0.75;	// shafts: at least
 layout(constant_id = 17) const float SHAFT_LIT_MAX = 0.75;	// ... and at most this share of the air around the eye sunlit (FOG_SHAFT_LIT_MAX)
 layout(constant_id = 18) const float SHAFT_EYE_CLEAR = 10.0;	// with a sunlit eye the boost rises from the eye to full here (FOG_SHAFT_EYE_CLEAR_M)
 layout(constant_id = 19) const float LAMP_EYE_FAR = 2.0;	// a lamp's halo: none with the eye inside it, full from this x its radius, 0 = no fade (FOG_LAMP_EYE_FAR)
+layout(constant_id = 20) const float SHAFT_G = 0.2;	// the shaft medium's phase (FOG_SHAFT_G) ...
+layout(constant_id = 21) const float SHAFT_GAIN = 3.0;	// ... x this (FOG_SHAFT_GAIN): shafts seen from the side (Fog_Sun_Phase)
+layout(constant_id = 22) const float SHAFT_ENCLOSURE = 3.0;	// the boost spans this x the mean distance of the cover rays' hits (FOG_SHAFT_ENCLOSURE)
 const uint RT_MASK_STATIC = 1u;		// vk_raytrace.cpp: prelit level geometry
 
 layout(set = 0, binding = 0) uniform sampler2D scene_depth;
@@ -111,14 +114,15 @@ void basis(vec3 n, out vec3 t, out vec3 b)
 	b = cross(n, t);
 }
 
-// The sun's light medium: x SHAFT_BOOST to half SHAFT_RANGE under cover, a smooth fade to x 1 at SHAFT_RANGE; with a sunlit
-// eye a smooth rise from x 1 at the eye to the full boost at SHAFT_EYE_CLEAR (Fog_Sun_Density).
-float sun_density(float veil, float t, bool covered, bool eye_lit)
+// The sun's light medium: x SHAFT_BOOST to the span under cover, a smooth fade to x 1 at twice the span; with a sunlit eye a
+// smooth rise from x 1 at the eye to the full boost at SHAFT_EYE_CLEAR (Fog_Sun_Density). span: Fog_Shaft_Span, SHAFT_ENCLOSURE x
+// the enclosure's size from shaft_cover, at most half SHAFT_RANGE.
+float sun_density(float veil, float t, bool covered, bool eye_lit, float span)
 {
-	if (!covered || t >= SHAFT_RANGE) {
+	if (!covered || t >= span * 2.0) {
 		return veil;
 	}
-	float fade = 1.0 - smoothstep(SHAFT_RANGE * 0.5, SHAFT_RANGE, t);
+	float fade = 1.0 - smoothstep(span, span * 2.0, t);
 	if (eye_lit) {
 		fade *= smoothstep(0.0, max(SHAFT_EYE_CLEAR, 1e-3), t);
 	}
@@ -142,15 +146,17 @@ bool blocked(vec3 origin, vec3 direction, float range)
 //          (static instances);
 //   lit:   share of points in the air around the eye that see the sun: along a Fibonacci sphere of directions, at a
 //          spread of distances up to half SHAFT_RANGE, short of the first wall;
-//   eye_lit: the eye itself sees the sun.
+//   eye_lit: the eye itself sees the sun;
+//   span:  Fog_Shaft_Span, SHAFT_ENCLOSURE x the mean distance of the sky rays' hits (the size of the enclosure).
 shared float shaft_cover_hits[64];
 shared float shaft_lit_hits[64];
+shared float shaft_hit_distance[64];
 shared float shaft_eye_lit;
-void shaft_cover(bool enabled, out bool covered, out bool eye_lit)
+void shaft_cover(bool enabled, out bool covered, out bool eye_lit, out float span)
 {
 	uint i = gl_LocalInvocationIndex;
 	vec3 origin = pc.eye.xyz + vec3(0.0, 0.0, 0.5);
-	float hit_sky = 0.0, lit_air = 0.0;
+	float hit_sky = 0.0, lit_air = 0.0, hit_distance = 0.0;
 	if (enabled) {
 		float golden = 2.39996323;	// golden angle
 		// Cosine weighted (z = sqrt(u)): the sky overhead counts most; walls on both sides of an open alley block only
@@ -163,7 +169,10 @@ void shaft_cover(bool enabled, out bool covered, out bool eye_lit)
 			120.0);
 		while (rayQueryProceedEXT(q)) {
 		}
-		hit_sky = rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionNoneEXT ? 1.0 : 0.0;
+		if (rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionNoneEXT) {
+			hit_sky = 1.0;
+			hit_distance = rayQueryGetIntersectionTEXT(q, true);
+		}
 
 		float zs = 1.0 - 2.0 * (float(i) + 0.5) / 64.0;
 		float rs = sqrt(max(1.0 - zs * zs, 0.0));
@@ -185,14 +194,17 @@ void shaft_cover(bool enabled, out bool covered, out bool eye_lit)
 	}
 	shaft_cover_hits[i] = hit_sky;
 	shaft_lit_hits[i] = lit_air;
+	shaft_hit_distance[i] = hit_distance;
 	barrier();
-	float cover = 0.0, lit = 0.0;
+	float cover = 0.0, lit = 0.0, distance_sum = 0.0;
 	for (int k = 0; k < 64; ++k) {
 		cover += shaft_cover_hits[k];
 		lit += shaft_lit_hits[k];
+		distance_sum += shaft_hit_distance[k];
 	}
 	covered = enabled && cover >= SHAFT_COVER_MIN * 64.0 && lit <= SHAFT_LIT_MAX * 64.0;
 	eye_lit = enabled && shaft_eye_lit > 0.5;
+	span = min(SHAFT_ENCLOSURE * distance_sum / max(cover, 1.0), SHAFT_RANGE * 0.5);
 }
 
 // Henyey-Greenstein phase; cos_theta between the view ray and the direction towards the light.
@@ -347,12 +359,13 @@ void main()
 	// The march's shaft cover first, by the whole workgroup (barriers: before any invocation returns). Workgroups wholly
 	// outside the march's quarter of the image skip the rays.
 	bool covered = false, eye_lit = false;
+	float shaft_span = 0.0;
 	if (run == 0) {
 		bool in_quarter = int(gl_WorkGroupID.x * gl_WorkGroupSize.x) * 2 < int(pc.render.x)
 			&& int(gl_WorkGroupID.y * gl_WorkGroupSize.y) * 2 < int(pc.render.y);
 		bool sun_valid = pc.sun.w > 0.5 && dot(rt_sun_color.rgb, vec3(1.0)) > 1e-4;
 		if (in_quarter) {
-			shaft_cover(sun_valid && SHAFT_BOOST > 1.0 && pc.params.x > 0.0 && pc.params.w > 0.0, covered, eye_lit);
+			shaft_cover(sun_valid && SHAFT_BOOST > 1.0 && pc.params.x > 0.0 && pc.params.w > 0.0, covered, eye_lit, shaft_span);
 		}
 	}
 	if (p.x >= int(pc.render.x) || p.y >= int(pc.render.y)) {
@@ -405,7 +418,12 @@ void main()
 	vec3 tint = fog_luma > 0.02 ? mix(vec3(1.0), fog / fog_luma, 0.5) : vec3(1.0);
 
 	bool sun_on = pc.sun.w > 0.5;		// (0 or 1 in the march)
-	vec3 sun_radiance = rt_sun_color.rgb * phase_hg(dot(view_dir, pc.sun.xyz), SUN_G);
+	// The sun's phase: the thin medium's forward peaked one, the shaft medium's flatter one x SHAFT_GAIN (Fog_Sun_Phase: each
+	// sample's share is weighted by the mix of its two media).
+	float cos_sun = dot(view_dir, pc.sun.xyz);
+	float phase_sun = phase_hg(cos_sun, SUN_G);
+	float phase_shaft = SHAFT_GAIN * phase_hg(cos_sun, SHAFT_G);
+	vec3 sun_radiance = rt_sun_color.rgb;
 	sun_on = sun_on && dot(sun_radiance, vec3(1.0)) > 1e-4;
 	vec3 sun_t, sun_b;
 	basis(pc.sun.xyz, sun_t, sun_b);
@@ -440,8 +458,9 @@ void main()
 		float share = transmittance * (1.0 - exp(-sigma_full * dt));	// of the light scattered at x that the eye gets
 
 		if (sun_on) {
-			float sigma_sun = sun_density(sigma_full, t, covered, eye_lit);
-			float sun_share = transmittance * sun_transmittance * (1.0 - exp(-sigma_sun * dt));
+			float sigma_sun = sun_density(sigma_full, t, covered, eye_lit, shaft_span);
+			float sun_phase = (sigma_full * phase_sun + (sigma_sun - sigma_full) * phase_shaft) / sigma_sun;
+			float sun_share = transmittance * sun_transmittance * (1.0 - exp(-sigma_sun * dt)) * sun_phase;
 			sun_transmittance *= exp(-(sigma_sun - sigma_full) * dt);
 			sun_sum += sun_share;
 			if (random2(p, 17u + uint(k)).x * sun_sum <= sun_share) {

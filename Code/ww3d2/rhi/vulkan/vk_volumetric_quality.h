@@ -24,6 +24,8 @@
 
 #pragma once
 
+#include <cmath>
+
 namespace vkrhi {
 
 struct VolumetricQuality
@@ -74,8 +76,9 @@ constexpr float FOG_HAZE_SHARE = 0.6f;
 //   - lamps: at one of the level's lights the medium is FOG_LAMP_HALO_DENSITY thicker, fading smoothly to none at
 //     Fog_Lamp_Halo_Radius (halos; Fog_Lamp_Density);
 //   - the sun: with the eye under cover (Fog_Shaft_Cover: most of the sky above it covered, the air around it not mostly
-//     sunlit, rt_volumetric.comp), FOG_SHAFT_BOOST x thicker near the eye, back to the thin medium at FOG_SHAFT_RANGE_M
-//     (light shafts in caves and halls; in the open and under a roof the sun gets past unchanged).
+//     sunlit, rt_volumetric.comp), FOG_SHAFT_BOOST x thicker near the eye, back to the thin medium at twice the enclosure's
+//     span, at most FOG_SHAFT_RANGE_M (Fog_Shaft_Span; light shafts in caves and halls; in the open and under a roof the sun
+//     gets past unchanged), with a flatter, stronger phase (Fog_Sun_Phase).
 constexpr float FOG_LAMP_HALO_DENSITY = 0.3f;	// per metre, at the lamp
 // The halo medium fills a lamp's range up to this radius. The Field street lamps (range 2 to 8 m) keep their whole
 // sphere; building lights with ranges of 20 m and more filled the air around the player with lit medium, a grey veil
@@ -148,17 +151,61 @@ inline float Fog_Smoothstep(float edge0, float edge1, float x)
 	return t * t * (3.0f - 2.0f * t);
 }
 
-inline float Fog_Sun_Density(float veil, float distance_m, bool covered, bool eye_lit)
+// The boost stays in the enclosure: full to Fog_Shaft_Span, a smooth fade to none at twice it. The span is
+// FOG_SHAFT_ENCLOSURE x the mean distance at which the cover rays hit (rt_volumetric.comp shaft_cover), at most half
+// FOG_SHAFT_RANGE_M. Under the terrain bridge at C&C_Field field_wf_exterior (hits about 2.7 m away) the eye counts as
+// covered, and with the full span the moonlit land outside got the cave medium: a grey veil over the night sky. The snow
+// caves of C&C_Glacier_Flying (Nod cave 11 m, the big hall 38 to 48 m) keep the full span, interiors 5 to 14 m.
+constexpr float FOG_SHAFT_ENCLOSURE = 3.0f;
+
+inline float Fog_Shaft_Span(float enclosure_m)
 {
-	if (!covered || distance_m >= FOG_SHAFT_RANGE_M) {
-		return veil;
-	}
-	// Full boost to half the range, then a smooth fade to none at the range; with a sunlit eye a smooth rise from the eye.
-	float fade = 1.0f - Fog_Smoothstep(FOG_SHAFT_RANGE_M * 0.5f, FOG_SHAFT_RANGE_M, distance_m);
-	if (eye_lit) {
-		fade *= Fog_Smoothstep(0.0f, FOG_SHAFT_EYE_CLEAR_M, distance_m);
-	}
-	return veil * (1.0f + (FOG_SHAFT_BOOST - 1.0f) * fade);
+    const float span = FOG_SHAFT_ENCLOSURE * enclosure_m;
+    return span < FOG_SHAFT_RANGE_M * 0.5f ? span : FOG_SHAFT_RANGE_M * 0.5f;
+}
+
+inline float Fog_Sun_Density(float veil, float distance_m, bool covered, bool eye_lit, float enclosure_m = 1e9f)
+{
+    const float span = Fog_Shaft_Span(enclosure_m);
+    if (!covered || distance_m >= span * 2.0f) {
+        return veil;
+    }
+    // Full boost to the span, then a smooth fade to none at twice it; with a sunlit eye a smooth rise from the eye.
+    float fade = 1.0f - Fog_Smoothstep(span, span * 2.0f, distance_m);
+    if (eye_lit) {
+        fade *= Fog_Smoothstep(0.0f, FOG_SHAFT_EYE_CLEAR_M, distance_m);
+    }
+    return veil * (1.0f + (FOG_SHAFT_BOOST - 1.0f) * fade);
+}
+
+// The sun's phase. The thin medium keeps the forward peaked Henyey-Greenstein phase of the sun (FOG_SUN_G: glow around the
+// sun, shafts brightest looked along towards it). The shaft medium (what Fog_Sun_Density adds above the veil under cover)
+// scatters FOG_SHAFT_GAIN x a flatter phase (FOG_SHAFT_G): at g 0.4 and gain 1 a shaft seen from the side (sun nearly
+// overhead, view level, about 95 degrees) got a quarter of what one looked along towards the sun got, and even an optically
+// thick column stayed a faint lift over the shaded cave (the snow cave hall of C&C_Glacier_Flying, snow_agt). Ice and dust
+// in a cave shaft stand in for that light: a stronger, broader lobe there, the open air and the lamps unchanged.
+constexpr float FOG_SUN_G = 0.4f;
+constexpr float FOG_SHAFT_G = 0.2f;
+constexpr float FOG_SHAFT_GAIN = 3.0f;
+
+// Henyey-Greenstein phase per steradian; cos_theta between the view ray and the direction towards the light.
+inline float Fog_Phase_HG(float cos_theta, float g)
+{
+    const float g2 = g * g;
+    float denom = 1.0f + g2 - 2.0f * g * cos_theta;
+    denom = denom > 1e-4f ? denom : 1e-4f;
+    return (1.0f - g2) / (4.0f * 3.14159265f * denom * std::sqrt(denom));
+}
+
+// What the light medium of density sun_density (Fog_Sun_Density, >= veil) scatters per unit, its phase weighted by the
+// share of each medium: the veil with the sun's phase (sun_g), the rest x FOG_SHAFT_GAIN with FOG_SHAFT_G.
+inline float Fog_Sun_Phase(float veil, float sun_density, float cos_theta, float sun_g)
+{
+    const float sun = Fog_Phase_HG(cos_theta, sun_g);
+    if (!(sun_density > veil)) {
+        return sun;
+    }
+    return (veil * sun + (sun_density - veil) * FOG_SHAFT_GAIN * Fog_Phase_HG(cos_theta, FOG_SHAFT_G)) / sun_density;
 }
 
 // Temporal accumulation of the half-resolution fog (rt_volumetric.comp, the resolve run): one lamp picked per march
