@@ -30,6 +30,10 @@ layout(location = 2) out vec4 out_reactive;
 
 #include "shadow_map.glsl"
 
+// Generated materials (vk_materials.h, vk_draw.cpp): the sun's specular highlight from the texture's roughness and metalness.
+// Pipelines built without it (the option off) leave the whole path out, so the lean variant stays lean.
+layout(constant_id = 1) const bool MATERIALS = false;
+
 // D3DTA_*
 const int TA_DIFFUSE = 0;
 const int TA_CURRENT = 1;
@@ -132,10 +136,11 @@ float Luma(vec3 c)
 // Generated normal maps: the vertex lighting's diffuse share recomputed per pixel with the smooth and the
 // bumped normal (the draw's lights, as ffp.vert); the colour is scaled by their ratio. Tangents come from
 // screen derivatives of position and UV (cotangent frame), so no tangent data is needed.
-float Bump_Factor(vec2 uv)
+float Bump_Factor(vec2 uv, out vec3 bumped_normal)
 {
 	vec3 p = in_view_position;
 	vec3 n = normalize(in_view_normal);
+	bumped_normal = n;
 	vec3 dp1 = dFdx(p), dp2 = dFdy(p);
 	vec2 duv1 = dFdx(uv), duv2 = dFdy(uv);
 	vec3 dp2perp = cross(dp2, n), dp1perp = cross(n, dp1);
@@ -148,6 +153,7 @@ float Bump_Factor(vec2 uv)
 	scale = inversesqrt(scale);
 	vec3 m = texture(normal_map, uv).xyz * 2.0 - 1.0;
 	vec3 bumped = normalize(t * scale * m.x + b * scale * m.y + n * m.z);
+	bumped_normal = bumped;
 	float smooth_light = 0.0, bumped_light = 0.0;
 	float ambient = Luma(global_ambient.rgb) + Luma(mat_emissive.rgb) + 0.02;
 	for (int i = 0; i < vs_flags.z; ++i) {
@@ -230,6 +236,24 @@ float Grain(vec2 uv)
 		amount *= 0.9;
 	}
 	return 1.0 - sum * motion_misc.w * 1.6;
+}
+
+// Generated materials: GGX distribution times the height-correlated Smith visibility times f0, times N.L and the strength,
+// capped. CPU reference and constants: vk_materials.h Material_Highlight (keep in step).
+float Material_Highlight(vec3 n, vec3 v, vec3 l, float roughness, float f0, float strength)
+{
+	float nl = min(dot(n, l), 1.0), nv = min(dot(n, v), 1.0);
+	if (nl <= 0.0 || nv <= 0.0 || strength <= 0.0) {
+		return 0.0;
+	}
+	float r = clamp(roughness, 0.25, 1.0);		// MATERIAL_MIN_ROUGHNESS
+	float a = max(r * r, 1e-3);
+	float a2 = a * a;
+	float nh = clamp(dot(n, normalize(l + v)), 0.0, 1.0);
+	float dd = nh * nh * (a2 - 1.0) + 1.0;
+	float d = a2 / (3.14159265 * dd * dd);
+	float vd = nl * sqrt(nv * nv * (1.0 - a2) + a2) + nv * sqrt(nl * nl * (1.0 - a2) + a2);
+	return min(d * (0.5 / max(vd, 1e-5)) * max(f0, 0.0) * nl * strength, 1.5);		// MATERIAL_MAX_HIGHLIGHT
 }
 
 bool Alpha_Test(float alpha)
@@ -603,7 +627,9 @@ void main()
 		return;
 	}
 	// Before any branching: derivatives need the whole quad.
-	float bump = bumped ? Bump_Factor(Projected(in_tex0, tex_gen[0].z)) : 1.0;
+	vec3 bumped_normal = vec3(0.0);
+	float bump = bumped ? Bump_Factor(Projected(in_tex0, tex_gen[0].z), bumped_normal) : 1.0;
+	vec3 material_face = MATERIALS ? cross(dFdx(in_view_position), dFdy(in_view_position)) : vec3(0.0);
 	float sun_shadow = SHADOW_MAPS ? Shadow_Factor() : 1.0;
 	bool crystal = kind > 4.5 && kind < 5.5;
 	vec4 crystal_color = crystal ? Crystal_Mesh() : vec4(0.0);
@@ -611,6 +637,7 @@ void main()
 		ground_mode < 0.0 ? Grain(Projected(in_tex0, tex_gen[0].z)) : 1.0;
 	g_current = in_diffuse;
 	g_temp = vec4(0.0);
+	vec3 albedo = vec3(1.0);		// stage 0's picture (generated materials)
 	vec2 bump_offset = vec2(0.0);
 	float luminance = 1.0;
 
@@ -634,6 +661,9 @@ void main()
 		vec2 uv = Projected(coords, tex_gen[stage].z) + bump_offset;
 		if (stage_misc[stage].y != 0) {
 			g_texture = stage == 0 ? texture(tex0, uv) : texture(tex1, uv);
+			if (stage == 0) {
+				albedo = g_texture.rgb;
+			}
 			if (stage == 0 && cracked) {
 				g_texture.rgb = soil;
 			} else if (stage == 0 && ground_mode != 0.0) {
@@ -677,6 +707,26 @@ void main()
 #endif
 	if (ps_flags.z != 0) {
 		color.rgb = clamp(color.rgb + in_specular.rgb, 0.0, 1.0);
+	}
+	if (MATERIALS && material.z > 0.0) {
+		// The sun's highlight. Normal: the generated normal map's, else the vertex normal, else the face (prelit meshes may
+		// carry none). Where the sun reaches is not known for the baked light: the light the pixel got (its colour over its
+		// picture) stands in, so the shaded side of a building stays matte; sun shadow maps and the RT passes darken it more.
+		vec3 v = normalize(-in_view_position);
+		vec3 n = dot(bumped_normal, bumped_normal) > 0.5 ? bumped_normal :
+			dot(in_view_normal, in_view_normal) > 1e-8 ? normalize(in_view_normal) : normalize(material_face);
+		if (dot(n, v) < 0.0) {
+			n = -n;
+		}
+		float albedo_luma = Luma(albedo);
+		float light = Luma(color.rgb) / max(albedo_luma, 0.04);
+		float sunlit = smoothstep(0.3, 0.75, light);
+		float f0 = mix(0.04, albedo_luma, clamp(material.y, 0.0, 1.0));		// Material_F0
+		vec3 tint = mix(vec3(1.0), min(albedo / max(albedo_luma, 0.04), vec3(2.0)), clamp(material.y, 0.0, 1.0));		// metal: coloured
+		float highlight = Material_Highlight(n, v, normalize(material_sun.xyz), material.x, f0, material.z) * sunlit;
+		if (!isnan(highlight) && !isinf(highlight)) {
+			color.rgb += material_sun_color.rgb * tint * highlight;
+		}
 	}
 	color.rgb *= sun_shadow;
 	slope_water.a = max(slope_water.a, color.a * 0.97);

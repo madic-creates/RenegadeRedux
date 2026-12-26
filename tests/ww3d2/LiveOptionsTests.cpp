@@ -91,6 +91,11 @@ int main()
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::SHADOW_MAPS), true) == (REBUILD_FLAGS | REBUILD_SHADOW_MAPS));
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::SHADOW_MAPS), false) == (REBUILD_FLAGS | REBUILD_SHADOW_MAPS));
 
+	// Generated materials: the draws read MaterialsOn (flags, pipelines keyed by it); the RT reflection class of each texture
+	// is set when the texture is named, so the textures are named again.
+	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::MATERIALS), true) == (REBUILD_FLAGS | REBUILD_TEXTURES));
+	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::MATERIALS), false) == (REBUILD_FLAGS | REBUILD_TEXTURES));
+
 	// Fog quality only matters while the fog is on.
 	{
 		RhiOptionState fog_off = a;

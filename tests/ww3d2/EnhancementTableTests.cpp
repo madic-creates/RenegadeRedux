@@ -75,6 +75,7 @@ int main()
 	CHECK(Rhi_Enhancement_Info(RhiEnhancement::AERIAL_HAZE).env != nullptr && std::strcmp(Rhi_Enhancement_Info(RhiEnhancement::AERIAL_HAZE).env, "OPENW3D_HAZE") == 0);
 	CHECK(Rhi_Enhancement_Info(RhiEnhancement::SHADOW_MAPS).env != nullptr && std::strcmp(Rhi_Enhancement_Info(RhiEnhancement::SHADOW_MAPS).env, "OPENW3D_SHADOW_MAPS") == 0);
 	CHECK(Rhi_Enhancement_Info(RhiEnhancement::SCREEN_SPACE_AO).env != nullptr && std::strcmp(Rhi_Enhancement_Info(RhiEnhancement::SCREEN_SPACE_AO).env, "OPENW3D_SSAO") == 0);
+	CHECK(Rhi_Enhancement_Info(RhiEnhancement::MATERIALS).env != nullptr && std::strcmp(Rhi_Enhancement_Info(RhiEnhancement::MATERIALS).env, "OPENW3D_MATERIALS") == 0);
 	CHECK(Rhi_Enhancement_Info(RhiEnhancement::DEPTH_OF_FIELD).env != nullptr && std::strcmp(Rhi_Enhancement_Info(RhiEnhancement::DEPTH_OF_FIELD).env, "OPENW3D_DOF") == 0);
 	{
 		std::set<std::string> envs;

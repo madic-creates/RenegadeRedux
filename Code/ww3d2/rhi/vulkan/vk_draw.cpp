@@ -32,6 +32,7 @@
 #include "vk_boundary.h"
 #include "vk_device.h"
 #include "vk_pipeline_manifest.h"
+#include "vk_materials.h"
 
 #include "ffp_vert.h"
 #include "ffp_frag.h"
@@ -112,8 +113,12 @@ struct DrawConstants
 	Vec4 particle_ambient;
 
 	Vec4 fall[3];				// waterfalls (vk_water.cpp)
+
+	Vec4 material;				// generated material (ffp.frag MATERIALS): roughness, metalness, strength (0 off), 0
+	Vec4 material_sun;			// camera-space direction towards the sun, 0
+	Vec4 material_sun_color;	// rgb sun colour (SetSunColor), 0
 };
-static_assert(sizeof(DrawConstants) == 64 * 5 + 16 * 13 + 16 * 11 + 112 * 4 + 64 + 16 + 64 + 48 + 48, "DrawConstants must match the std140 layout");
+static_assert(sizeof(DrawConstants) == 64 * 5 + 16 * 13 + 16 * 11 + 112 * 4 + 64 + 16 + 64 + 48 + 48 + 48, "DrawConstants must match the std140 layout");
 
 // Inverse of a rigid (rotation + translation) D3D row-vector matrix.
 D3DMATRIX Rigid_Inverse(const D3DMATRIX &m)
@@ -888,7 +893,8 @@ VkPipeline Device::Get_Pipeline(D3DPRIMITIVETYPE type)
 	desc.Flags = (object_motion ? vkrhi::FFP_OBJECT_MOTION : 0) | (writes_motion ? vkrhi::FFP_WRITES_MOTION : 0)
 		| (uint32_t(reactive) << vkrhi::FFP_REACTIVE_SHIFT) | (vertex_motion ? vkrhi::FFP_VERTEX_MOTION : 0)
 		| (PnDraw ? vkrhi::FFP_PN : 0) | (ParticleLitDraw ? vkrhi::FFP_PARTICLE_LIT : 0) | (RockDrawOn ? vkrhi::FFP_ROCK : 0)
-		| (lean ? vkrhi::FFP_LEAN : 0) | (ShadowMapsActive ? vkrhi::FFP_SHADOW_MAPS : 0);
+		| (lean ? vkrhi::FFP_LEAN : 0) | (ShadowMapsActive ? vkrhi::FFP_SHADOW_MAPS : 0)
+		| (MaterialsOn ? vkrhi::FFP_MATERIALS : 0);
 	const uint64_t key = vkrhi::Ffp_Pipeline_Key(desc);
 
 	auto found = Pipelines.find(key);
@@ -932,6 +938,7 @@ VkResult Device::Build_Ffp_Pipeline(const vkrhi::FfpPipelineDesc &desc, VkPipeli
 	const bool rock = (desc.Flags & vkrhi::FFP_ROCK) != 0;
 	const bool lean = (desc.Flags & vkrhi::FFP_LEAN) != 0;
 	const bool shadow_maps_on = (desc.Flags & vkrhi::FFP_SHADOW_MAPS) != 0;
+	const bool materials_on = (desc.Flags & vkrhi::FFP_MATERIALS) != 0;
 	const VkShaderModule vertex_shader = particle_lit ? ParticleVertexShader : VertexShader;
 	const VkShaderModule fragment_shader = rock ? Rock_Shader() : (lean ? LeanFragmentShader : FragmentShader);
 	const VkPipelineLayout layout = particle_lit ? ParticlePipelineLayout : PipelineLayout;
@@ -1048,12 +1055,13 @@ VkResult Device::Build_Ffp_Pipeline(const vkrhi::FfpPipelineDesc &desc, VkPipeli
 	VkPipelineShaderStageCreateInfo stages[4] = {};
 	stages[0] = { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT,
 		vertex_shader, "main", nullptr };
-	// Sun shadow maps (shadow_map.glsl): specialization constant 0, so pipelines without them stay as they were.
-	const VkBool32 shadow_maps = shadow_maps_on ? VK_TRUE : VK_FALSE;
-	const VkSpecializationMapEntry shadow_entry = { 0, 0, sizeof(VkBool32) };
-	const VkSpecializationInfo shadow_specialization = { 1, &shadow_entry, sizeof(shadow_maps), &shadow_maps };
+	// Sun shadow maps (shadow_map.glsl) and generated materials (ffp.frag): specialization constants 0 and 1, so pipelines
+	// without them stay as they were (the lean variant keeps its registers while materials are off).
+	const VkBool32 fragment_constants[2] = { shadow_maps_on ? VK_TRUE : VK_FALSE, materials_on ? VK_TRUE : VK_FALSE };
+	const VkSpecializationMapEntry fragment_entries[2] = { { 0, 0, sizeof(VkBool32) }, { 1, sizeof(VkBool32), sizeof(VkBool32) } };
+	const VkSpecializationInfo fragment_specialization = { 2, fragment_entries, sizeof(fragment_constants), fragment_constants };
 	stages[1] = { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT,
-		fragment_shader, "main", shadow_maps_on ? &shadow_specialization : nullptr };
+		fragment_shader, "main", (shadow_maps_on || materials_on) ? &fragment_specialization : nullptr };
 	stages[2] = { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT, PnControlShader, "main", nullptr };
 	stages[3] = { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT, PnEvalShader, "main", nullptr };
 
@@ -1620,6 +1628,23 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 	}
 	c.ps_flags = { RenderStates[D3DRS_ALPHATESTENABLE] ? int(RenderStates[D3DRS_ALPHAFUNC]) : 0, fog ? 1 : 0,
 				   RenderStates[D3DRS_SPECULARENABLE] ? 1 : 0, Debug_Draw() ? 1 : 0 };
+	// Generated materials (vk_materials.h): the sun's highlight on opaque world surfaces whose picture has a material. Not on
+	// blended draws (particles, decals, glass), the special materials, foliage, water, the sky, lamps and screens.
+	if (MaterialsOn && SunValid && World_Redirect() && RenderStates[D3DRS_ALPHABLENDENABLE] == 0 && c.fall[0].x == 0.0f &&
+		particle_kind == 0 && !rock && Textures[0] != nullptr && Textures[0]->GetType() == D3DRTYPE_TEXTURE &&
+		c.stage_color[0].x > 1 && (StageStates[0][D3DTSS_TEXCOORDINDEX] >> 16) == 0) {
+		const Texture *t = static_cast<const Texture *>(Textures[0]);
+		if (Materials_Active(true, t->Roughness >= 0.0f) && t->Tree <= 0 && !t->Water && !t->Fall && t->Sky == 0 && !t->Halo &&
+			!t->Glow && !t->SelfLit && !t->Crystal) {
+			float sun[3];
+			for (int j = 0; j < 3; ++j) {		// world -> camera (D3D row vectors: rotation part of the view matrix)
+				sun[j] = SunDirection[0] * view.m[0][j] + SunDirection[1] * view.m[1][j] + SunDirection[2] * view.m[2][j];
+			}
+			c.material = { t->Roughness, t->Metalness, MATERIAL_STRENGTH, 0.0f };
+			c.material_sun = { sun[0], sun[1], sun[2], 0.0f };
+			c.material_sun_color = { SunColor[0], SunColor[1], SunColor[2], 0.0f };
+		}
+	}
 	if (!Debug_Draw()) {
 		const bool other_camera = HaveWorldCamera && memcmp(&view, &WorldView, sizeof(D3DMATRIX)) != 0;
 		c.ps_flags.w |= Shadow_Receiver_Flags(other_camera, particle_kind != 0 || sky_draw != 0 || fall != nullptr);

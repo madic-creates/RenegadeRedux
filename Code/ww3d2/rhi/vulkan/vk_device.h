@@ -128,6 +128,8 @@ public:
 	GpuImage *Get_Gpu_Image(void) { return &Gpu; }
 	void Mark_Dirty(void) { Dirty = true; }
 	uint32_t SurfaceClass = 0;	// RT_SURFACE_* from the file name (SetTextureName): glossy reflections
+	float Roughness = -1.0f;	// generated material (HDTextures::Find_Material, SetTextureName): < 0 none; ffp.frag's sun highlight
+	float Metalness = 0.0f;
 
 	// Makes sure the GPU image exists and holds the current CPU contents (main thread, outside rendering).
 	void Prepare_For_Sampling(void);
@@ -886,6 +888,8 @@ private:
 	};
 	struct GrassTriangle { float P[9]; };
 	bool GrassOn = false;
+	bool MaterialsOn = false;		// RhiEnhancement::MATERIALS / OPENW3D_MATERIALS: generated materials in shading (vk_materials.h)
+	unsigned MaterialTextures = 0;	// textures named so far that have a generated material (logged)
 	float GroundDetail = 0.0f;		// OPENW3D_GROUND_DETAIL: strength of the fine detail on soil and rock up close
 	float GrassDensity = 30.0f;		// OPENW3D_GRASS_DENSITY: tufts per square metre
 	float GrassDistance = 110.0f;	// OPENW3D_GRASS_DISTANCE (m)

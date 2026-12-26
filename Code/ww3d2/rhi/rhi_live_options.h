@@ -77,6 +77,9 @@ constexpr uint32_t Live_Enhancement_Rebuild(RhiEnhancement which)
 		// needs storage usage, which the scene targets re-made with the histories pick up (Ensure_Scene_Targets).
 		case RhiEnhancement::SCREEN_SPACE_AO:    return REBUILD_HDR | REBUILD_HISTORY;
 		case RhiEnhancement::SHADOW_MAPS:        return REBUILD_SHADOW_MAPS;
+		// The draws read MaterialsOn (pipelines are keyed by it, ffp.frag MATERIALS); the RT reflection class of a texture is
+		// set when it is named (vk_raytrace.cpp Rt_Material_Surface), so the game names the textures again.
+		case RhiEnhancement::MATERIALS:          return REBUILD_FLAGS | REBUILD_TEXTURES;
 		default:                                 return 0;
 	}
 }

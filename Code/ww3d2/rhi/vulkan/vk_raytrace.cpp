@@ -111,27 +111,25 @@ static uint32_t Rt_Classify_Surface(const char *name)
 }
 
 /*
-** OPENW3D_RT_MATERIALS=1 (default 0): generated materials (hdtex/build_materials.py writes
-** Data\HD\materials\materials.txt) decide which textures get glossy reflections and carry their roughness, metalness and
-** AO to rt_reflect.comp, packed into the surface word (rt_common.glsl RT_SURFACE_MATERIAL). Textures
-** without an entry, and glass (always by name: its bump map is skipped in vk_resources.cpp), keep the
+** Generated materials (hdtex/build_materials.py writes Data\HD\materials\materials.txt) decide which textures get
+** glossy reflections and carry their roughness, metalness and AO to rt_reflect.comp, packed into the surface word
+** (rt_common.glsl RT_SURFACE_MATERIAL). On with RhiEnhancement::MATERIALS (MaterialsOn, which also gives the raster
+** draws their sun highlight, vk_materials.h); OPENW3D_RT_MATERIALS=0|1 overrides it for the reflections alone.
+** Textures without an entry, and glass (always by name: its bump map is skipped in vk_resources.cpp), keep the
 ** name heuristic above.
 */
 const uint32_t RT_SURFACE_MATERIAL = 0x80000000u;
 
-static bool Rt_Materials_On()
+static bool Rt_Materials_On(bool materials_on)
 {
-	static const bool on = [] {
-		const char *text = getenv("OPENW3D_RT_MATERIALS");
-		return text != nullptr && atoi(text) != 0;
-	}();
-	return on;
+	const char *text = getenv("OPENW3D_RT_MATERIALS");
+	return text != nullptr ? atoi(text) != 0 : materials_on;
 }
 
-static uint32_t Rt_Material_Surface(const char *name, uint32_t name_class)
+static uint32_t Rt_Material_Surface(const char *name, uint32_t name_class, bool materials_on)
 {
 	float roughness, metalness, ao;
-	if (name_class == RT_SURFACE_GLASS || !Rt_Materials_On() || !HDTextures::Find_Material(name, &roughness, &metalness, &ao)) {
+	if (name_class == RT_SURFACE_GLASS || !Rt_Materials_On(materials_on) || !HDTextures::Find_Material(name, &roughness, &metalness, &ao)) {
 		return name_class;
 	}
 	// Conservative: only smooth surfaces reflect; a rough map switches the name's guess off.
@@ -1646,7 +1644,20 @@ void Device::SetDrawLighting(RhiDrawLighting lighting)
 void Device::SetTextureName(RhiBaseTexture *texture, const char *name)
 {
 	if (texture != nullptr && texture->GetType() == D3DRTYPE_TEXTURE) {
-		static_cast<Texture *>(texture)->SurfaceClass = Rt_Material_Surface(name, Rt_Classify_Surface(name));
+		Texture *material_texture = static_cast<Texture *>(texture);
+		const uint32_t name_class = Rt_Classify_Surface(name);
+		material_texture->SurfaceClass = Rt_Material_Surface(name, name_class, MaterialsOn);
+		// The sun highlight of the raster draws (ffp.frag MATERIALS): kept whatever the option, the draw reads MaterialsOn.
+		// Glass keeps none (its look is the reflection's).
+		float roughness = -1.0f, metalness = 0.0f, ao = 1.0f;
+		if (name == nullptr || name_class == RT_SURFACE_GLASS || !HDTextures::Find_Material(name, &roughness, &metalness, &ao)) {
+			roughness = -1.0f;
+			metalness = 0.0f;
+		} else if (++MaterialTextures == 1 || MaterialTextures % 100 == 0) {
+			Log("Materials: %u textures named with a generated material (sun highlight %s)%c", MaterialTextures, MaterialsOn ? "on" : "off", 10);
+		}
+		material_texture->Roughness = roughness;
+		material_texture->Metalness = metalness;
 		static_cast<Texture *>(texture)->Glow = Rt_Is_Glow_Name(name);
 		std::string &lower = static_cast<Texture *>(texture)->Name;
 		lower = name != nullptr ? name : "";

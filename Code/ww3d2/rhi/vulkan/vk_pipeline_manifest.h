@@ -181,6 +181,7 @@ enum : uint32_t {
 	FFP_ROCK = 256,
 	FFP_LEAN = 512,
 	FFP_SHADOW_MAPS = 1024,
+	FFP_MATERIALS = 2048,		// generated materials (ffp.frag specialization constant 1)
 };
 
 inline uint64_t Ffp_Pipeline_Key(const FfpPipelineDesc &desc)

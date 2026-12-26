@@ -261,6 +261,10 @@ bool Device::Rebuild_Shadow_Maps(RhiApplyResult &result)
 
 void Device::Read_Surface_Flags(void)
 {
+	MaterialsOn = Rhi_Get_Enhancement(RhiEnhancement::MATERIALS);
+	if (const char *materials = getenv("OPENW3D_MATERIALS")) {
+		MaterialsOn = atoi(materials) != 0;
+	}
 	BumpStrength = Rhi_Get_Enhancement(RhiEnhancement::BUMP_MAPS) ? 1.0f : 0.0f;
 	if (const char *bump = getenv("OPENW3D_BUMP")) {
 		BumpStrength = std::min(std::max(float(atof(bump)), 0.0f), 4.0f);
