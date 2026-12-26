@@ -448,6 +448,7 @@ void Device::Save_Pipeline_Cache(void)
 	bool ok = fwrite(data.data(), 1, size, f) == size;
 	ok = (fclose(f) == 0) && ok;
 	if (ok && MoveFileExA(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+		PipelineCacheSize = size;
 		Log("Pipeline cache saved: %zu KB, %u pipelines built this session in %.1f ms%c",
 			size / 1024, PipelineBuilds, PipelineBuildMs, 10);
 	} else {
@@ -577,8 +578,11 @@ void Device::Finish_Pipeline_Prebuild(bool wait)
 		PrebuildBuilt.load(), PrebuildFailed.load(),
 		std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - PrebuildStart).count(),
 		PrebuildCpuUs.load() / 1000.0, (unsigned long long)FrameNumber, PrebuildCancel ? ", cancelled" : "", 10);
-	if (!PrebuildCancel && PrebuildBuilt != 0) {
-		Save_Pipeline_Cache();		// the next session starts warm even if it never draws these
+	// Save if the workers compiled anything new, so the next session starts warm even if it never draws these.
+	size_t size = 0;
+	if (!PrebuildCancel && PrebuildBuilt != 0 && vkGetPipelineCacheData(Dev, PipelineCache, &size, nullptr) == VK_SUCCESS
+		&& size != PipelineCacheSize) {
+		Save_Pipeline_Cache();
 	}
 }
 
@@ -650,6 +654,8 @@ bool Device::Create_Draw_Resources(void)
 		cache_data.clear();
 	}
 	Log("Pipeline cache: %s (%zu KB)%c", cache_data.empty() ? "empty" : "loaded from disk", cache_data.size() / 1024, 10);
+	PipelineCacheSize = 0;
+	vkGetPipelineCacheData(Dev, PipelineCache, &PipelineCacheSize, nullptr);
 	PipelineBuilds = PipelineBuildsSeen = PipelineBuildsSaved = PipelineQuietFrames = 0;
 	PipelineBuildMs = 0.0;
 	Load_Pipeline_Manifest(Manifest);

@@ -1344,6 +1344,7 @@ private:
 	std::atomic<uint64_t> PrebuildCpuUs{ 0 };
 	std::chrono::steady_clock::time_point PrebuildStart;
 	std::string PrebuildLevel;		// the level the last prebuild was started for
+	size_t PipelineCacheSize = 0;	// cache data size when loaded or last saved: a prebuild that compiled nothing new keeps it
 	void Start_Pipeline_Prebuild(void);
 	void Prebuild_Worker(void);
 	void Finish_Pipeline_Prebuild(bool wait);	// joins the workers once done (or at once, cancelling, with wait)
