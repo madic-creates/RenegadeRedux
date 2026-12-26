@@ -456,7 +456,10 @@ void Device::Shadow_Record_Caster(VkDeviceSize vertex_offset, uint32_t first_ind
 	caster.VertexBase = vertex_base;
 	caster.Stride = StreamStride;
 	caster.IndexType = index_type;
-	caster.Dynamic = (Stream != nullptr && (Stream->Desc.Usage & D3DUSAGE_DYNAMIC) != 0) || DrawLighting == RhiDrawLighting::DYNAMIC;
+	// Units (characters, vehicles, doors) are dynamic casters; level geometry lit at run time is static, as in the RT scene
+	// (vk_rt_instance.h Rt_Instance_Class).
+	const bool transient = Stream != nullptr && (Stream->Desc.Usage & D3DUSAGE_DYNAMIC) != 0;
+	caster.Dynamic = transient || (DrawLighting == RhiDrawLighting::DYNAMIC && !DrawLevel);
 	caster.World = Transforms[D3DTS_WORLD];
 	if (!caster.Dynamic && RenderStates[D3DRS_ALPHATESTENABLE] == 0 &&
 		Shadow_Keep_Static(vertex_begin, num_vertices, min_index, start_index, index_count)) {
