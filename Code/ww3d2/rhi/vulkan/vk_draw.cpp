@@ -506,10 +506,7 @@ bool Device::Create_Draw_Resources(void)
 	module_info.codeSize = sizeof(ffp_pn_tese_spv);
 	module_info.pCode = ffp_pn_tese_spv;
 	vkCreateShaderModule(Dev, &module_info, nullptr, &PnEvalShader);
-	SmoothSilhouettes = Rhi_Get_Enhancement(RhiEnhancement::SMOOTH_SILHOUETTES);
-	if (const char *pn = getenv("OPENW3D_PN")) {
-		SmoothSilhouettes = atoi(pn) != 0;
-	}
+	Read_Option_Flags();		// (vk_options.cpp) smooth silhouettes, filmic; the RT part once its resources exist
 	Log("Smooth silhouettes (PN triangles): %s%c", SmoothSilhouettes ? "on" : "off", 10);
 
 	VkPipelineCacheCreateInfo cache_info = { VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO };
@@ -611,6 +608,7 @@ bool Device::Create_Draw_Resources(void)
 	if (!Create_Post_Resources()) {
 		return false;
 	}
+	AppliedOptions = Rhi_Current_Option_State();		// what a live apply compares with (vk_options.cpp)
 	// Where the rings and staging buffers landed, with the heap budgets after the feature resources above.
 	for (unsigned i = 0; i < FRAME_COUNT; ++i) {
 		char what[32];
@@ -653,17 +651,17 @@ void Device::Destroy_Draw_Resources(void)
 	Destroy_Traces();
 	if (ParticleDepth.Image) {
 		if (ParticleDepth.View) vkDestroyImageView(Dev, ParticleDepth.View, nullptr);
-		vmaDestroyImage(Allocator, ParticleDepth.Image, ParticleDepth.Allocation);
+		Destroy_Vma_Image(ParticleDepth.Image, ParticleDepth.Allocation);
 		ParticleDepth = GpuImage();
 	}
 	if (FlatNormal.Image) {
 		if (FlatNormal.View) vkDestroyImageView(Dev, FlatNormal.View, nullptr);
-		vmaDestroyImage(Allocator, FlatNormal.Image, FlatNormal.Allocation);
+		Destroy_Vma_Image(FlatNormal.Image, FlatNormal.Allocation);
 		FlatNormal = GpuImage();
 	}
 	if (DummyTexture.Image) {
 		if (DummyTexture.View) vkDestroyImageView(Dev, DummyTexture.View, nullptr);
-		vmaDestroyImage(Allocator, DummyTexture.Image, DummyTexture.Allocation);
+		Destroy_Vma_Image(DummyTexture.Image, DummyTexture.Allocation);
 		DummyTexture = GpuImage();
 	}
 	if (DefaultAttributes) {

@@ -67,12 +67,21 @@ struct HdrConstants
 
 } // namespace
 
+void Device::Read_Filmic_Flag(void)
+{
+	FilmicOn = Rhi_Get_Enhancement(RhiEnhancement::FILMIC);
+	if (const char *filmic = getenv("OPENW3D_FILMIC")) {
+		FilmicOn = atoi(filmic) != 0;
+	}
+}
+
 bool Device::Create_Hdr_Resources(void)
 {
 	HdrOn = Rhi_Get_Enhancement(RhiEnhancement::HDR);
 	if (const char *hdr = getenv("OPENW3D_HDR")) {
 		HdrOn = atoi(hdr) != 0;
 	}
+	Read_Filmic_Flag();		// also with HDR off, so turning HDR on live later finds it
 	if (!HdrOn) {
 		return true;
 	}
@@ -80,10 +89,6 @@ bool Device::Create_Hdr_Resources(void)
 	HdrBloomThreshold = Env_Float("OPENW3D_BLOOM_THRESHOLD", HdrBloomThreshold, 0.0f, 8.0f);
 	HdrShoulder = Env_Float("OPENW3D_HDR_SHOULDER", HdrShoulder, 0.0f, 0.99f);
 	HdrExposure = Env_Float("OPENW3D_HDR_EXPOSURE", HdrExposure, 0.1f, 8.0f);
-	FilmicOn = Rhi_Get_Enhancement(RhiEnhancement::FILMIC);
-	if (const char *filmic = getenv("OPENW3D_FILMIC")) {
-		FilmicOn = atoi(filmic) != 0;
-	}
 	FilmicSaturation = Env_Float("OPENW3D_GRADE_SATURATION", -1.0f, -1.0f, 2.0f);
 	FilmicContrast = Env_Float("OPENW3D_GRADE_CONTRAST", -1.0f, -1.0f, 2.0f);
 	FilmicLevel.assign(1, '\x01');		// no level matches: the first frame picks the grade

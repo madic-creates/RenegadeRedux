@@ -1696,6 +1696,14 @@ static StringClass	_FrameCapturePath;
 static bool				_FrameCapturePending = false;
 static bool				_FrameCaptureSucceeded = false;
 
+void DX8Wrapper::Apply_Options(RhiApplyResult &result)
+{
+	result = {};
+	if (D3DDevice != nullptr) {
+		D3DDevice->ApplyOptions(result);
+	}
+}
+
 void DX8Wrapper::Request_Frame_Capture(const char *tga_path)
 {
 	_FrameCapturePath = tga_path;

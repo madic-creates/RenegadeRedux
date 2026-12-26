@@ -44,9 +44,14 @@ bool Rhi_Is_Dlaa_Name(const char *name)
 	return name != nullptr && _stricmp(name, "dlaa") == 0;
 }
 
+bool Rhi_Get_Dlaa(void)
+{
+	return Dlaa || Rhi_Is_Dlaa_Name(getenv("OPENW3D_UPSCALER"));
+}
+
 float Rhi_Get_Render_Scale(void)
 {
-	if (Dlaa || Rhi_Is_Dlaa_Name(getenv("OPENW3D_UPSCALER"))) {
+	if (Rhi_Get_Dlaa()) {
 		return 1.0f;	// DLSS at full resolution runs as DLAA
 	}
 	const char *env = getenv("OPENW3D_RENDER_SCALE");
@@ -128,6 +133,25 @@ RhiUpscaler Rhi_Get_Upscaler(void)
 		return upscaler;
 	}
 	return Upscaler;
+}
+
+RhiOptionState Rhi_Current_Option_State(void)
+{
+	RhiOptionState state = {};
+	for (int e = 0; e < int(RhiEnhancement::COUNT); e++) {
+		state.enhancement[e] = Rhi_Get_Enhancement(RhiEnhancement(e));
+	}
+	state.fog_quality = Rhi_Get_Volumetric_Fog_Quality();
+	state.rt_shadows = Rhi_Get_Ray_Traced_Shadows();
+	state.rt_ao = Rhi_Get_Ray_Traced_AO();
+	state.rt_reflections = Rhi_Get_Ray_Traced_Reflections();
+	state.rt_gi = Rhi_Get_Ray_Traced_GI();
+	state.rt_relight = Rhi_Get_Ray_Traced_Relight();
+	state.rt_ao_strength = Rhi_Get_Ray_Traced_AO_Strength();
+	state.upscaler = int(Rhi_Get_Upscaler());
+	state.render_scale = Rhi_Get_Render_Scale();
+	state.dlaa = Rhi_Get_Dlaa();
+	return state;
 }
 
 #include "vulkan/vk_reflex.h"

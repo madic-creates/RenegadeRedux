@@ -360,13 +360,13 @@ void Device::Destroy_Grass_Resources(void)
 	if (GrassHeight.Image) {
 		if (GrassHeight.View) vkDestroyImageView(Dev, GrassHeight.View, nullptr);
 		if (GrassHeight.AttachmentView && GrassHeight.AttachmentView != GrassHeight.View) vkDestroyImageView(Dev, GrassHeight.AttachmentView, nullptr);
-		vmaDestroyImage(Allocator, GrassHeight.Image, GrassHeight.Allocation);
+		Destroy_Vma_Image(GrassHeight.Image, GrassHeight.Allocation);
 		GrassHeight = GpuImage();
 	}
 	if (TibMap.Image) {
 		if (TibMap.View) vkDestroyImageView(Dev, TibMap.View, nullptr);
 		if (TibMap.AttachmentView && TibMap.AttachmentView != TibMap.View) vkDestroyImageView(Dev, TibMap.AttachmentView, nullptr);
-		vmaDestroyImage(Allocator, TibMap.Image, TibMap.Allocation);
+		Destroy_Vma_Image(TibMap.Image, TibMap.Allocation);
 		TibMap = GpuImage();
 	}
 	for (auto &entry : GrassPipelines) {

@@ -254,7 +254,7 @@ void Device::Destroy_Traces(void)
 	for (GpuImage *image : { &s.Atlas, &s.TrampleImage }) {
 		if (image->Image != VK_NULL_HANDLE) {
 			if (image->View) vkDestroyImageView(Dev, image->View, nullptr);
-			vmaDestroyImage(Allocator, image->Image, image->Allocation);
+			Destroy_Vma_Image(image->Image, image->Allocation);
 		}
 	}
 	delete TraceData;

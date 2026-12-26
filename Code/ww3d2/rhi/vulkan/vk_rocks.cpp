@@ -127,7 +127,7 @@ void Device::Destroy_Rock_Resources(void)
 	if (map.Image != VK_NULL_HANDLE) {
 		if (map.View) vkDestroyImageView(Dev, map.View, nullptr);
 		if (map.AttachmentView && map.AttachmentView != map.View) vkDestroyImageView(Dev, map.AttachmentView, nullptr);
-		vmaDestroyImage(Allocator, map.Image, map.Allocation);
+		Destroy_Vma_Image(map.Image, map.Allocation);
 	}
 	if (Rocks->Shader != VK_NULL_HANDLE) {
 		vkDestroyShaderModule(Dev, Rocks->Shader, nullptr);

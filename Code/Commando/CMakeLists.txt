@@ -74,6 +74,8 @@ set(COMMANDO_SRC
     gamemode.h
     init.cpp
     init.h
+    liveoptions.cpp
+    liveoptions.h
     mainloop.cpp
     mainloop.h
     rendercapture.cpp

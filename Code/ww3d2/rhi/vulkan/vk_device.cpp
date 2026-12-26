@@ -893,13 +893,21 @@ void Device::Flush_And_Wait(void)
 	Begin_Frame();
 }
 
+void Device::Destroy_Vma_Image(VkImage image, VmaAllocation allocation)
+{
+	if (image != VK_NULL_HANDLE) {
+		vmaDestroyImage(Allocator, image, allocation);
+		--LiveImages;
+	}
+}
+
 void Device::Release_Deferred(Frame &frame)
 {
 	std::lock_guard<std::mutex> lock(DeferredMutex);
 	for (GpuImage &image : frame.DeferredImages) {
 		if (image.AttachmentView) vkDestroyImageView(Dev, image.AttachmentView, nullptr);
 		if (image.View) vkDestroyImageView(Dev, image.View, nullptr);
-		if (image.Image) vmaDestroyImage(Allocator, image.Image, image.Allocation);
+		if (image.Image) Destroy_Vma_Image(image.Image, image.Allocation);
 	}
 	frame.DeferredImages.clear();
 	for (auto &buffer : frame.DeferredBuffers) {
@@ -971,6 +979,7 @@ bool Device::Create_Image(GpuImage &image, VkFormat format, unsigned width, unsi
 		image = GpuImage();
 		return false;
 	}
+	++LiveImages;
 	image.Format = format;
 	image.Width = info.extent.width;
 	image.Height = info.extent.height;

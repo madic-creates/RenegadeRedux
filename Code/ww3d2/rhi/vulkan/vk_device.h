@@ -24,6 +24,7 @@
 #include "vk_rt_defaults.h"
 
 #include <chrono>
+#include <atomic>
 #include <mutex>
 #include <list>
 #include <array>
@@ -347,6 +348,25 @@ public:
 	VmaAllocator Get_Allocator(void) const { return Allocator; }
 	bool Create_Image(GpuImage &image, VkFormat format, unsigned width, unsigned height, unsigned levels, VkImageUsageFlags usage);
 	void Destroy_Image_Deferred(GpuImage &image);
+	// vmaDestroyImage for an image made by Create_Image (immediately; the GPU must be done with it), counted.
+	void Destroy_Vma_Image(VkImage image, VmaAllocation allocation);
+	std::atomic<int> LiveImages{0};		// images made by Create_Image and not destroyed yet (live options leak check)
+
+	/*
+	** Live graphics options (vk_options.cpp, docs/specs/live-graphics-options.md)
+	*/
+	void ApplyOptions(RhiApplyResult &result) override { Apply_Options(result); }
+	uint32_t PendingOptionsRebuild() const override { return Live_Rebuild_Set(AppliedOptions, Rhi_Current_Option_State(), RayTracingSupported); }
+	void Apply_Options(RhiApplyResult &result);
+	// The cached option flags and strengths that need no resources of their own (smooth silhouettes, filmic,
+	// the RT switches and strengths, RtEnabled), each followed by its environment override as at creation.
+	void Read_Option_Flags(void);
+	void Read_Rt_Option_Flags(void);		// part of it, also called by Create_Rt_Resources
+	void Read_Filmic_Flag(void);			// part of it, also called by Create_Hdr_Resources (even with HDR off)
+	bool Rt_Enabled_Wanted(void) const;		// RtEnabled from the current flags
+	// Temporal histories and the world pass targets start over (they are re-created by their Ensure checks).
+	void Invalidate_Histories(void);
+	RhiOptionState AppliedOptions = {};		// what the resources were made for (end of Create_Draw_Resources, each apply)
 	// Copies CPU data into a GPU image level (recorded into the upload command buffer).
 	void Upload_Level(GpuImage &image, unsigned level, D3DFORMAT format, const uint8_t *bits, unsigned pitch, unsigned width, unsigned height);
 	bool Is_Main_Thread(void) const;

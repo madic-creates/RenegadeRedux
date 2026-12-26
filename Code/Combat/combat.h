@@ -348,4 +348,10 @@ private:
 
 };
 
+class WideStringClass;
+
+// One frame with only this text in the middle of a black screen (before the level unloads, before graphics options
+// are applied).
+void	Draw_Wait_Message( const WideStringClass &text );
+
 #endif

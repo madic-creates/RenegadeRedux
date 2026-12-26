@@ -24,6 +24,7 @@
 //
 
 #include "useroptions.h"
+#include "liveoptions.h"
 #include "language.h"
 
 #include "_globals.h"
@@ -273,6 +274,10 @@ cUserOptions::ParseResult cUserOptions::Parse_Command_Line(int argc, char *argv[
 		PhysicsSceneClass::Set_Max_LOD_Detail(MaxLodDetail.Get() != 0);
 		DecalMeshClass::Set_Lit_Decals(LitDecals.Get() != 0);
 		HDTextures::Set_Default_Enabled(HDTexturesOption.Get() != 0);	// --hd-textures / OPENW3D_HD_TEXTURES win
+		// Tests (rrtest.py live-check): start values as if the INI held them, "Key=value[,...]"; flags below still win.
+		if (const char *init = getenv("OPENW3D_TEST_OPTION_INIT")) {
+			LiveOptions::Set_Options_From_Text(init);
+		}
 	}
 
 	//

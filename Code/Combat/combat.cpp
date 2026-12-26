@@ -549,22 +549,19 @@ void	CombatManager::Post_Load_Level( void )
 **
 */
 
-void	CombatManager::Unload_Level( void )
+/*
+** One frame with nothing but this text, green, in the middle of a black screen: shown before something that holds
+** the main thread for a while (unloading a level, applying graphics options).
+*/
+void	Draw_Wait_Message( const WideStringClass &text )
 {
-	TransientLights::Reset();
-	DebrisManager::Reset();
-	if (DX8Wrapper::_Get_D3D_Device8() != nullptr) {
-		DX8Wrapper::_Get_D3D_Device8()->LevelChanged();
-	}
-	// Display please wait screen.....
 	Render2DSentenceClass backdropText;
 	backdropText.Set_Texture_Size_Hint( 256 );
 	FontCharsClass *font	= StyleMgrClass::Peek_Font( StyleMgrClass::FONT_INGAME_BIG_TXT );
 	if (font != nullptr) {
 		backdropText.Set_Font( font );
-		WideStringClass wide_str = TRANSLATE( IDS_MP_LOADING );
-		backdropText.Build_Sentence( wide_str );
-		Vector2 extents = backdropText.Get_Text_Extents( wide_str );
+		backdropText.Build_Sentence( text );
+		Vector2 extents = backdropText.Get_Text_Extents( text );
 		float x = (Render2DClass::Get_Screen_Resolution().Right - extents.X) / 2.0f;
 		float y = (Render2DClass::Get_Screen_Resolution().Bottom - extents.Y) / 2.0f;
 		backdropText.Set_Location( Vector2( WWMath::Trunc(x), WWMath::Trunc(y) ) );
@@ -573,6 +570,17 @@ void	CombatManager::Unload_Level( void )
 		backdropText.Render();
 		WW3D::End_Render();
 	}
+}
+
+void	CombatManager::Unload_Level( void )
+{
+	TransientLights::Reset();
+	DebrisManager::Reset();
+	if (DX8Wrapper::_Get_D3D_Device8() != nullptr) {
+		DX8Wrapper::_Get_D3D_Device8()->LevelChanged();
+	}
+	// Display please wait screen.....
+	Draw_Wait_Message( TRANSLATE( IDS_MP_LOADING ) );
 
 	WWLOG_PREPARE_TIME_AND_MEMORY("Unload level");
 

@@ -426,10 +426,8 @@ bool Device::Create_Rt_Resources(void)
 	}
 	const char *debug = getenv("OPENW3D_RT_DEBUG");
 	RtDebugView = debug != nullptr ? atoi(debug) : 0;
-	// Video options (Rhi_Set_Ray_Traced_*), overridden by the environment.
-	const char *shadows = getenv("OPENW3D_RT_SHADOWS");
-	RtShadowMode = shadows != nullptr ? atoi(shadows) : (Rhi_Get_Ray_Traced_Shadows() ? 1 : 0);
-	RtAoStrength = Rhi_Get_Ray_Traced_AO() ? Rt_Ao_Strength(Rhi_Get_Ray_Traced_AO_Strength()) : 0.0f;
+	// Video options (Rhi_Set_Ray_Traced_*), overridden by the environment (also re-read by a live apply).
+	Read_Rt_Option_Flags();
 	RtShadowDebug = getenv("OPENW3D_RT_SHADOW_DEBUG") ? atoi(getenv("OPENW3D_RT_SHADOW_DEBUG")) : 0;
 	auto env_float = [](const char *name, float value, float low, float high) {
 		const char *text = getenv(name);
@@ -442,38 +440,16 @@ bool Device::Create_Rt_Resources(void)
 	RtGlossy = env_int("OPENW3D_RT_GLOSSY", 1, 0, 1) != 0;
 	RtShadowStrength = env_float("OPENW3D_RT_SHADOW_STRENGTH", RtShadowStrength, 0.0f, 1.0f);
 	RtLocalShadowStrength = env_float("OPENW3D_RT_LOCAL_SHADOWS", RtLocalShadowStrength, 0.0f, 1.0f);
-	const char *ao = getenv("OPENW3D_RT_AO");
-	if (ao != nullptr) {
-		// 1 = on at the default strength, or the strength itself (0..1); OPENW3D_RT_AO_STRENGTH sets any strength
-		const float value = float(atof(ao));
-		RtAoStrength = value >= 1.0f ? RT_AO_STRENGTH : std::max(value, 0.0f);	// 0 = off
-	}
-	if (RtAoStrength > 0.0f) {
-		RtAoStrength = env_float("OPENW3D_RT_AO_STRENGTH", RtAoStrength, 0.0f, RT_AO_STRENGTH_MAX);
-	}
 	RtAoRadius = env_float("OPENW3D_RT_AO_RADIUS", RtAoRadius, 0.1f, 20.0f);
 	RtAoFloor = env_float("OPENW3D_RT_AO_FLOOR", RtAoFloor, 0.0f, 1.0f);
 	RtAoFalloff = env_float("OPENW3D_RT_AO_FALLOFF", RtAoFalloff, 1.0f, 8.0f);
 	RtShadowSamples = env_int("OPENW3D_RT_SHADOW_SAMPLES", RtShadowSamples, 1, 16);
 	RtAoSamples = env_int("OPENW3D_RT_AO_SAMPLES", 0, 0, 32);	// 0: Rt_Ao_Samples picks by the upscaler
-	RtReflectStrength = Rhi_Get_Ray_Traced_Reflections() ? 1.0f : 0.0f;
-	const char *reflections = getenv("OPENW3D_RT_REFLECTIONS");
-	if (reflections != nullptr) {
-		RtReflectStrength = std::min(std::max(float(atof(reflections)), 0.0f), 2.0f);	// 0 off, 1 default strength
-	}
 	RtReflectDebug = env_int("OPENW3D_RT_REFLECT_DEBUG", 0, 0, 2);
-	RtGiStrength = Rhi_Get_Ray_Traced_GI() ? RT_GI_STRENGTH : 0.0f;
-	if (const char *gi = getenv("OPENW3D_RT_GI")) {
-		RtGiStrength = std::min(std::max(float(atof(gi)), 0.0f), 2.0f);	// 0 off, 1 full replacement of the ambient term
-	}
 	// (a temporal upscaler averages the noise of fewer rays)
 	RtGiSamples = Rt_Gi_Samples(Rhi_Get_Upscaler() != RhiUpscaler::NONE, env_int("OPENW3D_RT_GI_SAMPLES", 0, 0, 32));
 	RtGiRange = env_float("OPENW3D_RT_GI_RANGE", RtGiRange, 1.0f, 200.0f);
 	RtGiDebug = env_int("OPENW3D_RT_GI_DEBUG", 0, 0, 2);
-	RtRelightStrength = Rhi_Get_Ray_Traced_Relight() ? RT_RELIGHT_STRENGTH : 0.0f;
-	if (const char *relight = getenv("OPENW3D_RT_RELIGHT")) {
-		RtRelightStrength = std::min(std::max(float(atof(relight)), 0.0f), 1.0f);	// 0 off, 1 the bake fully replaced
-	}
 	RtRelightSamples = Rt_Relight_Samples(Rhi_Get_Upscaler() != RhiUpscaler::NONE, env_int("OPENW3D_RT_RELIGHT_SAMPLES", 0, 0, 32));
 	RtRelightDebug = env_int("OPENW3D_RT_RELIGHT_DEBUG", 0, 0, 4);
 	// Surface detail on prelit geometry comes with the bump map option (with or without relighting).
@@ -567,11 +543,48 @@ bool Device::Create_Rt_Resources(void)
 	if (const char *idle = getenv("OPENW3D_RT_IDLE_SKIP")) {
 		RtIdleSkip = atoi(idle) != 0;
 	}
-	RtEnabled = WaterOn || EmissiveLightsOn || DynamicLightsOn || SoftParticles || VolumetricOn || SmokeOn || RtDebugView != 0 || Rt_Lighting_On() || Rt_Reflections_On() || Rt_Gi_On() || Rt_Relight_On();
+	RtEnabled = Rt_Enabled_Wanted();
 	Log("RT: scene %s; shadows %d (%d rays, strength %.2f, local lights %.2f), AO %.2f (%d rays, %d with a temporal upscaler, %.1f m, falloff %.1f, floor %.2f), denoise %d, reflections %.2f, indirect %.2f (%d rays, %.0f m)%c", RtEnabled ? "on" : "off (no ray traced pass enabled)",
 		RtShadowMode, RtShadowSamples, RtShadowStrength, RtShadowMode != 0 ? RtLocalShadowStrength : 0.0f, RtAoStrength, Rt_Ao_Samples(false, RtAoSamples), Rt_Ao_Samples(true, RtAoSamples), RtAoRadius, RtAoFalloff, RtAoFloor, RtDenoisePasses, RtReflectStrength, RtGiStrength, RtGiSamples, RtGiRange, 10);
 	Log("RT: level relighting %.2f (%d bounce rays, surface detail %.1f)%c", RtRelightStrength, RtRelightSamples, RtRelightBump, 10);
 	return true;
+}
+
+// The RT switches and strengths from the video options, each overridden by its environment variable.
+void Device::Read_Rt_Option_Flags(void)
+{
+	const char *shadows = getenv("OPENW3D_RT_SHADOWS");
+	RtShadowMode = shadows != nullptr ? atoi(shadows) : (Rhi_Get_Ray_Traced_Shadows() ? 1 : 0);
+	RtAoStrength = Rhi_Get_Ray_Traced_AO() ? Rt_Ao_Strength(Rhi_Get_Ray_Traced_AO_Strength()) : 0.0f;
+	if (const char *ao = getenv("OPENW3D_RT_AO")) {
+		// 1 = on at the default strength, or the strength itself (0..1); OPENW3D_RT_AO_STRENGTH sets any strength
+		const float value = float(atof(ao));
+		RtAoStrength = value >= 1.0f ? RT_AO_STRENGTH : std::max(value, 0.0f);	// 0 = off
+	}
+	if (RtAoStrength > 0.0f) {
+		if (const char *strength = getenv("OPENW3D_RT_AO_STRENGTH")) {
+			RtAoStrength = std::min(std::max(float(atof(strength)), 0.0f), RT_AO_STRENGTH_MAX);
+		}
+	}
+	RtReflectStrength = Rhi_Get_Ray_Traced_Reflections() ? 1.0f : 0.0f;
+	if (const char *reflections = getenv("OPENW3D_RT_REFLECTIONS")) {
+		RtReflectStrength = std::min(std::max(float(atof(reflections)), 0.0f), 2.0f);	// 0 off, 1 default strength
+	}
+	RtGiStrength = Rhi_Get_Ray_Traced_GI() ? RT_GI_STRENGTH : 0.0f;
+	if (const char *gi = getenv("OPENW3D_RT_GI")) {
+		RtGiStrength = std::min(std::max(float(atof(gi)), 0.0f), 2.0f);	// 0 off, 1 full replacement of the ambient term
+	}
+	RtRelightStrength = Rhi_Get_Ray_Traced_Relight() ? RT_RELIGHT_STRENGTH : 0.0f;
+	if (const char *relight = getenv("OPENW3D_RT_RELIGHT")) {
+		RtRelightStrength = std::min(std::max(float(atof(relight)), 0.0f), 1.0f);	// 0 off, 1 the bake fully replaced
+	}
+}
+
+// Whether any pass traces rays with the current flags (the scene is only built then).
+bool Device::Rt_Enabled_Wanted(void) const
+{
+	return WaterOn || EmissiveLightsOn || DynamicLightsOn || SoftParticles || VolumetricOn || SmokeOn || RtDebugView != 0 ||
+		Rt_Lighting_On() || Rt_Reflections_On() || Rt_Gi_On() || Rt_Relight_On();
 }
 
 void Device::Destroy_Rt_Resources(void)

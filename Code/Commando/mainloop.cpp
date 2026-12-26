@@ -70,6 +70,7 @@
 #include "gamespyadmin.h"
 #include "demosupport.h"
 #include "GameSpy_QnR.h"
+#include "liveoptions.h"
 #include "dlgconfigvideotab.h"
 #include "dx8wrapper.h"
 #include "localtext.h"
@@ -162,6 +163,7 @@ void _Game_Main_Loop_Loop(void)
    MenuTour::Begin_Frame();	// tests only
    GameLanguage::Apply_Request();	// OpenW3D: language chosen in the options
    DlgConfigVideoTabClass::Apply_Pending_Resolution();	// OpenW3D: resolution chosen in the options
+   LiveOptions::Apply_Pending();	// OpenW3D: graphics options changed in the options (or by the test hook)
    OptionNotes::Think();
    Rhi_Reflex_Simulation_Start();	// NVIDIA Reflex: latency sleep before input is read
    TimeManager::Update();

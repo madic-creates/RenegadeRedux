@@ -26,6 +26,7 @@
 #include "dlgmainmenu.h"
 #include "dlgtechoptions.h"
 #include "dx8wrapper.h"
+#include "liveoptions.h"
 #include "gameinitmgr.h"
 #include "campaign.h"
 #include "savegame.h"
@@ -710,6 +711,64 @@ void Spawn_Test_Effects(void)
 }
 
 /*
+** Live graphics options (rrtest.py live-check), with OPENW3D_CAPTURE_SEQUENCE:
+** OPENW3D_CAPTURE_SEQUENCE_VIEW=1 (with --capture-views): from frame 2 the camera is fixed at the first view, HUD off.
+** OPENW3D_TEST_OPTION="<frame> <IniKey>=<value>[,<IniKey>=<value>...]": at that frame the options are set as the
+** options screen sets them (LiveOptions::Set_Option) and applied (LiveOptions::Request_Apply).
+** OPENW3D_TEST_OPTION_REPEAT="<count> <every>": after that first change, they flip back and forth 'count' times,
+** every 'every' frames (leak runs).
+*/
+static void Update_Test_Option(int frame)
+{
+	if (frame == 2 && getenv("OPENW3D_CAPTURE_SEQUENCE_VIEW") != nullptr && !ViewsFile.empty() && Load_Views_File() &&
+		!Views.empty()) {
+		HUDClass::Enable(false);
+		CombatManager::Set_First_Person(false);
+		Matrix3D tm(true);
+		tm.Look_At(Views[0].Eye, Views[0].Target, 0.0f);
+		COMBAT_CAMERA->Set_Capture_Override(tm);
+		Manifest.push_back("sequence view " + Views[0].Name);
+	}
+	static const char *spec = getenv("OPENW3D_TEST_OPTION");
+	int at = 0, used = 0;
+	if (spec == nullptr || sscanf(spec, "%d %n", &at, &used) < 1 || used == 0) {
+		return;
+	}
+	const char *changed = spec + used;
+	static std::string original;		// "Key=old,..." of the keys in the spec, from before the first change
+	int count = 0, every = 0;
+	if (const char *repeat = getenv("OPENW3D_TEST_OPTION_REPEAT")) {
+		sscanf(repeat, "%d %d", &count, &every);
+	}
+	const char *values = nullptr;
+	if (frame == at) {
+		original.clear();
+		std::string list(changed);
+		for (size_t start = 0; start < list.size();) {
+			size_t end = list.find(',', start);
+			if (end == std::string::npos) {
+				end = list.size();
+			}
+			const std::string key = list.substr(start, list.find('=', start) < end ? list.find('=', start) - start : end - start);
+			int value = 0;
+			if (LiveOptions::Get_Option(key.c_str(), value)) {
+				original += (original.empty() ? "" : ",") + key + "=" + std::to_string(value);
+			}
+			start = end + 1;
+		}
+		values = changed;
+	} else if (count > 0 && every > 0 && frame > at && (frame - at) % every == 0 && (frame - at) / every <= count) {
+		values = ((frame - at) / every) % 2 == 0 ? changed : original.c_str();
+	}
+	if (values == nullptr) {
+		return;
+	}
+	LiveOptions::Set_Options_From_Text(values);
+	LiveOptions::Request_Apply();
+	Manifest.push_back("option " + std::string(values) + " at " + std::to_string(frame));
+}
+
+/*
 ** OPENW3D_CAPTURE_BLASTS="first period name,name,..." (with OPENW3D_CAPTURE_SEQUENCE, OPENW3D_CAPTURE_EFFECTS_AT="x y"
 ** and --capture-views, whose first view is the camera): from frame 'first' on, every 'period' frames the next
 ** explosion definition goes off there; "@model" places a model or emitter instead, until the next one.
@@ -1199,6 +1258,7 @@ void RenderCaptureClass::Think(void)
 				Update_Test_Vehicle();
 				Update_Test_Blasts(StateFrames);
 				Update_Test_Fire(StateFrames);
+				Update_Test_Option(StateFrames);
 				int start = 0, count = 0, step = 1;
 				if (sscanf(sequence, "%d %d %d", &start, &count, &step) == 3 && count > 0 && step > 0) {
 					static int taken = 0;

@@ -212,6 +212,17 @@ struct RhiBlast
 	float Chunks;
 };
 
+// What a live option apply (RhiDevice::ApplyOptions) did: the RhiRebuild groups re-created and those that failed (their
+// feature was switched off), which enhancements and whether the upscaler fell back for that, and how long it took.
+struct RhiApplyResult
+{
+	uint32_t rebuilt;
+	uint32_t failed;
+	bool failed_enhancement[int(RhiEnhancement::COUNT)];
+	bool failed_upscaler;
+	float ms;
+};
+
 class RhiDevice : public RhiUnknown
 {
 public:
@@ -366,6 +377,13 @@ public:
 	// (and the blast seeds) from zero, so frame N of a level is drawn the same in every run however
 	// many menu and loading frames came before.
 	virtual void RestartFrameSequence() {}
+
+	// Live graphics options: compare the current option values (Rhi_Current_Option_State) with those the resources
+	// were made for, wait for the GPU and re-create only the affected resource groups (Live_Rebuild_Set). Called
+	// between frames on the main thread. Without a backend that supports it: nothing happens.
+	virtual void ApplyOptions(RhiApplyResult &result) { result = {}; }
+	// The RhiRebuild groups ApplyOptions would re-create now; 0 = nothing to do (no wait message needed).
+	virtual uint32_t PendingOptionsRebuild() const { return 0; }
 };
 
 /*
@@ -397,6 +415,7 @@ RhiUpscaler Rhi_Get_Upscaler(void);
 bool Rhi_Parse_Upscaler(const char *name, RhiUpscaler &upscaler);	// "dlaa" gives DLSS (see below)
 // DLAA: DLSS at the full resolution (anti-aliasing only). Forces the render scale to 1.
 void Rhi_Set_Dlaa(bool dlaa);
+bool Rhi_Get_Dlaa(void);		// set, or OPENW3D_UPSCALER=dlaa
 bool Rhi_Is_Dlaa_Name(const char *name);
 
 // NVIDIA Reflex low latency (Vulkan, through Streamline; no frame generation). 0 off, 1 on, 2 on + boost.
@@ -432,6 +451,10 @@ int Rhi_Get_Volumetric_Fog_Quality(void);
 // Read every frame; "" until a level is loaded.
 void Rhi_Set_Level_Name(const char *map_name);
 const char *Rhi_Get_Level_Name(void);
+
+// Every renderer option the live apply compares, from the Rhi_Get_* getters (so the environment overrides of render
+// scale and upscaler, which the getters apply, are included).
+RhiOptionState Rhi_Current_Option_State(void);
 
 // Creates the API entry object (Vulkan, the only backend); nullptr without a usable Vulkan 1.3 device.
 RhiInterface *Rhi_Create_Interface(void);

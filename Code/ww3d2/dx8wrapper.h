@@ -227,6 +227,10 @@ public:
 	static bool Is_Frame_Capture_Pending(void);
 	static bool Get_Last_Frame_Capture_Succeeded(void);
 
+	// Live graphics options: the device re-creates what the changed options need (RhiDevice::ApplyOptions). Between
+	// frames on the main thread; result is cleared when there is no device.
+	static void Apply_Options(RhiApplyResult &result);
+
 	// Flip until the primary buffer is visible.
 	static void Flip_To_Primary(void);
 

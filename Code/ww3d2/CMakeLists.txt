@@ -254,6 +254,7 @@ set(WW3D2_VULKAN_SRC
     rhi/vulkan/vk_draw.cpp
     rhi/vulkan/vk_fsr.cpp
     rhi/vulkan/vk_fsr.h
+    rhi/vulkan/vk_options.cpp
     rhi/vulkan/vk_format.cpp
     rhi/vulkan/vk_interface.cpp
     rhi/vulkan/vk_reference_caps.inl
