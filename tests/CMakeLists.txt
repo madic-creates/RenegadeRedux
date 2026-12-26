@@ -227,3 +227,8 @@ target_include_directories(combat_transient_lights_scale_tests PRIVATE "${code_d
 w3d_add_test(combat_debris_rules_tests
     SOURCES Combat/DebrisRulesTests.cpp)
 target_include_directories(combat_debris_rules_tests PRIVATE "${code_dir}/Combat")
+
+# Lingering smoke column of heavy explosions, Code/Combat/blasteffects.cpp (portable header).
+w3d_add_test(combat_smoke_column_tests
+    SOURCES Combat/SmokeColumnTests.cpp)
+target_include_directories(combat_smoke_column_tests PRIVATE "${code_dir}/Combat")

@@ -18,7 +18,8 @@
 
 /*
 ** The purely visual extras of an explosion (sparks, chunks, a ring of dust): what the renderer needs to know of
-** it (RhiDevice::AddBlast). Nothing here touches the game: no objects, no damage, no network traffic.
+** it (RhiDevice::AddBlast); and the lingering smoke column of heavy ones (a client-side particle emitter, smoke_column.h).
+** Nothing here touches the game: no game objects, no damage, no network traffic.
 */
 
 #ifndef BLASTEFFECTS_H
@@ -33,6 +34,9 @@ namespace BlastEffects
 
 	// Once per frame before the world is drawn: the game time.
 	void Submit(void);
+
+	// The level is unloaded: drop the lingering smoke columns.
+	void Reset(void);
 }
 
 #endif

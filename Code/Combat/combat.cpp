@@ -576,6 +576,7 @@ void	CombatManager::Unload_Level( void )
 {
 	TransientLights::Reset();
 	DebrisManager::Reset();
+	BlastEffects::Reset();
 	if (DX8Wrapper::_Get_D3D_Device8() != nullptr) {
 		DX8Wrapper::_Get_D3D_Device8()->LevelChanged();
 	}
