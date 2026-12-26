@@ -97,7 +97,7 @@ static const int DEFAULT_RT_AO_STRENGTH = 100;	// percent of the code's AO stren
 static const int DEFAULT_RT_AO = 1;	// only acts with ray queries (RtEnabled stays false without them)
 static const int DEFAULT_RT_REFLECTIONS = 0;
 static const int DEFAULT_RT_GI = 1;	// only acts with ray queries (RtEnabled stays false without them)
-static const int DEFAULT_RT_RELIGHT = 0;
+static const int DEFAULT_RT_RELIGHT = 1;	// with GI (VU-06); only acts with ray queries
 static const int DEFAULT_DEBRIS = 0;
 static const int DEFAULT_VOLUMETRIC_FOG_QUALITY = 2;
 

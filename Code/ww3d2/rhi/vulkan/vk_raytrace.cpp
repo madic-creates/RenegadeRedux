@@ -460,15 +460,15 @@ bool Device::Create_Rt_Resources(void)
 	if (const char *gi = getenv("OPENW3D_RT_GI")) {
 		RtGiStrength = std::min(std::max(float(atof(gi)), 0.0f), 2.0f);	// 0 off, 1 full replacement of the ambient term
 	}
-	RtGiSamples = env_int("OPENW3D_RT_GI_SAMPLES", RtGiSamples, 1, 32);
+	// (a temporal upscaler averages the noise of fewer rays)
+	RtGiSamples = Rt_Gi_Samples(Rhi_Get_Upscaler() != RhiUpscaler::NONE, env_int("OPENW3D_RT_GI_SAMPLES", 0, 0, 32));
 	RtGiRange = env_float("OPENW3D_RT_GI_RANGE", RtGiRange, 1.0f, 200.0f);
 	RtGiDebug = env_int("OPENW3D_RT_GI_DEBUG", 0, 0, 2);
-	RtRelightStrength = Rhi_Get_Ray_Traced_Relight() ? 1.0f : 0.0f;
+	RtRelightStrength = Rhi_Get_Ray_Traced_Relight() ? RT_RELIGHT_STRENGTH : 0.0f;
 	if (const char *relight = getenv("OPENW3D_RT_RELIGHT")) {
 		RtRelightStrength = std::min(std::max(float(atof(relight)), 0.0f), 1.0f);	// 0 off, 1 the bake fully replaced
 	}
-	// (a temporal upscaler averages the noise of fewer rays)
-	RtRelightSamples = env_int("OPENW3D_RT_RELIGHT_SAMPLES", Rhi_Get_Upscaler() != RhiUpscaler::NONE ? 2 : 4, 1, 32);
+	RtRelightSamples = Rt_Relight_Samples(Rhi_Get_Upscaler() != RhiUpscaler::NONE, env_int("OPENW3D_RT_RELIGHT_SAMPLES", 0, 0, 32));
 	RtRelightDebug = env_int("OPENW3D_RT_RELIGHT_DEBUG", 0, 0, 4);
 	// Surface detail on prelit geometry comes with the bump map option (with or without relighting).
 	RtRelightBump = env_float("OPENW3D_RT_RELIGHT_BUMP", BumpStrength > 0.0f ? 8.0f * BumpStrength : 0.0f, 0.0f, 20.0f);

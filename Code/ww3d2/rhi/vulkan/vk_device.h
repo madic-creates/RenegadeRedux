@@ -616,7 +616,7 @@ private:
 	GpuImage RtGi[2];				// render res, RGBA16F: rgb indirect - ambient (demodulated), a view distance (-1: none)
 	GpuImage RtGiTexture;			// render res, RGBA16F: the surface's texture colour (remodulation)
 	float RtGiStrength = 0.0f;		// OPENW3D_RT_GI: indirect lighting strength (0 = off)
-	int RtGiSamples = 4;			// OPENW3D_RT_GI_SAMPLES: rays per pixel
+	int RtGiSamples = RT_GI_SAMPLES;	// OPENW3D_RT_GI_SAMPLES: rays per pixel (1 with a temporal upscaler, Rt_Gi_Samples)
 	float RtGiRange = RT_GI_RANGE;	// OPENW3D_RT_GI_RANGE: ray length (metres)
 	int RtGiDebug = 0;				// OPENW3D_RT_GI_DEBUG=1: show the indirect term
 	uint32_t RtGlobalAmbient = 0;	// D3DCOLOR of this frame's global ambient (sky radiance of GI misses)

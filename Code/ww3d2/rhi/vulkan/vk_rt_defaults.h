@@ -93,5 +93,37 @@ constexpr float RT_GI_STRENGTH = 1.0f;
 // Range: how far a gather ray looks (metres). 30 m crosses the largest Renegade interior (barracks hall, refinery) so a soldier
 // in a room takes the colour of its lit walls and doorway; beyond that the sky term (global ambient) stands in.
 constexpr float RT_GI_RANGE = 30.0f;
+// GI rays per pixel. With a temporal upscaler its accumulation averages the noise of one ray (as RT_AO_SAMPLES_TEMPORAL);
+// without one four stay. At Field four rays cost 0.44 ms, one 0.12 ms (RTX 5060 Ti, DLSS 67 %).
+constexpr int RT_GI_SAMPLES = 4;
+constexpr int RT_GI_SAMPLES_TEMPORAL = 1;
+
+// temporal: a temporal upscaler is selected; override_samples: OPENW3D_RT_GI_SAMPLES (0 = not set).
+inline int Rt_Gi_Samples(bool temporal, int override_samples)
+{
+	if (override_samples > 0) {
+		return override_samples;
+	}
+	return temporal ? RT_GI_SAMPLES_TEMPORAL : RT_GI_SAMPLES;
+}
+
+// RT level relighting (RayTracedRelight, on by default with GI since VU-06, user decision 2026-12-26; OPENW3D_RT_RELIGHT
+// overrides the strength). rt_relight.comp traces the light on prelit level geometry (sun, light grid, one bounce) and
+// replaces the baked vertex light by it, so doorway light lands on the floor and lamps light the walls of a room. GI alone
+// only touches dynamically lit surfaces (characters, vehicles, the held weapon) and was not visible.
+// Strength: 0 = the bake, 1 = the bake fully replaced (exposure-matched to the bake, rt_relight_apply.comp).
+constexpr float RT_RELIGHT_STRENGTH = 1.0f;
+// Bounce rays per pixel: two under a temporal upscaler, four without.
+constexpr int RT_RELIGHT_SAMPLES = 4;
+constexpr int RT_RELIGHT_SAMPLES_TEMPORAL = 2;
+
+// temporal: a temporal upscaler is selected; override_samples: OPENW3D_RT_RELIGHT_SAMPLES (0 = not set).
+inline int Rt_Relight_Samples(bool temporal, int override_samples)
+{
+	if (override_samples > 0) {
+		return override_samples;
+	}
+	return temporal ? RT_RELIGHT_SAMPLES_TEMPORAL : RT_RELIGHT_SAMPLES;
+}
 
 } // namespace vkrhi

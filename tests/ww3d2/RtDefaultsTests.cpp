@@ -87,6 +87,18 @@ int main()
 	Check(RT_GI_RANGE >= 10.0f, "RT_GI_RANGE >= 10 metres");
 	Check(RT_GI_RANGE <= 200.0f, "RT_GI_RANGE <= 200 metres (OPENW3D_RT_GI_RANGE clamp)");
 
+	// GI rays: one under a temporal upscaler (its accumulation averages the noise), four without; the env override wins.
+	Check(Rt_Gi_Samples(true, 0) == 1, "Rt_Gi_Samples(temporal) == 1");
+	Check(Rt_Gi_Samples(false, 0) == 4, "Rt_Gi_Samples(no upscaler) == 4");
+	Check(Rt_Gi_Samples(true, 3) == 3, "Rt_Gi_Samples override wins");
+
+	// RT level relighting (VU-06, user decision 2026-12-26): on by default with GI so prelit walls and floors take the light of
+	// doorways and lamps. Strength 0..1 (1 = the bake fully replaced); two bounce rays under an upscaler, four without.
+	Check(RT_RELIGHT_STRENGTH > 0.0f && RT_RELIGHT_STRENGTH <= 1.0f, "RT_RELIGHT_STRENGTH in (0, 1]");
+	Check(Rt_Relight_Samples(true, 0) == 2, "Rt_Relight_Samples(temporal) == 2");
+	Check(Rt_Relight_Samples(false, 0) == 4, "Rt_Relight_Samples(no upscaler) == 4");
+	Check(Rt_Relight_Samples(false, 1) == 1, "Rt_Relight_Samples override wins");
+
 	if (Failures == 0) {
 		std::cout << "RtDefaultsTests: all passed\n";
 	}
