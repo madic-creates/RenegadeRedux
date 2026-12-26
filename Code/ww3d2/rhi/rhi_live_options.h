@@ -109,6 +109,10 @@ inline uint32_t Live_Rebuild_Set(const RhiOptionState &old_state, const RhiOptio
 		 old_state.rt_reflections != new_state.rt_reflections || old_state.rt_gi != new_state.rt_gi ||
 		 old_state.rt_relight != new_state.rt_relight || old_state.rt_ao_strength != new_state.rt_ao_strength)) {
 		set |= REBUILD_FLAGS | REBUILD_HISTORY;
+		// RT AO on/off also decides whether SSAO runs (made with the HDR resources, vk_ssao.cpp: RT AO wins).
+		if (old_state.rt_ao != new_state.rt_ao) {
+			set |= REBUILD_HDR;
+		}
 	}
 
 	// Relight samples come from the upscaler (vk_raytrace.cpp), so its pipelines follow an upscaler change.

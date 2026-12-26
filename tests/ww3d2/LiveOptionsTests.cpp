@@ -119,6 +119,9 @@ int main()
 		d.rt_ao = false;
 		d.rt_reflections = false;
 		d.rt_relight = false;
+		// RT AO on/off also decides whether SSAO runs (made with the HDR resources, vk_ssao.cpp).
+		CHECK(Live_Rebuild_Set(a, d, true) == (REBUILD_FLAGS | REBUILD_HISTORY | REBUILD_HDR));
+		d.rt_ao = true;
 		CHECK(Live_Rebuild_Set(a, d, true) == (REBUILD_FLAGS | REBUILD_HISTORY));
 		CHECK(Live_Rebuild_Set(a, d, false) == 0);
 	}

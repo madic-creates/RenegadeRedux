@@ -194,6 +194,9 @@ void Device::Apply_Options(RhiApplyResult &result)
 	Flush_And_Wait();
 	vkDeviceWaitIdle(Dev);
 
+	// The RT switches first: the HDR group's SSAO reads RtEnabled and RtAoStrength (RT AO wins, vk_ssao.cpp).
+	const bool rt_was_enabled = RtEnabled;
+	Read_Option_Flags();
 	for (const GroupEntry &entry : Groups) {
 		if ((set & entry.group) == 0) {
 			continue;
@@ -208,7 +211,6 @@ void Device::Apply_Options(RhiApplyResult &result)
 			result.failed |= entry.group;
 		}
 	}
-	const bool rt_was_enabled = RtEnabled;
 	Read_Option_Flags();
 	result.rebuilt |= set & REBUILD_FLAGS;
 	// A group that switched the RT scene on or off (fog, smoke, lights, water): the world pass targets are re-made, so
