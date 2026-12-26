@@ -164,5 +164,58 @@ int main()
 		Check(old_shown.r - old_shown.b <= 0.15f, "the old pass bleaches bright smoke under bloom (the test can tell)");
 	}
 
+	// Bloom (VU-19): unlit 2002 content (every channel at most 1) never blooms; lamps, screens and fire above 1 do, and
+	// more the brighter they are. The strength stays low enough that a fireball does not bloom into a disc.
+	Check(BLOOM_THRESHOLD >= 1.0f, "BLOOM_THRESHOLD >= 1 (unlit content below 1 never blooms)");
+	Check(BLOOM_STRENGTH >= 0.05f && BLOOM_STRENGTH <= 0.5f, "0.05 <= BLOOM_STRENGTH <= 0.5");
+	Check(BLOOM_KNEE > 0.0f, "BLOOM_KNEE > 0 (soft start, no hard edge)");
+	const float CENTRE = Bloom_Knee_Centre(BLOOM_THRESHOLD, BLOOM_KNEE);
+	for (float m = 0.0f; m <= BLOOM_THRESHOLD; m += 0.01f) {
+		if (Bloom_Contribution(m, CENTRE, BLOOM_KNEE) != 0.0f) {
+			std::cerr << "FAIL: light " << m << " at or below the threshold blooms\n";
+			++Failures;
+			break;
+		}
+	}
+	Check(Bloom_Contribution(BLOOM_THRESHOLD + 0.5f, CENTRE, BLOOM_KNEE) > 0.0f, "light above the threshold blooms");
+	{
+		float last = 0.0f;
+		bool rising = true;
+		for (float m = BLOOM_THRESHOLD; m <= 8.0f; m += 0.01f) {
+			const float part = Bloom_Contribution(m, CENTRE, BLOOM_KNEE) * m;	// light that blooms
+			rising = rising && part >= last - 1e-6f;
+			last = part;
+		}
+		Check(rising, "blooming light rises with the brightness (soft knee, no step)");
+		Check(Bloom_Contribution(100.0f, CENTRE, BLOOM_KNEE) <= 1.0f, "never more than the light itself blooms");
+	}
+	// The shader's soft knee is centred on its threshold parameter: vk_hdr.cpp passes the centre so the knee starts at
+	// BLOOM_THRESHOLD (with the old pass, centre = threshold and knee = threshold / 2, light from 0.4 up bloomed).
+	Check(Bloom_Knee_Centre(BLOOM_THRESHOLD, BLOOM_KNEE) - BLOOM_KNEE == BLOOM_THRESHOLD, "the knee starts at the threshold");
+	Check(Bloom_Contribution(0.9f, 0.8f, 0.4f) > 0.0f, "the old defaults bloomed unlit content (the test can tell)");
+
+	// Self-lit surfaces (lamps, strip lights, screens: the emissive share in the world image's alpha, 1 - share) glow
+	// although they stop at 1; the sky (alpha 0 from the clear, depth at the far plane) does not, nor does anything drawn
+	// in front of it without depth (an explosion against the sky).
+	Check(Bloom_Glow_Weight(0.0f, 0.5f) == 1.0f, "a fully self-lit surface is all glow");
+	Check(Bloom_Glow_Weight(1.0f, 0.5f) == 0.0f, "a surface without emissive share is no glow");
+	Check(Bloom_Glow_Weight(0.75f, 0.5f) == 0.25f, "a partly self-lit surface (or a lamp's filtered edge) counts in part");
+	Check(Bloom_Glow_Weight(0.0f, 1.0f) == 0.0f, "the sky (alpha 0, far depth) is no glow");
+	Check(Bloom_Glow_Weight(-0.5f, 0.5f) == 1.0f && Bloom_Glow_Weight(1.5f, 0.5f) == 0.0f, "the weight stays in 0..1");
+	Check(BLOOM_GLOW_THRESHOLD < 1.0f, "self-lit surfaces at 1 glow");
+	Check(BLOOM_GLOW_GAIN >= 1.0f && BLOOM_GLOW_GAIN <= 8.0f, "1 <= BLOOM_GLOW_GAIN <= 8");
+	{
+		const float glow_centre = Bloom_Knee_Centre(BLOOM_GLOW_THRESHOLD, BLOOM_KNEE);
+		const float lamp = Bloom_Share(1.0f, 1.0f, CENTRE, glow_centre, BLOOM_KNEE, BLOOM_GLOW_GAIN);
+		Check(lamp * BLOOM_STRENGTH >= 0.25f, "a white lamp puts at least a quarter of its light into the glow");
+		Check(Bloom_Share(1.0f, 0.0f, CENTRE, glow_centre, BLOOM_KNEE, BLOOM_GLOW_GAIN) == 0.0f, "a white wall (no mark) does not bloom");
+		Check(Bloom_Share(BLOOM_GLOW_THRESHOLD, 1.0f, CENTRE, glow_centre, BLOOM_KNEE, BLOOM_GLOW_GAIN) < 1e-6f,
+			"the dark parts of a screen (at or below the glow threshold) do not glow");
+		Check(Bloom_Share(1.0f, 0.5f, CENTRE, glow_centre, BLOOM_KNEE, BLOOM_GLOW_GAIN) < lamp, "a lamp's edge glows less than its middle");
+		// A fire core (VU-14) is no lamp: it blooms by the normal threshold, far below a lamp's share (no disc).
+		const float core = Bloom_Share(FIRE_CORE_MAX, 0.0f, CENTRE, glow_centre, BLOOM_KNEE, BLOOM_GLOW_GAIN) * BLOOM_STRENGTH;
+		Check(core < 0.05f, "the fire core puts under 5 % of its light into the bloom");
+	}
+
 	return Failures == 0 ? 0 : 1;
 }

@@ -891,6 +891,8 @@ VU-16 (smoke column, `docs/RHI_DESIGN.md` "Smoke column after heavy explosions")
 
 VU-17 (lit particles without RT, `docs/RHI_DESIGN.md` "Lit particles without ray tracing") only runs without ray queries, so its row does not count toward the total. All runs with `OPENW3D_RT=0` and `--soft-particles on` (soft particles default to off); the off runs add `--env OPENW3D_PARTICLE_LIGHT=0`. The cost is a few ALU and two derivatives per smoke pixel in `ffp.frag`, no pass and no resource: Islands `beach_n` 3.69 on / 3.62 off, Field spawn 4.25 / 4.40, the `effects` fight (30 s, blasts one every 5 steps, `effects.views` camera) 7.41 / 7.45, all within noise; draws per frame unchanged (191, 229, 596). With RT the raster light is off (`Soft particles: on, lit: on`). Runs `td-aac485_vu17_<islands|field|fight>_<on|off>`, copies in `~/renegade-captures/td-aac485/bench/`.
 
+VU-19 (bloom tuning, `docs/RHI_DESIGN.md` "Bloom tuning") changes constants and one depth read per box in the bloom's first step: the passes are the same, so on and off cost the same within noise. The off runs set the old look by env (`OPENW3D_BLOOM=2 OPENW3D_BLOOM_THRESHOLD=0.4 OPENW3D_BLOOM_GLOW_GAIN=1 OPENW3D_BLOOM_GLOW_THRESHOLD=0.4`, the old knee started at 0.4). Runs `td-ca7a55_vu19_<islands|field>_<on|off>`, copies in `~/renegade-captures/td-ca7a55/bench/`.
+
 | Item | Toggle (default) | Islands ms | Field ms | Running total Islands / Field | Date | Build |
 |---|---|---:|---:|---|---|---|
 | VU-18 filmic tone mapping and grading (needs HDR) | `--filmic` (on) | 0.00 (2.49 on / 2.50 off, -0.01, noise) | 0.00 (2.69 / 2.68, +0.00) | 0.00 / 0.00 | 2026-12-25 | `1f787f7a` |
@@ -914,6 +916,7 @@ VU-17 (lit particles without RT, `docs/RHI_DESIGN.md` "Lit particles without ray
 | VU-15 explosion debris on by default, heavy non-vehicle explosions 4-8 chunks at 2.5x size (CPU side, also without RT) | `--debris` (on, was off) | 0.00 (4.46 on / 4.45 off, noise; no explosion in view) | -0.01 (5.96 / 5.97, noise). Fight: frame +0.04 (10.91 / 10.87, noise), CPU in draws +0.26, RT total +0.15 | 1.78 / 3.34 (unchanged) | 2026-12-26 | `3781302f` |
 | VU-16 lingering smoke column after heavy explosions (damage radius from 4 m, at most 3, 8-12 s; volumetric with RT, sprites without) | none (`OPENW3D_SMOKE_COLUMN=0` off; on) | 0.00 (4.47 on / 4.45 off, noise; no explosion in view) | 0.00 (6.00 / 5.94, noise). Fight: `smoke march` +0.17, RT total +0.18 | 1.78 / 3.34 (unchanged) | 2026-12-26 | `baaedd0d` |
 | VU-17 lit smoke sprites without ray tracing (sun, alpha-gradient normal, glow in the sun colour; part of soft particles); **non-RT only, not counted** | `--soft-particles` (off by default, td-c3740f), `OPENW3D_PARTICLE_LIGHT=0` off | 0.06 (3.69 on / 3.62 off, `OPENW3D_RT=0`, noise; no smoke in view) | -0.15 (4.25 / 4.40, noise). Fight: -0.04 (7.41 / 7.45, noise) | 1.78 / 3.34 (unchanged) | 2026-12-26 | `e5101ce6` |
+| VU-19 bloom tuning (threshold 1, strength 0.5; self-lit surfaces from 0.3 x 6, sky excluded by depth; needs HDR) | none (existing `HDR`; `OPENW3D_BLOOM*` env) | 0.00 (4.44 on / 4.45 off, noise; resolve+upscale 1.99 / 2.00) | 0.00 (5.98 / 6.00 avg, p50 5.90 / 5.90; resolve+upscale 2.02 / 2.02) | 1.78 / 3.34 (unchanged) | 2026-12-26 | `5bfc7f01` |
 
 ## BLAS batch at level start (2026-12-26)
 

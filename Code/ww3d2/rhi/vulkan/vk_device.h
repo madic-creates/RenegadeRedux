@@ -28,6 +28,7 @@
 #include "vk_pipeline_manifest.h"
 #include "vk_background_job.h"
 #include "vk_rt_defaults.h"
+#include "vk_filmic.h"
 
 #include <chrono>
 #include <atomic>
@@ -535,8 +536,10 @@ private:
 	// HDR world image, tone mapping, bloom (vk_hdr.cpp, --hdr / OPENW3D_HDR).
 	static const int HDR_BLOOM_LEVELS = 6;
 	bool HdrOn = false;
-	float HdrBloomStrength = 2.0f;		// OPENW3D_BLOOM
-	float HdrBloomThreshold = 0.8f;		// OPENW3D_BLOOM_THRESHOLD: light above this blooms
+	float HdrBloomStrength = BLOOM_STRENGTH;		// OPENW3D_BLOOM (vk_filmic.h)
+	float HdrBloomThreshold = BLOOM_THRESHOLD;		// OPENW3D_BLOOM_THRESHOLD: light above this blooms (soft knee BLOOM_KNEE above it)
+	float HdrBloomGlowThreshold = BLOOM_GLOW_THRESHOLD;	// OPENW3D_BLOOM_GLOW_THRESHOLD: self-lit surfaces (vk_filmic.h)
+	float HdrBloomGlowGain = BLOOM_GLOW_GAIN;			// OPENW3D_BLOOM_GLOW_GAIN
 	float HdrShoulder = 0.9f;			// OPENW3D_HDR_SHOULDER: tone curve is the identity below this
 	float HdrExposure = 1.0f;			// OPENW3D_HDR_EXPOSURE
 	// Filmic tone mapping and per-level grade (vk_filmic.h, RhiEnhancement::FILMIC, OPENW3D_FILMIC): only with HDR.
@@ -551,7 +554,7 @@ private:
 	void Destroy_Hdr_Resources(void);
 	bool Hdr_Ensure(GpuImage &image, unsigned width, unsigned height);
 	void Hdr_Dispatch(VkCommandBuffer cmd, VkPipeline pipeline, GpuImage &input, VkSampler sampler, GpuImage *second, GpuImage &output,
-		const float size[4], const float params[4], const float grade[4] = nullptr, const float balance[4] = nullptr);
+		const float size[4], const float params[4], const float grade[4] = nullptr, const float balance[4] = nullptr, GpuImage *depth = nullptr);
 	void Hdr_Resolve(VkCommandBuffer cmd);
 	// Aerial perspective (vk_haze.cpp, RhiEnhancement::AERIAL_HAZE, OPENW3D_HAZE): only with HDR, at the start of Hdr_Resolve.
 	bool HazeOn = false;

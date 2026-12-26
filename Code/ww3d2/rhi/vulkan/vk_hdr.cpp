@@ -87,6 +87,8 @@ bool Device::Create_Hdr_Resources(void)
 	}
 	HdrBloomStrength = Env_Float("OPENW3D_BLOOM", HdrBloomStrength, 0.0f, 4.0f);
 	HdrBloomThreshold = Env_Float("OPENW3D_BLOOM_THRESHOLD", HdrBloomThreshold, 0.0f, 8.0f);
+	HdrBloomGlowThreshold = Env_Float("OPENW3D_BLOOM_GLOW_THRESHOLD", HdrBloomGlowThreshold, 0.0f, 8.0f);
+	HdrBloomGlowGain = Env_Float("OPENW3D_BLOOM_GLOW_GAIN", HdrBloomGlowGain, 1.0f, 16.0f);
 	HdrShoulder = Env_Float("OPENW3D_HDR_SHOULDER", HdrShoulder, 0.0f, 0.99f);
 	HdrExposure = Env_Float("OPENW3D_HDR_EXPOSURE", HdrExposure, 0.1f, 8.0f);
 	FilmicSaturation = Env_Float("OPENW3D_GRADE_SATURATION", -1.0f, -1.0f, 2.0f);
@@ -112,7 +114,8 @@ bool Device::Create_Hdr_Resources(void)
 	}
 	Create_Haze_Resources();		// vk_haze.cpp: needs the HDR image
 	Create_Ssao_Resources();		// vk_ssao.cpp: works on the HDR image in place
-	Log("HDR: on (bloom %.2f above %.2f, shoulder %.2f, exposure %.2f, filmic %s)%c", HdrBloomStrength, HdrBloomThreshold, HdrShoulder,
+	Log("HDR: on (bloom %.2f above %.2f + knee %.2f, lamps above %.2f x %.2f, shoulder %.2f, exposure %.2f, filmic %s)%c", HdrBloomStrength, HdrBloomThreshold, BLOOM_KNEE,
+		HdrBloomGlowThreshold, HdrBloomGlowGain, HdrShoulder,
 		HdrExposure, Filmic_Active(HdrOn, FilmicOn) ? "on" : "off", 10);
 	return true;
 }
@@ -147,14 +150,14 @@ bool Device::Hdr_Ensure(GpuImage &image, unsigned width, unsigned height)
 }
 
 void Device::Hdr_Dispatch(VkCommandBuffer cmd, VkPipeline pipeline, GpuImage &input, VkSampler sampler, GpuImage *second, GpuImage &output,
-	const float size[4], const float params[4], const float grade[4], const float balance[4])
+	const float size[4], const float params[4], const float grade[4], const float balance[4], GpuImage *depth)
 {
 	Init_Layout(cmd, input);
 	Init_Layout(cmd, output);
 	const VkDescriptorImageInfo input_info = { sampler, input.View, VK_IMAGE_LAYOUT_GENERAL };
 	const VkDescriptorImageInfo output_info = { VK_NULL_HANDLE, output.View, VK_IMAGE_LAYOUT_GENERAL };
-	VkDescriptorImageInfo second_info = {};
-	VkWriteDescriptorSet writes[3] = {};
+	VkDescriptorImageInfo second_info = {}, depth_info = {};
+	VkWriteDescriptorSet writes[4] = {};
 	writes[0] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 0, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &input_info, nullptr, nullptr };
 	writes[1] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 2, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &output_info, nullptr, nullptr };
 	uint32_t count = 2;
@@ -163,6 +166,11 @@ void Device::Hdr_Dispatch(VkCommandBuffer cmd, VkPipeline pipeline, GpuImage &in
 		second_info = { LinearClamp, second->View, VK_IMAGE_LAYOUT_GENERAL };
 		writes[2] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 4, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &second_info, nullptr, nullptr };
 		count = 3;
+	}
+	if (depth != nullptr) {
+		Init_Layout(cmd, *depth);
+		depth_info = { PointClamp, depth->View, VK_IMAGE_LAYOUT_GENERAL };
+		writes[count++] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 1, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &depth_info, nullptr, nullptr };
 	}
 	HdrConstants constants;
 	std::copy(size, size + 4, constants.size);
@@ -230,11 +238,18 @@ void Device::Hdr_Resolve(VkCommandBuffer cmd)
 			}
 			++levels;
 		}
+		const bool glow_depth = SceneDepth.Image != VK_NULL_HANDLE && SceneDepth.Width == SceneColor.Width && SceneDepth.Height == SceneColor.Height;
 		for (int i = 0; i < levels; ++i) {
 			GpuImage &source = i == 0 ? scene : BloomDown[i - 1];
 			const float size[4] = { float(widths[i]), float(heights[i]), 1.0f / float(source.Width), 1.0f / float(source.Height) };
-			const float params[4] = { i == 0 ? 1.0f : 0.0f, HdrBloomThreshold, HdrBloomThreshold * 0.5f, 0.0f };
-			Hdr_Dispatch(cmd, BloomDownPipeline, source, LinearClamp, nullptr, BloomDown[i], size, params);
+			// The shader's knee is centred on params.y: centred BLOOM_KNEE above the threshold, nothing below it blooms.
+			// Self-lit surfaces: their own threshold (w) and gain (x of the first step), vk_filmic.h; they need the depth to
+			// tell them from the sky (without it the first step reads the scene there and the glow is off: w = y, gain 1).
+			const float centre = Bloom_Knee_Centre(HdrBloomThreshold, BLOOM_KNEE);
+			const float params[4] = { i == 0 ? (glow_depth ? HdrBloomGlowGain : 1.0f) : 0.0f, centre, BLOOM_KNEE,
+				glow_depth ? Bloom_Knee_Centre(HdrBloomGlowThreshold, BLOOM_KNEE) : centre };
+			Hdr_Dispatch(cmd, BloomDownPipeline, source, LinearClamp, nullptr, BloomDown[i], size, params, nullptr, nullptr,
+				i == 0 ? (glow_depth ? &SceneDepth : &source) : &source);
 		}
 		for (int i = levels - 2; i >= 0; --i) {
 			GpuImage &smaller = i == levels - 2 ? BloomDown[levels - 1] : BloomUp[i + 1];

@@ -52,6 +52,62 @@ constexpr float White_Blend(float max_channel, float blend)
 constexpr float FIRE_CORE_MAX = 1.25f;
 constexpr float FIRE_CORE_TINT[3] = { 1.0f, 0.72f, 0.36f };
 
+// Bloom (VU-19, docs/RHI_DESIGN.md "Bloom tuning"). The defaults of HdrBloomStrength / HdrBloomThreshold (env overrides
+// OPENW3D_BLOOM / OPENW3D_BLOOM_THRESHOLD stay). The old defaults (strength 2, threshold 0.8 with a knee of half of it)
+// bloomed everything from 0.4 up: pale smoke, sunlit walls and sky glowed and a fireball's smoke turned into a flat cream
+// ball. Now only light above 1 blooms, which the unlit 2002 content never reaches: lamps, screens, fire and lit
+// highlights. The soft knee starts at the threshold and is fully linear BLOOM_KNEE above it.
+constexpr float BLOOM_STRENGTH = 0.5f;
+constexpr float BLOOM_THRESHOLD = 1.0f;
+constexpr float BLOOM_KNEE = 0.5f;
+
+// The share of a colour (brightest channel m) that blooms, as bright() in hdr_bloom_down.comp: a soft knee of width
+// 2 knee centred on `centre`, linear above.
+constexpr float Bloom_Contribution(float m, float centre, float knee)
+{
+	const float k = knee > 1e-4f ? knee : 1e-4f;
+	float soft = m - centre + k;
+	soft = soft < 0.0f ? 0.0f : soft > 2.0f * k ? 2.0f * k : soft;
+	soft = soft * soft / (4.0f * k);
+	const float linear = m - centre;
+	return (soft > linear ? soft : linear) / (m > 1e-4f ? m : 1e-4f);
+}
+
+// The centre vk_hdr.cpp passes to the shader so its soft knee starts at the threshold.
+constexpr float Bloom_Knee_Centre(float threshold, float knee)
+{
+	return threshold + knee;
+}
+
+// Lamps, strip lights and screens are drawn as lit meshes with an emissive material: their own light, but they stop at
+// 1 like everything else in the 2002 content, so with the threshold above they would never glow. The HDR world image's
+// alpha already carries 1 - the emissive share of every opaque draw (ffp.frag AO_SHARE, vk_rt_defaults.h). The bloom's
+// first step reads it back as the glow weight, lowers the threshold for it towards BLOOM_GLOW_THRESHOLD and multiplies
+// its light by up to BLOOM_GLOW_GAIN. The sky keeps the clear's alpha 0 (it would read as share 1), so pixels with depth
+// at the far plane (the sky, and particles drawn in front of it, which write no depth) count as no glow: an explosion
+// against the sky blooms by the normal threshold.
+constexpr float BLOOM_GLOW_THRESHOLD = 0.3f;
+constexpr float BLOOM_GLOW_GAIN = 6.0f;
+constexpr float BLOOM_SKY_DEPTH = 0.999999f;	// as aerial_haze.comp
+
+// Glow weight of a (filtered) world-image alpha and depth: the emissive share, none for the sky.
+constexpr float Bloom_Glow_Weight(float alpha, float depth)
+{
+	if (depth >= BLOOM_SKY_DEPTH) {
+		return 0.0f;
+	}
+	const float share = 1.0f - alpha;
+	return share < 0.0f ? 0.0f : share > 1.0f ? 1.0f : share;
+}
+
+// The light of a colour (brightest channel m, glow weight g) that goes into the bloom, as a share of the colour: the
+// bright() of hdr_bloom_down.comp with the shader's parameters (centres from Bloom_Knee_Centre).
+constexpr float Bloom_Share(float m, float glow, float centre, float glow_centre, float knee, float glow_gain)
+{
+	const float c = centre + (glow_centre - centre) * glow;
+	return Bloom_Contribution(m, c, knee) * (1.0f + (glow_gain - 1.0f) * glow);
+}
+
 struct Grade
 {
 	float exposure;			// multiplies the HDR exposure
