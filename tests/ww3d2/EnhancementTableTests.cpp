@@ -49,7 +49,7 @@ int main()
 	Check_Row(RhiEnhancement::SMOOTH_SILHOUETTES, "SmoothSilhouettes", "--smooth-silhouettes", false);
 	Check_Row(RhiEnhancement::SOFT_PARTICLES, "SoftParticles", "--soft-particles", false);
 	Check_Row(RhiEnhancement::VOLUMETRIC_FOG, "VolumetricFog", "--volumetric-fog", false);
-	Check_Row(RhiEnhancement::DYNAMIC_LIGHTS, "DynamicLights", "--dynamic-lights", false);
+	Check_Row(RhiEnhancement::DYNAMIC_LIGHTS, "DynamicLights", "--dynamic-lights", true);	// on by default since 2026-12-26 (VU-13, ray tracing only)
 	Check_Row(RhiEnhancement::HDR, "HDR", "--hdr", true);	// on by default since 2026-12-25 (internal HDR rendering)
 	Check_Row(RhiEnhancement::EMISSIVE_LIGHTS, "EmissiveLights", "--emissive-lights", false);
 	Check_Row(RhiEnhancement::WATER, "Water", "--water", true);	// on by default since 2026-12-26 (VU-09 ray traced; VU-12 raster without ray queries)
