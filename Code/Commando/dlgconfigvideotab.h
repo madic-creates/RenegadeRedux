@@ -146,6 +146,10 @@ public:
 	void On_Init_Dialog (void) override;
 	void On_ComboBoxCtrl_Sel_Change (ComboBoxCtrlClass *combo_ctrl, int ctrl_id, int old_sel, int new_sel) override;
 	void On_Destroy (void) override;
+
+private:
+	// Greys out the controls forced by the command line or the environment and shows their values for this run.
+	void Init_Forced_Controls (void);
 };
 
 

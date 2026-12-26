@@ -58,6 +58,9 @@
 #include "translatedb.h"
 #include "rddesc.h"
 #include "win.h"
+#include "hdtexture.h"
+#include "decalmsh.h"
+#include "rhi/rhi.h"
 #include "rhi/rhi.h"
 #include "directinput.h"
 #include <algorithm>
@@ -112,6 +115,63 @@ static void Fill_Render_Scale_Combo (ComboBoxCtrlClass *combo, int upscaler, int
 		}
 	}
 	combo->Set_Curr_Sel (selected >= 0 ? selected : Add_Own_Choice (combo, U_CHAR("%d%%"), percent));
+}
+
+// Options forced by the command line or the environment (cUserOptions::Is_Forced): their controls are greyed out,
+// show the value this run uses, and closing the options neither saves nor changes them.
+
+// The value an enhancement has this run: its environment variable wins over the option, as the device reads it.
+static bool Effective_Enhancement (RhiEnhancement which)
+{
+	const RhiEnhancementInfo &info = Rhi_Enhancement_Info (which);
+	return Env_Switch_On (info.env != nullptr ? getenv (info.env) : nullptr, Rhi_Get_Enhancement (which));
+}
+
+// Enhancement checkboxes of the Enhancements tab (the INI key comes from the table row).
+static const struct { int Id; RhiEnhancement Which; } EnhancementChecks[] = {
+	{ IDC_BUMP_MAPS_CHECK, RhiEnhancement::BUMP_MAPS },
+	{ IDC_SMOOTH_SILHOUETTES_CHECK, RhiEnhancement::SMOOTH_SILHOUETTES },
+	{ IDC_SOFT_PARTICLES_CHECK, RhiEnhancement::SOFT_PARTICLES },
+	{ IDC_VOLUMETRIC_SMOKE_CHECK, RhiEnhancement::VOLUMETRIC_SMOKE },
+	{ IDC_DYNAMIC_LIGHTS_CHECK, RhiEnhancement::DYNAMIC_LIGHTS },
+	{ IDC_EMISSIVE_LIGHTS_CHECK, RhiEnhancement::EMISSIVE_LIGHTS },
+	{ IDC_WATER_CHECK, RhiEnhancement::WATER },
+	{ IDC_GRASS_CHECK, RhiEnhancement::GRASS },
+	{ IDC_HDR_CHECK, RhiEnhancement::HDR },
+	{ IDC_MOTION_BLUR_CHECK, RhiEnhancement::MOTION_BLUR },
+	{ IDC_DEPTH_OF_FIELD_CHECK, RhiEnhancement::DEPTH_OF_FIELD },
+};
+
+// Ray tracing checkboxes: option, INI key, the environment variable the device reads, and the value set at start.
+static const struct { int Id; cRegistryInt *Option; const char *IniKey; const char *Env; bool (*Get) (void); } RtChecks[] = {
+	{ IDC_RT_SHADOWS_CHECK, &cUserOptions::RayTracedShadows, "RayTracedShadows", "OPENW3D_RT_SHADOWS", Rhi_Get_Ray_Traced_Shadows },
+	{ IDC_RT_AO_CHECK, &cUserOptions::RayTracedAO, "RayTracedAO", "OPENW3D_RT_AO", Rhi_Get_Ray_Traced_AO },
+	{ IDC_RT_REFLECTIONS_CHECK, &cUserOptions::RayTracedReflections, "RayTracedReflections", "OPENW3D_RT_REFLECTIONS", Rhi_Get_Ray_Traced_Reflections },
+	{ IDC_RT_GI_CHECK, &cUserOptions::RayTracedGI, "RayTracedGI", "OPENW3D_RT_GI", Rhi_Get_Ray_Traced_GI },
+	{ IDC_RT_RELIGHT_CHECK, &cUserOptions::RayTracedRelight, "RayTracedRelight", "OPENW3D_RT_RELIGHT", Rhi_Get_Ray_Traced_Relight },
+};
+
+static bool Fog_Forced (void)
+{
+	return cUserOptions::Is_Forced ("VolumetricFog") || cUserOptions::Is_Forced ("VolumetricFogQuality");
+}
+
+// Greys a forced control out; returns whether it was forced.
+static bool Grey_If_Forced (DialogControlClass *ctrl, bool forced)
+{
+	if (ctrl != nullptr && forced) {
+		ctrl->Enable (false);
+	}
+	return forced;
+}
+
+// The hint under the options: visible only when the tab has a forced control.
+static void Show_Forced_Note (DialogControlClass *note, bool any_forced)
+{
+	if (note != nullptr) {
+		note->Set_Text_Color (Vector3 (1.0F, 1.0F, 1.0F));
+		note->Show (any_forced);
+	}
 }
 
 // Visual upgrade checkboxes (IDD_CONFIG_VISUAL_UPGRADE, hidden until their effect exists) and their table rows.
@@ -692,8 +752,69 @@ DlgConfigEnhancementsTabClass::On_Init_Dialog (void)
 	Fill_Choice_Combo ((ComboBoxCtrlClass *)Get_Dlg_Item (IDC_FOV_COMBO), FovChoices, cUserOptions::FieldOfView.Get ());
 	Fill_Choice_Combo ((ComboBoxCtrlClass *)Get_Dlg_Item (IDC_HUD_SCALE_COMBO), HudChoices, cUserOptions::HudScale.Get (), U_CHAR("%d%%"));
 	Fill_Choice_Combo ((ComboBoxCtrlClass *)Get_Dlg_Item (IDC_MAX_FPS_COMBO), FpsChoices, cUserOptions::MaxFps.Get ());
+	Init_Forced_Controls ();
 
 	ChildDialogClass::On_Init_Dialog ();
+}
+
+void
+DlgConfigEnhancementsTabClass::Init_Forced_Controls (void)
+{
+	bool any_forced = false;
+	for (const auto &check : EnhancementChecks) {
+		if (Grey_If_Forced (Get_Dlg_Item (check.Id), cUserOptions::Is_Forced (Rhi_Enhancement_Info (check.Which).ini_key))) {
+			Check_Dlg_Button (check.Id, Effective_Enhancement (check.Which));
+			any_forced = true;
+		}
+	}
+	for (const auto &check : RtChecks) {
+		if (Grey_If_Forced (Get_Dlg_Item (check.Id), cUserOptions::Is_Forced (check.IniKey))) {
+			Check_Dlg_Button (check.Id, Env_Switch_On (getenv (check.Env), check.Get ()));
+			any_forced = true;
+		}
+	}
+	if (Grey_If_Forced (Get_Dlg_Item (IDC_HD_TEXTURES_CHECK), cUserOptions::Is_Forced ("HDTextures"))) {
+		Check_Dlg_Button (IDC_HD_TEXTURES_CHECK, HDTextures::Is_Enabled ());
+		any_forced = true;
+	}
+	if (Grey_If_Forced (Get_Dlg_Item (IDC_LIT_DECALS_CHECK), cUserOptions::Is_Forced ("LitDecals"))) {
+		Check_Dlg_Button (IDC_LIT_DECALS_CHECK, DecalMeshClass::Are_Decals_Lit ());
+		any_forced = true;
+	}
+	if (Grey_If_Forced (Get_Dlg_Item (IDC_FOG_QUALITY_COMBO), Fog_Forced ())) {
+		int quality = Rhi_Get_Volumetric_Fog_Quality ();
+		if (const char *env = getenv ("OPENW3D_VOLUMETRIC_QUALITY")) {
+			quality = atoi (env);
+		}
+		quality = std::min (std::max (quality, 1), 3);
+		Fill_Choice_Combo ((ComboBoxCtrlClass *)Get_Dlg_Item (IDC_FOG_QUALITY_COMBO), FogChoices,
+			Effective_Enhancement (RhiEnhancement::VOLUMETRIC_FOG) ? quality : 0);
+		any_forced = true;
+	}
+	// Upscaler and render scale: a forced one shows the value of this run, the other keeps the option.
+	const bool upscaler_forced = Grey_If_Forced (Get_Dlg_Item (IDC_UPSCALER_COMBO), cUserOptions::Is_Forced ("Upscaler"));
+	const bool scale_forced = Grey_If_Forced (Get_Dlg_Item (IDC_RENDER_SCALE_COMBO), cUserOptions::Is_Forced ("RenderScalePercent"));
+	if (upscaler_forced || scale_forced) {
+		ComboBoxCtrlClass *combo = (ComboBoxCtrlClass *)Get_Dlg_Item (IDC_UPSCALER_COMBO);
+		ComboBoxCtrlClass *scale = (ComboBoxCtrlClass *)Get_Dlg_Item (IDC_RENDER_SCALE_COMBO);
+		int upscaler = combo != nullptr ? combo->Get_Curr_Sel () : 0;
+		int percent = 100;
+		if (scale != nullptr && scale->Get_Curr_Sel () >= 0) {
+			percent = int(scale->Get_Item_Data (scale->Get_Curr_Sel ()));
+		}
+		if (upscaler_forced) {
+			upscaler = int(Rhi_Get_Upscaler ());
+			if (combo != nullptr) {
+				combo->Set_Curr_Sel (upscaler);
+			}
+		}
+		if (scale_forced) {
+			percent = int(Rhi_Get_Render_Scale () * 100.0f + 0.5f);
+		}
+		Fill_Render_Scale_Combo (scale, upscaler, percent);
+		any_forced = true;
+	}
+	Show_Forced_Note (Get_Dlg_Item (IDC_FORCED_NOTE), any_forced);
 }
 
 void
@@ -714,44 +835,54 @@ DlgConfigEnhancementsTabClass::On_ComboBoxCtrl_Sel_Change (ComboBoxCtrlClass *co
 void
 DlgConfigEnhancementsTabClass::On_Destroy (void)
 {
+	// A forced control (Init_Forced_Controls) writes nothing: the INI keeps the player's value.
+	auto save_check = [this] (cRegistryInt &option, const char *ini_key, const char *name, int id) {
+		if (!cUserOptions::Is_Forced (ini_key)) {
+			OptionNotes::Set_Restart_Option (option, name, Is_Dlg_Button_Checked (id) ? 1 : 0);
+		}
+	};
 	ComboBoxCtrlClass *combo = (ComboBoxCtrlClass *)Get_Dlg_Item (IDC_UPSCALER_COMBO);
-	if (combo != nullptr && combo->Get_Curr_Sel () >= 0) {
+	if (combo != nullptr && combo->Get_Curr_Sel () >= 0 && !cUserOptions::Is_Forced ("Upscaler")) {
 		OptionNotes::Set_Restart_Option (cUserOptions::Upscaler, "Upscaler", combo->Get_Curr_Sel ());
 	}
 	combo = (ComboBoxCtrlClass *)Get_Dlg_Item (IDC_RENDER_SCALE_COMBO);
-	if (combo != nullptr && combo->Get_Curr_Sel () >= 0) {
+	if (combo != nullptr && combo->Get_Curr_Sel () >= 0 && !cUserOptions::Is_Forced ("RenderScalePercent")) {
 		OptionNotes::Set_Restart_Option (cUserOptions::RenderScalePercent, "RenderScalePercent", int(combo->Get_Item_Data (combo->Get_Curr_Sel ())));
 	}
-	OptionNotes::Set_Restart_Option (cUserOptions::RayTracedShadows, "RayTracedShadows", Is_Dlg_Button_Checked (IDC_RT_SHADOWS_CHECK) ? 1 : 0);
-	OptionNotes::Set_Restart_Option (cUserOptions::RayTracedAO, "RayTracedAO", Is_Dlg_Button_Checked (IDC_RT_AO_CHECK) ? 1 : 0);
-	OptionNotes::Set_Restart_Option (cUserOptions::RayTracedReflections, "RayTracedReflections", Is_Dlg_Button_Checked (IDC_RT_REFLECTIONS_CHECK) ? 1 : 0);
-	OptionNotes::Set_Restart_Option (cUserOptions::RayTracedGI, "RayTracedGI", Is_Dlg_Button_Checked (IDC_RT_GI_CHECK) ? 1 : 0);
-	OptionNotes::Set_Restart_Option (cUserOptions::RayTracedRelight, "RayTracedRelight", Is_Dlg_Button_Checked (IDC_RT_RELIGHT_CHECK) ? 1 : 0);
-	OptionNotes::Set_Restart_Option (cUserOptions::BumpMaps, "BumpMaps", Is_Dlg_Button_Checked (IDC_BUMP_MAPS_CHECK) ? 1 : 0);
-	OptionNotes::Set_Restart_Option (cUserOptions::SmoothSilhouettes, "SmoothSilhouettes", Is_Dlg_Button_Checked (IDC_SMOOTH_SILHOUETTES_CHECK) ? 1 : 0);
-	OptionNotes::Set_Restart_Option (cUserOptions::SoftParticles, "SoftParticles", Is_Dlg_Button_Checked (IDC_SOFT_PARTICLES_CHECK) ? 1 : 0);
+	for (const auto &check : RtChecks) {
+		save_check (*check.Option, check.IniKey, check.IniKey, check.Id);
+	}
+	save_check (cUserOptions::BumpMaps, Rhi_Enhancement_Info (RhiEnhancement::BUMP_MAPS).ini_key, "BumpMaps", IDC_BUMP_MAPS_CHECK);
+	save_check (cUserOptions::SmoothSilhouettes, Rhi_Enhancement_Info (RhiEnhancement::SMOOTH_SILHOUETTES).ini_key, "SmoothSilhouettes", IDC_SMOOTH_SILHOUETTES_CHECK);
+	save_check (cUserOptions::SoftParticles, Rhi_Enhancement_Info (RhiEnhancement::SOFT_PARTICLES).ini_key, "SoftParticles", IDC_SOFT_PARTICLES_CHECK);
 	{
 		int fog = 0;		// the switch and the quality are separate settings
-		if (Get_Choice ((ComboBoxCtrlClass *)Get_Dlg_Item (IDC_FOG_QUALITY_COMBO), fog)) {
+		if (!Fog_Forced () && Get_Choice ((ComboBoxCtrlClass *)Get_Dlg_Item (IDC_FOG_QUALITY_COMBO), fog)) {
 			OptionNotes::Set_Restart_Option (cUserOptions::VolumetricFog, "VolumetricFog", fog != 0 ? 1 : 0);
 			if (fog != 0) {
 				OptionNotes::Set_Restart_Option (cUserOptions::VolumetricFogQuality, "VolumetricFogQuality", fog);
 			}
 		}
 	}
-	OptionNotes::Set_Restart_Option (cUserOptions::VolumetricSmoke, "VolumetricSmoke", Is_Dlg_Button_Checked (IDC_VOLUMETRIC_SMOKE_CHECK) ? 1 : 0);
-	OptionNotes::Set_Restart_Option (cUserOptions::HDTexturesOption, "HDTexturesOption", Is_Dlg_Button_Checked (IDC_HD_TEXTURES_CHECK) ? 1 : 0);
-	OptionNotes::Set_Restart_Option (cUserOptions::DynamicLights, "DynamicLights", Is_Dlg_Button_Checked (IDC_DYNAMIC_LIGHTS_CHECK) ? 1 : 0);
-	OptionNotes::Set_Restart_Option (cUserOptions::EmissiveLights, "EmissiveLights", Is_Dlg_Button_Checked (IDC_EMISSIVE_LIGHTS_CHECK) ? 1 : 0);
-	OptionNotes::Set_Restart_Option (cUserOptions::Water, "Water", Is_Dlg_Button_Checked (IDC_WATER_CHECK) ? 1 : 0);
-	OptionNotes::Set_Restart_Option (cUserOptions::Grass, "Grass", Is_Dlg_Button_Checked (IDC_GRASS_CHECK) ? 1 : 0);
-	OptionNotes::Set_Restart_Option (cUserOptions::Hdr, "Hdr", Is_Dlg_Button_Checked (IDC_HDR_CHECK) ? 1 : 0);
-	OptionNotes::Set_Restart_Option (cUserOptions::LitDecals, "LitDecals", Is_Dlg_Button_Checked (IDC_LIT_DECALS_CHECK) ? 1 : 0);
-	// Motion blur and depth of field are read every frame: they apply at once.
-	cUserOptions::MotionBlur.Set (Is_Dlg_Button_Checked (IDC_MOTION_BLUR_CHECK) ? 1 : 0);
-	cUserOptions::DepthOfField.Set (Is_Dlg_Button_Checked (IDC_DEPTH_OF_FIELD_CHECK) ? 1 : 0);
-	Rhi_Set_Enhancement (RhiEnhancement::MOTION_BLUR, cUserOptions::MotionBlur.Get () != 0);
-	Rhi_Set_Enhancement (RhiEnhancement::DEPTH_OF_FIELD, cUserOptions::DepthOfField.Get () != 0);
+	save_check (cUserOptions::VolumetricSmoke, Rhi_Enhancement_Info (RhiEnhancement::VOLUMETRIC_SMOKE).ini_key, "VolumetricSmoke", IDC_VOLUMETRIC_SMOKE_CHECK);
+	save_check (cUserOptions::HDTexturesOption, "HDTextures", "HDTexturesOption", IDC_HD_TEXTURES_CHECK);
+	save_check (cUserOptions::DynamicLights, Rhi_Enhancement_Info (RhiEnhancement::DYNAMIC_LIGHTS).ini_key, "DynamicLights", IDC_DYNAMIC_LIGHTS_CHECK);
+	save_check (cUserOptions::EmissiveLights, Rhi_Enhancement_Info (RhiEnhancement::EMISSIVE_LIGHTS).ini_key, "EmissiveLights", IDC_EMISSIVE_LIGHTS_CHECK);
+	save_check (cUserOptions::Water, Rhi_Enhancement_Info (RhiEnhancement::WATER).ini_key, "Water", IDC_WATER_CHECK);
+	save_check (cUserOptions::Grass, Rhi_Enhancement_Info (RhiEnhancement::GRASS).ini_key, "Grass", IDC_GRASS_CHECK);
+	save_check (cUserOptions::Hdr, Rhi_Enhancement_Info (RhiEnhancement::HDR).ini_key, "Hdr", IDC_HDR_CHECK);
+	save_check (cUserOptions::LitDecals, "LitDecals", "LitDecals", IDC_LIT_DECALS_CHECK);
+	// Motion blur and depth of field are read every frame: they apply at once (a forced one keeps its value).
+	const char *motion_blur_key = Rhi_Enhancement_Info (RhiEnhancement::MOTION_BLUR).ini_key;
+	if (!cUserOptions::Is_Forced (motion_blur_key)) {
+		cUserOptions::MotionBlur.Set (Is_Dlg_Button_Checked (IDC_MOTION_BLUR_CHECK) ? 1 : 0);
+		Rhi_Set_Enhancement (RhiEnhancement::MOTION_BLUR, cUserOptions::MotionBlur.Get () != 0);
+	}
+	const char *depth_of_field_key = Rhi_Enhancement_Info (RhiEnhancement::DEPTH_OF_FIELD).ini_key;
+	if (!cUserOptions::Is_Forced (depth_of_field_key)) {
+		cUserOptions::DepthOfField.Set (Is_Dlg_Button_Checked (IDC_DEPTH_OF_FIELD_CHECK) ? 1 : 0);
+		Rhi_Set_Enhancement (RhiEnhancement::DEPTH_OF_FIELD, cUserOptions::DepthOfField.Get () != 0);
+	}
 	// Draw distance and LOD detail apply at once too (camera and weather pick them up next frame).
 	cUserOptions::MaxLodDetail.Set (Is_Dlg_Button_Checked (IDC_MAX_LOD_CHECK) ? 1 : 0);
 	cUserOptions::Debris.Set (Is_Dlg_Button_Checked (IDC_DEBRIS_CHECK) ? 1 : 0);
@@ -821,7 +952,7 @@ DlgConfigVisualUpgradeTabClass::Has_Visible_Options (void)
 	const DialogResource *res = GetRenegadeDialog (RenegadeDialogID::IDD_CONFIG_VISUAL_UPGRADE);
 	for (size_t i = 0; res != nullptr && i < res->count_controls; ++i) {
 		const DialogResourceControl &ctrl = res->controls[i];
-		if (ctrl.id != IDC_RESTART_NOTE && (ctrl.style & WS_VISIBLE) != 0) {
+		if (ctrl.id != IDC_RESTART_NOTE && ctrl.id != IDC_FORCED_NOTE && (ctrl.style & WS_VISIBLE) != 0) {
 			return true;
 		}
 	}
@@ -831,6 +962,7 @@ DlgConfigVisualUpgradeTabClass::Has_Visible_Options (void)
 void
 DlgConfigVisualUpgradeTabClass::On_Init_Dialog (void)
 {
+	bool any_forced = false;
 	for (const auto &check : VisualUpgradeChecks) {
 		// wwui shows every control; honour a resource without WS_VISIBLE (effect not built yet).
 		DialogControlClass *ctrl = Get_Dlg_Item (check.Id);
@@ -838,8 +970,14 @@ DlgConfigVisualUpgradeTabClass::On_Init_Dialog (void)
 			ctrl->Show ((ctrl->Get_Style () & WS_VISIBLE) != 0);
 		}
 		Check_Dlg_Button (check.Id, cUserOptions::Enhancement_Option (check.Which).Get () != 0);
+		if (ctrl != nullptr && ctrl->Is_Visible () &&
+			Grey_If_Forced (ctrl, cUserOptions::Is_Forced (Rhi_Enhancement_Info (check.Which).ini_key))) {
+			Check_Dlg_Button (check.Id, Effective_Enhancement (check.Which));
+			any_forced = true;
+		}
 	}
 	Get_Dlg_Item (IDC_RESTART_NOTE)->Set_Text_Color (Vector3 (1.0F, 1.0F, 1.0F));
+	Show_Forced_Note (Get_Dlg_Item (IDC_FORCED_NOTE), any_forced);
 	ChildDialogClass::On_Init_Dialog ();
 }
 
@@ -852,6 +990,9 @@ DlgConfigVisualUpgradeTabClass::On_Destroy (void)
 			continue;		// a hidden option keeps its code default and writes nothing to the INI
 		}
 		const RhiEnhancementInfo &info = Rhi_Enhancement_Info (check.Which);
+		if (cUserOptions::Is_Forced (info.ini_key)) {
+			continue;		// forced by the command line or the environment: the INI keeps the player's value
+		}
 		OptionNotes::Set_Restart_Option (cUserOptions::Enhancement_Option (check.Which), info.ini_key, Is_Dlg_Button_Checked (check.Id) ? 1 : 0);
 	}
 }

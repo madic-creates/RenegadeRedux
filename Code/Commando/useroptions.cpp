@@ -163,6 +163,57 @@ cRegistryInt &cUserOptions::Enhancement_Option(RhiEnhancement which)
 	return *options[int(which)];
 }
 
+// Options a command-line flag set for this run (Parse_Command_Line); --hd-textures is consumed earlier
+// (HDTextures::Consume_Arguments) and asked for separately.
+static RhiForcedOptions ForcedByCommandLine;
+
+// The environment variable that overrides an option (INI key), nullptr if none.
+static const char *Forced_Option_Env(const char *ini_key)
+{
+	for (const RhiEnhancementInfo &info : RhiEnhancementTable) {
+		if (strcmp(info.ini_key, ini_key) == 0) {
+			return info.env;
+		}
+	}
+	static const struct { const char *IniKey; const char *Env; } others[] = {
+		{ "RayTracedShadows",     "OPENW3D_RT_SHADOWS" },
+		{ "RayTracedAO",          "OPENW3D_RT_AO" },
+		{ "RayTracedAOStrength",  "OPENW3D_RT_AO_STRENGTH" },
+		{ "RayTracedReflections", "OPENW3D_RT_REFLECTIONS" },
+		{ "RayTracedGI",          "OPENW3D_RT_GI" },
+		{ "RayTracedRelight",     "OPENW3D_RT_RELIGHT" },
+		{ "VolumetricFogQuality", "OPENW3D_VOLUMETRIC_QUALITY" },
+		{ "Upscaler",             "OPENW3D_UPSCALER" },
+		{ "RenderScalePercent",   "OPENW3D_RENDER_SCALE" },
+		{ "HDTextures",           "OPENW3D_HD_TEXTURES" },
+	};
+	for (const auto &other : others) {
+		if (strcmp(other.IniKey, ini_key) == 0) {
+			return other.Env;
+		}
+	}
+	return nullptr;
+}
+
+//-----------------------------------------------------------------------------
+bool cUserOptions::Is_Forced(const char *ini_key)
+{
+	if (ini_key == nullptr) {
+		return false;
+	}
+	if (ForcedByCommandLine.Has(ini_key)) {
+		return true;
+	}
+	if (strcmp(ini_key, "HDTextures") == 0 && HDTextures::Is_Set_By_Command_Line()) {
+		return true;
+	}
+	// OPENW3D_UPSCALER=dlaa also fixes the render scale at 100% (Rhi_Get_Render_Scale).
+	if (strcmp(ini_key, "RenderScalePercent") == 0 && Rhi_Is_Dlaa_Name(getenv("OPENW3D_UPSCALER"))) {
+		return true;
+	}
+	return Env_Forces(Forced_Option_Env(ini_key), [](const char *name) -> const char * { return getenv(name); });
+}
+
 // --visual-defaults: the code defaults instead of the INI values, so captures do not depend on the player's settings.
 static bool Has_Visual_Defaults_Flag(int argc, char *argv[])
 {
@@ -259,6 +310,7 @@ cUserOptions::ParseResult cUserOptions::Parse_Command_Line(int argc, char *argv[
 				break;
 			}
 			Rhi_Set_Render_Scale(float(atof(argv[i + 1])));
+			ForcedByCommandLine.Mark("RenderScalePercent");
 			i++;
 			continue;
 		}
@@ -273,14 +325,19 @@ cUserOptions::ParseResult cUserOptions::Parse_Command_Line(int argc, char *argv[
 			const bool on = _stricmp(argv[i + 1], "on") == 0;
 			if (strcmp(cmd, "--rt-shadows") == 0) {
 				Rhi_Set_Ray_Traced_Shadows(on);
+				ForcedByCommandLine.Mark("RayTracedShadows");
 			} else if (strcmp(cmd, "--rt-ao") == 0) {
 				Rhi_Set_Ray_Traced_AO(on);
+				ForcedByCommandLine.Mark("RayTracedAO");
 			} else if (strcmp(cmd, "--rt-reflections") == 0) {
 				Rhi_Set_Ray_Traced_Reflections(on);
+				ForcedByCommandLine.Mark("RayTracedReflections");
 			} else if (strcmp(cmd, "--rt-relight") == 0) {
 				Rhi_Set_Ray_Traced_Relight(on);
+				ForcedByCommandLine.Mark("RayTracedRelight");
 			} else {
 				Rhi_Set_Ray_Traced_GI(on);
+				ForcedByCommandLine.Mark("RayTracedGI");
 			}
 			i++;
 			continue;
@@ -298,6 +355,7 @@ cUserOptions::ParseResult cUserOptions::Parse_Command_Line(int argc, char *argv[
 				break;
 			}
 			Rhi_Set_Enhancement(enhancement->which, _stricmp(argv[i + 1], "on") == 0);
+			ForcedByCommandLine.Mark(enhancement->ini_key);
 			i++;
 			continue;
 		}
@@ -308,6 +366,7 @@ cUserOptions::ParseResult cUserOptions::Parse_Command_Line(int argc, char *argv[
 				break;
 			}
 			DecalMeshClass::Set_Lit_Decals(strcmp(argv[i + 1], "off") != 0 && strcmp(argv[i + 1], "0") != 0);
+			ForcedByCommandLine.Mark("LitDecals");
 			i++;
 			continue;
 		}
@@ -420,6 +479,10 @@ cUserOptions::ParseResult cUserOptions::Parse_Command_Line(int argc, char *argv[
 			}
 			Rhi_Set_Upscaler(upscaler);
 			Rhi_Set_Dlaa(Rhi_Is_Dlaa_Name(argv[i + 1]));
+			ForcedByCommandLine.Mark("Upscaler");
+			if (Rhi_Is_Dlaa_Name(argv[i + 1])) {
+				ForcedByCommandLine.Mark("RenderScalePercent");	// DLAA runs at 100%
+			}
 			i++;
 			continue;
 		}

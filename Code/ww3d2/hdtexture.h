@@ -47,6 +47,7 @@ namespace HDTextures
 	void Set_Enabled(bool enabled);
 	void Set_Default_Enabled(bool enabled);	// Video option: only turns it off, and only without an explicit switch
 	bool Is_Enabled();
+	bool Is_Set_By_Command_Line();	// --hd-textures on|off was given
 
 	// Largest top-level dimension an HD replacement may load at (power of two).
 	unsigned Get_Max_Size();

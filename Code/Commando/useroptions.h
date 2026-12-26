@@ -124,6 +124,9 @@ class cUserOptions
 		static cRegistryInt Lens;
 		// The registry option of an enhancement table row (key and default from rhi_enhancements.h).
 		static cRegistryInt &Enhancement_Option(RhiEnhancement which);
+		// True when a command-line flag or an environment variable forces the option with this INI key for this
+		// run: the options screen greys its control out, shows the forced value and does not save it.
+		static bool Is_Forced(const char *ini_key);
 		static cRegistryInt FieldOfView;
 		static cRegistryInt HudScale;
 		static cRegistryInt MaxFps;

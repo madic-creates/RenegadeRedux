@@ -1676,6 +1676,8 @@ static const DialogResourceControl controls_IDD_CONFIG_ENHANCEMENTS[] = {
 	{ CONTROL_STATIC,   176, 153,  88,  10, -1, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("Input") },
 	{ CONTROL_BUTTON,   180, 164,  84,  10, IDC_RAW_MOUSE_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Raw mouse input *") },
 	{ CONTROL_BUTTON,   180, 176,  84,  10, IDC_REFLEX_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("NVIDIA Reflex *") },
+	// Hidden by On_Init_Dialog unless a control on this tab is forced (dlgconfigvideotab.cpp); the free rows right of Debris.
+	{ CONTROL_STATIC,    92, 190, 173,  20, IDC_FORCED_NOTE, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("Greyed out: set by the command line or an environment variable.") },
 	{ CONTROL_STATIC,     0, 212, 265,  10, IDC_RESTART_NOTE, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("* Takes effect after restarting the game.") },
 };
 static const DialogResource dialog_IDD_CONFIG_ENHANCEMENTS = {
@@ -1699,6 +1701,7 @@ static const DialogResourceControl controls_IDD_CONFIG_VISUAL_UPGRADE[] = {
 	{ CONTROL_BUTTON,    92,  24,  84,  10, IDC_MATERIALS_CHECK, WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Surface materials *") },
 	{ CONTROL_BUTTON,   180,   0,  84,  10, IDC_DETAIL_TEXTURES_CHECK, WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Detail textures *") },
 	{ CONTROL_BUTTON,   180,  12,  84,  10, IDC_LENS_CHECK, WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Vignette and grain *") },
+	{ CONTROL_STATIC,     0,  40, 265,  10, IDC_FORCED_NOTE, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("Greyed out: set by the command line or an environment variable.") },
 	{ CONTROL_STATIC,     0,  52, 265,  10, IDC_RESTART_NOTE, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("* Takes effect after restarting the game.") },
 };
 static const DialogResource dialog_IDD_CONFIG_VISUAL_UPGRADE = {

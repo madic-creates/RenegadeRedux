@@ -36,6 +36,7 @@ namespace
 	enum class Setting { DEFAULT, ON, OFF };
 
 	Setting EnabledSetting = Setting::DEFAULT;
+	bool SetByCommandLine = false;	// --hd-textures was given (the options screen greys its checkbox)
 	unsigned MaxSize = 2048;
 	std::string Directory = "Data\\HD";
 	bool LogLoads = false;
@@ -153,6 +154,7 @@ int HDTextures::Consume_Arguments(int argc, char* argv[])
 			bool on;
 			if (!has_value || !Parse_Switch(argv[i + 1], on)) return -1;
 			EnabledSetting = on ? Setting::ON : Setting::OFF;
+			SetByCommandLine = true;
 			++i;
 			continue;
 		}
@@ -186,6 +188,11 @@ void HDTextures::Set_Enabled(bool enabled)
 {
 	Read_Environment();
 	EnabledSetting = enabled ? Setting::ON : Setting::OFF;
+}
+
+bool HDTextures::Is_Set_By_Command_Line()
+{
+	return SetByCommandLine;
 }
 
 bool HDTextures::Is_Enabled()
