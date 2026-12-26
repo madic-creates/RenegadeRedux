@@ -547,6 +547,19 @@ Cross build of main `7ae3b2d`, `rrtest.py bench --seconds 30`, own INI, `--upsca
 - The fog no longer changes the world raster (1.08 ms both ways). Clouds off takes it from 1.08 to 0.71 ms (-0.37 ms), the same amount the fog used to add, and matching the VU-03 row of the visual upgrade table (world raster 0.72 vs 0.33 ms on Field).
 - Nothing removed: the cloud cost is the Clouds option's own, already measured and tuned with VU-03 (twelve steps dropped to nine). Frame times of this day are about 2.5 ms higher than in the runs above at the same settings; compare only within this table.
 
+## Volumetric fog upsample (2026-12-26)
+
+The full-resolution upsample (`fog` in the profile, after `fog march` and `fog resolve`) rebuilt a world position (inverse view-projection, divide, square root) for each of its 9 half-resolution taps plus the pixel, then wrote to RtOutput and copied that over the world image. Change (`rt_volumetric.comp` apply_fog, `vk_volumetric_quality.h` Fog_Tap_Distance): a tap's view distance is its view depth (one dot product) times the pixel's own distance per unit view depth, and where the world image is a storage image (Rt_In_Place) the pass writes into it directly, no copy. Cross build of `86cb354` (old) and the change (new), `rrtest.py bench --seconds 45`, own INI plus `--volumetric-fog on` (quality 2), Reflex off, C&C_Field spawn. Run names `td-06d88d_*` under `build/rrtest/`.
+
+| Run | Frame old | Frame new | `fog` old | `fog` new |
+|---|---:|---:|---:|---:|
+| DLSS 67 % (2293x960) | 8.06 ms | 7.95 ms | 0.20 ms | 0.10 ms |
+| Native 3440x1440 | 17.60 ms | 17.34 ms | 0.47 ms | 0.25 ms |
+
+- `fog march` and `fog resolve` are unchanged (1.03 / 0.06 ms DLSS, 2.22 / 0.17 ms native). The frame time gain matches the pass (-0.11 / -0.25 ms).
+- Image check (`rrtest.py diff --noise`, two captures of the old build as the noise reference, which are identical to each other): native at most 2/255 and a mean error of at most 0.012, from the approximated tap distance (the ray length changes by well under 0.2 % over 2 pixels, against a 5 % weight tolerance). DLSS 67 %: at most 0.006 % of the pixels above 8/255, max 36/255, mean error at most 0.024, as faint speckle spread over the terrain; the same 1-2/255 input difference amplified by DLSS, as seen with other passes above.
+- Not done: storing the taps' distances in the march (the history already holds view depths, the plain march does not); with the taps now one dot product each, the 9 depth fetches are what is left.
+
 ## Volumetric fog lamp halos and history (2026-12-26)
 
 Light medium (lamp halos) plus the temporal resolve of the half-resolution fog (`docs/RHI_DESIGN.md`, "Volumetric fog: lamp halos and temporal accumulation"). Cross build, `rrtest.py bench` (60 s, C&C_Field), `--upscaler dlss --render-scale 0.67 --visual-defaults --volumetric-fog on` (quality 2), `OPENW3D_RT_PROFILE=1`. "Without" is the same build with `OPENW3D_VOLUMETRIC_TEMPORAL=0 OPENW3D_VOLUMETRIC_LAMP_HALO=0 OPENW3D_VOLUMETRIC_SHAFT_BOOST=1` (the shader of the parent commit).
