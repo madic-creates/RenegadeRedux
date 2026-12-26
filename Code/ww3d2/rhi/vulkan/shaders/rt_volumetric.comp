@@ -15,7 +15,8 @@
 //     what reaches the eye (W3D linear fall-off x spot cone), one shadow ray, weighted by 1 / its probability,
 //     phase LIGHT_G: halos around lamps, spot light cones;
 // At each sample:
-//   - extinction: density x a mild height fall-off (W3D is Z-up), the segment integrated analytically
+//   - extinction: density x a mild height fall-off (W3D is Z-up) x a ramp from 0 at the eye to 1 at NEAR_RAMP
+//     metres (a unit next to the player is never veiled), the segment integrated analytically
 //     (in-scatter x (1 - exp(-sigma dt)) x transmittance so far, energy conserving). In-scatter is
 //     the fog colour (ambient) + (sun + lamps) x strength.
 // The march stops once the transmittance is low. The scene's FFP fog is already in the colour, so the
@@ -31,6 +32,8 @@ layout(constant_id = 2) const float LIGHT_G = 0.2;		// ... of the level's lights
 layout(constant_id = 3) const float HEIGHT_FALLOFF = 0.015;	// density x exp(-falloff x (z - eye z)), per metre
 layout(constant_id = 4) const float SUN_ANGLE = 0.02;	// angular radius of the sun disc (radians)
 layout(constant_id = 5) const int RAYS = 3;				// stretches of the march that share one ray to the sun and one to a lamp
+layout(constant_id = 6) const float NEAR_RAMP = 40.0;	// density x smoothstep(0, NEAR_RAMP, t): no fog right at the player (vk_volumetric_quality.h)
+layout(constant_id = 7) const float HAZE_SHARE = 0.6;	// share of the ambient in-scatter (fog colour over distance) in the composite
 
 layout(set = 0, binding = 0) uniform sampler2D scene_depth;
 layout(set = 0, binding = 1) uniform accelerationStructureEXT scene;
@@ -151,7 +154,10 @@ void apply_fog(ivec2 p)
 	// Without fog (black or no fog colour) the haze takes the pixel's own colour: it only adds light.
 	vec3 fog = unpackUnorm4x8(floatBitsToUint(pc.params.z)).zyx;
 	vec3 ambient_light = dot(fog, vec3(0.299, 0.587, 0.114)) > 0.02 ? fog : color.rgb;
-	imageStore(result, p, vec4(color.rgb * medium.a + medium.rgb + ambient_light * (1.0 - medium.a), color.a));
+	// The FFP fog already fades the distance, so only HAZE_SHARE of the ambient haze is added; the part of the scene
+	// the medium takes away and the haze does not replace is kept (no darkening).
+	float veiled = 1.0 - medium.a;
+	imageStore(result, p, vec4(color.rgb * (1.0 - veiled * HAZE_SHARE) + medium.rgb + ambient_light * (veiled * HAZE_SHARE), color.a));
 }
 
 void main()
@@ -226,9 +232,12 @@ void main()
 		float t = distance * u * u;
 		float dt = distance * float(2 * k + 1) * inv_n2;
 		vec3 x = pc.eye.xyz + view_dir * t;
-		float sigma = density * clamp(exp(-HEIGHT_FALLOFF * (x.z - pc.eye.z)), 0.25, 4.0);
+		// Near the player the medium is thinned for what veils (extinction, ambient haze), not for the light it
+		// scatters from the sun and the lamps: shafts and halos next to the player stay, the unit behind them too.
+		float sigma_full = density * clamp(exp(-HEIGHT_FALLOFF * (x.z - pc.eye.z)), 0.25, 4.0);
+		float sigma = sigma_full * smoothstep(0.0, max(NEAR_RAMP, 1e-3), t);
 		float absorbed = 1.0 - exp(-sigma * dt);	// of the light entering this segment
-		float share = transmittance * absorbed;		// of the light at x that the eye gets
+		float share = transmittance * (1.0 - exp(-sigma_full * dt));	// of the light scattered at x that the eye gets
 
 		if (sun_on) {
 			sun_sum += share;

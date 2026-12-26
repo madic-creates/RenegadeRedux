@@ -18,7 +18,8 @@
 
 /*
 ** March samples and shadow-ray stretches of the volumetric fog (rt_volumetric.comp STEPS and RAYS) per quality
-** level. Header-only so the table is testable without the renderer (tests/ww3d2/VolumetricQualityTests.cpp).
+** level, the near-player density ramp (NEAR_RAMP) and the haze share (HAZE_SHARE). Header-only so they are
+** testable without the renderer (tests/ww3d2/VolumetricQualityTests.cpp).
 */
 
 #pragma once
@@ -44,5 +45,26 @@ inline VolumetricQuality Volumetric_Quality(int quality)
 	}
 	return { 12, 6 };
 }
+
+// The medium is thinned near the player: density x 0 at the eye rising smoothly to x 1 at FOG_NEAR_RAMP_M, so the fog
+// never veils a unit next to the player (readability, VU-04). rt_volumetric.comp does the same with smoothstep.
+constexpr float FOG_NEAR_RAMP_M = 40.0f;
+
+inline float Fog_Density_Near(float distance_m)
+{
+	if (distance_m <= 0.0f) {
+		return 0.0f;
+	}
+	if (distance_m >= FOG_NEAR_RAMP_M) {
+		return 1.0f;
+	}
+	const float t = distance_m / FOG_NEAR_RAMP_M;
+	return t * t * (3.0f - 2.0f * t);
+}
+
+// Share of the ambient in-scatter (the level's fog colour over distance, the "haze") the composite adds. The FFP fog
+// is already in the scene colour, so the full share fogged the distance twice; the sun and lamp in-scatter (shafts,
+// halos) are not scaled.
+constexpr float FOG_HAZE_SHARE = 0.6f;
 
 } // namespace vkrhi

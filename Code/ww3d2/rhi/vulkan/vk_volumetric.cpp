@@ -62,7 +62,7 @@ bool Device::Create_Volumetric_Pipeline(void)
 	// 1 low, 2 medium, 3 high (twice the shadow rays of medium), vk_volumetric_quality.h.
 	const int quality = env_int("OPENW3D_VOLUMETRIC_QUALITY", VolumetricFogQuality, 1, 3);
 	const VolumetricQuality level = Volumetric_Quality(quality);
-	// Fixed settings as specialization constants (rt_volumetric.comp ids 0..5).
+	// Fixed settings as specialization constants (rt_volumetric.comp ids 0..7).
 	struct
 	{
 		int32_t steps;
@@ -71,6 +71,8 @@ bool Device::Create_Volumetric_Pipeline(void)
 		float height_falloff;
 		float sun_angle;
 		int32_t rays;
+		float near_ramp;
+		float haze_share;
 	} data = {
 		env_int("OPENW3D_VOLUMETRIC_STEPS", level.Steps, 4, 64),
 		env_float("OPENW3D_VOLUMETRIC_SUN_G", 0.4f, -0.9f, 0.95f),
@@ -78,17 +80,20 @@ bool Device::Create_Volumetric_Pipeline(void)
 		env_float("OPENW3D_VOLUMETRIC_HEIGHT_FALLOFF", 0.015f, 0.0f, 1.0f),
 		RtSunAngle,
 		env_int("OPENW3D_VOLUMETRIC_RAYS", level.Rays, 1, 64),
+		env_float("OPENW3D_VOLUMETRIC_NEAR_RAMP", FOG_NEAR_RAMP_M, 0.0f, 500.0f),
+		env_float("OPENW3D_VOLUMETRIC_HAZE_SHARE", FOG_HAZE_SHARE, 0.0f, 1.0f),
 	};
-	const VkSpecializationMapEntry entries[6] = { { 0, 0, 4 }, { 1, 4, 4 }, { 2, 8, 4 }, { 3, 12, 4 }, { 4, 16, 4 }, { 5, 20, 4 } };
-	const VkSpecializationInfo spec = { 6, entries, sizeof(data), &data };
+	const VkSpecializationMapEntry entries[8] = { { 0, 0, 4 }, { 1, 4, 4 }, { 2, 8, 4 }, { 3, 12, 4 }, { 4, 16, 4 }, { 5, 20, 4 }, { 6, 24, 4 },
+		{ 7, 28, 4 } };
+	const VkSpecializationInfo spec = { 8, entries, sizeof(data), &data };
 	RtVolumetricPipeline = Rt_Compute_Pipeline(Dev, RtLayout, rt_volumetric_comp_spv, sizeof(rt_volumetric_comp_spv), &spec);
 	if (RtVolumetricPipeline == VK_NULL_HANDLE) {
 		Log("RT: volumetric fog pipeline creation failed%c", 10);
 		return false;
 	}
-	Log("RT: volumetric fog pipeline (quality %d: %d steps, %d x 2 rays, sun g %.2f, light g %.2f, height fall-off %.3f)%c", quality, data.steps,
-		std::min(data.rays, data.steps), data.sun_g, data.light_g,
-		data.height_falloff, 10);
+	Log("RT: volumetric fog pipeline (quality %d: %d steps, %d x 2 rays, sun g %.2f, light g %.2f, height fall-off %.3f, near ramp %.0f m, "
+		"haze share %.2f)%c", quality, data.steps, std::min(data.rays, data.steps), data.sun_g, data.light_g, data.height_falloff, data.near_ramp,
+		data.haze_share, 10);
 	return true;
 }
 

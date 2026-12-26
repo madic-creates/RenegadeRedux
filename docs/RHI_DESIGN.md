@@ -658,7 +658,7 @@ when the device is created, so a change applies after a restart.
 | Bump maps | `BumpMaps` | `--bump-maps` | `OPENW3D_BUMP` (strength 0..4) |
 | Smooth silhouettes | `SmoothSilhouettes` | `--smooth-silhouettes` | `OPENW3D_PN` (0/1) |
 | Soft, lit particles | `SoftParticles` | `--soft-particles` | `OPENW3D_SOFT_PARTICLES`, `OPENW3D_PARTICLE_LIGHT=0`, `OPENW3D_SOFT_FADE` (m) |
-| Volumetric fog | `VolumetricFog` | `--volumetric-fog` | `OPENW3D_VOLUMETRIC`, `_STRENGTH` (2), `_SCALE` (2), `_DENSITY`, `_STEPS` |
+| Volumetric fog | `VolumetricFog` | `--volumetric-fog` | `OPENW3D_VOLUMETRIC`, `_STRENGTH` (2), `_SCALE` (2), `_DENSITY`, `_STEPS`, `_NEAR_RAMP` (40), `_HAZE_SHARE` (0.6) |
 | Volumetric smoke | `VolumetricSmoke` (on) | `--volumetric-smoke` | `OPENW3D_SMOKE`, `_DENSITY` (3.5), `_STEPS` (32), see below |
 | Grass | `Grass` (on) | `--grass` | `OPENW3D_GRASS`, `_DENSITY` (30 tufts per m²), `_DISTANCE` (110 m), `_HEIGHT` (1), `_LOG` |
 
@@ -1432,6 +1432,15 @@ VU-03 of the visual upgrade (`docs/visual-audit.md` finding 5): the generated cl
 - **Night sparser:** `Cloud_Cover` multiplies the level's cover by 0.6 under moonlight (in `SetWeather`, so the sky, the cloud shadows and the sun's glare agree).
 - **Toggle and default:** `--clouds on|off`, INI `Clouds`, checkbox "Sunlit clouds" on the Visual upgrade tab (restart); default on.
 - **Result:** changes over noise in every Islands and Field view and in the Snow views with sky; none in the closed interiors. Non-RT: the clouds now appear without ray tracing (`Clouds: on (shadows on the ground off)` in `vulkan.log`), the same sky as with RT minus the cloud shadows. Cost +0.50 ms Islands, +0.51 ms Field: `weather` 0.11 ms (cloud shadows), the rest the cloud shader on the sky pixels (`world raster` 0.56 vs 0.19 / 0.72 vs 0.33), well above the audit's 0.15 ms estimate, which left out the sky shading. Skipping the three sunward looks per step by moonlight saved nothing measurable on Field (kept: it costs nothing either). Captures: `~/renegade-captures/td-14b41c/`.
+
+## Volumetric fog: near-player ramp and haze share (2026-12-26)
+
+VU-04 of the visual upgrade (`docs/visual-audit.md` findings 4 and 6). The user kept volumetric fog an option, default off (`VolumetricFog` off, `VolumetricFogQuality` 2 in the INI, unchanged); only its look at quality 1 to 3 changes. The audit's risk for it: fog over distance lowers target contrast, so the density near the player is limited.
+
+- **Near-player ramp:** `Fog_Density_Near` in `vk_volumetric_quality.h`, density x smoothstep from 0 at the eye to 1 at `FOG_NEAR_RAMP_M` (40 m); `rt_volumetric.comp` does the same with `smoothstep(0, NEAR_RAMP, t)` (specialization constant 6, `OPENW3D_VOLUMETRIC_NEAR_RAMP`). It thins only what veils: the extinction (transmittance of the scene) and so the ambient haze that replaces it. The light the medium scatters from the sun and the lamps uses the full density: a plain ramp also took away the glow at the snow cave opening and the little there is of shafts next to the player, which add light and do not hide a unit behind them.
+- **Haze share:** `FOG_HAZE_SHARE` (0.6, specialization constant 7, `OPENW3D_VOLUMETRIC_HAZE_SHARE`). The level's FFP fog is already in the scene colour, so the full ambient in-scatter (fog colour x (1 - transmittance)) fogged the distance twice. Now only 0.6 of the veiled part is replaced by the fog colour; the rest keeps the scene colour (no darkening). Sun and lamp in-scatter are not scaled. Picked by eye against the Islands distance views, so the distance keeps a visible haze without the doubled fog; Task 7 (aerial haze) compares against it.
+- **RT / non-RT:** RT only, as before (needs the RT scene for the shadow rays). Without ray queries nothing changes; VU-05 gives the haze there.
+- **Result:** changes over noise in the outdoor views with distance (`islands_beach_n` 38 % of the pixels, `field_distance_haze` 36 %, `snow_agt` 23 %); the near ground is no longer veiled (sand in front of the player on `islands_beach_n`), the distance keeps its haze. Closed interiors and the Field lamp views unchanged (`field_obelisk` 0.03 %). What the audit hoped for from fog, distinct light shafts in the snow cave and halos around the Field street lamps, does not appear even at strength 6 and density x 3 (experiments in `~/renegade-captures/td-adc53b/experiments/`): the street lamps do not seem to reach the fog march at all, and in the cave the sun does not line up with the openings in these views. A follow-up issue covers both. Cost at quality 1: +0.29 ms Islands, +0.55 ms Field (`docs/BENCHMARK.md`, "Visual upgrade budget", not counted: default off). Captures: `~/renegade-captures/td-adc53b/`.
 
 ## Verification
 
