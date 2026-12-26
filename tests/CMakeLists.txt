@@ -217,3 +217,8 @@ target_include_directories(ww3d2_water_raster_tests PRIVATE "${code_dir}/ww3d2/r
 w3d_add_test(ww3d2_png_decode_tests
     SOURCES ww3d2/PngDecodeTests.cpp)
 target_include_directories(ww3d2_png_decode_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan")
+
+# Explosion light scale of Code/Combat/transientlights.cpp (portable header).
+w3d_add_test(combat_transient_lights_scale_tests
+    SOURCES Combat/TransientLightsScaleTests.cpp)
+target_include_directories(combat_transient_lights_scale_tests PRIVATE "${code_dir}/Combat")

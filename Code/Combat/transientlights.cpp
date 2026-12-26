@@ -16,6 +16,7 @@
 ** along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 #include "transientlights.h"
+#include "transientlights_scale.h"
 #include "timemgr.h"
 #include "dx8wrapper.h"
 #include "phys.h"
@@ -278,9 +279,12 @@ void TransientLights::Add_Explosion(const Vector3 &pos, const char *explosion_na
 	} else if (Ion(name)) {
 		color.Set(0.6f, 0.9f, 1.5f);
 	}
-	float radius = std::min(std::max(damage_radius * 3.0f, 8.0f), 30.0f);
-	float life = 0.35f + std::min(damage_radius, 10.0f) * 0.04f;
-	if (Ion(name)) {
+	// Heavy blasts light a larger area and brighter, capped (transientlights_scale.h).
+	float radius = Explosion_Light_Radius(damage_radius);
+	float life = Explosion_Light_Life(damage_radius);
+	if (!Ion(name)) {
+		color *= Explosion_Light_Gain(damage_radius);
+	} else {
 		radius = 170.0f;		// the strike's burst
 		life = 2.5f;
 		color *= 1.8f;
