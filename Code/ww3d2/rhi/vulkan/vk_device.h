@@ -363,6 +363,7 @@ public:
 	void Read_Option_Flags(void);
 	void Read_Rt_Option_Flags(void);		// part of it, also called by Create_Rt_Resources
 	void Read_Filmic_Flag(void);			// part of it, also called by Create_Hdr_Resources (even with HDR off)
+	void Read_Surface_Flags(void);			// part of it: BumpStrength, GroundDetail, SoftParticles
 	bool Rt_Enabled_Wanted(void) const;		// RtEnabled from the current flags
 	// Temporal histories and the world pass targets start over (they are re-created by their Ensure checks).
 	void Invalidate_Histories(void);
@@ -374,6 +375,10 @@ public:
 	bool Rebuild_Dynlight(RhiApplyResult &result);
 	bool Rebuild_Water_Weather(RhiApplyResult &result);
 	bool Rebuild_Clouds(RhiApplyResult &result);
+	bool Rebuild_Traces_Rocks(RhiApplyResult &result);
+	bool Rebuild_Relight_Pipelines(RhiApplyResult &result);
+	bool Rebuild_Particle_Lighting(RhiApplyResult &result);
+	bool Rebuild_Grass_Trees(RhiApplyResult &result);
 	// The failure contract: each enhancement in 'failed' (Enhancement_Bit) is switched off in the options and marked in
 	// the result. False when there was one.
 	bool Fail_Enhancements(RhiApplyResult &result, uint32_t failed);
@@ -1187,6 +1192,10 @@ private:
 		RtGiApplyInPlace = VK_NULL_HANDLE, RtRelightApplyInPlace = VK_NULL_HANDLE, RtReflectTilesPipeline = VK_NULL_HANDLE, RtWaterTilesPipeline = VK_NULL_HANDLE,
 		RtDynLightInPlace = VK_NULL_HANDLE, RtCopyReflectTiles = VK_NULL_HANDLE, RtCopyWaterTiles = VK_NULL_HANDLE;
 	bool Create_Surface_Pipelines(void);
+	// Indirect light and level relighting pipelines (their ray counts and the surface detail are specialization
+	// constants that follow the upscaler and the bump map option; also re-made by a live apply).
+	bool Create_Relight_Pipelines(void);
+	void Destroy_Relight_Pipelines(void);
 	void Destroy_Surface_Pipelines(void);
 	bool Rt_Ensure_Surface(void);
 	bool Rt_In_Place(void) const;
@@ -1299,6 +1308,7 @@ private:
 	unsigned PipelineBuildsSeen = 0, PipelineBuildsSaved = 0, PipelineQuietFrames = 0;
 	void Save_Pipeline_Cache(void);
 	std::unordered_map<uint64_t, VkPipeline> Pipelines;
+	std::vector<uint64_t> ParticleLitPipelineKeys;		// those of Pipelines made with the particle lighting layout
 	std::unordered_map<uint64_t, VkSampler> Samplers;
 	VkBuffer DefaultAttributes = VK_NULL_HANDLE;
 	VmaAllocation DefaultAttributesAllocation = nullptr;

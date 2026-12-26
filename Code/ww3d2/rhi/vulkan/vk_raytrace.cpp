@@ -447,14 +447,10 @@ bool Device::Create_Rt_Resources(void)
 	RtShadowSamples = env_int("OPENW3D_RT_SHADOW_SAMPLES", RtShadowSamples, 1, 16);
 	RtAoSamples = env_int("OPENW3D_RT_AO_SAMPLES", 0, 0, 32);	// 0: Rt_Ao_Samples picks by the upscaler
 	RtReflectDebug = env_int("OPENW3D_RT_REFLECT_DEBUG", 0, 0, 2);
-	// (a temporal upscaler averages the noise of fewer rays)
-	RtGiSamples = Rt_Gi_Samples(Rhi_Get_Upscaler() != RhiUpscaler::NONE, env_int("OPENW3D_RT_GI_SAMPLES", 0, 0, 32));
+	// (RtGiSamples, RtRelightSamples and RtRelightBump: Create_Relight_Pipelines)
 	RtGiRange = env_float("OPENW3D_RT_GI_RANGE", RtGiRange, 1.0f, 200.0f);
 	RtGiDebug = env_int("OPENW3D_RT_GI_DEBUG", 0, 0, 2);
-	RtRelightSamples = Rt_Relight_Samples(Rhi_Get_Upscaler() != RhiUpscaler::NONE, env_int("OPENW3D_RT_RELIGHT_SAMPLES", 0, 0, 32));
 	RtRelightDebug = env_int("OPENW3D_RT_RELIGHT_DEBUG", 0, 0, 4);
-	// Surface detail on prelit geometry comes with the bump map option (with or without relighting).
-	RtRelightBump = env_float("OPENW3D_RT_RELIGHT_BUMP", BumpStrength > 0.0f ? 8.0f * BumpStrength : 0.0f, 0.0f, 20.0f);
 	RtRelightDetailOnly = env_int("OPENW3D_RT_RELIGHT_DETAIL_ONLY", 1, 0, 1) != 0;
 	RtDenoisePasses = env_int("OPENW3D_RT_DENOISE", RtDenoisePasses, 0, 5);
 	RtSunAngle = env_float("OPENW3D_RT_SUN_ANGLE", RtSunAngle, 0.0f, 0.2f);
@@ -473,27 +469,16 @@ bool Device::Create_Rt_Resources(void)
 	RtCompositePipeline = Rt_Compute_Pipeline(Dev, RtLayout, rt_composite_comp_spv, sizeof(rt_composite_comp_spv));
 	RtReflectPipeline = Rt_Compute_Pipeline(Dev, RtLayout, rt_reflect_comp_spv, sizeof(rt_reflect_comp_spv));
 	{
-		struct { int32_t samples; float range; int32_t list; } gi_data = { RtGiSamples, RtGiRange, RT_TILES_GI };
-		const VkSpecializationMapEntry gi_entries[3] = { { 0, 0, 4 }, { 1, 4, 4 }, { 10, 8, 4 } };
-		const VkSpecializationInfo gi_spec = { 3, gi_entries, sizeof(gi_data), &gi_data };
-		RtGiPipeline = Rt_Compute_Pipeline(Dev, RtLayout, rt_gi_comp_spv, sizeof(rt_gi_comp_spv), &gi_spec);
 		const int32_t mode = 1;
 		const VkSpecializationMapEntry mode_entry = { 0, 0, 4 };
 		const VkSpecializationInfo mode_spec = { 1, &mode_entry, sizeof(mode), &mode };
 		RtGiDenoisePipeline = Rt_Compute_Pipeline(Dev, RtLayout, rt_denoise_comp_spv, sizeof(rt_denoise_comp_spv), &mode_spec);
 		RtGiApplyPipeline = Rt_Compute_Pipeline(Dev, RtLayout, rt_gi_apply_comp_spv, sizeof(rt_gi_apply_comp_spv));
-		struct { int32_t samples; float range; float sun_angle; float bump; int32_t detail_only; } relight_data = { RtRelightSamples, RtGiRange, RtSunAngle, RtRelightBump, 0 };
-		const VkSpecializationMapEntry relight_entries[5] = { { 0, 0, 4 }, { 1, 4, 4 }, { 2, 8, 4 }, { 3, 12, 4 }, { 4, 16, 4 } };
-		const VkSpecializationInfo relight_spec = { 5, relight_entries, sizeof(relight_data), &relight_data };
-		RtRelightPipeline = Rt_Compute_Pipeline(Dev, RtLayout, rt_relight_comp_spv, sizeof(rt_relight_comp_spv), &relight_spec);
-		relight_data.detail_only = 1;
-		RtRelightDetailInPlace = Rt_Compute_Pipeline(Dev, RtLayout, rt_relight_comp_spv, sizeof(rt_relight_comp_spv), &relight_spec);
 		RtRelightApplyPipeline = Rt_Compute_Pipeline(Dev, RtLayout, rt_relight_apply_comp_spv, sizeof(rt_relight_apply_comp_spv));
 	}
 	if (RtLightingPipeline == VK_NULL_HANDLE || RtLightingPipelineTemporal == VK_NULL_HANDLE || RtDenoisePipeline == VK_NULL_HANDLE || RtCompositePipeline == VK_NULL_HANDLE ||
-		RtReflectPipeline == VK_NULL_HANDLE || RtGiPipeline == VK_NULL_HANDLE || RtGiDenoisePipeline == VK_NULL_HANDLE || RtGiApplyPipeline == VK_NULL_HANDLE ||
-		RtRelightPipeline == VK_NULL_HANDLE || RtRelightApplyPipeline == VK_NULL_HANDLE || RtRelightDetailInPlace == VK_NULL_HANDLE ||
-		!Create_Surface_Pipelines()) {
+		RtReflectPipeline == VK_NULL_HANDLE || RtGiDenoisePipeline == VK_NULL_HANDLE || RtGiApplyPipeline == VK_NULL_HANDLE ||
+		RtRelightApplyPipeline == VK_NULL_HANDLE || !Create_Relight_Pipelines() || !Create_Surface_Pipelines()) {
 		Log("RT: lighting pipeline creation failed%c", 10);
 		return false;
 	}
@@ -520,7 +505,42 @@ float Rt_Env_Float(const char *name, float value, float low, float high)
 	return text != nullptr ? std::min(std::max(float(atof(text)), low), high) : value;
 }
 
+int Rt_Env_Int(const char *name, int value, int low, int high)
+{
+	const char *text = getenv(name);
+	return text != nullptr ? std::min(std::max(atoi(text), low), high) : value;
+}
+
 } // namespace
+
+bool Device::Create_Relight_Pipelines(void)
+{
+	// (a temporal upscaler averages the noise of fewer rays)
+	const bool temporal = Rhi_Get_Upscaler() != RhiUpscaler::NONE;
+	RtGiSamples = Rt_Gi_Samples(temporal, Rt_Env_Int("OPENW3D_RT_GI_SAMPLES", 0, 0, 32));
+	RtRelightSamples = Rt_Relight_Samples(temporal, Rt_Env_Int("OPENW3D_RT_RELIGHT_SAMPLES", 0, 0, 32));
+	// Surface detail on prelit geometry comes with the bump map option (with or without relighting).
+	RtRelightBump = Rt_Env_Float("OPENW3D_RT_RELIGHT_BUMP", BumpStrength > 0.0f ? 8.0f * BumpStrength : 0.0f, 0.0f, 20.0f);
+	struct { int32_t samples; float range; int32_t list; } gi_data = { RtGiSamples, RtGiRange, RT_TILES_GI };
+	const VkSpecializationMapEntry gi_entries[3] = { { 0, 0, 4 }, { 1, 4, 4 }, { 10, 8, 4 } };
+	const VkSpecializationInfo gi_spec = { 3, gi_entries, sizeof(gi_data), &gi_data };
+	RtGiPipeline = Rt_Compute_Pipeline(Dev, RtLayout, rt_gi_comp_spv, sizeof(rt_gi_comp_spv), &gi_spec);
+	struct { int32_t samples; float range; float sun_angle; float bump; int32_t detail_only; } relight_data = { RtRelightSamples, RtGiRange, RtSunAngle, RtRelightBump, 0 };
+	const VkSpecializationMapEntry relight_entries[5] = { { 0, 0, 4 }, { 1, 4, 4 }, { 2, 8, 4 }, { 3, 12, 4 }, { 4, 16, 4 } };
+	const VkSpecializationInfo relight_spec = { 5, relight_entries, sizeof(relight_data), &relight_data };
+	RtRelightPipeline = Rt_Compute_Pipeline(Dev, RtLayout, rt_relight_comp_spv, sizeof(rt_relight_comp_spv), &relight_spec);
+	relight_data.detail_only = 1;
+	RtRelightDetailInPlace = Rt_Compute_Pipeline(Dev, RtLayout, rt_relight_comp_spv, sizeof(rt_relight_comp_spv), &relight_spec);
+	return RtGiPipeline != VK_NULL_HANDLE && RtRelightPipeline != VK_NULL_HANDLE && RtRelightDetailInPlace != VK_NULL_HANDLE;
+}
+
+void Device::Destroy_Relight_Pipelines(void)
+{
+	for (VkPipeline *pipeline : { &RtGiPipeline, &RtRelightPipeline, &RtRelightDetailInPlace }) {
+		if (*pipeline) vkDestroyPipeline(Dev, *pipeline, nullptr);
+		*pipeline = VK_NULL_HANDLE;
+	}
+}
 
 // An enhancement's option, overridden by its environment variable (RhiEnhancementTable env; a number, 0 is off).
 bool Device::Enhancement_Wanted(RhiEnhancement which)
@@ -684,10 +704,11 @@ void Device::Destroy_Rt_Resources(void)
 		Rt_Destroy_Buffer(frame.Smoke, false);
 	}
 	RtQueryPool = VK_NULL_HANDLE;
-	for (VkPipeline *pipeline : { &RtLightingPipeline, &RtLightingPipelineTemporal, &RtDenoisePipeline, &RtCompositePipeline, &RtReflectPipeline, &RtGiPipeline, &RtGiDenoisePipeline, &RtGiApplyPipeline, &RtRelightPipeline, &RtRelightApplyPipeline, &RtRelightDetailInPlace }) {
+	for (VkPipeline *pipeline : { &RtLightingPipeline, &RtLightingPipelineTemporal, &RtDenoisePipeline, &RtCompositePipeline, &RtReflectPipeline, &RtGiDenoisePipeline, &RtGiApplyPipeline, &RtRelightApplyPipeline }) {
 		if (*pipeline) vkDestroyPipeline(Dev, *pipeline, nullptr);
 		*pipeline = VK_NULL_HANDLE;
 	}
+	Destroy_Relight_Pipelines();
 	Destroy_Image_Deferred(RtMask[0]);
 	Destroy_Image_Deferred(RtMask[1]);
 	Destroy_Image_Deferred(RtReservoir[0]);

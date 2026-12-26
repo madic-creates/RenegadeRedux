@@ -26,6 +26,7 @@
 #include "vk_device.h"
 #include "vk_clouds.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
@@ -50,16 +51,16 @@ static_assert(int(RhiEnhancement::COUNT) <= 32, "Enhancement_Bit masks hold ever
 // SMOKE_FIRE (the fire comes with HDR and the smoke pipeline reads FireOn, vk_smoke.cpp). REBUILD_FLAGS and REBUILD_HISTORY
 // are done by Apply_Options itself; REBUILD_TEXTURES by the game (WW3D::_Invalidate_Textures).
 const GroupEntry Groups[] = {
-	{ REBUILD_PARTICLE_LIGHTING, nullptr },
-	{ REBUILD_TRACES_ROCKS, nullptr },
-	{ REBUILD_RELIGHT_PIPELINES, nullptr },
+	{ REBUILD_PARTICLE_LIGHTING, &Device::Rebuild_Particle_Lighting },
+	{ REBUILD_TRACES_ROCKS, &Device::Rebuild_Traces_Rocks },
+	{ REBUILD_RELIGHT_PIPELINES, &Device::Rebuild_Relight_Pipelines },
 	{ REBUILD_VOLUMETRIC, &Device::Rebuild_Volumetric },
 	{ REBUILD_DYNLIGHT, &Device::Rebuild_Dynlight },
 	{ REBUILD_CLOUDS, &Device::Rebuild_Clouds },
 	{ REBUILD_WATER_WEATHER, &Device::Rebuild_Water_Weather },
 	{ REBUILD_HDR, &Device::Rebuild_Hdr },
 	{ REBUILD_SMOKE_FIRE, &Device::Rebuild_Smoke_Fire },
-	{ REBUILD_GRASS_TREES, nullptr },
+	{ REBUILD_GRASS_TREES, &Device::Rebuild_Grass_Trees },
 	{ REBUILD_FSR, nullptr },
 };
 
@@ -147,6 +148,105 @@ bool Device::Rebuild_Clouds(RhiApplyResult &result)
 	return Fail_Enhancements(result, wanted && !CloudsOn ? Enhancement_Bit(RhiEnhancement::CLOUDS) : 0);
 }
 
+bool Device::Rebuild_Traces_Rocks(RhiApplyResult &result)
+{
+	// BumpStrength and GroundDetail were re-read (Read_Surface_Flags). Traces (tracks, trampled grass) start over: the
+	// ones already on the ground are dropped. Pipelines of the main cache made with the old rock shader stay valid.
+	Destroy_Traces();
+	Destroy_Rock_Resources();
+	Create_Traces();
+	Create_Rock_Resources();
+	const char *traces = getenv("OPENW3D_TRACES");
+	const bool traces_wanted = traces != nullptr ? atoi(traces) != 0 : BumpStrength > 0.0f;
+	// (a rock shader that cannot be made leaves the cliffs plain, as at start)
+	if ((traces_wanted && !TracesOn) || (BumpStrength > 0.0f && Test_Fail_Group("traces"))) {
+		Destroy_Traces();
+		Destroy_Rock_Resources();
+		Fail_Enhancements(result, Enhancement_Bit(RhiEnhancement::BUMP_MAPS));
+		Read_Surface_Flags();		// (the relight pipelines after this group follow the bump maps)
+		return false;
+	}
+	return true;
+}
+
+bool Device::Rebuild_Relight_Pipelines(RhiApplyResult &result)
+{
+	if (RtLayout == VK_NULL_HANDLE) {
+		return true;		// no ray queries: no relighting, as at start
+	}
+	// Ray counts follow the upscaler, the surface detail the bump map option (BumpStrength, re-read before the groups).
+	Destroy_Relight_Pipelines();
+	if (Create_Relight_Pipelines() && !Test_Fail_Group("relight")) {
+		return true;
+	}
+	// Without them neither indirect light nor relighting can run: both off, and the bump maps (the surface detail).
+	Destroy_Relight_Pipelines();
+	Rhi_Set_Ray_Traced_GI(false);
+	Rhi_Set_Ray_Traced_Relight(false);
+	RtGiStrength = RtRelightStrength = RtRelightBump = 0.0f;
+	Log("options: ray traced indirect light and relighting could not be made; switched off%c", 10);
+	Fail_Enhancements(result, BumpStrength > 0.0f ? Enhancement_Bit(RhiEnhancement::BUMP_MAPS) : 0);
+	return false;
+}
+
+bool Device::Rebuild_Particle_Lighting(RhiApplyResult &result)
+{
+	// SoftParticles was re-read (Read_Surface_Flags). The lit particle pipelines of the main cache were made with the
+	// old layout and shader: dropped, made again on their next draw.
+	Destroy_Particle_Lighting();
+	for (uint64_t key : ParticleLitPipelineKeys) {
+		const auto found = Pipelines.find(key);
+		if (found != Pipelines.end()) {
+			vkDestroyPipeline(Dev, found->second, nullptr);
+			Pipelines.erase(found);
+		}
+	}
+	ParticleLitPipelineKeys.clear();
+	Create_Particle_Lighting();
+	const char *light = getenv("OPENW3D_PARTICLE_LIGHT");
+	const bool lit_wanted = SoftParticles && RtLayout != VK_NULL_HANDLE && (light == nullptr || atoi(light) != 0);
+	if ((lit_wanted && !LitParticles) || (SoftParticles && Test_Fail_Group("particles"))) {
+		Destroy_Particle_Lighting();
+		Fail_Enhancements(result, Enhancement_Bit(RhiEnhancement::SOFT_PARTICLES));
+		Read_Surface_Flags();
+		return false;
+	}
+	return true;
+}
+
+bool Device::Rebuild_Grass_Trees(RhiApplyResult &result)
+{
+	// As for a new level (LevelChanged): the scatter state goes with the resources, so the tufts, tiberium crystals and
+	// trees are placed again from the next draws. The textures' BumpScale and Cracked follow GrassOn after the game
+	// reloads them (REBUILD_TEXTURES).
+	Destroy_Tree_Resources();
+	Destroy_Grass_Resources();
+	const bool grass_made = Create_Grass_Resources();
+	const bool trees_made = Create_Tree_Resources();
+	if (!grass_made || !trees_made || (GrassOn && Test_Fail_Group("grass"))) {
+		Destroy_Tree_Resources();
+		Destroy_Grass_Resources();
+		return Fail_Enhancements(result, Enhancement_Bit(RhiEnhancement::GRASS));
+	}
+	return true;
+}
+
+void Device::Read_Surface_Flags(void)
+{
+	BumpStrength = Rhi_Get_Enhancement(RhiEnhancement::BUMP_MAPS) ? 1.0f : 0.0f;
+	if (const char *bump = getenv("OPENW3D_BUMP")) {
+		BumpStrength = std::min(std::max(float(atof(bump)), 0.0f), 4.0f);
+	}
+	GroundDetail = BumpStrength > 0.0f ? 1.0f : 0.0f;		// part of the "Bump maps" option
+	if (const char *detail = getenv("OPENW3D_GROUND_DETAIL")) {
+		GroundDetail = float(atof(detail));
+	}
+	SoftParticles = Rhi_Get_Enhancement(RhiEnhancement::SOFT_PARTICLES);
+	if (const char *soft = getenv("OPENW3D_SOFT_PARTICLES")) {
+		SoftParticles = atoi(soft) != 0;
+	}
+}
+
 void Device::Read_Option_Flags(void)
 {
 	SmoothSilhouettes = Rhi_Get_Enhancement(RhiEnhancement::SMOOTH_SILHOUETTES);
@@ -154,6 +254,7 @@ void Device::Read_Option_Flags(void)
 		SmoothSilhouettes = atoi(pn) != 0;
 	}
 	Read_Filmic_Flag();
+	Read_Surface_Flags();
 	// The RT part only once Create_Rt_Resources made its pipelines (never without ray queries: RtEnabled stays off).
 	if (RayTracingSupported && RtLayout != VK_NULL_HANDLE) {
 		Read_Rt_Option_Flags();

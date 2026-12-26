@@ -506,7 +506,7 @@ bool Device::Create_Draw_Resources(void)
 	module_info.codeSize = sizeof(ffp_pn_tese_spv);
 	module_info.pCode = ffp_pn_tese_spv;
 	vkCreateShaderModule(Dev, &module_info, nullptr, &PnEvalShader);
-	Read_Option_Flags();		// (vk_options.cpp) smooth silhouettes, filmic; the RT part once its resources exist
+	Read_Option_Flags();		// (vk_options.cpp) smooth silhouettes, filmic, bump maps, soft particles; the RT part once its resources exist
 	Log("Smooth silhouettes (PN triangles): %s%c", SmoothSilhouettes ? "on" : "off", 10);
 
 	VkPipelineCacheCreateInfo cache_info = { VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO };
@@ -573,15 +573,8 @@ bool Device::Create_Draw_Resources(void)
 	}
 	const uint32_t flat = 0xFF8080FFu;
 	Upload_Level(FlatNormal, 0, D3DFMT_A8R8G8B8, reinterpret_cast<const uint8_t *>(&flat), 4, 1, 1);
-	BumpStrength = Rhi_Get_Enhancement(RhiEnhancement::BUMP_MAPS) ? 1.0f : 0.0f;
-	if (const char *bump = getenv("OPENW3D_BUMP")) {
-		BumpStrength = std::min(std::max(float(atof(bump)), 0.0f), 4.0f);
-	}
+	// (BumpStrength, GroundDetail and SoftParticles were read by Read_Option_Flags above, Read_Surface_Flags)
 	Log("Generated normal maps: strength %.2f%c", BumpStrength, 10);
-	SoftParticles = Rhi_Get_Enhancement(RhiEnhancement::SOFT_PARTICLES);
-	if (const char *soft = getenv("OPENW3D_SOFT_PARTICLES")) {
-		SoftParticles = atoi(soft) != 0;
-	}
 	Create_Clouds();		// (vk_weather.cpp; before the RT resources, whose weather pass casts their shadows)
 	if (!Create_Rt_Resources()) {
 		Log("RT: resources could not be created; ray tracing off%c", 10);
@@ -593,10 +586,6 @@ bool Device::Create_Draw_Resources(void)
 	Create_Grass_Resources();
 	Create_Tree_Resources();
 	Create_Traces();
-	GroundDetail = BumpStrength > 0.0f ? 1.0f : 0.0f;		// part of the "Bump maps" option
-	if (const char *detail = getenv("OPENW3D_GROUND_DETAIL")) {
-		GroundDetail = float(atof(detail));
-	}
 	Create_Rock_Resources();
 	Log("Soft particles: %s, lit: %s%c", SoftParticles ? "on" : "off", LitParticles ? "on" : "off", 10);
 	if (!Create_Upscale_Resources()) {
@@ -626,6 +615,7 @@ void Device::Destroy_Draw_Resources(void)
 		vkDestroyPipeline(Dev, entry.second, nullptr);
 	}
 	Pipelines.clear();
+	ParticleLitPipelineKeys.clear();
 	for (auto &entry : Samplers) {
 		vkDestroySampler(Dev, entry.second, nullptr);
 	}
@@ -895,6 +885,9 @@ VkPipeline Device::Get_Pipeline(D3DPRIMITIVETYPE type)
 		Log_Fragment_Statistics(pipeline, RockDrawOn ? "rock" : (lean ? "ffp lean" : "ffp"), object_motion, blend);
 	}
 	Pipelines.emplace(key, pipeline);
+	if (ParticleLitDraw) {
+		ParticleLitPipelineKeys.push_back(key);		// (dropped when the particle lighting is re-made, vk_options.cpp)
+	}
 	return pipeline;
 }
 
