@@ -1116,7 +1116,7 @@ the other passes); `OPENW3D_FIRE=0` turns all of it off, `OPENW3D_FIRE_SHIMMER` 
   their brightest.
 - **Capture test hooks for menus and audio:** `OPENW3D_CAPTURE_SAVE=<file in Data/save>` loads a savegame as the
   Load Game menu does; `OPENW3D_CAPTURE_OPEN_MENU="frame enc|obj|map|veh|bld|chr"` opens an in-game menu (`veh`/`bld`/`chr`: that EVA Data Link tab, all entries revealed; `OPENW3D_CAPTURE_EVA_ENTRY=n` shows entry n);
-  `OPENW3D_CAPTURE_MENU_KEY="frame vk"` posts WM_KEYDOWN/UP to the window. Sequence lines in capture.txt
+  `OPENW3D_CAPTURE_MENU_KEY="frame vk"` posts WM_KEYDOWN/UP to the window; `OPENW3D_CAPTURE_KILL="frame [warhead]"` kills the player (death camera, default warhead `Death`). Sequence lines in capture.txt
   also report dialogs, the sound page, used 2D/3D handles and the OpenAL sources (`WWAudioClass::Debug_Describe`).
 - **Menu diagnostics:** `_menu.log` next to the game (at most 4000 lines per run): menus opened and closed,
   Escape key messages (with the auto-repeat flag), mouse button changes while a menu is open, focus changes.
@@ -1327,7 +1327,17 @@ Entering the world phase copied the back buffer and depth buffer into `SceneColo
 - **Switch:** `OPENW3D_VK_BOUNDARY_CLEARS=0` copies at both boundaries as before. The decisions are header-only (`vk_boundary.h`, tested by `tests/ww3d2/BoundaryClearTests.cpp`).
 - **Result** (`docs/BENCHMARK.md`): frame 4.62 -> 4.42 ms at DLSS 67 % (user settings), 6.18 -> 5.88 ms native 3440x1440.
 - **Image:** 8-view captures match the old path within run-to-run noise.
-- **Not checked:** the Khronos validation layer (not installed for Proton on the test machine), and by eye the pause menu over the game, a loading screen and the death camera (the test game process hung at shutdown after a menu-shot capture and blocked further runs; td follow-up). They are covered by the tracking's fallback (any draw before the world means a copy, any later depth use means the copy back), not by a picture.
+- **Not checked at first:** the Khronos validation layer and the by-eye checks of menus, loading screen, death camera and cinematics; done afterwards, see the next section.
+
+## World-phase boundaries: by-eye and validation checks (2026-12-26)
+
+Follow-up checks of the boundary clears above, cross build at commit 92a2b7b plus the kill hook, `--upscaler dlss --render-scale 0.67` unless noted, every scene captured once with `OPENW3D_VK_BOUNDARY_CLEARS=0` (old copies) and once with the default (clears). Captures, side-by-sides and rendiff reports in `~/renegade-captures/td-2983d7/`, runs `td-2983d7_*` under `build/rrtest/`.
+
+- **Pause menu over the game:** `OPENW3D_CAPTURE_OPEN_MENU="40 enc"` (what Escape opens in a game: the EVA terminal over the suspended combat), frames before and after. **Loading screen:** `OPENW3D_CAPTURE_LOADING=3`. **Death camera:** new hook `OPENW3D_CAPTURE_KILL="frame [warhead]"` (lethal damage to the player, warhead `Death` by default), 8 frames from 10 frames before the kill to 130 after (the body on the floor from the death camera, then the respawn). **Cinematic:** `OPENW3D_CAPTURE_CAMPAIGN=1`, the scripted intro of the first mission with its letterbox bars, 8 frames over 7 s.
+- **Result:** old against new bit-identical in all 25 frames (max diff 0/255), nothing wrong by eye (no black or stale background, letterbox bars clean). Clearing with the clear value gives exactly what blitting a cleared image gave, and where something was drawn before the world the tracking falls back to the copy.
+- **Bench of the committed build:** 6.46 -> 6.28 ms (p99 6.60 -> 6.50) at DLSS 67 %, the same 0.2 ms gain as the temporary build (the absolute times are higher than in the first table because of features merged since).
+- **Validation layer under Proton:** winevulkan does not pass host layers to the game, so `OPENW3D_VK_VALIDATION=1` finds no layer. The host loader can force it: a manifest `VkLayer_khronos_validation.json` pointing at `~/.local/share/Steam/steamrt64/libVkLayer_khronos_validation.so` in a folder given by `VK_ADD_LAYER_PATH`, `VK_LOADER_LAYERS_ENABLE=*khronos_validation`, and since that layer is old (Vulkan header 1.3.284, configured through `vk_layer_settings.txt`, not `VK_KHRONOS_VALIDATION_*` variables) `VK_LAYER_SETTINGS_PATH=<folder>` with `khronos_validation.debug_action = VK_DBG_LAYER_ACTION_LOG_MSG`, `khronos_validation.log_filename = <file>`, `khronos_validation.report_flags = error,warn,perf`. Messages then go to that file, not to `_vulkan.log`.
+- **Validation result** (native, `--upscaler none`, capture with the pause menu): no message on the boundary clears or copies (`vkCmdClearColorImage`/`vkCmdClearDepthStencilImage`/`vkCmdBlitImage`/`vkCmdCopyImage`), and the same two message types on both paths, in the same numbers: `VUID-vkCmdDrawIndexed-None-07848` (stencil op dynamic state never set while the stencil test is off; td-46bb06) and `InvalidImageLayout` at submit for the sun shadow-map array left in `UNDEFINED` when shadow maps are off (td-d2269b). With DLSS the game exits (code 3) at world start on both paths after a `vkCmdClearColorImage` on an image without `TRANSFER_DST` usage that is none of the renderer's own (likely Streamline's) under this old layer (td-6bccaf).
 
 ## Volumetric smoke: particles culled per workgroup (2026-12-25)
 

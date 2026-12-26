@@ -296,6 +296,7 @@ Frame time, old path = `OPENW3D_VK_BOUNDARY_CLEARS=0` on the same build (identic
 
 - Gain 0.20-0.23 ms at user settings (all of the measured copy cost), 0.30 ms natively (full-size copies there). The temporary build also counted the paths: entering cleared colour and depth on every frame (300 of 300), and the deferred depth copy back ran on no frame, natively and with DLSS. A first version that counted every draw with `ZENABLE` as a depth use ran the copy back every frame (HUD 2D draws: `ZFUNC ALWAYS`, no writes) and gained only 0.1 ms; `Draw_Uses_Depth` excludes those.
 - Image check (`rrtest.py diff --noise`): new vs old within run-to-run noise in all 8 views when compared against a noise pair of the new build (max 52/255 on foliage, at most 0.012 % of the pixels above 8/255). Against a noise pair of the old build, four views were marginally above (up to 0.049 % vs 0.030 %) on the swaying grass and wire seen through the spawn building's door; with the other pairing they are inside, so it is the known foliage noise.
+- Recheck 2026-12-26 (committed build, `td-2983d7_bench_c0`/`_c1`, 45 s, DLSS 67 %): 6.46 -> 6.28 ms, p50 6.40 -> 6.30, p99 6.60 -> 6.50, fence wait 3.11 -> 2.95 ms. Pause menu over the game, loading screen, death camera and the campaign intro cutscene are bit-identical old vs new; validation layer clean on the boundary commands (details and method in `docs/RHI_DESIGN.md`, "World-phase boundaries: by-eye and validation checks").
 
 ## Launch path and Reflex under Proton (2026-12-25)
 

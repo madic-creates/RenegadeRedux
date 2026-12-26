@@ -44,6 +44,7 @@
 #include "pscene.h"
 #include "physcoltest.h"
 #include "soldier.h"
+#include "damage.h"
 #include "gameobjmanager.h"
 #include "vehicle.h"
 #include "explosion.h"
@@ -1301,6 +1302,18 @@ void RenderCaptureClass::Think(void)
 							PostMessageA(MainWindow, WM_KEYDOWN, WPARAM(vk), 0x00000001);
 							PostMessageA(MainWindow, WM_KEYUP, WPARAM(vk), LPARAM(0xC0000001u));
 							Manifest.push_back("menu key " + std::to_string(vk) + " at " + std::to_string(StateFrames));
+						}
+					}
+					// OPENW3D_CAPTURE_KILL="frame [warhead]": lethal damage to the player at that frame (death camera
+					// and death popup tests); the warhead defaults to "Death".
+					if (const char *kill = getenv("OPENW3D_CAPTURE_KILL")) {
+						int at = 0;
+						char warhead_name[64] = "Death";
+						if (sscanf(kill, "%d %63s", &at, warhead_name) >= 1 && StateFrames == at && COMBAT_STAR != nullptr) {
+							OffenseObjectClass offense(100000.0f, ArmorWarheadManager::Get_Warhead_Type(warhead_name), nullptr);
+							COMBAT_STAR->Apply_Damage_Extended(offense);
+							Manifest.push_back(std::string("kill ") + warhead_name + " at " + std::to_string(StateFrames) +
+								(COMBAT_STAR != nullptr ? " star alive" : " star gone"));
 						}
 					}
 					if (StateFrames >= start + taken * step) {
