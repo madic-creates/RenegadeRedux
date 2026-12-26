@@ -698,9 +698,19 @@ Repeatable effects captures (2026-12-25, after the baseline). The capture harnes
 | `interior` | 0.18 | 0.03 % | 59 |
 | `effects` | 1.49 | 5.10 % | 223 |
 
-- `effects`: the edges no longer move; what is left sits only inside the fireballs and the smoke (same outline, different inner pattern), at 0.3 to 5 % of the pixels per frame. It is the GPU smoke and fire passes: with `OPENW3D_SMOKE=0 OPENW3D_FIRE=0` the eight frames of two runs differ by at most 0.002 % of the pixels (max diff 41). So a pixel diff of the effects frames now speaks for the sprites, the lights and the blast geometry; changes inside the smoke and fire still need the diff image and a look by eye (td-4f59d8 tracks that). The manifest has a `settle sync_time ... total_seconds ...` line, equal in every run.
+- `effects`: the edges no longer move; what is left sits only inside the fireballs and the smoke (same outline, different inner pattern), at 0.3 to 5 % of the pixels per frame. It is the GPU smoke and fire passes: with `OPENW3D_SMOKE=0 OPENW3D_FIRE=0` the eight frames of two runs differ by at most 0.002 % of the pixels (max diff 41). So a pixel diff of the effects frames now speaks for the sprites, the lights and the blast geometry; changes inside the smoke and fire still need the diff image and a look by eye. Fixed later, see "Repeatable smoke and fire" below. The manifest has a `settle sync_time ... total_seconds ...` line, equal in every run.
 - `islands`, `field`: still the swaying grass, as before (same range as the baseline's noise pairs).
 - Runs and diff reports in `~/renegade-captures/td-1b5ed2/` (`runs/`, `rendiff/`).
+
+Repeatable smoke and fire (2026-12-26). Two causes inside the GPU passes: each fire particle group took its noise seed (which fireball pattern it shows) from its heap address, which differs from run to run, and the volumetric smoke's noise drifted with the wall clock (`steady_clock` since the start) instead of game time. Now the groups get their seeds in the order they first draw fire (`fire_group_seed.h`, restarted by the harness when the level is up) and the smoke drifts with game time (`vk_smoke_time.h`). Two runs of the same build, `diff-set td-4f59d8_fix2_a td-4f59d8_fix2_b`, `--only effects`, smoke and fire on:
+
+| Fix | Mean error | Pixels > 8/255 | Max diff |
+|---|---:|---:|---:|
+| smoke time only (`td-4f59d8_fix_a/b`) | 1.61 | 5.55 % | 203 |
+| smoke time and fire seeds (`td-4f59d8_fix2_a/b`) | 0.035 | 0.014 % | 46 |
+
+- What is left is the swaying grass in the background (grass, trees, water and rain still animate with the wall clock, `Rt_Wave_Time`; td-6806c7). A pixel diff of the effects frames now speaks for the smoke and fire too.
+- Runs and diff reports in `~/renegade-captures/td-4f59d8/` (`runs/`, `rendiff/`).
 
 ## Visual upgrade budget
 

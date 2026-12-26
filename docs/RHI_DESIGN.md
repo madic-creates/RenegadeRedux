@@ -1029,7 +1029,7 @@ default on, applies after a restart), `--volumetric-smoke on|off`, `OPENW3D_SMOK
     memory), the nearest 16 are kept, their union (cut at the scene depth) is marched in 32 jittered
     steps. Coverage = sum of opacity x (1-r^2)^2; extinction = sum of the particles' peak extinction
     (a ray through the centre as opaque as the sprite, x `OPENW3D_SMOKE_DENSITY`, 3.5) x a shape eroded
-    by a rising world-space value-noise field (3 octaves, `_NOISE_SCALE` 1.1/m, `_COVERAGE` 1.5,
+    by a rising world-space value-noise field (3 octaves, drifting with game time like the fire, so it stands still in a pause and the same frame of two capture runs matches, `vk_smoke_time.h`; `_NOISE_SCALE` 1.1/m, `_COVERAGE` 1.5,
     `_EROSION` 1.0, `_CONTRAST` 0.9). Light per sample: the particles' prepass light, sun side of
     the puffs brighter, sky from above, a second density sample 1.5 m towards the sun for
     self-shadowed detail (softened for light-coloured smoke, a cheap multiple-scattering term),
@@ -1072,7 +1072,7 @@ the other passes); `OPENW3D_FIRE=0` turns all of it off, `OPENW3D_FIRE_SHIMMER` 
 
 - **Which particles** (`ww3d2/fireparticles.cpp`): by emitter name (`Fire_Emitter_Kind`: Tiberium, ion cannon, lasers,
   electricity, sparks, water are never fire) and by the picture: cells of `e_master01`, 8x8 frames 9 to 11 and 13 to 15
-  (fireballs), 4x4 frames 8 to 15 (flames). Only the world camera's; the first-person weapon's flash stays a sprite. The
+  (fireballs), 4x4 frames 8 to 15 (flames). Only the world camera's; the first-person weapon's flash stays a sprite. Each particle group's noise seed (the fireball pattern) is handed out in the order the groups first draw fire (`fire_group_seed.h`), not from the group's address, and the capture harness restarts it when the level is up, so two runs show the same fireballs. The
   emitter keeps its timing, place and size; the particle's colour (white, yellow, brown, black) is its heat. Flame
   throwers are a "jet" (blue at the nozzle), muzzle flashes and exhausts fireballs without soot (`Clean`).
 - **Rendering** (`fire.glsl` in `rt_smoke.comp`, specialization constant `FIRE`): marched together with the smoke, so each
