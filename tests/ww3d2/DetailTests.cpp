@@ -92,6 +92,9 @@ int main()
 	Check(Detail_Surface_For_Name("metal_plate.tga") == -1, "metal: none");
 	Check(Detail_Surface_For_Name("water01.tga") == -1, "water: none");
 	Check(Detail_Surface_For_Name("bckdr_mtn.tga") == -1, "backdrops seen from afar: none");
+	Check(Detail_Surface_For_Name("loadscreen_cnc_4.tga") == -1, "load screens: none (scree in screen)");
+	Check(Detail_Surface_For_Name("hud_main.tga") == -1 && Detail_Surface_For_Name("if_ground.tga") == -1, "interface pictures: none");
+	Check(Detail_Surface_For_Name("scree_slope.tga") == DETAIL_SURFACE_DIRT, "scree");
 	Check(Detail_Surface_For_Name("") == -1 && Detail_Surface_For_Name(nullptr) == -1, "no name: none");
 
 	// A draw blends only with the option on, a tile for its picture and that tile read from disk (missing tiles: today's look).

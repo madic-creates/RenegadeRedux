@@ -132,8 +132,16 @@ inline int Detail_Surface_For_Name(const char *name)
 	if (name == nullptr || name[0] == '\0') {
 		return -1;
 	}
+	// Interface pictures (load screens, HUD, menus; prefixes as setup/hd/hd_materials.py UI_PREFIXES) are never ground.
+	static const char *const ui[] = { "hud_", "hd_", "if_", "pog_", "loadscreen", "map_", "mapicons", "cursor", "mul_", "i_", "font",
+		"button", "dialog", "x00_", "ren_", "mp_", "menu", "scr_", "title" };
+	for (const char *prefix : ui) {
+		if (std::strncmp(name, prefix, std::strlen(prefix)) == 0) {
+			return -1;
+		}
+	}
 	static const char *const none[] = { "bckdr", "djam", "cht_mount", "cc_bldg", "metal", "metl", "mtl", "steel", "pipe", "hull",
-		"water", "wtr", "ocean", "wave", "sandbag" };
+		"water", "wtr", "ocean", "wave", "sandbag", "screen" };
 	static const char *const snow[] = { "snow", "snw" };
 	static const char *const sand[] = { "sand", "snd", "beach", "bch" };
 	static const char *const concrete[] = { "cemnt", "cement", "cmnt", "conc", "asphalt", "tarma" };
