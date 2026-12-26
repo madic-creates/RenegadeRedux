@@ -13,7 +13,7 @@ Graphics pipelines are built synchronously on the draw that first needs them. Wi
 | (a) saved manifest, prebuild on worker threads at level load | from the second session on, also after a driver update | a manifest gets stale when the state description changes: versioned, dropped whole | any Vulkan 1.3 GPU (only `vkCreateGraphicsPipelines` and an internally synchronized `VkPipelineCache`) |
 | (b) shipped default manifest from capture runs of all maps | also in the first session | capture runs per release, setup file list | as (a) |
 | (c) asynchronous builds with a fallback (skip the draw or a generic pipeline) | yes | swaps freezes for brief pops or missing objects | any GPU |
-| (d) `VK_EXT_graphics_pipeline_library` plus `VK_EXT_extended_dynamic_state3` | mostly (link instead of compile) | big rework of the uber shader setup; needs a fallback path anyway | not on every driver: missing or slow on older AMD/Intel drivers and some mobile/integrated parts; NVIDIA and current Mesa RADV have it |
+| (d) `VK_EXT_graphics_pipeline_library` plus `VK_EXT_extended_dynamic_state3` | mostly (link instead of compile) | big rework of the uber shader setup; needs a fallback path anyway | not on every driver (from memory, not checked here: missing on older AMD/Intel Windows drivers and some integrated parts; current NVIDIA and Mesa RADV have it), so a full fallback path stays |
 
 ## Decision
 
