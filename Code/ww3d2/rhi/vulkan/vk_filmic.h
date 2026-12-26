@@ -117,7 +117,9 @@ constexpr bool Lens_Active(bool hdr_on, bool lens_on)
 	return hdr_on && lens_on;
 }
 
-// Vignette: brightness factor over the normalized distance from the screen centre (1 at the corners). The middle of
+// Vignette: brightness factor over the screen-shaped distance from the centre (lens.comp: length of the offset over the
+// half size, divided by sqrt 2; 1 at the corners, 0.71 in the middle of each edge, so on a wide screen top and bottom
+// darken too). The middle of
 // the screen (inside VIGNETTE_START, where the crosshair and the target are) keeps its brightness; from there it falls
 // smoothly to VIGNETTE_CORNER at the corners. Readability: corners at most 15 % darker (FilmicTests).
 constexpr float VIGNETTE_START = 0.3f;

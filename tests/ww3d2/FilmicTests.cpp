@@ -231,6 +231,7 @@ int main()
 		}
 		Check(falling, "Vignette falls monotonically towards the corners");
 		Check(Vignette(1.5f) == Vignette(1.0f) && Vignette(-0.5f) == 1.0f, "Vignette clamps its radius to 0..1");
+		Check(Vignette(0.70710678f) < 0.93f, "the middle of each edge (screen-shaped distance 0.71) is visibly darker");
 		Check(Vignette(0.4f) >= 0.98f, "the middle of the screen (where the target is) stays almost unchanged");
 	}
 	Check(GRAIN_AMPLITUDE <= 0.015f && GRAIN_AMPLITUDE > 0.0f, "0 < GRAIN_AMPLITUDE <= 0.015");

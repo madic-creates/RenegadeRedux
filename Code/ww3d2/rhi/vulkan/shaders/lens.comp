@@ -3,8 +3,8 @@
 // Lens (RhiEnhancement::LENS, option, default off; vk_filmic.h has the CPU reference: Vignette, Grain_Weight,
 // GRAIN_AMPLITUDE). On the finished world image at the output size, after the upscaler and the sharpening, before the
 // HUD (vk_lens.cpp):
-//   1. Vignette: the brightness falls smoothly from VIGNETTE_START of the half diagonal to VIGNETTE_CORNER at the
-//      corners (round, as a real lens: on a wide screen the sides darken more than top and bottom).
+//   1. Vignette: the brightness falls smoothly from VIGNETTE_START to VIGNETTE_CORNER at the corners, over the
+//      screen-shaped distance from the centre (edges' middles at 0.71: about 0.91 there).
 //   2. Film grain: a monochrome, triangular-distributed offset of up to +-amplitude on the display value, new every
 //      frame (hash of pixel and frame index), weighted by Grain_Weight of the pixel's luma.
 
@@ -59,8 +59,10 @@ void main()
 	}
 	vec4 c = texelFetch(colour, p, 0);
 	vec3 rgb = clamp(c.rgb, 0.0, 1.0);
+	// Screen-shaped: 1 at the corners, about 0.71 in the middle of every edge, so on a wide screen top and bottom
+	// darken as well as the sides (a round lens vignette left them almost untouched at 21:9).
 	vec2 half_size = 0.5 * pc.size.xy;
-	float r = length(vec2(p) + 0.5 - half_size) / length(half_size);
+	float r = length((vec2(p) + 0.5 - half_size) / half_size) * 0.70710678;
 	rgb *= vignette(r);
 	if (pc.params.y > 0.0) {
 		uvec3 h = pcg3d(uvec3(uvec2(p), uint(pc.size.z)));

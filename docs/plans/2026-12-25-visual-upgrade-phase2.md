@@ -535,7 +535,7 @@ git commit -m "Bloom: lamps and screens glow, explosion cores stay controlled"
 
 **Interfaces:**
 - Consumes: `RhiEnhancement::LENS` (default off, Task 1); the tone map pass (Task 2). The HUD is drawn after this pass, so grain never covers it.
-- Produces: `float Vignette(float r_norm);` (1 at the centre, `>= 0.85` at the corners), `constexpr float GRAIN_AMPLITUDE` (`<= 0.015`).
+- Produces: `float Vignette(float r_norm);` (1 at the centre, `>= 0.85` at the corners), `constexpr float GRAIN_AMPLITUDE` (`<= 0.015`). (Done differently: not in `hdr_tonemap.comp` but in its own pass `lens.comp` / `vk_lens.cpp` after the upscaler and the sharpening, because a temporal upscaler averages away grain that changes every frame. See RHI_DESIGN.md "Vignette and film grain".)
 
 - [ ] **Step 1: Write the failing test**: `Vignette(0) == 1`; `Vignette(1) >= 0.85f`; monotonic; `GRAIN_AMPLITUDE <= 0.015f`.
 - [ ] **Step 2: Run it to verify it fails.**
