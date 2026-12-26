@@ -30,6 +30,26 @@ constexpr bool Filmic_Active(bool hdr_on, bool filmic_on)
 	return hdr_on && filmic_on;
 }
 
+// Overexposure: the tone map pass mixes a colour towards grey (its brightest channel) by the excess of its brightest HDR
+// channel over 1, times the blend, at most 0.6. The old blend 0.5 turned a fireball's core plus its bloom into a flat
+// white disc (docs/visual-audit.md finding 14); 0.25 keeps the core coloured. hdr_tonemap.comp gets it in params.w
+// (with FILMIC on; with it off the old 0.5 stays, so that path is unchanged).
+constexpr float HDR_WHITE_BLEND = 0.25f;
+constexpr float HDR_WHITE_BLEND_OLD = 0.5f;
+
+constexpr float White_Blend(float max_channel, float blend)
+{
+	const float excess = (max_channel - 1.0f) * blend;
+	return 0.6f * (excess <= 0.0f ? 0.0f : excess >= 1.0f ? 1.0f : excess);
+}
+
+// The hottest colour of fire_color (shaders/fire.glsl, temperature 1.65 and above): brightness times tint. Above 1 so
+// the core still blooms, but low and orange enough that, with its bloom and through the filmic curve, it shows as a
+// yellow-orange with structure, not white (FilmicTests: r - b > 0.15 with up to 1.8x bloom). fire.glsl has the same
+// numbers; the old core was (1.50, 1.26, 0.72).
+constexpr float FIRE_CORE_MAX = 1.25f;
+constexpr float FIRE_CORE_TINT[3] = { 1.0f, 0.72f, 0.36f };
+
 struct Grade
 {
 	float exposure;			// multiplies the HDR exposure

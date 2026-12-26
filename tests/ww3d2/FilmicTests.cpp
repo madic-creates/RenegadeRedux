@@ -23,6 +23,43 @@ bool Same(const vkrhi::Grade &a, const vkrhi::Grade &b)
 		a.white_balance[1] == b.white_balance[1] && a.white_balance[2] == b.white_balance[2] && a.black_floor == b.black_floor;
 }
 
+// The tone map pass on one HDR colour, as hdr_tonemap.comp does it with FILMIC on: Filmic_Curve on the brightest
+// channel (hue kept), the excess-to-white mix (White_Blend), the "white is white" mix, then the grade.
+struct Rgb
+{
+	float r, g, b;
+};
+
+float Smoothstep(float a, float b, float x)
+{
+	const float t = std::fmin(std::fmax((x - a) / (b - a), 0.0f), 1.0f);
+	return t * t * (3.0f - 2.0f * t);
+}
+
+Rgb Toward_Grey(Rgb c, float amount)
+{
+	const float m = std::fmax(c.r, std::fmax(c.g, c.b));
+	return { c.r + (m - c.r) * amount, c.g + (m - c.g) * amount, c.b + (m - c.b) * amount };
+}
+
+Rgb Tone_Map(Rgb hdr, float blend, const vkrhi::Grade &grade)
+{
+	const float m = std::fmax(hdr.r, std::fmax(hdr.g, hdr.b));
+	const float scale = vkrhi::Filmic_Curve(m) / m;
+	Rgb c = { hdr.r * scale, hdr.g * scale, hdr.b * scale };
+	c = Toward_Grey(c, vkrhi::White_Blend(m, blend));
+	c = Toward_Grey(c, Smoothstep(0.8f, 1.0f, std::fmin(hdr.r, std::fmin(hdr.g, hdr.b))));
+	const float luma = 0.2126f * c.r + 0.7152f * c.g + 0.0722f * c.b;
+	float out[3] = { c.r, c.g, c.b };
+	for (int i = 0; i < 3; ++i) {
+		float v = std::fmax(luma + (out[i] - luma) * grade.saturation, 0.0f);
+		v = 0.18f * std::pow(v / 0.18f, grade.contrast);
+		v = std::fmin(std::fmax(v * grade.white_balance[i], 0.0f), 1.0f);
+		out[i] = grade.black_floor + (1.0f - grade.black_floor) * v;
+	}
+	return { out[0], out[1], out[2] };
+}
+
 void Check_Readable(const char *map)
 {
 	const vkrhi::Grade grade = vkrhi::Level_Grade(map);
@@ -79,5 +116,35 @@ int main()
 	for (const GradeEntry &entry : LevelGrades) {
 		Check_Readable(entry.map);
 	}
+
+	// White blend: nothing below 1, more the further above, never more than 0.6 (the shader's cap); weaker than before (0.5).
+	Check(White_Blend(1.0f, HDR_WHITE_BLEND) == 0.0f, "White_Blend(1) == 0");
+	Check(White_Blend(0.5f, HDR_WHITE_BLEND) == 0.0f, "White_Blend(0.5) == 0");
+	Check(White_Blend(2.0f, HDR_WHITE_BLEND) > White_Blend(1.5f, HDR_WHITE_BLEND), "White_Blend rises with the excess");
+	Check(White_Blend(100.0f, HDR_WHITE_BLEND) <= 0.6f, "White_Blend <= 0.6");
+	Check(HDR_WHITE_BLEND > 0.0f && HDR_WHITE_BLEND < 0.5f, "0 < HDR_WHITE_BLEND < 0.5 (the old blend)");
+
+	// Fire core (VU-14): the hottest colour of fire.glsl, also with bloom on top of it (up to 1.8x), keeps its colour
+	// through the filmic pass and every grade: red clearly above blue, no white disc.
+	Check(FIRE_CORE_MAX > 1.0f && FIRE_CORE_MAX < 1.5f, "1 < FIRE_CORE_MAX < 1.5 (the old core)");
+	for (float bloom : { 1.0f, 1.4f, 1.8f }) {
+		const Rgb core = { FIRE_CORE_MAX * FIRE_CORE_TINT[0] * bloom, FIRE_CORE_MAX * FIRE_CORE_TINT[1] * bloom,
+			FIRE_CORE_MAX * FIRE_CORE_TINT[2] * bloom };
+		for (const Grade &grade : { DEFAULT_GRADE, WARM_GRADE, NIGHT_GRADE, COOL_GRADE }) {
+			const Rgb shown = Tone_Map(core, HDR_WHITE_BLEND, grade);
+			if (!(shown.r - shown.b > 0.15f)) {
+				std::cerr << "FAIL: fire core with bloom x" << bloom << " shows as " << shown.r << " " << shown.g << " " << shown.b
+					<< ": r - b <= 0.15\n";
+				++Failures;
+			}
+		}
+	}
+	// The old core (1.50, 1.26, 0.72) with the old blend went white under bloom: the check above would catch it.
+	{
+		const Rgb old_core = { 1.50f * 1.8f, 1.26f * 1.8f, 0.72f * 1.8f };
+		const Rgb shown = Tone_Map(old_core, 0.5f, WARM_GRADE);
+		Check(shown.r - shown.b <= 0.15f, "the old fire core under bloom fails the core check (the test can tell)");
+	}
+
 	return Failures == 0 ? 0 : 1;
 }

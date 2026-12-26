@@ -258,7 +258,7 @@ void Device::Hdr_Resolve(VkCommandBuffer cmd)
 		Update_Filmic_Grade();
 	}
 	const float params[4] = { bloom != nullptr ? HdrBloomStrength / float(HDR_BLOOM_LEVELS) : 0.0f, HdrShoulder,
-		filmic ? HdrExposure * FilmicExposure : HdrExposure, 0.5f };
+		filmic ? HdrExposure * FilmicExposure : HdrExposure, filmic ? HDR_WHITE_BLEND : HDR_WHITE_BLEND_OLD };
 	Hdr_Dispatch(cmd, TonemapPipeline, scene, PointClamp, bloom != nullptr ? bloom : &scene, HdrOutput, size, params,
 		filmic ? FilmicGrade : nullptr, filmic ? FilmicBalance : nullptr);
 	Copy_Image(cmd, HdrOutput, SceneColor);

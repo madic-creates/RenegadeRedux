@@ -18,7 +18,7 @@ layout(set = 0, binding = 2, rgba16f) uniform writeonly image2D result;
 layout(push_constant) uniform Constants
 {
 	vec4 size;		// x, y = render size
-	vec4 params;	// x = bloom strength, y = shoulder start, z = exposure, w = white blend
+	vec4 params;	// x = bloom strength, y = shoulder start, z = exposure, w = white blend (vk_filmic.h HDR_WHITE_BLEND)
 	vec4 grade;		// x = contrast, y = saturation, z = black floor, w = filmic curve on (1) / off (0)
 	vec4 balance;	// xyz = white balance gains, w = spare
 } pc;

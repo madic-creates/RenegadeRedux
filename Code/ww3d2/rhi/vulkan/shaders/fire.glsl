@@ -1,15 +1,21 @@
 // Fireballs and flames as volumes, for rt_smoke.comp (which has value_noise). A fire particle: sphere = centre,
 // radius; color.a = heat (1 fresh .. 0 gone); fire = kind (1 ball, 2 flame, 3 jet, 4 dust), seed, scale (m), 1 = without soot.
 
-// Light of burning soot by its temperature, 0 .. ~1.3 (1 = white on screen; hardly more than that, or the tone
+// Light of burning soot by its temperature, 0 .. 1.25 (1 = white on screen; hardly more than that, or the tone
 // mapping bleaches the orange to pink).
+// The core (vk_filmic.h FIRE_CORE_MAX and FIRE_CORE_TINT, the same numbers): above 1 so that it blooms, but orange
+// enough that, with its bloom, it stays a yellow-orange with structure instead of a white disc; the step below it is
+// a little yellower than the flames', so that hotter still reads as brighter and yellower.
+const float FIRE_CORE_MAX = 1.25;
+const vec3 FIRE_CORE_TINT = vec3(1.0, 0.72, 0.36);
+
 vec3 fire_color(float t)
 {
 	vec3 c = mix(vec3(0.0), vec3(0.42, 0.075, 0.012), smoothstep(0.08, 0.34, t));
 	c = mix(c, vec3(0.98, 0.36, 0.055), smoothstep(0.28, 0.58, t));
 	c = mix(c, vec3(1.12, 0.74, 0.22), smoothstep(0.55, 0.85, t));
-	c = mix(c, vec3(1.22, 1.04, 0.60), smoothstep(0.85, 1.20, t));
-	return mix(c, vec3(1.50, 1.26, 0.72), smoothstep(1.20, 1.65, t));		// the core of a fresh fireball: it blooms
+	c = mix(c, vec3(1.16, 0.80, 0.30), smoothstep(0.85, 1.20, t));
+	return mix(c, FIRE_CORE_MAX * FIRE_CORE_TINT, smoothstep(1.20, 1.65, t));		// the core of a fresh fireball: it blooms
 }
 
 // Turns the octaves against each other, so that the noise's lattice doesn't show.
