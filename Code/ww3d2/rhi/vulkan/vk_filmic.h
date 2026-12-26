@@ -108,6 +108,40 @@ constexpr float Bloom_Share(float m, float glow, float centre, float glow_centre
 	return Bloom_Contribution(m, c, knee) * (1.0f + (glow_gain - 1.0f) * glow);
 }
 
+// Lens (VU-20, RhiEnhancement::LENS, option, default off; docs/RHI_DESIGN.md "Vignette and film grain"). lens.comp has
+// the same numbers. It runs on the finished world image at the output size, after the upscaler and the sharpening and
+// before the HUD: grain that changes every frame would be averaged away by a temporal upscaler (DLSS, FSR) and boosted
+// by CAS. Part of the HDR path like the filmic pass: without HDR the LDR picture stays exactly as before.
+constexpr bool Lens_Active(bool hdr_on, bool lens_on)
+{
+	return hdr_on && lens_on;
+}
+
+// Vignette: brightness factor over the normalized distance from the screen centre (1 at the corners). The middle of
+// the screen (inside VIGNETTE_START, where the crosshair and the target are) keeps its brightness; from there it falls
+// smoothly to VIGNETTE_CORNER at the corners. Readability: corners at most 15 % darker (FilmicTests).
+constexpr float VIGNETTE_START = 0.3f;
+constexpr float VIGNETTE_CORNER = 0.85f;
+
+constexpr float Vignette(float r_norm)
+{
+	float s = (r_norm - VIGNETTE_START) / (1.0f - VIGNETTE_START);
+	s = s < 0.0f ? 0.0f : s > 1.0f ? 1.0f : s;
+	return 1.0f - (1.0f - VIGNETTE_CORNER) * (s * s * (3.0f - 2.0f * s));
+}
+
+// Film grain: a monochrome offset of up to +-GRAIN_AMPLITUDE on the display value (after the tone map, 0..1), new every
+// frame from a hash of pixel and frame index, triangular distribution (soft, like film, not salt and pepper), weighted
+// by Grain_Weight of the pixel's luma: full in the midtones, less in deep shadows and highlights, so the black floor
+// stays readable and white stays white.
+constexpr float GRAIN_AMPLITUDE = 0.015f;
+
+constexpr float Grain_Weight(float luma)
+{
+	const float l = luma < 0.0f ? 0.0f : luma > 1.0f ? 1.0f : luma;
+	return 0.4f + 0.6f * (4.0f * l * (1.0f - l));
+}
+
 struct Grade
 {
 	float exposure;			// multiplies the HDR exposure

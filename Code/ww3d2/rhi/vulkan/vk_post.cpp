@@ -93,6 +93,7 @@ bool Device::Create_Post_Resources(void)
 		Destroy_Post_Resources();
 	}
 	Create_Sharpen_Resources();
+	Create_Lens_Resources();
 	return true;
 }
 
@@ -109,6 +110,7 @@ void Device::Destroy_Post_Resources(void)
 	}
 	Destroy_Image_Deferred(PostFocus);
 	Destroy_Sharpen_Resources();
+	Destroy_Lens_Resources();
 	PostFocusValid = false;
 	PostHavePrevious = false;
 }
@@ -147,7 +149,7 @@ void Device::Post_Dispatch(VkCommandBuffer cmd, VkPipeline pipeline, GpuImage &i
 
 GpuImage &Device::Post_Process(VkCommandBuffer cmd, GpuImage &input, bool motion_valid)
 {
-	return Sharpen_Pass(cmd, Post_Blur_Dof(cmd, input, motion_valid), motion_valid);
+	return Lens_Pass(cmd, Sharpen_Pass(cmd, Post_Blur_Dof(cmd, input, motion_valid), motion_valid));
 }
 
 GpuImage &Device::Post_Blur_Dof(VkCommandBuffer cmd, GpuImage &input, bool motion_valid)

@@ -70,7 +70,7 @@ int main()
 
 	// Environment variable column: what the device reads, unique where set.
 	CHECK(Rhi_Enhancement_Info(RhiEnhancement::HDR).env != nullptr && std::strcmp(Rhi_Enhancement_Info(RhiEnhancement::HDR).env, "OPENW3D_HDR") == 0);
-	CHECK(Rhi_Enhancement_Info(RhiEnhancement::LENS).env == nullptr);
+	CHECK(Rhi_Enhancement_Info(RhiEnhancement::LENS).env != nullptr && std::strcmp(Rhi_Enhancement_Info(RhiEnhancement::LENS).env, "OPENW3D_LENS") == 0);
 	CHECK(Rhi_Enhancement_Info(RhiEnhancement::SHARPEN).env != nullptr && std::strcmp(Rhi_Enhancement_Info(RhiEnhancement::SHARPEN).env, "OPENW3D_SHARPEN") == 0);
 	CHECK(Rhi_Enhancement_Info(RhiEnhancement::AERIAL_HAZE).env != nullptr && std::strcmp(Rhi_Enhancement_Info(RhiEnhancement::AERIAL_HAZE).env, "OPENW3D_HAZE") == 0);
 	CHECK(Rhi_Enhancement_Info(RhiEnhancement::SHADOW_MAPS).env != nullptr && std::strcmp(Rhi_Enhancement_Info(RhiEnhancement::SHADOW_MAPS).env, "OPENW3D_SHADOW_MAPS") == 0);
@@ -88,7 +88,7 @@ int main()
 				CHECK(envs.insert(info.env).second);
 			}
 		}
-		CHECK(with_env == 20);
+		CHECK(with_env == 21);
 	}
 
 	// New rows of the visual upgrade, appended in this order.

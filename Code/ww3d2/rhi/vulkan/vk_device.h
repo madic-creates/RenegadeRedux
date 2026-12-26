@@ -673,6 +673,12 @@ private:
 	void Create_Sharpen_Resources(void);
 	void Destroy_Sharpen_Resources(void);
 	GpuImage &Sharpen_Pass(VkCommandBuffer cmd, GpuImage &input, bool temporal);
+	// Lens (vk_lens.cpp, RhiEnhancement::LENS, OPENW3D_LENS): vignette and film grain, the last step of Post_Process.
+	VkPipeline LensPipeline = VK_NULL_HANDLE;
+	GpuImage LensOutput;
+	void Create_Lens_Resources(void);
+	void Destroy_Lens_Resources(void);
+	GpuImage &Lens_Pass(VkCommandBuffer cmd, GpuImage &input);
 
 	VkDescriptorSetLayout ComputeSetLayout = VK_NULL_HANDLE;
 	VkPipelineLayout ComputeLayout = VK_NULL_HANDLE;

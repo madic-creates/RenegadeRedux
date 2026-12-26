@@ -1,0 +1,72 @@
+#version 450
+
+// Lens (RhiEnhancement::LENS, option, default off; vk_filmic.h has the CPU reference: Vignette, Grain_Weight,
+// GRAIN_AMPLITUDE). On the finished world image at the output size, after the upscaler and the sharpening, before the
+// HUD (vk_lens.cpp):
+//   1. Vignette: the brightness falls smoothly from VIGNETTE_START of the half diagonal to VIGNETTE_CORNER at the
+//      corners (round, as a real lens: on a wide screen the sides darken more than top and bottom).
+//   2. Film grain: a monochrome, triangular-distributed offset of up to +-amplitude on the display value, new every
+//      frame (hash of pixel and frame index), weighted by Grain_Weight of the pixel's luma.
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform sampler2D colour;		// point clamp, output size (texelFetch)
+layout(set = 0, binding = 2, rgba16f) uniform writeonly image2D result;
+
+layout(push_constant) uniform Constants
+{
+	vec4 size;		// x, y = output size, z = frame index (wraps), w = spare
+	vec4 params;	// x = vignette strength (1 = VIGNETTE_CORNER at the corners), y = grain amplitude, zw = spare
+} pc;
+
+const float VIGNETTE_START = 0.3;	// vk_filmic.h
+const float VIGNETTE_CORNER = 0.85;	// vk_filmic.h
+const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
+
+// vk_filmic.h Vignette (with the strength scaling the darkening).
+float vignette(float r)
+{
+	float s = clamp((r - VIGNETTE_START) / (1.0 - VIGNETTE_START), 0.0, 1.0);
+	return 1.0 - (1.0 - VIGNETTE_CORNER) * pc.params.x * (s * s * (3.0 - 2.0 * s));
+}
+
+// vk_filmic.h Grain_Weight
+float grain_weight(float luma)
+{
+	float l = clamp(luma, 0.0, 1.0);
+	return 0.4 + 0.6 * (4.0 * l * (1.0 - l));
+}
+
+// pcg3d (Jarzynski and Olano, "Hash Functions for GPU Rendering", 2020).
+uvec3 pcg3d(uvec3 v)
+{
+	v = v * 1664525u + 1013904223u;
+	v.x += v.y * v.z;
+	v.y += v.z * v.x;
+	v.z += v.x * v.y;
+	v ^= v >> 16u;
+	v.x += v.y * v.z;
+	v.y += v.z * v.x;
+	v.z += v.x * v.y;
+	return v;
+}
+
+void main()
+{
+	ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+	if (p.x >= int(pc.size.x) || p.y >= int(pc.size.y)) {
+		return;
+	}
+	vec4 c = texelFetch(colour, p, 0);
+	vec3 rgb = clamp(c.rgb, 0.0, 1.0);
+	vec2 half_size = 0.5 * pc.size.xy;
+	float r = length(vec2(p) + 0.5 - half_size) / length(half_size);
+	rgb *= vignette(r);
+	if (pc.params.y > 0.0) {
+		uvec3 h = pcg3d(uvec3(uvec2(p), uint(pc.size.z)));
+		// Two uniform numbers in 0..1 summed: triangular in -1..1, soft like film grain.
+		float n = float(h.x >> 8u) / 16777216.0 + float(h.y >> 8u) / 16777216.0 - 1.0;
+		rgb += n * pc.params.y * grain_weight(dot(rgb, LUMA));
+	}
+	imageStore(result, p, vec4(clamp(rgb, 0.0, 1.0), c.a));
+}

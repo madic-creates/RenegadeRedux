@@ -217,5 +217,36 @@ int main()
 		Check(core < 0.05f, "the fire core puts under 5 % of its light into the bloom");
 	}
 
+	// Lens (VU-20, option, default off): a vignette that darkens the corners a little and a fine film grain.
+	Check(Vignette(0.0f) == 1.0f, "Vignette(0) == 1 (the centre keeps its brightness)");
+	Check(Vignette(1.0f) >= 0.85f, "Vignette(1) >= 0.85 (corners not darker than 85 %)");
+	Check(Vignette(1.0f) < 0.95f, "Vignette(1) < 0.95 (the corners visibly darker)");
+	{
+		float last = 1.0f;
+		bool falling = true;
+		for (float r = 0.0f; r <= 1.0f; r += 0.01f) {
+			const float v = Vignette(r);
+			falling = falling && v <= last + 1e-6f;
+			last = v;
+		}
+		Check(falling, "Vignette falls monotonically towards the corners");
+		Check(Vignette(1.5f) == Vignette(1.0f) && Vignette(-0.5f) == 1.0f, "Vignette clamps its radius to 0..1");
+		Check(Vignette(0.4f) >= 0.98f, "the middle of the screen (where the target is) stays almost unchanged");
+	}
+	Check(GRAIN_AMPLITUDE <= 0.015f && GRAIN_AMPLITUDE > 0.0f, "0 < GRAIN_AMPLITUDE <= 0.015");
+	Check(Lens_Active(true, true), "lens on with HDR");
+	Check(!Lens_Active(false, true), "without HDR the LDR path stays exactly as before");
+	Check(!Lens_Active(true, false), "lens off (the default) changes nothing");
+	{
+		bool bounded = true;
+		for (float l = 0.0f; l <= 1.0f; l += 0.01f) {
+			const float w = Grain_Weight(l);
+			bounded = bounded && w >= 0.0f && w <= 1.0f;
+		}
+		Check(bounded, "Grain_Weight within 0..1 (grain never above GRAIN_AMPLITUDE)");
+		Check(Grain_Weight(0.5f) == 1.0f, "midtones get the full grain");
+		Check(Grain_Weight(0.0f) < 0.5f, "deep shadows get less grain (black floor stays readable)");
+	}
+
 	return Failures == 0 ? 0 : 1;
 }
