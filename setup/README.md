@@ -45,7 +45,9 @@ the default settings, so a fresh install prebuilds them at the first level load 
 holds no game data, only pipeline state numbers. Make it again with
 `python -I tools/linux/rrtest.py default-manifest <name> --write setup/installer/files/vk_pipeline_manifest_default.txt`
 whenever `PIPELINE_MANIFEST_VERSION` (`Code/ww3d2/rhi/vulkan/vk_pipeline_manifest.h`) is raised, a default setting in
-`installer/files/openw3d.ini` changes, or new pipelines appear; a file of an old version is ignored by the game.
+`installer/files/openw3d.ini` changes, or new pipelines appear; a file of an old version is ignored by the game. Each
+entry is tagged with the maps that built it and its place in their build order (`@ C&C_Field.mix:3 ...`), so the game
+prebuilds the loading level's pipelines first; the tool writes the tags, never edit them by hand.
 
 ## Building the setup
 

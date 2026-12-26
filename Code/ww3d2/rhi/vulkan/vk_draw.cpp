@@ -468,8 +468,12 @@ void Device::Save_Pipeline_Cache(unsigned builds, double build_ms, bool worker)
 	}
 }
 
+// OPENW3D_PIPELINE_MANIFEST_OWN=0 (test switch): the player's own manifest is neither read nor written, as in the
+// first session after install, without touching the player's file.
 static std::string Pipeline_Manifest_Path(void)
 {
+	const char *own = getenv("OPENW3D_PIPELINE_MANIFEST_OWN");
+	if (own != nullptr && atoi(own) == 0) return std::string();
 	std::string path = Pipeline_Cache_Path();
 	if (path.empty()) return path;
 	return path.substr(0, path.rfind('/') + 1) + "vk_pipeline_manifest.txt";
@@ -482,9 +486,12 @@ static bool Pipeline_Prebuild_Enabled(void)
 }
 
 // The default manifest shipped in the game folder (setup/installer/files): what capture runs of every map with the
-// default settings built, so the first session after install prebuilds too.
+// default settings built, so the first session after install prebuilds too. OPENW3D_PIPELINE_MANIFEST_SHIPPED=<file>
+// (test switch) reads another file instead.
 static std::string Shipped_Pipeline_Manifest_Path(void)
 {
+	const char *other = getenv("OPENW3D_PIPELINE_MANIFEST_SHIPPED");
+	if (other != nullptr && other[0] != '\0') return std::string(other);
 	char exe[MAX_PATH] = {};
 	const DWORD len = GetModuleFileNameA(nullptr, exe, MAX_PATH);
 	if (len == 0 || len >= MAX_PATH) return std::string();
@@ -595,7 +602,7 @@ void Device::Wait_Pipeline_Save(void)
 }
 
 // A level started loading: build every manifest pipeline into PipelineCache on worker threads while the loading screen
-// is up, so its draws later find them there (a cache hit is ~0.1 ms instead of 100-400 ms of compiling). The pipelines
+// is up, the shipped entries tagged with this level (PrebuildLevel) first, so its draws later find them there (a cache hit is ~0.1 ms instead of 100-400 ms of compiling). The pipelines
 // are destroyed again at once: the workers never touch Pipelines, the draw path's own map.
 void Device::Start_Pipeline_Prebuild(void)
 {
@@ -603,7 +610,8 @@ void Device::Start_Pipeline_Prebuild(void)
 	if (!Pipeline_Prebuild_Enabled()) {
 		return;
 	}
-	PrebuildList = vkrhi::Prebuild_Entries(Manifest, ShippedManifest);
+	size_t level_entries = 0;
+	PrebuildList = vkrhi::Prebuild_Entries(Manifest, ShippedManifest, PrebuildLevel.c_str(), &level_entries);
 	if (PrebuildList.empty() || PipelineCache == VK_NULL_HANDLE) {
 		return;
 	}
@@ -616,8 +624,8 @@ void Device::Start_Pipeline_Prebuild(void)
 	PrebuildCancel = false;
 	PrebuildRunning = count;
 	PrebuildStart = std::chrono::steady_clock::now();
-	Log("Pipeline prebuild: %zu manifest entries on %u threads (frame %llu)%c", PrebuildList.size(), count,
-		(unsigned long long)FrameNumber, 10);
+	Log("Pipeline prebuild: %zu manifest entries, %zu of them shipped for %s first, on %u threads (frame %llu)%c",
+		PrebuildList.size(), level_entries, PrebuildLevel.c_str(), count, (unsigned long long)FrameNumber, 10);
 	for (unsigned i = 0; i < count; ++i) {
 		PrebuildThreads.emplace_back(&Device::Prebuild_Worker, this);
 	}

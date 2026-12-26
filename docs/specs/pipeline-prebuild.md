@@ -19,4 +19,4 @@ Graphics pipelines are built synchronously on the draw that first needs them. Wi
 
 (a) now, (b) as a follow-up issue if it does not fit. Prebuild at level load, not at startup. The manifest is versioned with the pipeline state description; stale files are dropped. The synchronous build stays as the fallback for misses. Must work on any Vulkan 1.3 GPU, so no pipeline-library requirement. (c) and (d) are out of scope.
 
-Implementation and results: `docs/RHI_DESIGN.md`, "Pipeline manifest and prebuild at level load". (b) followed in td-ad7415: `docs/RHI_DESIGN.md`, "Shipped default pipeline manifest". Prebuilding the menu pipelines at startup is still excluded by this decision; td-1c9337 asks whether to change it.
+Implementation and results: `docs/RHI_DESIGN.md`, "Pipeline manifest and prebuild at level load". (b) followed in td-ad7415: `docs/RHI_DESIGN.md`, "Shipped default pipeline manifest"; td-61d3ed prebuilds the loading level's shipped entries first, in that level's build order (map tags in the shipped file). Prebuilding the menu pipelines at startup is still excluded by this decision; td-1c9337 asks whether to change it.

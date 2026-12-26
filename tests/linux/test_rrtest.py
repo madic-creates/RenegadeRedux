@@ -258,6 +258,43 @@ class DefaultManifestTests(unittest.TestCase):
         with self.assertRaises(rr.ToolError):
             rr.merge_manifests([])
 
+    def test_merge_tags_each_entry_with_the_maps_that_built_it(self):
+        a = f"{self.H}\nffp 1 2\ntraces 3\n"
+        b = f"{self.H}\ntraces 3\ngrass 4\n"
+        c = f"{self.H}\nffp 1 2\n"
+        out = rr.merge_manifests([a, b, c], ["X.mix", "A.mix", "X.mix"])
+        # Order by run count is kept; maps sorted, each once, with the earliest place in that map's build order.
+        self.assertEqual(out, f"{self.H}\nffp 1 2 @ X.mix:0\ntraces 3 @ A.mix:0 X.mix:1\ngrass 4 @ A.mix:1\n")
+
+    def test_merge_without_map_leaves_entries_untagged_and_reads_tags_back(self):
+        a = f"{self.H}\nffp 1\n"
+        b = f"{self.H}\nffp 1 @ B.mix:4\ngrass 2 @ C.mix A.mix:7\n"
+        self.assertEqual(rr.merge_manifests([a, b], [None, None]),
+                         f"{self.H}\nffp 1 @ B.mix:4\ngrass 2 @ A.mix:7 C.mix\n")
+        self.assertEqual(rr.merge_manifests([a, b], ["D.mix", None]),
+                         f"{self.H}\nffp 1 @ B.mix:4 D.mix:0\ngrass 2 @ A.mix:7 C.mix\n")
+        # Two runs of one map: the earlier place wins.
+        c = f"{self.H}\ngrass 2\nfire 9\nffp 1\n"
+        self.assertEqual(rr.merge_manifests([b, c], [None, "B.mix"]),
+                         f"{self.H}\nffp 1 @ B.mix:2\ngrass 2 @ A.mix:7 B.mix:0 C.mix\nfire 9 @ B.mix:1\n")
+        with self.assertRaises(rr.ToolError):
+            rr.merge_manifests([a, b], ["D.mix"])
+
+    def test_manifest_run_tag_prefers_the_tag_file_then_the_run_plan(self):
+        runs = rr.manifest_runs(["C&C_A.mix", "C&C_B.mix"], ["", "HDR=0"], ["C&C_A.mix"], play=0)
+        with tempfile.TemporaryDirectory() as d:
+            known, combo, written, cleared, unknown = (Path(d, runs[1]["key"]), Path(d, runs[2]["key"]),
+                                                       Path(d, "07_other"), Path(d, runs[0]["key"]), Path(d, "08_lost"))
+            for p in (known, combo, written, cleared, unknown):
+                p.mkdir()
+            (written / "tag.txt").write_text("C&C_Z.mix\n")
+            (cleared / "tag.txt").write_text("\n")
+            self.assertEqual(rr.manifest_run_tag(known, runs), "C&C_B.mix")
+            self.assertIsNone(rr.manifest_run_tag(combo, runs))
+            self.assertEqual(rr.manifest_run_tag(written, runs), "C&C_Z.mix")
+            self.assertIsNone(rr.manifest_run_tag(cleared, runs))
+            self.assertIsNone(rr.manifest_run_tag(unknown, runs))
+
     def test_merge_caps_at_max_entries(self):
         text = self.H + "\n" + "".join(f"ffp {i:x}\n" for i in range(rr.MANIFEST_MAX_ENTRIES + 5))
         self.assertEqual(len(rr.merge_manifests([text]).splitlines()), rr.MANIFEST_MAX_ENTRIES + 1)
@@ -281,6 +318,7 @@ class DefaultManifestTests(unittest.TestCase):
         runs = rr.manifest_runs(["A.mix", "B.mix", "C.mix"], ["", "HDR=0"], ["B.mix"], play=0)
         self.assertEqual([(r["map"], r["options"], r["play"]) for r in runs],
                          [("A.mix", {}, 0), ("B.mix", {}, 0), ("C.mix", {}, 0), ("B.mix", {"HDR": "0"}, 0)])
+        self.assertEqual([r["tag"] for r in runs], ["A.mix", "B.mix", "C.mix", None])
         self.assertEqual(len({r["key"] for r in runs}), 4)
         for r in runs:
             rr.check_run_name(r["key"])
@@ -290,6 +328,7 @@ class DefaultManifestTests(unittest.TestCase):
         self.assertEqual([(r["map"], r["options"], r["play"]) for r in runs],
                          [("A.mix", {}, 0), ("A.mix", {}, 15), ("B.mix", {}, 0), ("B.mix", {}, 15),
                           ("B.mix", {"HDR": "0"}, 0)])
+        self.assertEqual([r["tag"] for r in runs], ["A.mix", "A.mix", "B.mix", "B.mix", None])
         self.assertEqual(len({r["key"] for r in runs}), 5)
         self.assertEqual(rr.manifest_game_args({"play": 15}), ["--capture-play", "15"])
         self.assertEqual(rr.manifest_game_args({"play": 0}), [])

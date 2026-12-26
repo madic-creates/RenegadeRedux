@@ -1617,31 +1617,74 @@ MANIFEST_COMBO_MAPS = ("C&C_Islands.mix", "C&C_Field.mix", "C&C_Glacier_Flying.m
 MANIFEST_PLAY_SECONDS = 15
 
 
-def merge_manifests(texts) -> str:
+def merge_manifests(texts, maps=None) -> str:
     """Union of pipeline manifest texts (vk_pipeline_manifest.h format), duplicates dropped, capped at
     MANIFEST_MAX_ENTRIES. Entries that more runs built come first (ties in first-seen order): the prebuild works through
-    the list in order and outlasts the loading screen, so the pipelines most maps need should be ready first. All must
-    carry the same version header."""
+    the list in order and outlasts the loading screen, so the pipelines most maps need should be ready first. 'maps'
+    names the map each text came from (None: tag nothing): each entry is tagged " @ <map>:<place> ..." with the maps
+    that built it (sorted) and its earliest place in their build order (a session writes its entries in the order it
+    built them), so the game prebuilds the loading level's entries first, the ones its first frames need at the front.
+    Tags already in a text are kept (the earlier place wins). All must carry the same version header."""
+    if maps is None:
+        maps = [None] * len(texts)
+    if len(maps) != len(texts):
+        raise ToolError(f"{len(texts)} manifests but {len(maps)} map names")
     version = None
     first_seen = {}
     runs = {}
-    for text in texts:
+    tags = {}
+    for text, map_name in zip(texts, maps):
         lines = [l.rstrip("\r") for l in text.split("\n")]
         if not lines or not lines[0].startswith(MANIFEST_HEADER):
             raise ToolError("not a pipeline manifest (no header)")
         if version is not None and lines[0] != version:
             raise ToolError(f"manifests of different versions: {version!r} and {lines[0]!r}")
         version = lines[0]
-        for line in {l.strip() for l in lines[1:]} - {""}:
-            runs[line] = runs.get(line, 0) + 1
+        here = set()
         for line in lines[1:]:
-            line = line.strip()
-            if line and line not in first_seen:
-                first_seen[line] = len(first_seen)
+            entry, _, tagged = line.strip().partition(" @ ")
+            entry = entry.strip()
+            if not entry:
+                continue
+            if entry not in first_seen:
+                first_seen[entry] = len(first_seen)
+            known = tags.setdefault(entry, {})
+            for word in tagged.split():
+                name, _, place = word.rpartition(":") if ":" in word else (word, "", "")
+                _add_map_tag(known, name, int(place) if place.isdigit() else None)
+            if map_name and entry not in here:
+                _add_map_tag(known, map_name, len(here))
+            here.add(entry)
+        for entry in here:
+            runs[entry] = runs.get(entry, 0) + 1
     if version is None:
         raise ToolError("no manifests to merge")
     entries = sorted(first_seen, key=lambda e: (-runs[e], first_seen[e]))[:MANIFEST_MAX_ENTRIES]
-    return version + "\n" + "".join(e + "\n" for e in entries)
+    return version + "\n" + "".join(e + _format_map_tags(tags[e]) + "\n" for e in entries)
+
+
+def _add_map_tag(known: dict, name: str, place) -> None:
+    """known: map name -> earliest place (None: not known)."""
+    if name not in known or (place is not None and (known[name] is None or place < known[name])):
+        known[name] = place
+
+
+def _format_map_tags(known: dict) -> str:
+    if not known:
+        return ""
+    return " @ " + " ".join(n if known[n] is None else f"{n}:{known[n]}" for n in sorted(known))
+
+
+def manifest_run_tag(run_dir: Path, runs) -> str | None:
+    """The map tag of a default-manifest run directory (manifest_runs, "tag"): its tag.txt (empty: none), else the run
+    of that key in 'runs' (the run plan of the arguments given; results from before tag.txt existed), else None."""
+    written = run_dir / "tag.txt"
+    if written.is_file():
+        return written.read_text(errors="replace").strip() or None
+    for run in runs:
+        if run["key"] == run_dir.name:
+            return run["tag"]
+    return None
 
 
 def manifest_ini(base: str, options: dict) -> str:
@@ -1672,19 +1715,21 @@ def parse_combo(text: str) -> dict:
 
 def manifest_runs(maps, combos, combo_maps, play: int) -> list[dict]:
     """Every map with the first combo (the 8-view capture and, with play > 0, a play run of that many seconds at the
-    spawn: gunfire and tracers the still views never show), then each further combo on combo_maps (that are in maps)."""
+    spawn: gunfire and tracers the still views never show), then each further combo on combo_maps (that are in maps).
+    Runs of the first combo carry "tag", their map: the entries they build are tagged with it in the shipped manifest.
+    Further combos add pipelines of a setting, not of a map, so they tag nothing (None)."""
     runs = []
 
-    def add(m, combo, seconds):
+    def add(m, combo, seconds, tag):
         what = combo or "default"
         key = re.sub(r"[^A-Za-z0-9._-]", "_", f"{len(runs):02d}_{Path(m).stem}_{what}" + (f"_play{seconds}" if seconds else ""))
-        runs.append({"key": key, "map": m, "options": parse_combo(combo), "play": seconds})
+        runs.append({"key": key, "map": m, "options": parse_combo(combo), "play": seconds, "tag": tag})
 
     for i, combo in enumerate(combos):
         for m in (maps if i == 0 else [m for m in combo_maps if m in maps]):
-            add(m, combo, 0)
+            add(m, combo, 0, m if i == 0 else None)
             if i == 0 and play > 0:
-                add(m, combo, play)
+                add(m, combo, play, m)
     return runs
 
 
@@ -1702,10 +1747,12 @@ def cmd_default_manifest(cfg: Config, args) -> int:
         files = sorted(out.glob("*/manifest.txt"))
         if not files:
             raise ToolError(f"no */manifest.txt in {out}")
-        return _write_default_manifest(out, [f.read_text(errors="replace") for f in files], args.write, [])
+        return _write_default_manifest(out, [f.read_text(errors="replace") for f in files], args.write, [],
+                                       [manifest_run_tag(f.parent, runs) for f in files])
     out = _results_path(cfg, args.name, args.force)
     base_ini = (cfg.tree / DEFAULT_MANIFEST_INI).read_text(errors="replace")
     texts = []
+    text_maps = []
     failed = []
     tag = f"dm{os.getpid()}"
     for run in runs:
@@ -1726,18 +1773,20 @@ def cmd_default_manifest(cfg: Config, args) -> int:
             _unstage(cfg, manifest)
         got = out / run["key"] / "manifest.txt"
         if got.is_file():
+            (out / run["key"] / "tag.txt").write_text((run["tag"] or "") + "\n")
             texts.append(got.read_text(errors="replace"))
+            text_maps.append(run["tag"])
             print(f"rrtest: {run['key']}: {len(texts[-1].splitlines()) - 1} pipelines", flush=True)
         else:
             failed.append(run["key"])
             print(f"rrtest: {run['key']}: no manifest written", flush=True)
-    return _write_default_manifest(out, texts, args.write, failed)
+    return _write_default_manifest(out, texts, args.write, failed, text_maps)
 
 
-def _write_default_manifest(out: Path, texts, write, failed) -> int:
+def _write_default_manifest(out: Path, texts, write, failed, maps) -> int:
     if not texts:
         raise ToolError("no run wrote a manifest")
-    merged = merge_manifests(texts)
+    merged = merge_manifests(texts, maps)
     (out / "vk_pipeline_manifest_default.txt").write_text(merged)
     target = Path(write).expanduser() if write else None
     if target:

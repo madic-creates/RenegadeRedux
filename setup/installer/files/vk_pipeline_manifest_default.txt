@@ -1,55 +1,55 @@
 OpenW3D pipeline manifest 1
-ffp 112 20 4 0 0 0 0 f 3 2c 81 1 1a40
-ffp 112 20 4 1 2 4 1 f 3 2c 81 1 1a40
-ffp 252 2c 4 1 5 6 1 f 3 2c 81 1 1a00
-ffp 12 18 4 1 2 4 1 f 3 2c 81 1 1a40
-ffp 52 1c 4 1 2 4 1 f 3 2c 81 1 1a40
-ffp 252 2c 4 1 5 6 1 f 3 2c 81 1 1a40
-ffp 252 2c 4 1 2 2 1 f 3 2c 81 1 1a00
-ffp 252 2c 4 1 2 2 1 f 3 2c 81 1 1a40
-ffp 252 2c 4 1 2 2 1 f 3 2c 0 0 1a00
-ffp 252 2c 4 0 0 0 0 f 3 61 81 1 1a01
-ffp 252 2c 4 1 5 2 1 f 3 61 81 1 1a09
-ffp 252 2c 4 1 5 6 1 f 3 61 81 1 1805
-ffp 112 20 4 0 0 0 0 f 3 61 81 1 1a43
-ffp 142 18 4 0 0 0 0 f 3 61 81 1 1a03
-ffp 252 2c 4 0 0 0 0 f 3 61 81 1 1a63
-ffp 212 28 4 0 0 0 0 f 3 61 81 1 1a43
-ffp 212 28 4 1 1 3 1 f 3 61 81 1 1a41
-ffp 12 18 4 0 0 0 0 f 3 61 81 1 1a43
-ffp 142 18 4 0 0 0 0 f 3 61 81 1 1903
-ffp 252 2c 4 1 5 2 1 f 3 61 81 1 1809
-ffp 252 2c 4 1 5 6 1 f 3 61 81 1 1a45
-grass 61 81 1 4c 61 25 0 1
-ffp 252 2c 4 1 2 2 1 f 3 61 81 1 1a49
-ffp 252 2c 4 1 2 2 1 f 3 61 81 1 1a09
-ffp 252 2c 4 0 0 0 0 f 3 61 81 1 1a43
-ffp 152 24 4 0 0 0 0 f 3 61 81 1 1a43
-ffp 252 2c 4 1 2 4 1 f 3 61 81 1 1801
-ffp 142 18 4 1 5 6 1 f 3 61 81 1 1a01
-ffp 112 20 4 1 1 3 1 f 3 61 81 1 1a41
-ffp 252 2c 4 1 5 6 1 f 3 61 81 1 1a05
-ffp 242 20 4 1 5 6 1 f 3 61 81 1 1901
-ffp 242 20 4 0 0 0 0 f 3 61 81 1 1a03
-traces 61 25 0 0
-ffp 212 28 4 1 2 2 1 f 3 61 81 1 1a49
-ffp 252 2c 4 1 2 2 1 f 3 61 81 1 1809
-ffp 142 18 4 1 5 6 1 f 3 61 81 1 1901
-trees 61 81 1 4c 61 25 1
-ffp 242 20 4 0 0 0 0 f 3 61 81 1 1903
-ffp 152 24 4 0 0 0 0 f 3 61 81 1 1a03
-ffp 152 24 4 1 2 2 1 f 3 61 81 1 1a09
-grass 61 81 1 4c 61 25 1 1
-grass 61 81 1 4c 61 25 2 1
-ffp 152 24 4 0 0 0 0 f 3 2c 0 0 1a40
-ffp 152 24 4 0 0 0 0 f 3 2c 0 0 1a00
-ffp 142 18 4 0 0 0 0 f 3 61 81 1 1803
-ffp 242 20 4 1 5 6 1 f 3 61 81 1 1a01
-ffp 152 24 4 1 2 2 1 f 3 61 81 1 1a49
-ffp 112 20 4 0 0 0 0 f 3 2c 0 0 1a40
-ffp 112 20 4 0 0 0 0 f 3 2c 0 0 1a00
-ffp 52 1c 4 0 0 0 0 f 3 61 81 1 1a43
-ffp 42 10 4 0 0 0 0 f 3 61 81 1 1a03
+ffp 112 20 4 0 0 0 0 f 3 2c 81 1 1a40 @ C&C_Canyon.mix:0 C&C_City.mix:0 C&C_City_Flying.mix:0 C&C_Complex.mix:0 C&C_Field.mix:0 C&C_Glacier_Flying.mix:0 C&C_Hourglass.mix:0 C&C_Islands.mix:0 C&C_Mesa.mix:0 C&C_Under.mix:0 C&C_Volcano.mix:0 C&C_Walls.mix:0 C&C_Walls_Flying.mix:0
+ffp 112 20 4 1 2 4 1 f 3 2c 81 1 1a40 @ C&C_Canyon.mix:1 C&C_City.mix:1 C&C_City_Flying.mix:1 C&C_Complex.mix:1 C&C_Field.mix:1 C&C_Glacier_Flying.mix:1 C&C_Hourglass.mix:1 C&C_Islands.mix:1 C&C_Mesa.mix:1 C&C_Under.mix:1 C&C_Volcano.mix:1 C&C_Walls.mix:1 C&C_Walls_Flying.mix:1
+ffp 252 2c 4 1 5 6 1 f 3 2c 81 1 1a00 @ C&C_Canyon.mix:2 C&C_City.mix:2 C&C_City_Flying.mix:2 C&C_Complex.mix:2 C&C_Field.mix:2 C&C_Glacier_Flying.mix:2 C&C_Hourglass.mix:2 C&C_Islands.mix:2 C&C_Mesa.mix:2 C&C_Under.mix:2 C&C_Volcano.mix:2 C&C_Walls.mix:2 C&C_Walls_Flying.mix:2
+ffp 12 18 4 1 2 4 1 f 3 2c 81 1 1a40 @ C&C_Canyon.mix:3 C&C_City.mix:3 C&C_City_Flying.mix:3 C&C_Complex.mix:3 C&C_Field.mix:3 C&C_Glacier_Flying.mix:3 C&C_Hourglass.mix:3 C&C_Islands.mix:3 C&C_Mesa.mix:3 C&C_Under.mix:3 C&C_Volcano.mix:3 C&C_Walls.mix:3 C&C_Walls_Flying.mix:3
+ffp 52 1c 4 1 2 4 1 f 3 2c 81 1 1a40 @ C&C_Canyon.mix:4 C&C_City.mix:4 C&C_City_Flying.mix:4 C&C_Complex.mix:4 C&C_Field.mix:4 C&C_Glacier_Flying.mix:4 C&C_Hourglass.mix:4 C&C_Islands.mix:4 C&C_Mesa.mix:4 C&C_Under.mix:4 C&C_Volcano.mix:4 C&C_Walls.mix:4 C&C_Walls_Flying.mix:4
+ffp 252 2c 4 1 5 6 1 f 3 2c 81 1 1a40 @ C&C_Canyon.mix:5 C&C_City.mix:5 C&C_City_Flying.mix:5 C&C_Complex.mix:5 C&C_Field.mix:5 C&C_Glacier_Flying.mix:5 C&C_Hourglass.mix:5 C&C_Islands.mix:5 C&C_Mesa.mix:5 C&C_Under.mix:5 C&C_Volcano.mix:5 C&C_Walls.mix:5 C&C_Walls_Flying.mix:5
+ffp 252 2c 4 1 2 2 1 f 3 2c 81 1 1a00 @ C&C_Canyon.mix:6 C&C_City.mix:6 C&C_City_Flying.mix:6 C&C_Complex.mix:6 C&C_Field.mix:6 C&C_Glacier_Flying.mix:6 C&C_Hourglass.mix:6 C&C_Islands.mix:6 C&C_Mesa.mix:6 C&C_Under.mix:6 C&C_Volcano.mix:6 C&C_Walls.mix:6 C&C_Walls_Flying.mix:6
+ffp 252 2c 4 1 2 2 1 f 3 2c 81 1 1a40 @ C&C_Canyon.mix:7 C&C_City.mix:7 C&C_City_Flying.mix:7 C&C_Complex.mix:7 C&C_Field.mix:7 C&C_Glacier_Flying.mix:7 C&C_Hourglass.mix:7 C&C_Islands.mix:7 C&C_Mesa.mix:7 C&C_Under.mix:7 C&C_Volcano.mix:7 C&C_Walls.mix:7 C&C_Walls_Flying.mix:7
+ffp 252 2c 4 1 2 2 1 f 3 2c 0 0 1a00 @ C&C_Canyon.mix:8 C&C_City.mix:8 C&C_City_Flying.mix:8 C&C_Complex.mix:8 C&C_Field.mix:8 C&C_Glacier_Flying.mix:8 C&C_Hourglass.mix:8 C&C_Islands.mix:8 C&C_Mesa.mix:8 C&C_Under.mix:8 C&C_Volcano.mix:8 C&C_Walls.mix:8 C&C_Walls_Flying.mix:8
+ffp 252 2c 4 0 0 0 0 f 3 61 81 1 1a01 @ C&C_Canyon.mix:9 C&C_City.mix:9 C&C_City_Flying.mix:9 C&C_Complex.mix:9 C&C_Field.mix:11 C&C_Glacier_Flying.mix:9 C&C_Hourglass.mix:11 C&C_Islands.mix:11 C&C_Mesa.mix:9 C&C_Under.mix:9 C&C_Volcano.mix:9 C&C_Walls.mix:9 C&C_Walls_Flying.mix:9
+ffp 252 2c 4 1 5 2 1 f 3 61 81 1 1a09 @ C&C_Canyon.mix:10 C&C_City.mix:11 C&C_City_Flying.mix:11 C&C_Complex.mix:10 C&C_Field.mix:13 C&C_Glacier_Flying.mix:10 C&C_Hourglass.mix:12 C&C_Islands.mix:12 C&C_Mesa.mix:10 C&C_Under.mix:11 C&C_Volcano.mix:10 C&C_Walls.mix:10 C&C_Walls_Flying.mix:10
+ffp 252 2c 4 1 5 6 1 f 3 61 81 1 1805 @ C&C_Canyon.mix:11 C&C_City.mix:12 C&C_City_Flying.mix:12 C&C_Complex.mix:11 C&C_Field.mix:14 C&C_Glacier_Flying.mix:11 C&C_Hourglass.mix:13 C&C_Islands.mix:13 C&C_Mesa.mix:11 C&C_Under.mix:12 C&C_Volcano.mix:11 C&C_Walls.mix:11 C&C_Walls_Flying.mix:11
+ffp 112 20 4 0 0 0 0 f 3 61 81 1 1a43 @ C&C_Canyon.mix:13 C&C_City.mix:13 C&C_City_Flying.mix:13 C&C_Complex.mix:17 C&C_Field.mix:15 C&C_Glacier_Flying.mix:19 C&C_Hourglass.mix:21 C&C_Islands.mix:18 C&C_Mesa.mix:18 C&C_Under.mix:17 C&C_Volcano.mix:22 C&C_Walls.mix:17 C&C_Walls_Flying.mix:23
+ffp 142 18 4 0 0 0 0 f 3 61 81 1 1a03 @ C&C_Canyon.mix:14 C&C_City.mix:14 C&C_City_Flying.mix:14 C&C_Complex.mix:13 C&C_Field.mix:17 C&C_Glacier_Flying.mix:15 C&C_Hourglass.mix:16 C&C_Islands.mix:15 C&C_Mesa.mix:13 C&C_Under.mix:13 C&C_Volcano.mix:13 C&C_Walls.mix:15 C&C_Walls_Flying.mix:13
+ffp 252 2c 4 0 0 0 0 f 3 61 81 1 1a63 @ C&C_Canyon.mix:25 C&C_City.mix:18 C&C_City_Flying.mix:18 C&C_Complex.mix:24 C&C_Field.mix:25 C&C_Glacier_Flying.mix:20 C&C_Hourglass.mix:25 C&C_Islands.mix:22 C&C_Mesa.mix:22 C&C_Under.mix:21 C&C_Volcano.mix:26 C&C_Walls.mix:21 C&C_Walls_Flying.mix:27
+ffp 212 28 4 0 0 0 0 f 3 61 81 1 1a43 @ C&C_Canyon.mix:22 C&C_City.mix:16 C&C_City_Flying.mix:16 C&C_Complex.mix:21 C&C_Field.mix:23 C&C_Hourglass.mix:23 C&C_Islands.mix:19 C&C_Mesa.mix:20 C&C_Under.mix:19 C&C_Volcano.mix:24 C&C_Walls.mix:19 C&C_Walls_Flying.mix:24
+ffp 212 28 4 1 1 3 1 f 3 61 81 1 1a41 @ C&C_Canyon.mix:23 C&C_City.mix:17 C&C_City_Flying.mix:17 C&C_Complex.mix:22 C&C_Field.mix:24 C&C_Hourglass.mix:24 C&C_Islands.mix:20 C&C_Mesa.mix:21 C&C_Under.mix:20 C&C_Volcano.mix:25 C&C_Walls.mix:20 C&C_Walls_Flying.mix:25
+ffp 12 18 4 0 0 0 0 f 3 61 81 1 1a43 @ C&C_Canyon.mix:24 C&C_City.mix:15 C&C_City_Flying.mix:15 C&C_Complex.mix:20 C&C_Field.mix:22 C&C_Hourglass.mix:22 C&C_Islands.mix:21 C&C_Mesa.mix:19 C&C_Under.mix:18 C&C_Volcano.mix:23 C&C_Walls.mix:18 C&C_Walls_Flying.mix:26
+ffp 142 18 4 0 0 0 0 f 3 61 81 1 1903 @ C&C_Canyon.mix:15 C&C_Complex.mix:14 C&C_Field.mix:18 C&C_Hourglass.mix:17 C&C_Islands.mix:25 C&C_Mesa.mix:14 C&C_Under.mix:14 C&C_Volcano.mix:15 C&C_Walls.mix:16 C&C_Walls_Flying.mix:14
+ffp 252 2c 4 1 5 2 1 f 3 61 81 1 1809 @ C&C_Canyon.mix:12 C&C_Complex.mix:12 C&C_Glacier_Flying.mix:12 C&C_Hourglass.mix:14 C&C_Islands.mix:14 C&C_Mesa.mix:12 C&C_Volcano.mix:12 C&C_Walls.mix:12 C&C_Walls_Flying.mix:12
+ffp 252 2c 4 1 5 6 1 f 3 61 81 1 1a45 @ C&C_Canyon.mix:29 C&C_City.mix:22 C&C_City_Flying.mix:31 C&C_Complex.mix:30 C&C_Field.mix:29 C&C_Glacier_Flying.mix:25 C&C_Hourglass.mix:32 C&C_Islands.mix:29 C&C_Mesa.mix:28 C&C_Under.mix:27 C&C_Volcano.mix:31 C&C_Walls.mix:25 C&C_Walls_Flying.mix:28
+grass 61 81 1 4c 61 25 0 1 @ C&C_Canyon.mix:27 C&C_City_Flying.mix:27 C&C_Complex.mix:25 C&C_Field.mix:26 C&C_Hourglass.mix:27 C&C_Islands.mix:23 C&C_Volcano.mix:27
+ffp 252 2c 4 1 2 2 1 f 3 61 81 1 1a49 @ C&C_Canyon.mix:33 C&C_City.mix:20 C&C_City_Flying.mix:25 C&C_Complex.mix:19 C&C_Field.mix:27 C&C_Glacier_Flying.mix:22 C&C_Hourglass.mix:30 C&C_Islands.mix:28 C&C_Mesa.mix:26 C&C_Under.mix:23 C&C_Volcano.mix:35 C&C_Walls.mix:23 C&C_Walls_Flying.mix:31
+ffp 252 2c 4 1 2 2 1 f 3 61 81 1 1a09 @ C&C_Canyon.mix:44 C&C_City.mix:21 C&C_City_Flying.mix:30 C&C_Complex.mix:29 C&C_Field.mix:28 C&C_Glacier_Flying.mix:23 C&C_Hourglass.mix:31 C&C_Islands.mix:27 C&C_Mesa.mix:33 C&C_Under.mix:26 C&C_Volcano.mix:37 C&C_Walls.mix:24 C&C_Walls_Flying.mix:34
+ffp 252 2c 4 0 0 0 0 f 3 61 81 1 1a43 @ C&C_Canyon.mix:28 C&C_City_Flying.mix:24 C&C_Complex.mix:18 C&C_Field.mix:31 C&C_Glacier_Flying.mix:17 C&C_Hourglass.mix:34 C&C_Mesa.mix:25 C&C_Under.mix:22 C&C_Volcano.mix:34 C&C_Walls_Flying.mix:30
+ffp 152 24 4 0 0 0 0 f 3 61 81 1 1a43 @ C&C_Canyon.mix:35 C&C_City_Flying.mix:26 C&C_Complex.mix:23 C&C_Field.mix:33 C&C_Glacier_Flying.mix:13 C&C_Hourglass.mix:15 C&C_Islands.mix:24 C&C_Mesa.mix:27 C&C_Walls_Flying.mix:19
+ffp 252 2c 4 1 2 4 1 f 3 61 81 1 1801 @ C&C_City_Flying.mix:33 C&C_Field.mix:30 C&C_Glacier_Flying.mix:21 C&C_Hourglass.mix:28 C&C_Mesa.mix:31 C&C_Under.mix:28 C&C_Volcano.mix:30 C&C_Walls_Flying.mix:29
+ffp 142 18 4 1 5 6 1 f 3 61 81 1 1a01 @ C&C_Canyon.mix:17 C&C_City_Flying.mix:22 C&C_Complex.mix:15 C&C_Field.mix:19 C&C_Islands.mix:16 C&C_Mesa.mix:23 C&C_Volcano.mix:16
+ffp 112 20 4 1 1 3 1 f 3 61 81 1 1a41 @ C&C_Canyon.mix:32 C&C_City.mix:19 C&C_City_Flying.mix:20 C&C_Complex.mix:27 C&C_Field.mix:16 C&C_Hourglass.mix:29 C&C_Mesa.mix:32 C&C_Under.mix:24 C&C_Volcano.mix:32 C&C_Walls.mix:22 C&C_Walls_Flying.mix:32
+ffp 252 2c 4 1 5 6 1 f 3 61 81 1 1a05 @ C&C_City.mix:10 C&C_City_Flying.mix:10 C&C_Field.mix:12 C&C_Glacier_Flying.mix:33 C&C_Hourglass.mix:35 C&C_Mesa.mix:30 C&C_Under.mix:10 C&C_Volcano.mix:36
+ffp 242 20 4 1 5 6 1 f 3 61 81 1 1901 @ C&C_Field.mix:21 C&C_Hourglass.mix:20 C&C_Mesa.mix:17 C&C_Volcano.mix:20 C&C_Walls.mix:14 C&C_Walls_Flying.mix:18
+ffp 242 20 4 0 0 0 0 f 3 61 81 1 1a03 @ C&C_Canyon.mix:20 C&C_Field.mix:20 C&C_Mesa.mix:16 C&C_Volcano.mix:17 C&C_Walls_Flying.mix:15
+traces 61 25 0 0 @ C&C_Canyon.mix:31 C&C_Complex.mix:27 C&C_Field.mix:32 C&C_Glacier_Flying.mix:22 C&C_Hourglass.mix:29 C&C_Islands.mix:24 C&C_Mesa.mix:23 C&C_Under.mix:22 C&C_Volcano.mix:32 C&C_Walls.mix:22
+ffp 212 28 4 1 2 2 1 f 3 61 81 1 1a49 @ C&C_Canyon.mix:40 C&C_City_Flying.mix:23 C&C_Complex.mix:28 C&C_Field.mix:32 C&C_Hourglass.mix:33 C&C_Mesa.mix:24 C&C_Under.mix:25 C&C_Volcano.mix:33 C&C_Walls_Flying.mix:33
+ffp 252 2c 4 1 2 2 1 f 3 61 81 1 1809 @ C&C_Canyon.mix:45 C&C_City_Flying.mix:32 C&C_Complex.mix:26 C&C_Field.mix:31 C&C_Glacier_Flying.mix:34 C&C_Mesa.mix:29 C&C_Walls_Flying.mix:35
+ffp 142 18 4 1 5 6 1 f 3 61 81 1 1901 @ C&C_Canyon.mix:19 C&C_Complex.mix:16 C&C_Hourglass.mix:18 C&C_Mesa.mix:15
+trees 61 81 1 4c 61 25 1 @ C&C_Canyon.mix:26 C&C_Field.mix:34 C&C_Hourglass.mix:26 C&C_Islands.mix:26
+ffp 242 20 4 0 0 0 0 f 3 61 81 1 1903 @ C&C_Hourglass.mix:19 C&C_Volcano.mix:19 C&C_Walls.mix:13 C&C_Walls_Flying.mix:16
+ffp 152 24 4 0 0 0 0 f 3 61 81 1 1a03 @ C&C_Canyon.mix:36 C&C_City_Flying.mix:35 C&C_Under.mix:15 C&C_Walls_Flying.mix:20
+ffp 152 24 4 1 2 2 1 f 3 61 81 1 1a09 @ C&C_Canyon.mix:38 C&C_City_Flying.mix:37 C&C_Under.mix:16 C&C_Walls_Flying.mix:22
+grass 61 81 1 4c 61 25 1 1 @ C&C_Canyon.mix:42 C&C_City_Flying.mix:28 C&C_Glacier_Flying.mix:31 C&C_Volcano.mix:28
+grass 61 81 1 4c 61 25 2 1 @ C&C_Canyon.mix:43 C&C_City_Flying.mix:29 C&C_Glacier_Flying.mix:32 C&C_Volcano.mix:29
+ffp 152 24 4 0 0 0 0 f 3 2c 0 0 1a40 @ C&C_Hourglass.mix:9 C&C_Islands.mix:9
+ffp 152 24 4 0 0 0 0 f 3 2c 0 0 1a00 @ C&C_Hourglass.mix:10 C&C_Islands.mix:10
+ffp 142 18 4 0 0 0 0 f 3 61 81 1 1803 @ C&C_Canyon.mix:16 C&C_City_Flying.mix:21 C&C_Volcano.mix:14
+ffp 242 20 4 1 5 6 1 f 3 61 81 1 1a01 @ C&C_Canyon.mix:39 C&C_Volcano.mix:21 C&C_Walls_Flying.mix:17
+ffp 152 24 4 1 2 2 1 f 3 61 81 1 1a49 @ C&C_Canyon.mix:37 C&C_Glacier_Flying.mix:29 C&C_Walls_Flying.mix:21
+ffp 112 20 4 0 0 0 0 f 3 2c 0 0 1a40 @ C&C_Field.mix:9
+ffp 112 20 4 0 0 0 0 f 3 2c 0 0 1a00 @ C&C_Field.mix:10
+ffp 52 1c 4 0 0 0 0 f 3 61 81 1 1a43 @ C&C_Glacier_Flying.mix:16 C&C_Islands.mix:17
+ffp 42 10 4 0 0 0 0 f 3 61 81 1 1a03 @ C&C_Canyon.mix:41 C&C_City_Flying.mix:38 C&C_Walls_Flying.mix:36
 ffp 252 2c 4 0 0 0 0 f 3 2c 81 1 1a01
 ffp 252 2c 4 1 5 2 1 f 3 2c 81 1 1a09
 ffp 252 2c 4 1 5 6 1 f 3 2c 81 1 1805
@@ -94,13 +94,13 @@ ffp 252 2c 4 1 2 2 1 f 3 61 81 1 1e49
 ffp 252 2c 4 1 5 6 1 f 3 61 81 1 1e45
 shadow 20 18
 shadow 24 0
-ffp 142 18 4 1 5 6 1 f 3 61 81 1 1a05
-ffp 242 20 4 1 5 6 1 f 3 61 81 1 1a05
-ffp 252 2c 4 1 2 3 1 f 3 61 81 1 1a41
-ffp 112 20 4 0 0 0 0 f 3 61 81 1 1803
-ffp 152 24 4 1 5 6 1 f 3 61 81 1 1a45
-ffp 252 2c 4 1 1 3 1 f 3 61 81 1 1a41
-ffp 242 20 4 0 0 0 0 f 3 61 81 1 1803
+ffp 142 18 4 1 5 6 1 f 3 61 81 1 1a05 @ C&C_Canyon.mix:18
+ffp 242 20 4 1 5 6 1 f 3 61 81 1 1a05 @ C&C_Canyon.mix:21
+ffp 252 2c 4 1 2 3 1 f 3 61 81 1 1a41 @ C&C_Canyon.mix:30
+ffp 112 20 4 0 0 0 0 f 3 61 81 1 1803 @ C&C_Canyon.mix:31 C&C_City_Flying.mix:19
+ffp 152 24 4 1 5 6 1 f 3 61 81 1 1a45 @ C&C_Glacier_Flying.mix:14
+ffp 252 2c 4 1 1 3 1 f 3 61 81 1 1a41 @ C&C_Glacier_Flying.mix:18
+ffp 242 20 4 0 0 0 0 f 3 61 81 1 1803 @ C&C_Volcano.mix:18
 ffp 252 2c 4 1 5 2 1 f 3 2c 81 1 1809
 ffp 142 18 4 1 5 6 1 f 3 2c 81 1 1a01
 ffp 52 1c 4 0 0 0 0 f 3 2c 81 1 1a43
@@ -139,14 +139,14 @@ ffp 252 2c 4 1 5 6 1 f 3 61 81 1 1e05
 ffp 252 2c 4 1 2 4 1 f 3 61 81 1 1c01
 ffp 252 2c 4 0 0 0 0 f 3 61 81 1 1e43
 ffp 252 2c 4 1 2 2 1 f 3 61 81 1 1c09
-ffp 142 18 4 1 5 6 1 f 3 61 81 1 1801
-ffp 112 20 4 1 2 2 1 f 3 61 81 1 1a49
-ffp 152 24 4 1 2 5 1 f 3 61 81 1 1a01
-ffp 152 24 4 1 1 3 1 f 3 61 81 1 1a41
-ffp 152 24 4 0 0 0 0 f 3 61 81 1 1803
-ffp 152 24 4 1 5 6 1 f 3 61 81 1 1845
-ffp 152 24 4 1 2 5 1 f 3 61 81 1 1a41
-ffp 152 24 4 1 5 6 1 f 3 61 81 1 1a05
+ffp 142 18 4 1 5 6 1 f 3 61 81 1 1801 @ C&C_Canyon.mix:34
+ffp 112 20 4 1 2 2 1 f 3 61 81 1 1a49 @ C&C_City_Flying.mix:34
+ffp 152 24 4 1 2 5 1 f 3 61 81 1 1a01 @ C&C_City_Flying.mix:36
+ffp 152 24 4 1 1 3 1 f 3 61 81 1 1a41 @ C&C_Glacier_Flying.mix:21
+ffp 152 24 4 0 0 0 0 f 3 61 81 1 1803 @ C&C_Glacier_Flying.mix:26
+ffp 152 24 4 1 5 6 1 f 3 61 81 1 1845 @ C&C_Glacier_Flying.mix:27
+ffp 152 24 4 1 2 5 1 f 3 61 81 1 1a41 @ C&C_Glacier_Flying.mix:28
+ffp 152 24 4 1 5 6 1 f 3 61 81 1 1a05 @ C&C_Glacier_Flying.mix:30
 ffp 112 20 4 1 1 3 1 f 3 2c 81 1 1a41
 ffp 242 20 4 0 0 0 0 f 3 2c 81 1 1a03
 ffp 242 20 4 1 5 6 1 f 3 2c 81 1 1901

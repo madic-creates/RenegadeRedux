@@ -22,7 +22,11 @@
 ** VkPipelineCache, so a draw that needs one later finds it there instead of compiling it on the spot (~100-400 ms
 ** each with a cold cache). Unlike the cache data, the manifest survives a driver or GPU change and a game update.
 **
-** An entry is a kind ("ffp", "traces", ...) plus a list of numbers that fully describe that kind's pipeline. Bump
+** An entry is a kind ("ffp", "traces", ...) plus a list of numbers that fully describe that kind's pipeline. An entry
+** of the shipped default manifest may end in " @ " and the map files that built it, each with the entry's place in
+** that map's build order ("ffp ... @ C&C_Canyon.mix:12 C&C_Field.mix:3"; the place is optional), so a level load
+** prebuilds that level's entries first, in the order its first frames need them. The tags are no part of the entry's
+** identity and the player's own manifest never has them, so they need no version bump. Bump
 ** PIPELINE_MANIFEST_VERSION whenever the meaning of any kind's numbers changes: a manifest of another version is
 ** dropped whole. Header-only and free of Vulkan headers, so it is testable without the renderer
 ** (tests/ww3d2/PipelineManifestTests.cpp).
@@ -30,20 +34,55 @@
 
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace vkrhi {
 
+// Map file names compare without their directory and case ("data\\C&C_FIELD.MIX" is "C&C_Field.mix").
+inline bool Same_Map_Name(const std::string &a, const char *b)
+{
+	auto base = [](const char *name) {
+		const char *start = name;
+		for (const char *p = name; *p != '\0'; ++p) {
+			if (*p == '/' || *p == '\\') start = p + 1;
+		}
+		return start;
+	};
+	const char *x = base(a.c_str());
+	const char *y = base(b);
+	for (; *x != '\0' && *y != '\0'; ++x, ++y) {
+		const char cx = (*x >= 'A' && *x <= 'Z') ? char(*x - 'A' + 'a') : *x;
+		const char cy = (*y >= 'A' && *y <= 'Z') ? char(*y - 'A' + 'a') : *y;
+		if (cx != cy) return false;
+	}
+	return *x == '\0' && *y == '\0';
+}
+
 static const unsigned PIPELINE_MANIFEST_VERSION = 1;
+
+// A map that built a shipped entry, and where in that map's build order (NO_RANK: not known, after all ranked ones).
+struct PipelineMapTag
+{
+	static const uint32_t NO_RANK = 0xFFFFFFFFu;
+
+	std::string Name;
+	uint32_t Rank = NO_RANK;
+
+	bool operator==(const PipelineMapTag &other) const { return Name == other.Name && Rank == other.Rank; }
+};
 
 struct PipelineManifestEntry
 {
 	std::string Kind;
 	std::vector<uint32_t> Params;
+	std::vector<PipelineMapTag> Maps;	// maps that built it (shipped manifest only); not part of the identity
 
 	bool operator==(const PipelineManifestEntry &other) const { return Kind == other.Kind && Params == other.Params; }
 };
@@ -58,11 +97,14 @@ public:
 	void Clear_Dirty() { Changed = false; }
 	void Mark_Dirty() { Changed = true; }		// a write of it failed: try again at the next save
 
-	// True if the entry was new (and fit under MAX_ENTRIES).
+	// True if the entry was new (and fit under MAX_ENTRIES). A known entry gathers the new entry's maps.
 	bool Add(const PipelineManifestEntry &entry)
 	{
-		for (const PipelineManifestEntry &known : List) {
+		for (PipelineManifestEntry &known : List) {
 			if (known == entry) {
+				for (const PipelineMapTag &map : entry.Maps) {
+					Changed = Add_Map(known.Maps, map) || Changed;
+				}
 				return false;
 			}
 		}
@@ -84,6 +126,17 @@ public:
 			for (uint32_t value : entry.Params) {
 				snprintf(line, sizeof(line), " %x", (unsigned)value);
 				text += line;
+			}
+			if (!entry.Maps.empty()) {
+				text += " @";
+				for (const PipelineMapTag &map : entry.Maps) {
+					text += ' ';
+					text += map.Name;
+					if (map.Rank != PipelineMapTag::NO_RANK) {
+						snprintf(line, sizeof(line), ":%u", (unsigned)map.Rank);
+						text += line;
+					}
+				}
 			}
 			text += '\n';
 		}
@@ -122,8 +175,58 @@ public:
 	}
 
 private:
-	static bool Parse_Line(const std::string &line, PipelineManifestEntry &entry)
+	// Adds 'map' to 'maps' or, if that map is there already, keeps the earlier of the two ranks. True if it changed.
+	static bool Add_Map(std::vector<PipelineMapTag> &maps, const PipelineMapTag &map)
 	{
+		for (PipelineMapTag &mine : maps) {
+			if (Same_Map_Name(mine.Name, map.Name.c_str())) {
+				if (map.Rank < mine.Rank) {
+					mine.Rank = map.Rank;
+					return true;
+				}
+				return false;
+			}
+		}
+		maps.push_back(map);
+		return true;
+	}
+
+	// "name" or "name:<decimal rank>".
+	static bool Parse_Map_Tag(const std::string &word, PipelineMapTag &map)
+	{
+		const size_t colon = word.rfind(':');
+		map.Name = word.substr(0, colon);
+		map.Rank = PipelineMapTag::NO_RANK;
+		if (map.Name.empty()) return false;
+		if (colon == std::string::npos) return true;
+		const std::string rank = word.substr(colon + 1);
+		if (rank.empty() || rank.size() > 9) return false;
+		for (char c : rank) {
+			if (c < '0' || c > '9') return false;
+		}
+		map.Rank = uint32_t(strtoul(rank.c_str(), nullptr, 10));
+		return true;
+	}
+
+	static bool Parse_Line(const std::string &full, PipelineManifestEntry &entry)
+	{
+		std::string line = full;
+		const size_t tag = full.find(" @");
+		if (tag != std::string::npos) {
+			line = full.substr(0, tag);
+			const std::string maps = full.substr(tag + 2);
+			if (maps.size() < 2 || maps[0] != ' ') return false;
+			size_t begin = 1;
+			while (begin <= maps.size()) {
+				size_t end = maps.find(' ', begin);
+				if (end == std::string::npos) end = maps.size();
+				if (end == begin) return false;		// empty name: a doubled or trailing space
+				PipelineMapTag map;
+				if (!Parse_Map_Tag(maps.substr(begin, end - begin), map)) return false;
+				Add_Map(entry.Maps, map);
+				begin = end + 1;
+			}
+		}
 		size_t pos = line.find(' ');
 		entry.Kind = line.substr(0, pos);
 		if (entry.Kind.empty()) {
@@ -149,26 +252,60 @@ private:
 	bool Changed = false;
 };
 
-/*
-** What a level load prebuilds: the player's own manifest first (their maps and settings), then the entries of the
-** default manifest shipped in the game folder that they lack. The shipped one covers the first session after install,
-** when the own manifest is still empty. Neither manifest changes: the shipped entries are never written to the
-** player's file, so each keeps its own MAX_ENTRIES and an updated shipped list replaces the old one whole.
-*/
-inline std::vector<PipelineManifestEntry> Prebuild_Entries(const PipelineManifest &own, const PipelineManifest &shipped)
+// True if the shipped manifest says 'level' (a map file name, any case and directory) built this entry; 'rank' then
+// gets its place in that level's build order (PipelineMapTag::NO_RANK if not known).
+inline bool Built_On(const PipelineManifestEntry &entry, const char *level, uint32_t *rank = nullptr)
 {
-	std::vector<PipelineManifestEntry> list = own.Entries();
-	for (const PipelineManifestEntry &entry : shipped.Entries()) {
-		bool known = false;
-		for (const PipelineManifestEntry &mine : own.Entries()) {
-			if (mine == entry) {
-				known = true;
-				break;
-			}
+	if (level == nullptr || level[0] == '\0') {
+		return false;
+	}
+	for (const PipelineMapTag &map : entry.Maps) {
+		if (Same_Map_Name(map.Name, level)) {
+			if (rank != nullptr) *rank = map.Rank;
+			return true;
 		}
-		if (!known) {
+	}
+	return false;
+}
+
+/*
+** What a level load prebuilds, in order: the shipped entries tagged with the loading level (its map file name) in that
+** level's build order, then the player's own manifest (their maps and settings), then the rest of the default
+** manifest shipped in the game folder. The shipped one covers the first session after install, when the own manifest
+** is still empty; it takes far longer to prebuild cold than the loading screen lasts (about 3 s against under 1 s), so
+** the pipelines the level's first frames draw with go first. Each entry once.
+** Neither manifest changes: the shipped entries are never written to the player's file, so each keeps its own
+** MAX_ENTRIES and an updated shipped list replaces the old one whole. 'level_count' gets how many level entries lead.
+*/
+inline std::vector<PipelineManifestEntry> Prebuild_Entries(const PipelineManifest &own, const PipelineManifest &shipped,
+	const char *level = nullptr, size_t *level_count = nullptr)
+{
+	std::vector<PipelineManifestEntry> list;
+	std::set<std::pair<std::string, std::vector<uint32_t>>> seen;
+	auto add = [&](const PipelineManifestEntry &entry) {
+		if (seen.insert(std::make_pair(entry.Kind, entry.Params)).second) {
 			list.push_back(entry);
 		}
+	};
+	std::vector<std::pair<uint32_t, size_t>> ranked;	// (rank, index in shipped): stable for equal ranks
+	for (size_t i = 0; i < shipped.Entries().size(); ++i) {
+		uint32_t rank = PipelineMapTag::NO_RANK;
+		if (Built_On(shipped.Entries()[i], level, &rank)) {
+			ranked.emplace_back(rank, i);
+		}
+	}
+	std::sort(ranked.begin(), ranked.end());
+	for (const std::pair<uint32_t, size_t> &item : ranked) {
+		add(shipped.Entries()[item.second]);
+	}
+	if (level_count != nullptr) {
+		*level_count = list.size();
+	}
+	for (const PipelineManifestEntry &entry : own.Entries()) {
+		add(entry);
+	}
+	for (const PipelineManifestEntry &entry : shipped.Entries()) {
+		add(entry);
 	}
 	return list;
 }

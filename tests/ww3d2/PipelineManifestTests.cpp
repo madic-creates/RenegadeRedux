@@ -113,6 +113,84 @@ int main()
 	Expect(vkrhi::Prebuild_Entries(big, big_shipped).size() == 2 * PipelineManifest::MAX_ENTRIES,
 		"own and shipped each keep their own cap");
 
+	// Map tags: the shipped manifest says which maps built an entry ("... @ map map"), so a level load prebuilds that
+	// level's entries first. Tags take part in neither equality nor the own manifest.
+	PipelineManifest tagged;
+	Expect(tagged.Parse("OpenW3D pipeline manifest 1\nffp 1 2 @ C&C_Field.mix C&C_Canyon.mix\ngrass 3\n"
+		"traces 4 @ C&C_Canyon.mix\nffp 5 @\nffp 6 @ \nffp 7 @ a  b\n"), "tagged text parses");
+	Expect(tagged.Entries().size() == 3, "tagged and untagged lines kept, bad tag lists skipped");
+	Expect(tagged.Entries().size() == 3 && tagged.Entries()[0] == Entry("ffp", { 1u, 2u }), "tag is not a param");
+	Expect(tagged.Entries().size() == 3 && tagged.Entries()[0].Maps.size() == 2
+		&& tagged.Entries()[0].Maps[0].Name == "C&C_Field.mix" && tagged.Entries()[0].Maps[1].Name == "C&C_Canyon.mix",
+		"maps read in order");
+	Expect(tagged.Entries().size() == 3 && tagged.Entries()[0].Maps[0].Rank == vkrhi::PipelineMapTag::NO_RANK,
+		"a map without a place has none");
+	Expect(tagged.Entries().size() == 3 && tagged.Entries()[1].Maps.empty(), "untagged entry has no maps");
+	PipelineManifest tagged_again;
+	Expect(tagged_again.Parse(tagged.Format()) && tagged_again.Entries() == tagged.Entries()
+		&& tagged_again.Entries()[0].Maps == tagged.Entries()[0].Maps, "tags survive a round trip");
+	Expect(manifest.Format().find('@') == std::string::npos, "untagged entries are written without a tag");
+	PipelineManifest merged_tags;
+	merged_tags.Parse("OpenW3D pipeline manifest 1\nffp 1 @ A.mix\nffp 1 @ B.mix a.MIX\n");
+	Expect(merged_tags.Entries().size() == 1 && merged_tags.Entries()[0].Maps.size() == 2,
+		"a repeated entry gathers its maps, same name once");
+
+	// Places in a map's build order: "map:<decimal>"; a repeated map keeps the earlier place; bad places drop the line.
+	PipelineManifest ranked;
+	Expect(ranked.Parse("OpenW3D pipeline manifest 1\nffp 1 @ A.mix:12 B.mix\nffp 1 @ a.mix:3 B.mix:20\n"
+		"ffp 2 @ A.mix:\nffp 3 @ A.mix:x\nffp 4 @ :5\nffp 5 @ A.mix:-1\nffp 6 @ A.mix:10\n"), "ranked text parses");
+	Expect(ranked.Entries().size() == 2, "lines with bad places skipped");
+	Expect(ranked.Entries().size() == 2 && ranked.Entries()[0].Maps.size() == 2
+		&& ranked.Entries()[0].Maps[0].Rank == 3 && ranked.Entries()[0].Maps[1].Rank == 20,
+		"repeated maps keep the earlier place, an unknown place takes a known one");
+	PipelineManifest ranked_again;
+	Expect(ranked_again.Parse(ranked.Format()) && ranked_again.Entries().size() == 2
+		&& ranked_again.Entries()[0].Maps == ranked.Entries()[0].Maps, "places survive a round trip");
+	Expect(ranked.Format().find("ffp 1 @ A.mix:3 B.mix:20\n") != std::string::npos, "places written as name:place");
+	uint32_t rank = 0;
+	Expect(vkrhi::Built_On(ranked.Entries()[0], "b.MIX", &rank) && rank == 20, "Built_On reports the place");
+
+	Expect(vkrhi::Built_On(tagged.Entries()[0], "C&C_Canyon.mix"), "tagged map matches");
+	Expect(vkrhi::Built_On(tagged.Entries()[0], "data\\C&C_FIELD.MIX"), "case and directory ignored");
+	Expect(vkrhi::Built_On(tagged.Entries()[0], "levels/c&c_field.mix"), "forward slash directory ignored");
+	Expect(!vkrhi::Built_On(tagged.Entries()[0], "C&C_Islands.mix"), "other map does not match");
+	Expect(!vkrhi::Built_On(tagged.Entries()[0], ""), "no level matches nothing");
+	Expect(!vkrhi::Built_On(tagged.Entries()[0], nullptr), "null level matches nothing");
+	Expect(!vkrhi::Built_On(tagged.Entries()[1], "C&C_Canyon.mix"), "untagged entry matches no level");
+
+	// Level first, in the level's build order (unknown places after, in shipped order).
+	PipelineManifest by_rank;
+	by_rank.Parse("OpenW3D pipeline manifest 1\nffp 1 @ C&C_Field.mix:7\nffp 2 @ C&C_Field.mix\nffp 3 @ C&C_Field.mix:2 "
+		"C&C_Canyon.mix:9\nffp 4 @ C&C_Canyon.mix:0\nffp 5 @ C&C_Field.mix:0\nffp 6 @ C&C_Field.mix\n");
+	size_t rank_count = 0;
+	const std::vector<vkrhi::PipelineManifestEntry> field_order =
+		vkrhi::Prebuild_Entries(PipelineManifest(), by_rank, "C&C_Field.mix", &rank_count);
+	const std::vector<vkrhi::PipelineManifestEntry> field_want = { Entry("ffp", { 5u }), Entry("ffp", { 3u }),
+		Entry("ffp", { 1u }), Entry("ffp", { 2u }), Entry("ffp", { 6u }), Entry("ffp", { 4u }) };
+	Expect(field_order == field_want && rank_count == 5, "level entries by place, unknown places last, then the rest");
+
+	// Level first: the shipped entries of the loading level, then the own ones, then the rest of the shipped list.
+	PipelineManifest level_shipped;
+	level_shipped.Parse("OpenW3D pipeline manifest 1\nffp 10 @ C&C_Field.mix\nffp 11 @ C&C_Canyon.mix\n"
+		"ffp 1 @ C&C_Canyon.mix\nffp 12\nffp 13 @ C&C_Canyon.mix C&C_Field.mix\n");
+	PipelineManifest level_own;
+	level_own.Add(Entry("ffp", { 1u }));
+	level_own.Add(Entry("ffp", { 2u }));
+	size_t level_count = 99;
+	const std::vector<vkrhi::PipelineManifestEntry> canyon =
+		vkrhi::Prebuild_Entries(level_own, level_shipped, "C&C_Canyon.mix", &level_count);
+	const std::vector<vkrhi::PipelineManifestEntry> canyon_want = { Entry("ffp", { 0x11u }), Entry("ffp", { 1u }),
+		Entry("ffp", { 0x13u }), Entry("ffp", { 2u }), Entry("ffp", { 0x10u }), Entry("ffp", { 0x12u }) };
+	Expect(canyon == canyon_want, "level entries first (own ones among them), then own, then the rest");
+	Expect(level_count == 3, "level entry count reported");
+	Expect(vkrhi::Prebuild_Entries(level_own, level_shipped, "C&C_Islands.mix", &level_count)
+		== vkrhi::Prebuild_Entries(level_own, level_shipped), "unknown level: the old order");
+	Expect(level_count == 0, "unknown level: no level entries");
+	Expect(vkrhi::Prebuild_Entries(PipelineManifest(), level_shipped, "C&C_Field.mix").size() == 5,
+		"first session on a level: every shipped entry once");
+	Expect(vkrhi::Prebuild_Entries(PipelineManifest(), level_shipped, "C&C_Field.mix")[1] == Entry("ffp", { 0x13u }),
+		"first session: level entries in shipped order");
+
 	// The FFP state description: the key is stable and depends on every field.
 	vkrhi::FfpPipelineDesc desc = {};
 	desc.Fvf = 0x142;
