@@ -496,50 +496,11 @@ bool Device::Create_Rt_Resources(void)
 		Log("RT: lighting pipeline creation failed%c", 10);
 		return false;
 	}
-	// The scene is only built when a pass traces rays.
-	VolumetricOn = Rhi_Get_Enhancement(RhiEnhancement::VOLUMETRIC_FOG);
-	VolumetricFogQuality = Rhi_Get_Volumetric_Fog_Quality();
-	if (const char *volumetric = getenv("OPENW3D_VOLUMETRIC")) {
-		VolumetricOn = atoi(volumetric) != 0;
-	}
-	VolumetricStrength = env_float("OPENW3D_VOLUMETRIC_STRENGTH", VolumetricStrength, 0.0f, 8.0f);
-	if (VolumetricOn && !Create_Volumetric_Pipeline()) {
-		VolumetricOn = false;
-	}
-	SmokeOn = Rhi_Get_Enhancement(RhiEnhancement::VOLUMETRIC_SMOKE);
-	if (const char *smoke = getenv("OPENW3D_SMOKE")) {
-		SmokeOn = atoi(smoke) != 0;
-	}
-	Create_Fire();			// (vk_fire.cpp; the smoke pass draws the fire too)
-	if ((SmokeOn || FireOn) && !Create_Smoke_Pipeline()) {
-		SmokeOn = FireOn = false;
-	}
-	DynamicLightsOn = Rhi_Get_Enhancement(RhiEnhancement::DYNAMIC_LIGHTS);
-	if (const char *dynamic = getenv("OPENW3D_DYNAMIC_LIGHTS")) {
-		DynamicLightsOn = atoi(dynamic) != 0;
-	}
-	DynamicLightStrength = env_float("OPENW3D_DYNAMIC_LIGHT_STRENGTH", DynamicLightStrength, 0.0f, 8.0f);
-	if (DynamicLightsOn && !Create_Dynlight_Pipeline()) {
-		DynamicLightsOn = false;
-	}
-	EmissiveLightsOn = Rhi_Get_Enhancement(RhiEnhancement::EMISSIVE_LIGHTS);
-	if (const char *emissive = getenv("OPENW3D_EMISSIVE_LIGHTS")) {
-		EmissiveLightsOn = atoi(emissive) != 0;
-	}
-	EmissiveStrength = env_float("OPENW3D_EMISSIVE_STRENGTH", EmissiveStrength, 0.0f, 8.0f);
-	if (EmissiveLightsOn && !DynamicLightsOn && !Create_Dynlight_Pipeline()) {
-		EmissiveLightsOn = false;
-	}
-	WaterOn = Rhi_Get_Enhancement(RhiEnhancement::WATER);
-	if (const char *water = getenv("OPENW3D_WATER")) {
-		WaterOn = atoi(water) != 0;
-	}
-	WaterWaves = env_float("OPENW3D_WATER_WAVES", WaterWaves, 0.0f, 4.0f);
-	WaterClarity = env_float("OPENW3D_WATER_CLARITY", WaterClarity, 0.0f, 50.0f);
-	if (WaterOn && !Create_Water_Pipeline()) {
-		WaterOn = false;
-	}
-	Create_Weather();
+	// The features that trace rays (also re-made by a live apply, vk_options.cpp). The scene is only built when one is on.
+	Create_Volumetric();
+	Create_Smoke_Fire();
+	Create_Dynamic_Lights();
+	Create_Water_Weather();
 	if (const char *idle = getenv("OPENW3D_RT_IDLE_SKIP")) {
 		RtIdleSkip = atoi(idle) != 0;
 	}
@@ -548,6 +509,98 @@ bool Device::Create_Rt_Resources(void)
 		RtShadowMode, RtShadowSamples, RtShadowStrength, RtShadowMode != 0 ? RtLocalShadowStrength : 0.0f, RtAoStrength, Rt_Ao_Samples(false, RtAoSamples), Rt_Ao_Samples(true, RtAoSamples), RtAoRadius, RtAoFalloff, RtAoFloor, RtDenoisePasses, RtReflectStrength, RtGiStrength, RtGiSamples, RtGiRange, 10);
 	Log("RT: level relighting %.2f (%d bounce rays, surface detail %.1f)%c", RtRelightStrength, RtRelightSamples, RtRelightBump, 10);
 	return true;
+}
+
+namespace {
+
+float Rt_Env_Float(const char *name, float value, float low, float high)
+{
+	const char *text = getenv(name);
+	return text != nullptr ? std::min(std::max(float(atof(text)), low), high) : value;
+}
+
+} // namespace
+
+// An enhancement's option, overridden by its environment variable (RhiEnhancementTable env; a number, 0 is off).
+bool Device::Enhancement_Wanted(RhiEnhancement which)
+{
+	bool on = Rhi_Get_Enhancement(which);
+	const char *env = Rhi_Enhancement_Info(which).env;
+	if (const char *text = env != nullptr ? getenv(env) : nullptr) {
+		on = atoi(text) != 0;
+	}
+	return on;
+}
+
+/*
+** The ray traced features, each from its option and environment override. Called by Create_Rt_Resources and by the live
+** rebuild of their group (vk_options.cpp, with the group's old objects destroyed). They need the RT pass layout: without
+** it (no ray queries) they stay off and nothing is made. Each returns the enhancements (Enhancement_Bit) that were wanted
+** but could not be made; those are left off.
+*/
+uint32_t Device::Create_Volumetric(void)
+{
+	VolumetricOn = RtLayout != VK_NULL_HANDLE && Enhancement_Wanted(RhiEnhancement::VOLUMETRIC_FOG);
+	VolumetricFogQuality = Rhi_Get_Volumetric_Fog_Quality();
+	VolumetricStrength = Rt_Env_Float("OPENW3D_VOLUMETRIC_STRENGTH", VolumetricStrength, 0.0f, 8.0f);
+	if (VolumetricOn && !Create_Volumetric_Pipeline()) {
+		VolumetricOn = false;
+		return Enhancement_Bit(RhiEnhancement::VOLUMETRIC_FOG);
+	}
+	return 0;
+}
+
+uint32_t Device::Create_Smoke_Fire(void)
+{
+	SmokeOn = FireOn = false;
+	if (RtLayout == VK_NULL_HANDLE) {
+		return 0;
+	}
+	SmokeOn = Enhancement_Wanted(RhiEnhancement::VOLUMETRIC_SMOKE);
+	Create_Fire();			// (vk_fire.cpp, with HDR; the smoke pass draws the fire too)
+	if ((SmokeOn || FireOn) && !Create_Smoke_Pipeline()) {
+		const bool smoke_wanted = SmokeOn;
+		Destroy_Fire();
+		SmokeOn = FireOn = false;
+		// Fire without smoke is part of HDR: it stays off silently, as at start; HDR itself is not switched off.
+		return smoke_wanted ? Enhancement_Bit(RhiEnhancement::VOLUMETRIC_SMOKE) : 0;
+	}
+	return 0;
+}
+
+uint32_t Device::Create_Dynamic_Lights(void)
+{
+	uint32_t failed = 0;
+	DynamicLightsOn = RtLayout != VK_NULL_HANDLE && Enhancement_Wanted(RhiEnhancement::DYNAMIC_LIGHTS);
+	DynamicLightStrength = Rt_Env_Float("OPENW3D_DYNAMIC_LIGHT_STRENGTH", DynamicLightStrength, 0.0f, 8.0f);
+	if (DynamicLightsOn && !Create_Dynlight_Pipeline()) {
+		DynamicLightsOn = false;
+		failed |= Enhancement_Bit(RhiEnhancement::DYNAMIC_LIGHTS);
+	}
+	EmissiveLightsOn = RtLayout != VK_NULL_HANDLE && Enhancement_Wanted(RhiEnhancement::EMISSIVE_LIGHTS);
+	EmissiveStrength = Rt_Env_Float("OPENW3D_EMISSIVE_STRENGTH", EmissiveStrength, 0.0f, 8.0f);
+	if (EmissiveLightsOn && RtDynLightPipeline == VK_NULL_HANDLE && !Create_Dynlight_Pipeline()) {
+		EmissiveLightsOn = false;
+		failed |= Enhancement_Bit(RhiEnhancement::EMISSIVE_LIGHTS);
+	}
+	return failed;
+}
+
+uint32_t Device::Create_Water_Weather(void)
+{
+	uint32_t failed = 0;
+	WaterOn = RtLayout != VK_NULL_HANDLE && Enhancement_Wanted(RhiEnhancement::WATER);
+	WaterWaves = Rt_Env_Float("OPENW3D_WATER_WAVES", WaterWaves, 0.0f, 4.0f);
+	WaterClarity = Rt_Env_Float("OPENW3D_WATER_CLARITY", WaterClarity, 0.0f, 50.0f);
+	if (WaterOn && !Create_Water_Pipeline()) {
+		WaterOn = false;
+		failed |= Enhancement_Bit(RhiEnhancement::WATER);
+	}
+	WetOn = false;
+	if (RtLayout != VK_NULL_HANDLE) {
+		Create_Weather();		// cloud shadows and wet ground; a failure leaves the clouds in the sky and the water
+	}
+	return failed;
 }
 
 // The RT switches and strengths from the video options, each overridden by its environment variable.

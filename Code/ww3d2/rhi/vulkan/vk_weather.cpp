@@ -245,14 +245,21 @@ void Device::Destroy_Weather_Pass(void)
 	}
 }
 
-void Device::Destroy_Weather(void)
+// The clouds in the sky: the noise picture (made again by the next SetWeather) and its sampler.
+void Device::Destroy_Clouds(void)
 {
-	Destroy_Weather_Pass();
 	Destroy_Image_Deferred(CloudNoise);
 	CloudCoarse.clear();
 	if (CloudSampler) vkDestroySampler(Dev, CloudSampler, nullptr);
 	CloudSampler = VK_NULL_HANDLE;
-	CloudsOn = WetOn = false;
+	CloudsOn = false;
+}
+
+void Device::Destroy_Weather(void)
+{
+	Destroy_Weather_Pass();
+	Destroy_Clouds();
+	WetOn = false;
 }
 
 int Device::WantsWeather(void) const

@@ -24,9 +24,11 @@
 */
 
 #include "vk_device.h"
+#include "vk_clouds.h"
 
 #include <chrono>
 #include <cstdlib>
+#include <cstring>
 
 namespace vkrhi {
 
@@ -42,23 +44,108 @@ struct GroupEntry
 	GroupRebuild rebuild;
 };
 
-// In bit order. REBUILD_FLAGS and REBUILD_HISTORY are done by Apply_Options itself; REBUILD_TEXTURES by the game
-// (WW3D::_Invalidate_Textures).
+static_assert(int(RhiEnhancement::COUNT) <= 32, "Enhancement_Bit masks hold every RhiEnhancement");
+
+// In dependency order: CLOUDS before WATER_WEATHER (the weather pass is made for the clouds, vk_weather.cpp), HDR before
+// SMOKE_FIRE (the fire comes with HDR and the smoke pipeline reads FireOn, vk_smoke.cpp). REBUILD_FLAGS and REBUILD_HISTORY
+// are done by Apply_Options itself; REBUILD_TEXTURES by the game (WW3D::_Invalidate_Textures).
 const GroupEntry Groups[] = {
 	{ REBUILD_PARTICLE_LIGHTING, nullptr },
 	{ REBUILD_TRACES_ROCKS, nullptr },
 	{ REBUILD_RELIGHT_PIPELINES, nullptr },
-	{ REBUILD_VOLUMETRIC, nullptr },
-	{ REBUILD_DYNLIGHT, nullptr },
-	{ REBUILD_SMOKE_FIRE, nullptr },
-	{ REBUILD_WATER_WEATHER, nullptr },
-	{ REBUILD_CLOUDS, nullptr },
-	{ REBUILD_HDR, nullptr },
+	{ REBUILD_VOLUMETRIC, &Device::Rebuild_Volumetric },
+	{ REBUILD_DYNLIGHT, &Device::Rebuild_Dynlight },
+	{ REBUILD_CLOUDS, &Device::Rebuild_Clouds },
+	{ REBUILD_WATER_WEATHER, &Device::Rebuild_Water_Weather },
+	{ REBUILD_HDR, &Device::Rebuild_Hdr },
+	{ REBUILD_SMOKE_FIRE, &Device::Rebuild_Smoke_Fire },
 	{ REBUILD_GRASS_TREES, nullptr },
 	{ REBUILD_FSR, nullptr },
 };
 
 } // namespace
+
+bool Device::Test_Fail_Group(const char *name)
+{
+	const char *group = getenv("OPENW3D_TEST_FAIL_GROUP");
+	return group != nullptr && strcmp(group, name) == 0;
+}
+
+bool Device::Fail_Enhancements(RhiApplyResult &result, uint32_t failed)
+{
+	for (const RhiEnhancementInfo &info : RhiEnhancementTable) {
+		if (failed & Enhancement_Bit(info.which)) {
+			Rhi_Set_Enhancement(info.which, false);		// the INI keeps the player's choice (game side)
+			result.failed_enhancement[int(info.which)] = true;
+			Log("options: %s could not be turned on; switched off%c", info.ini_key, 10);
+		}
+	}
+	return failed == 0;
+}
+
+bool Device::Rebuild_Hdr(RhiApplyResult &result)
+{
+	// Pipelines, the haze, the bloom chain and HdrOutput (Hdr_Ensure makes the images again next frame). Create_Hdr_Resources
+	// leaves HazeOn alone when HDR is off, so both start from off.
+	Destroy_Hdr_Resources();
+	HdrOn = HazeOn = false;
+	Create_Hdr_Resources();
+	uint32_t failed = 0;
+	if (Enhancement_Wanted(RhiEnhancement::HDR) && !HdrOn) {
+		failed |= Enhancement_Bit(RhiEnhancement::HDR);
+	} else if (HdrOn && Enhancement_Wanted(RhiEnhancement::AERIAL_HAZE) && !HazeOn) {
+		failed |= Enhancement_Bit(RhiEnhancement::AERIAL_HAZE);
+	}
+	return Fail_Enhancements(result, failed);
+}
+
+bool Device::Rebuild_Smoke_Fire(RhiApplyResult &result)
+{
+	if (RtLayout == VK_NULL_HANDLE) {
+		return true;		// no ray queries: smoke and fire stay off, as at start
+	}
+	Destroy_Smoke_Pipeline();
+	Destroy_Fire();
+	return Fail_Enhancements(result, Create_Smoke_Fire());
+}
+
+bool Device::Rebuild_Volumetric(RhiApplyResult &result)
+{
+	Destroy_Volumetric_Pipeline();
+	// Made again at the new quality by their Ensure checks; the fog history starts over.
+	Destroy_Image_Deferred(RtFogHalf);
+	Destroy_Image_Deferred(RtFogHistory[0]);
+	Destroy_Image_Deferred(RtFogHistory[1]);
+	RtFogHistoryValid = false;
+	uint32_t failed = Create_Volumetric();
+	if (VolumetricOn && Test_Fail_Group("volumetric")) {
+		Destroy_Volumetric_Pipeline();
+		VolumetricOn = false;
+		failed |= Enhancement_Bit(RhiEnhancement::VOLUMETRIC_FOG);
+	}
+	return Fail_Enhancements(result, failed);
+}
+
+bool Device::Rebuild_Dynlight(RhiApplyResult &result)
+{
+	Destroy_Dynlight_Pipeline();
+	return Fail_Enhancements(result, Create_Dynamic_Lights());
+}
+
+bool Device::Rebuild_Water_Weather(RhiApplyResult &result)
+{
+	Destroy_Water_Pipeline();
+	Destroy_Weather_Pass();		// (made for the clouds and the water; the clouds in the sky are their own group)
+	return Fail_Enhancements(result, Create_Water_Weather());
+}
+
+bool Device::Rebuild_Clouds(RhiApplyResult &result)
+{
+	Destroy_Clouds();		// the noise picture is made again by the next SetWeather
+	const bool wanted = Clouds_On(Enhancement_Wanted(RhiEnhancement::CLOUDS), RayTracingSupported);
+	Create_Clouds();
+	return Fail_Enhancements(result, wanted && !CloudsOn ? Enhancement_Bit(RhiEnhancement::CLOUDS) : 0);
+}
 
 void Device::Read_Option_Flags(void)
 {
@@ -121,9 +208,12 @@ void Device::Apply_Options(RhiApplyResult &result)
 			result.failed |= entry.group;
 		}
 	}
+	const bool rt_was_enabled = RtEnabled;
 	Read_Option_Flags();
 	result.rebuilt |= set & REBUILD_FLAGS;
-	if (set & REBUILD_HISTORY) {
+	// A group that switched the RT scene on or off (fog, smoke, lights, water): the world pass targets are re-made, so
+	// SceneStorage follows RtEnabled as after a fresh start (vk_scene.cpp).
+	if ((set & REBUILD_HISTORY) || RtEnabled != rt_was_enabled) {
 		Invalidate_Histories();
 		result.rebuilt |= REBUILD_HISTORY;
 	}

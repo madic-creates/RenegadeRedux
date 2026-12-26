@@ -366,6 +366,27 @@ public:
 	bool Rt_Enabled_Wanted(void) const;		// RtEnabled from the current flags
 	// Temporal histories and the world pass targets start over (they are re-created by their Ensure checks).
 	void Invalidate_Histories(void);
+	// Group rebuilds (vk_options.cpp): destroy the group's objects (the device is idle), re-read its options, make them
+	// again. False when a wanted feature could not be made: it is switched off (Fail_Enhancements).
+	bool Rebuild_Hdr(RhiApplyResult &result);
+	bool Rebuild_Smoke_Fire(RhiApplyResult &result);
+	bool Rebuild_Volumetric(RhiApplyResult &result);
+	bool Rebuild_Dynlight(RhiApplyResult &result);
+	bool Rebuild_Water_Weather(RhiApplyResult &result);
+	bool Rebuild_Clouds(RhiApplyResult &result);
+	// The failure contract: each enhancement in 'failed' (Enhancement_Bit) is switched off in the options and marked in
+	// the result. False when there was one.
+	bool Fail_Enhancements(RhiApplyResult &result, uint32_t failed);
+	// OPENW3D_TEST_FAIL_GROUP=<name>: that group's live rebuild fails (test hook for the failure path).
+	static bool Test_Fail_Group(const char *name);
+	static constexpr uint32_t Enhancement_Bit(RhiEnhancement which) { return 1u << int(which); }
+	static bool Enhancement_Wanted(RhiEnhancement which);	// the option, overridden by its environment variable
+	// The ray traced features (vk_raytrace.cpp), from Create_Rt_Resources and their group rebuild; each returns the
+	// enhancements that were wanted but could not be made.
+	uint32_t Create_Volumetric(void);
+	uint32_t Create_Smoke_Fire(void);
+	uint32_t Create_Dynamic_Lights(void);
+	uint32_t Create_Water_Weather(void);
 	RhiOptionState AppliedOptions = {};		// what the resources were made for (end of Create_Draw_Resources, each apply)
 	// Copies CPU data into a GPU image level (recorded into the upload command buffer).
 	void Upload_Level(GpuImage &image, unsigned level, D3DFORMAT format, const uint8_t *bits, unsigned pitch, unsigned width, unsigned height);
@@ -1044,6 +1065,7 @@ private:
 	bool Create_Weather(void);
 	void Destroy_Weather_Pass(void);
 	void Destroy_Weather(void);
+	void Destroy_Clouds(void);
 	int Weather_Sky_Draw(const Texture *texture);
 	void Weather_Sky_Constants(int kind, const float eye[3], float fall[12], float toward[4], float away[4], float clear[8]) const;
 	void Rt_Weather_Pass(VkCommandBuffer cmd);
