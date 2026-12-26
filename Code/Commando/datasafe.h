@@ -574,6 +574,7 @@ class GenericDataSafeClass
 		static void Security_Fault(void);
 		static void Say_Security_Fault(void);
 		static void Debug_Report_Fault(const char *what);
+		static void Debug_Step(const char *operation);
 
 		/*
 		** Insertion support.
@@ -1274,7 +1275,7 @@ DataSafeClass<T>::DataSafeClass(T*, int slopcount)
 		** will be freed when it goes out of scope but the destructor for 'T' won't be called.
 		*/
 		void *stackmem = _alloca(sizeof(T));
-		T *slop_ptr = new (stackmem) T;
+		T *slop_ptr = new (stackmem) T();	// OpenW3D: value-initialized; an indeterminate value is undefined to copy
 		Add_Entry(*slop_ptr, true);
 	}
 }
@@ -1523,10 +1524,14 @@ DataSafeHandleClass DataSafeClass<T>::Add_Entry(T &value, bool is_slop)
 						entry_ptr->IsSlop = true;
 
 						/*
-						** Encrypt the garbage data in the uninitialized memory we just allocated for the
-						** object. It has to be encrypted to keep the CRC right.
+						** OpenW3D: the slop gets a copy of the value being added (so it looks like a real entry),
+						** encrypted into the checksum. It used to encrypt the uninitialized memory of the new block in
+						** place: reading indeterminate memory is undefined, and where Encrypt is inlined (the copy of
+						** Add_Entry compiled in datasafe.cpp, the one the linker kept) clang dropped both the XOR and
+						** the checksum update. The block kept its old heap contents, the checksum no longer matched and
+						** the next security check (often while the game shut down) reported tampering.
 						*/
-						Encrypt(&((DataSafeEntryDataClass<T>*)entry_ptr)->Data, sizeof(T), SimpleKey, true);
+						Mem_Copy_Encrypt(&((DataSafeEntryDataClass<T>*)entry_ptr)->Data, &value, sizeof(T), true);
 
 						/*
 						** Get a handle ID. Not really needed since we won't be returning a handle but it
@@ -1600,6 +1605,7 @@ DataSafeHandleClass DataSafeClass<T>::Add_Entry(T &value, bool is_slop)
 			** Return the handle, encrypted using the handle key.
 			*/
 			handle.Handle.Whole.WholeHandle ^= HandleKey;
+			Debug_Step(is_slop ? "add slop" : "add");
 			return(handle);
 		}
 	}
@@ -1692,6 +1698,7 @@ void DataSafeClass<T>::Delete_Entry(DataSafeHandleClass handle)
 		Remove_From_List(list, entry_ptr);
 		Free_Handle_ID(list, id);
 		delete [] (char*) entry_ptr;
+		Debug_Step("delete");
 		return;
 	}
 
@@ -1810,6 +1817,7 @@ bool DataSafeClass<T>::Set(DataSafeHandleClass handle, T *data)
 	** Copy the object into the data safe and encrypt it in one pass.
 	*/
 	Mem_Copy_Encrypt(&data_entry_ptr->Data, data, sizeof(T), true);
+	Debug_Step("set");
 
 	/*
 	** Move stuff around.
@@ -1890,7 +1898,7 @@ SafeDataClass<T>::SafeDataClass(void)
 	** for the slop object when we exit this function but the memory will be freed.
 	*/
 	void *stackmem = _alloca(sizeof(T));
-	T *data = new (stackmem) T;
+	T *data = new (stackmem) T();	// OpenW3D: value-initialized (see the slop note in Add_Entry)
 
 	/*
 	** Add the entry to the data safe and note the handle.

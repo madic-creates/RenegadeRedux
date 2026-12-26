@@ -1107,6 +1107,7 @@ void GenericDataSafeClass::Shuffle(bool forced)
 		** Reset the delay.
 		*/
 		ShuffleDelay = TIMEGETTIME();
+		Debug_Step("shuffle");
 
 		/*
 		** Check safe integrity.
@@ -1436,6 +1437,7 @@ namespace
 	** Proton. Opened once and never closed (the safe is still checked while static objects are destroyed).
 	*/
 	FILE *DataSafeLog = nullptr;
+	bool DataSafeStrict = false;		// OPENW3D_DATASAFE_LOG=2: check after every safe operation until the first mismatch
 
 	bool Data_Safe_Debug_Enabled(void)
 	{
@@ -1443,6 +1445,7 @@ namespace
 		if (enabled < 0) {
 			const char *value = getenv("OPENW3D_DATASAFE_LOG");
 			enabled = (value != nullptr && value[0] != 0 && strcmp(value, "0") != 0) ? 1 : 0;
+			DataSafeStrict = enabled && strcmp(value, "2") == 0;
 			if (enabled) {
 				DataSafeLog = fopen("_datasafe.log", "w");
 				if (DataSafeLog == nullptr) {
@@ -1563,11 +1566,11 @@ void GenericDataSafeClass::Debug_Verify(const char *where)
 	const unsigned int delta = checkey ^ Checksum;
 	// Every check outside the per-frame one is logged (so a log shows that the apply checks ran), the per-frame one only
 	// when something is wrong.
-	const bool always = where != nullptr && strcmp(where, "frame") != 0;
+	const bool always = where != nullptr && strncmp(where, "apply", 5) == 0;
 	if (always || delta != state.KnownDelta || !problems.empty()) {
-		fprintf(DataSafeLog, "datasafe: %s (check %u, time %u, CRCErrors %d): checksum delta %08x (before %08x), %d entries, %d lists\n",
+		fprintf(DataSafeLog, "datasafe: %s (check %u, time %u, CRCErrors %d): checksum delta %08x (before %08x), %d entries, %d lists, keys %08x %08x\n",
 			where != nullptr ? where : "?", state.Verifies, (unsigned int)TIMEGETTIME(), CRCErrors, delta, state.KnownDelta,
-			int(snapshot.size()), NumLists);
+			int(snapshot.size()), NumLists, SimpleKey, HandleKey);
 		for (const std::string &problem : problems) {
 			fprintf(DataSafeLog, "datasafe:   problem: %s\n", problem.c_str());
 		}
@@ -1606,3 +1609,17 @@ void GenericDataSafeClass::Debug_Report_Fault(const char *what)
 	fflush(DataSafeLog);
 	Debug_Verify(what);
 }
+
+void GenericDataSafeClass::Debug_Step(const char *operation)
+{
+	if (!Data_Safe_Debug_Enabled() || !DataSafeStrict) {
+		return;
+	}
+	Debug_Verify(operation);
+	if (Data_Safe_Debug_State().KnownDelta != 0) {
+		DataSafeStrict = false;		// found the first bad operation; per-frame checks from here on
+		fprintf(DataSafeLog, "datasafe: strict checks off after the first mismatch\n");
+		fflush(DataSafeLog);
+	}
+}
+
