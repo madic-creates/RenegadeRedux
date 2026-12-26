@@ -206,6 +206,10 @@ w3d_add_test(ww3d2_detail_tests
     SOURCES ww3d2/DetailTests.cpp)
 target_include_directories(ww3d2_detail_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan")
 
+w3d_add_test(ww3d2_water_raster_tests
+    SOURCES ww3d2/WaterRasterTests.cpp)
+target_include_directories(ww3d2_water_raster_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan")
+
 w3d_add_test(ww3d2_png_decode_tests
     SOURCES ww3d2/PngDecodeTests.cpp)
 target_include_directories(ww3d2_png_decode_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan")
