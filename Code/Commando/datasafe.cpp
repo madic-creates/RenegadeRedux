@@ -1431,6 +1431,12 @@ void GenericDataSafeClass::Dump_Safe_Stats([[maybe_unused]] char *dump_buffer, [
 */
 namespace
 {
+	/*
+	** _datasafe.log in the working directory (the game folder): stderr of the game does not reach the terminal under
+	** Proton. Opened once and never closed (the safe is still checked while static objects are destroyed).
+	*/
+	FILE *DataSafeLog = nullptr;
+
 	bool Data_Safe_Debug_Enabled(void)
 	{
 		static int enabled = -1;
@@ -1438,8 +1444,12 @@ namespace
 			const char *value = getenv("OPENW3D_DATASAFE_LOG");
 			enabled = (value != nullptr && value[0] != 0 && strcmp(value, "0") != 0) ? 1 : 0;
 			if (enabled) {
-				fprintf(stderr, "datasafe: debug log on\n");
-				fflush(stderr);
+				DataSafeLog = fopen("_datasafe.log", "w");
+				if (DataSafeLog == nullptr) {
+					DataSafeLog = stderr;
+				}
+				fprintf(DataSafeLog, "datasafe: debug log on\n");
+				fflush(DataSafeLog);
 			}
 		}
 		return enabled == 1;
@@ -1551,32 +1561,35 @@ void GenericDataSafeClass::Debug_Verify(const char *where)
 	}
 
 	const unsigned int delta = checkey ^ Checksum;
-	if (delta != state.KnownDelta || !problems.empty()) {
-		fprintf(stderr, "datasafe: %s (check %u, time %u, CRCErrors %d): checksum delta %08x (before %08x), %d entries, %d lists\n",
+	// Every check outside the per-frame one is logged (so a log shows that the apply checks ran), the per-frame one only
+	// when something is wrong.
+	const bool always = where != nullptr && strcmp(where, "frame") != 0;
+	if (always || delta != state.KnownDelta || !problems.empty()) {
+		fprintf(DataSafeLog, "datasafe: %s (check %u, time %u, CRCErrors %d): checksum delta %08x (before %08x), %d entries, %d lists\n",
 			where != nullptr ? where : "?", state.Verifies, (unsigned int)TIMEGETTIME(), CRCErrors, delta, state.KnownDelta,
 			int(snapshot.size()), NumLists);
 		for (const std::string &problem : problems) {
-			fprintf(stderr, "datasafe:   problem: %s\n", problem.c_str());
+			fprintf(DataSafeLog, "datasafe:   problem: %s\n", problem.c_str());
 		}
-		if (state.HaveSnapshot) {
+		if (state.HaveSnapshot && (delta != state.KnownDelta || !problems.empty())) {
 			const std::vector<DataSafeDebugDiff> diffs = Diff_Data_Safe_Snapshots(state.Snapshot, snapshot);
 			int shown = 0;
 			for (const DataSafeDebugDiff &diff : diffs) {
 				if (++shown > 64) {
-					fprintf(stderr, "datasafe:   ... %d more\n", int(diffs.size()) - 64);
+					fprintf(DataSafeLog, "datasafe:   ... %d more\n", int(diffs.size()) - 64);
 					break;
 				}
-				fprintf(stderr, "datasafe:   %s", Data_Safe_Debug_Change_Name(diff.Kind));
+				fprintf(DataSafeLog, "datasafe:   %s", Data_Safe_Debug_Change_Name(diff.Kind));
 				if (diff.Kind != DataSafeDebugChange::Added) {
-					fprintf(stderr, " old %s", Format_Data_Safe_Debug_Entry(diff.Old).c_str());
+					fprintf(DataSafeLog, " old %s", Format_Data_Safe_Debug_Entry(diff.Old).c_str());
 				}
 				if (diff.Kind != DataSafeDebugChange::Removed) {
-					fprintf(stderr, " new %s", Format_Data_Safe_Debug_Entry(diff.New).c_str());
+					fprintf(DataSafeLog, " new %s", Format_Data_Safe_Debug_Entry(diff.New).c_str());
 				}
-				fprintf(stderr, "\n");
+				fprintf(DataSafeLog, "\n");
 			}
 		}
-		fflush(stderr);
+		fflush(DataSafeLog);
 		state.KnownDelta = delta;
 	}
 	state.Snapshot = std::move(snapshot);
@@ -1589,7 +1602,7 @@ void GenericDataSafeClass::Debug_Report_Fault(const char *what)
 	if (!Data_Safe_Debug_Enabled()) {
 		return;
 	}
-	fprintf(stderr, "datasafe: security check failed: %s (time %u)\n", what, (unsigned int)TIMEGETTIME());
-	fflush(stderr);
+	fprintf(DataSafeLog, "datasafe: security check failed: %s (time %u)\n", what, (unsigned int)TIMEGETTIME());
+	fflush(DataSafeLog);
 	Debug_Verify(what);
 }
