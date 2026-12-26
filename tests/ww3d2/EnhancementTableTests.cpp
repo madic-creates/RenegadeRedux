@@ -52,7 +52,7 @@ int main()
 	Check_Row(RhiEnhancement::DYNAMIC_LIGHTS, "DynamicLights", "--dynamic-lights", false);
 	Check_Row(RhiEnhancement::HDR, "HDR", "--hdr", true);	// on by default since 2026-12-25 (internal HDR rendering)
 	Check_Row(RhiEnhancement::EMISSIVE_LIGHTS, "EmissiveLights", "--emissive-lights", false);
-	Check_Row(RhiEnhancement::WATER, "Water", "--water", false);
+	Check_Row(RhiEnhancement::WATER, "Water", "--water", true);	// on by default since 2026-12-26 (VU-09; RT path only, raster water is VU-12)
 	Check_Row(RhiEnhancement::MOTION_BLUR, "MotionBlur", "--motion-blur", false);
 	Check_Row(RhiEnhancement::DEPTH_OF_FIELD, "DepthOfField", "--depth-of-field", false);
 	Check_Row(RhiEnhancement::VOLUMETRIC_SMOKE, "VolumetricSmoke", "--volumetric-smoke", true);

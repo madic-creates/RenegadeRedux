@@ -33,7 +33,7 @@ inline constexpr RhiEnhancementInfo RhiEnhancementTable[] = {
 	{ RhiEnhancement::DYNAMIC_LIGHTS,      "DynamicLights",     "--dynamic-lights",     "OPENW3D_DYNAMIC_LIGHTS",  false, true,  false },
 	{ RhiEnhancement::HDR,                 "HDR",               "--hdr",                "OPENW3D_HDR",             true,  false, false },
 	{ RhiEnhancement::EMISSIVE_LIGHTS,     "EmissiveLights",    "--emissive-lights",    "OPENW3D_EMISSIVE_LIGHTS", false, true,  false },
-	{ RhiEnhancement::WATER,               "Water",             "--water",              "OPENW3D_WATER",           false, false, false },
+	{ RhiEnhancement::WATER,               "Water",             "--water",              "OPENW3D_WATER",           true,  false, false },
 	{ RhiEnhancement::MOTION_BLUR,         "MotionBlur",        "--motion-blur",        "OPENW3D_MOTION_BLUR",     false, false, false },
 	{ RhiEnhancement::DEPTH_OF_FIELD,      "DepthOfField",      "--depth-of-field",     "OPENW3D_DOF",             false, false, false },
 	{ RhiEnhancement::VOLUMETRIC_SMOKE,    "VolumetricSmoke",   "--volumetric-smoke",   "OPENW3D_SMOKE",           true,  true,  false },
