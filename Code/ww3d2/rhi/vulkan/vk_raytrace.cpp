@@ -723,6 +723,10 @@ void Device::Destroy_Rt_Resources(void)
 	Destroy_Image_Deferred(RtRelight[0]);
 	Destroy_Image_Deferred(RtRelight[1]);
 	Destroy_Image_Deferred(RtRelightBaked);
+	for (RtAccumHistory *history : { &RtMaskHistory, &RtGiHistory, &RtRelightHistory }) {
+		Destroy_Image_Deferred(history->Image);
+		history->Valid = false;
+	}
 	Destroy_Image_Deferred(RtFogHalf);
 	Destroy_Image_Deferred(RtFogHistory[0]);
 	Destroy_Image_Deferred(RtFogHistory[1]);
@@ -2416,12 +2420,52 @@ void Device::Rt_Debug_Pass(VkCommandBuffer cmd)
 }
 
 /*
+** Temporal accumulation of a ray traced signal before its a-trous filter (rt_accumulate.comp, vk_rt_accumulate.h), only with
+** a temporal upscaler (without one the rays' pattern is fixed and nothing flickers): 'signal' (this frame's rays) blended into
+** the history, reprojected with the camera -> 'output', which is then copied into the history for the next frame. The history
+** is used only if the pass ran last frame on images of this size, with a previous camera and no camera cut since.
+** Returns false (nothing written) without a temporal upscaler or with OPENW3D_RT_ACCUMULATE=0 (comparison): the filter then
+** reads 'signal' as before.
+*/
+bool Device::Rt_Accumulate(VkCommandBuffer cmd, VkPipeline pipeline, RtAccumHistory &history, const RtPassConstants &constants,
+	GpuImage &signal, GpuImage &output, int tiles)
+{
+	static const bool off = getenv("OPENW3D_RT_ACCUMULATE") != nullptr && atoi(getenv("OPENW3D_RT_ACCUMULATE")) == 0;
+	if (off || !Temporal_Active() || pipeline == VK_NULL_HANDLE) {
+		history.Valid = false;
+		return false;
+	}
+	const bool fresh = history.Image.Image == VK_NULL_HANDLE || history.Image.Width != SceneColor.Width || history.Image.Height != SceneColor.Height;
+	if (!Rt_Ensure_Image(history.Image)) {
+		history.Valid = false;
+		return false;
+	}
+	Init_Layout(cmd, history.Image);
+	const bool usable = !fresh && history.Valid && history.Frame + 1 == RtFrameCounter && history.Cuts == RtCameraCuts && HavePreviousCamera;
+	RtPassConstants accumulate = constants;
+	accumulate.params[0] = usable ? 1.0f : 0.0f;
+	accumulate.params[1] = 0.0f;
+	accumulate.params[2] = history.Jitter[0];
+	accumulate.params[3] = history.Jitter[1];
+	Rt_Dispatch(cmd, pipeline, &accumulate, output, signal, history.Image, nullptr, tiles);
+	Copy_Image(cmd, output, history.Image);
+	Barrier_All(cmd);
+	history.Valid = true;
+	history.Frame = RtFrameCounter;
+	history.Cuts = RtCameraCuts;
+	history.Jitter[0] = JitterX;
+	history.Jitter[1] = JitterY;
+	return true;
+}
+
+/*
 ** Ray traced sun shadows and ambient occlusion:
 **   rt_lighting   rays per pixel -> RtMask[0] (shadow darkening, AO factor, distance)
+**   rt_accumulate with a temporal upscaler: blended into last frame's mask (RtMaskHistory) -> RtMask[1] (Rt_Accumulate)
 **   rt_denoise    depth-aware a-trous passes (steps 1, 2, 4, ...) ping-ponging RtMask[0] / [1]
 **   rt_composite  world colour x mask -> RtOutput, copied over the world image
 ** The rays' noise pattern changes every frame only when a temporal upscaler (TAAU, DLSS, FSR) runs:
-** its accumulation then averages the remaining noise. Without one it stays fixed (no flicker). The same test picks the
+** rt_accumulate and its accumulation then average the remaining noise. Without one it stays fixed (no flicker). The same test picks the
 ** lighting pipeline: one AO ray per pixel with a temporal upscaler, four without (vk_rt_defaults.h Rt_Ao_Samples).
 */
 void Device::Rt_Lighting_Passes(VkCommandBuffer cmd)
@@ -2446,6 +2490,7 @@ void Device::Rt_Lighting_Passes(VkCommandBuffer cmd)
 	RtReservoirValid = true;
 	int current = 0;
 	if (RtShadowDebug == 0) {
+		current = Rt_Accumulate(cmd, RtAccumMaskPipeline, RtMaskHistory, constants, RtMask[0], RtMask[1], RT_TILES_LIGHT) ? 1 : 0;
 		for (int pass = 0; pass < RtDenoisePasses; ++pass) {
 			RtPassConstants denoise = constants;
 			denoise.eye[3] = float(1 << pass);
@@ -2489,6 +2534,7 @@ void Device::Rt_Reflection_Pass(VkCommandBuffer cmd)
 ** fixed-function ambient term with light gathered from the scene:
 **   rt_gi        cosine rays per pixel -> RtGi[0] (diffuse x radiance - ambient term, demodulated),
 **                RtGiTexture (the surface's texture colour)
+**   rt_accumulate with a temporal upscaler: blended into last frame's (RtGiHistory) -> RtGi[1] (Rt_Accumulate)
 **   rt_denoise   GI mode: depth-aware a-trous passes over RtGi
 **   rt_gi_apply  colour + texture x RtGi -> RtOutput, copied over the world image
 */
@@ -2510,7 +2556,7 @@ void Device::Rt_Gi_Passes(VkCommandBuffer cmd)
 	memcpy(&constants.params[2], &RtGlobalAmbient, 4);		// raw D3DCOLOR bits: radiance of rays that miss (sky)
 	Rt_Dispatch(cmd, RtGiPipeline, &constants, RtGi[0], SceneColor, SceneColor, &RtGiTexture, RT_TILES_GI);
 	Rt_Mark(cmd, "indirect rays", true);
-	int current = 0;
+	int current = RtGiDebug == 0 && Rt_Accumulate(cmd, RtAccumGiPipeline, RtGiHistory, constants, RtGi[0], RtGi[1], RT_TILES_GI) ? 1 : 0;
 	for (int pass = 0; pass < RtDenoisePasses; ++pass) {
 		RtPassConstants denoise = constants;
 		denoise.eye[3] = float(1 << pass);
@@ -2532,6 +2578,7 @@ void Device::Rt_Gi_Passes(VkCommandBuffer cmd)
 **   rt_relight        per prelit pixel: sun (N.L x visibility), the level's lights (one sampled from the
 **                     light grid, with a shadow ray) and one bounce (cosine rays) -> RtRelight[0];
 **                     the baked light there (vertex colour) -> RtRelightBaked
+**   rt_accumulate     with a temporal upscaler: blended into last frame's (RtRelightHistory) -> RtRelight[1] (Rt_Accumulate)
 **   rt_denoise        GI mode over RtRelight
 **   rt_relight_apply  colour x mix(1, new / baked, strength) -> RtOutput, copied over the world image
 ** Relighting off (surface detail only) with an HDR world image: one pass, rt_relight.comp DETAIL_ONLY, scales the
@@ -2569,7 +2616,8 @@ void Device::Rt_Relight_Passes(VkCommandBuffer cmd)
 	}
 	Rt_Dispatch(cmd, RtRelightPipeline, &constants, RtRelight[0], SceneColor, relief, &RtRelightBaked);
 	Rt_Mark(cmd, "relight rays", true);
-	int current = 0;
+	int current = RtRelightStrength > 0.0f && RtRelightDebug == 0 &&
+		Rt_Accumulate(cmd, RtAccumRelightPipeline, RtRelightHistory, constants, RtRelight[0], RtRelight[1], -1) ? 1 : 0;
 	for (int pass = 0; pass < (RtRelightStrength > 0.0f ? RtDenoisePasses : 0); ++pass) {
 		RtPassConstants denoise = constants;
 		denoise.eye[3] = float(1 << pass);

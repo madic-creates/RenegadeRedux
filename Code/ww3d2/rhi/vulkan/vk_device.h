@@ -1260,6 +1260,18 @@ private:
 	double RtGpuMsSum = 0.0;
 	uint32_t RtGpuMsCount = 0;
 	GpuImage RtMask[2];			// render res, RGBA16F: r shadow darkening, g AO factor, b view distance, a surface found
+	// Temporal accumulation of a ray traced signal before its filter (vk_rt_accumulate.h, Rt_Accumulate): last frame's result.
+	struct RtAccumHistory
+	{
+		GpuImage Image;				// render res, RGBA16F, the layout of the signal
+		bool Valid = false;			// written by the frame RtFrameCounter == Frame
+		uint32_t Frame = 0;
+		unsigned Cuts = 0;			// RtCameraCuts then
+		float Jitter[2] = {};		// that frame's jitter
+	};
+	RtAccumHistory RtMaskHistory, RtGiHistory, RtRelightHistory;
+	bool Rt_Accumulate(VkCommandBuffer cmd, VkPipeline pipeline, RtAccumHistory &history, const RtPassConstants &constants,
+		GpuImage &signal, GpuImage &output, int tiles);
 	float RtAoStrength = 0.0f;		// OPENW3D_RT_AO: how much an occluded pixel darkens (0 = AO off)
 	float RtAoRadius = RT_AO_RADIUS;	// OPENW3D_RT_AO_RADIUS (metres)
 	float RtAoFloor = RT_AO_FLOOR;	// OPENW3D_RT_AO_FLOOR (tuning only; the shipped floor is the constant)
@@ -1301,6 +1313,8 @@ private:
 	VkPipeline RtSurfacePipeline = VK_NULL_HANDLE, RtGiTilesPipeline = VK_NULL_HANDLE, RtCompositeInPlace = VK_NULL_HANDLE,
 		RtGiApplyInPlace = VK_NULL_HANDLE, RtRelightApplyInPlace = VK_NULL_HANDLE, RtReflectTilesPipeline = VK_NULL_HANDLE, RtWaterTilesPipeline = VK_NULL_HANDLE,
 		RtDynLightInPlace = VK_NULL_HANDLE, RtCopyReflectTiles = VK_NULL_HANDLE, RtCopyWaterTiles = VK_NULL_HANDLE;
+	// rt_accumulate.comp per signal: the mask (its tile list), indirect light (its tile list), relighting (whole screen).
+	VkPipeline RtAccumMaskPipeline = VK_NULL_HANDLE, RtAccumGiPipeline = VK_NULL_HANDLE, RtAccumRelightPipeline = VK_NULL_HANDLE;
 	bool Create_Surface_Pipelines(void);
 	// Indirect light and level relighting pipelines (their ray counts and the surface detail are specialization
 	// constants that follow the upscaler and the bump map option; also re-made by a live apply).

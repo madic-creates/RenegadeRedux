@@ -33,6 +33,7 @@
 #include "rt_surface_comp.h"
 #include "rt_copy_tiles_comp.h"
 #include "rt_denoise_comp.h"
+#include "rt_accumulate_comp.h"
 #include "rt_composite_comp.h"
 #include "rt_gi_apply_comp.h"
 #include "rt_relight_apply_comp.h"
@@ -78,13 +79,17 @@ bool Device::Create_Surface_Pipelines(void)
 	RtDynLightInPlace = make(rt_dynlight_comp_spv, sizeof(rt_dynlight_comp_spv), -1, true);
 	RtCopyReflectTiles = make(rt_copy_tiles_comp_spv, sizeof(rt_copy_tiles_comp_spv), RT_TILES_REFLECT, true);
 	RtCopyWaterTiles = make(rt_copy_tiles_comp_spv, sizeof(rt_copy_tiles_comp_spv), RT_TILES_WATER, true);
+	RtAccumMaskPipeline = make(rt_accumulate_comp_spv, sizeof(rt_accumulate_comp_spv), RT_TILES_LIGHT, false, 0);
+	RtAccumGiPipeline = make(rt_accumulate_comp_spv, sizeof(rt_accumulate_comp_spv), RT_TILES_GI, false, 1);
+	RtAccumRelightPipeline = make(rt_accumulate_comp_spv, sizeof(rt_accumulate_comp_spv), -1, false, 1);
 	return ok;
 }
 
 void Device::Destroy_Surface_Pipelines(void)
 {
 	for (VkPipeline *pipeline : { &RtSurfacePipeline, &RtGiTilesPipeline, &RtCompositeInPlace, &RtGiApplyInPlace, &RtRelightApplyInPlace,
-			&RtReflectTilesPipeline, &RtWaterTilesPipeline, &RtDynLightInPlace, &RtCopyReflectTiles, &RtCopyWaterTiles }) {
+			&RtReflectTilesPipeline, &RtWaterTilesPipeline, &RtDynLightInPlace, &RtCopyReflectTiles, &RtCopyWaterTiles,
+			&RtAccumMaskPipeline, &RtAccumGiPipeline, &RtAccumRelightPipeline }) {
 		if (*pipeline) vkDestroyPipeline(Dev, *pipeline, nullptr);
 		*pipeline = VK_NULL_HANDLE;
 	}

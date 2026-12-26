@@ -1,0 +1,114 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+
+#include "rt_common.glsl"
+
+// Temporal accumulation of a ray traced lighting signal (vk_rt_accumulate.h; vk_raytrace.cpp Rt_Accumulate), before its a-trous
+// filter. With a temporal upscaler the passes trace one ray per pixel and frame with a new pattern each frame; the filter alone
+// leaves blotches that change every frame, and DLSS / FSR / TAAU show them as flicker. Here this frame's rays (binding 3) are
+// blended into last frame's accumulated signal (binding 4), reprojected with the camera:
+//   - the pixel's surface point is put into last frame's view (rt_previous_vp; its jitter in params.zw), nearest texel;
+//   - it is reused only if it saw the same surface: its stored view distance against the distance from last frame's eye;
+//   - it is clipped to this frame's 3 x 3 neighbourhood mean +- RT_ACCUM_CLIP sigma (lights that change show at once);
+//   - then this frame's value is blended in by RT_ACCUM_ALPHA. Without a usable history: this frame's value.
+// MODE 0 (lighting mask, rt_lighting.comp): r shadow and g AO accumulate; b (distance) and a (found) are this frame's.
+// MODE 1 (indirect light rt_gi.comp, relighting rt_relight.comp): rgb accumulate; a is the distance, negative where none.
+// params: x = 1 if last frame's history is usable (same images, previous camera, the pass ran), zw = last frame's jitter.
+
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(constant_id = 0) const int MODE = 0;
+
+layout(set = 0, binding = 0) uniform sampler2D scene_depth;
+layout(set = 0, binding = 2, rgba16f) uniform writeonly image2D result;
+layout(set = 0, binding = 3) uniform sampler2D current_signal;
+layout(set = 0, binding = 4) uniform sampler2D history_signal;
+
+layout(push_constant) uniform Constants
+{
+	mat4 inverse_vp;	// inverse of the current view-projection (D3D layout)
+	vec4 eye;			// camera position (world)
+	vec4 render;		// width, height, jitter x, jitter y (render pixels)
+	vec4 sun;
+	vec4 params;		// x = history usable, zw = last frame's jitter
+} pc;
+
+const float ALPHA = 0.15;				// RT_ACCUM_ALPHA
+const float CLIP = 1.5;					// RT_ACCUM_CLIP
+const float DISTANCE_TOLERANCE = 0.03;	// RT_ACCUM_DISTANCE_TOLERANCE
+
+float signal_distance(vec4 v)
+{
+	return MODE == 0 ? (v.a < 0.5 ? -1.0 : v.b) : v.a;
+}
+
+// Rt_Accum_Match
+bool same_surface(float stored, float expected)
+{
+	return stored >= 0.0 && expected >= 0.0 && abs(stored - expected) <= expected * DISTANCE_TOLERANCE + 0.1;
+}
+
+void main()
+{
+	ivec2 p = rt_pixel();
+	ivec2 size = ivec2(pc.render.xy);
+	if (p.x >= size.x || p.y >= size.y) {
+		return;
+	}
+	vec4 current = texelFetch(current_signal, p, 0);
+	if (any(isnan(current)) || any(isinf(current))) {
+		current = MODE == 0 ? vec4(0.0, 1.0, 0.0, 0.0) : vec4(0.0, 0.0, 0.0, -1.0);		// no result here
+	}
+	float distance = signal_distance(current);
+	if (distance < 0.0 || pc.params.x < 0.5) {
+		imageStore(result, p, current);
+		return;
+	}
+	vec3 value = MODE == 0 ? vec3(current.rg, 0.0) : current.rgb;
+
+	// Last frame's texel of this surface point.
+	float depth = texelFetch(scene_depth, p, 0).r;
+	vec2 screen = vec2(p) - pc.render.zw;
+	vec4 h = pc.inverse_vp * vec4(2.0 * screen.x / pc.render.x - 1.0, 1.0 - 2.0 * screen.y / pc.render.y, depth, 1.0);
+	vec3 world = h.xyz / h.w;
+	rt_grass_to_ground(p, world);		// as the passes that wrote the signal (grass: the ground under it)
+	vec4 clip = rt_previous_vp * vec4(world, 1.0);
+	if (clip.w <= 1e-5) {
+		imageStore(result, p, current);
+		return;
+	}
+	vec2 ndc = clip.xy / clip.w;
+	vec2 at = vec2((ndc.x + 1.0) * 0.5, (1.0 - ndc.y) * 0.5) * pc.render.xy;
+	ivec2 q = ivec2(floor(at + pc.params.zw + 0.5));		// Rt_Accum_Texel
+	if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, size))) {
+		imageStore(result, p, current);
+		return;
+	}
+	vec4 old = texelFetch(history_signal, q, 0);
+	if (any(isnan(old)) || any(isinf(old)) || !same_surface(signal_distance(old), length(world - rt_previous_eye.xyz))) {
+		imageStore(result, p, current);
+		return;
+	}
+
+	// This frame's neighbourhood on the same surface: mean and standard deviation.
+	vec3 m1 = vec3(0.0), m2 = vec3(0.0);
+	float count = 0.0;
+	float tolerance = distance * DISTANCE_TOLERANCE + 0.1;
+	for (int k = 0; k < 9; ++k) {
+		ivec2 n = clamp(p + ivec2(k % 3 - 1, k / 3 - 1), ivec2(0), size - 1);
+		vec4 c = texelFetch(current_signal, n, 0);
+		float d = signal_distance(c);
+		if (any(isnan(c)) || any(isinf(c)) || d < 0.0 || abs(d - distance) > tolerance * 3.0) {
+			continue;
+		}
+		vec3 v = MODE == 0 ? vec3(c.rg, 0.0) : c.rgb;
+		m1 += v;
+		m2 += v * v;
+		count += 1.0;
+	}
+	m1 /= max(count, 1.0);
+	vec3 sigma = sqrt(max(m2 / max(count, 1.0) - m1 * m1, vec3(0.0)));
+	vec3 previous = MODE == 0 ? vec3(old.rg, 0.0) : old.rgb;
+	previous = clamp(previous, m1 - sigma * CLIP, m1 + sigma * CLIP);		// Rt_Accum_Blend
+	vec3 blended = mix(previous, value, ALPHA);
+	imageStore(result, p, MODE == 0 ? vec4(blended.rg, current.b, current.a) : vec4(blended, current.a));
+}
