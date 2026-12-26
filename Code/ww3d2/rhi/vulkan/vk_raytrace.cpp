@@ -43,6 +43,7 @@
 #include "vk_device.h"
 #include "vk_rt_blas_batch.h"
 #include "vk_rt_instance.h"
+#include "vk_rt_exposure.h"
 #include "../../hdtexture.h"
 #include "rt_debug_comp.h"
 #include "rt_lighting_comp.h"
@@ -726,6 +727,7 @@ void Device::Destroy_Rt_Resources(void)
 	Destroy_Image_Deferred(RtFogHistory[0]);
 	Destroy_Image_Deferred(RtFogHistory[1]);
 	RtFogHistoryValid = false;
+	RtCutCameraValid = false;
 	Destroy_Surface_Pipelines();
 	RtTransientKeys.clear();
 	RtPersistent.clear();
@@ -2247,8 +2249,8 @@ void Device::Rt_Write_Materials(std::vector<RtInstanceRecord> &records, std::vec
 		const float new_log = sums[2] ? float(sums[0]) / 256.0f / float(sums[2]) - 8.0f : 0.0f;
 		const float baked_log = sums[2] ? float(sums[1]) / 256.0f / float(sums[2]) - 8.0f : 0.0f;
 		if (sums[2] >= 64) {
-			const float target = std::min(std::max(std::exp2(baked_log - new_log), 0.25f), 4.0f);
-			RtRelightExposure += (target - RtRelightExposure) * 0.15f;
+			RtRelightExposure = Rt_Relight_Exposure_Next(RtRelightExposure, Rt_Relight_Exposure_Target(new_log, baked_log), frame.StatsCut,
+				RtExposureCut);
 		}
 		static const bool log_exposure = getenv("OPENW3D_RT_LOG") != nullptr && atoi(getenv("OPENW3D_RT_LOG")) == 9;
 		if (log_exposure && (RtFrameCounter % 30) == 0) {
@@ -2256,6 +2258,21 @@ void Device::Rt_Write_Materials(std::vector<RtInstanceRecord> &records, std::vec
 		}
 		memset(frame.StatsRead.Mapped, 0, 64);
 		vmaFlushAllocation(Allocator, frame.StatsRead.Allocation, 0, VK_WHOLE_SIZE);
+	}
+	// This frame's sums go into the slot: count a camera cut first (the first camera after a level start counts as one).
+	{
+		D3DMATRIX camera;
+		if (HaveWorldCamera && Rt_Invert(WorldView, camera)) {
+			const float eye[3] = { camera._41, camera._42, camera._43 };
+			const float forward[3] = { camera._31, camera._32, camera._33 };
+			if (!RtCutCameraValid || Camera_Cut(eye, forward, RtCutEye, RtCutForward)) {
+				++RtCameraCuts;
+			}
+			std::copy(eye, eye + 3, RtCutEye);
+			std::copy(forward, forward + 3, RtCutForward);
+			RtCutCameraValid = true;
+		}
+		frame.StatsCut = RtCameraCuts;
 	}
 	const VkDescriptorBufferInfo stats_info = { frame.Stats.Buffer, 0, VK_WHOLE_SIZE };
 	const VkDescriptorBufferInfo light_info = { frame.Lights.Buffer, 0, VK_WHOLE_SIZE };

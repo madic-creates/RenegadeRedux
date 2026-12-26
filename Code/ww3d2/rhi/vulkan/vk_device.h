@@ -767,6 +767,7 @@ private:
 		RtBuffer LightGrid;		// RtLightGrid (set 1, binding 3)
 		RtBuffer Stats;			// relighting exposure sums (set 1, binding 4)
 		RtBuffer StatsRead;		// a copy of them for the CPU, read when the slot comes round
+		unsigned StatsCut = 0;	// RtCameraCuts when those sums were measured (vk_rt_exposure.h)
 		RtBuffer Smoke;			// volumetric smoke particles (rt_smoke.comp, by device address)
 		VkDescriptorSet MaterialSet = VK_NULL_HANDLE;
 		bool TlasBuilt = false;	// the TLAS holds a scene (lit particles read it until the next rebuild)
@@ -1223,6 +1224,11 @@ private:
 	void Destroy_Dynlight_Pipeline(void);
 	void Rt_Dynamic_Light_Pass(VkCommandBuffer cmd);
 	float RtRelightExposure = 1.0f;	// baked / new light over the screen (measured, smoothed): keeps the level's brightness
+	unsigned RtCameraCuts = 0;		// camera cuts seen by the relighting exposure (vk_rt_exposure.h Camera_Cut)
+	unsigned RtExposureCut = 0;		// the cut RtRelightExposure follows: sums from after a newer one set it at once
+	bool RtCutCameraValid = false;	// RtCutEye / RtCutForward hold last frame's camera
+	float RtCutEye[3] = {};
+	float RtCutForward[3] = {};
 	float RtReflectStrength = 0.0f;	// OPENW3D_RT_REFLECTIONS: reflection strength (0 = off)
 	bool RtGlossy = true;			// OPENW3D_RT_GLOSSY: glossy reflections on metal / polished surfaces (material pass)
 	int RtReflectDebug = 0;			// OPENW3D_RT_REFLECT_DEBUG=1: colour-coded reflection sources

@@ -30,6 +30,7 @@
 #include "vk_device.h"
 #include "vk_dlss.h"
 #include "vk_fsr.h"
+#include "vk_rt_exposure.h"
 
 #include "motion_comp.h"
 #include "taau_comp.h"
@@ -489,9 +490,10 @@ bool Device::Run_Temporal_Upscaler(VkCommandBuffer cmd)
 	if (camera_ok && HavePreviousCamera) {
 		D3DMATRIX camera, previous_camera;
 		if (Invert(WorldView, camera) && Invert(PreviousView, previous_camera)) {
-			const float dx = camera._41 - previous_camera._41, dy = camera._42 - previous_camera._42, dz = camera._43 - previous_camera._43;
-			const float forward = camera._31 * previous_camera._31 + camera._32 * previous_camera._32 + camera._33 * previous_camera._33;
-			cut = dx * dx + dy * dy + dz * dz > 100.0f || forward < 0.5f;
+			const float eye[3] = { camera._41, camera._42, camera._43 }, forward[3] = { camera._31, camera._32, camera._33 };
+			const float previous_eye[3] = { previous_camera._41, previous_camera._42, previous_camera._43 };
+			const float previous_forward[3] = { previous_camera._31, previous_camera._32, previous_camera._33 };
+			cut = Camera_Cut(eye, forward, previous_eye, previous_forward);
 		}
 	}
 	const bool reset = fresh || cut || !HistoryValid || !(camera_ok && HavePreviousCamera);

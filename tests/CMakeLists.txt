@@ -87,6 +87,10 @@ w3d_add_test(ww3d2_rt_defaults_tests
     SOURCES ww3d2/RtDefaultsTests.cpp)
 target_include_directories(ww3d2_rt_defaults_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan")
 
+w3d_add_test(ww3d2_rt_relight_exposure_tests
+    SOURCES ww3d2/RtRelightExposureTests.cpp)
+target_include_directories(ww3d2_rt_relight_exposure_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan")
+
 w3d_add_test(ww3d2_rt_blas_batch_tests
     SOURCES ww3d2/RtBlasBatchTests.cpp)
 target_include_directories(ww3d2_rt_blas_batch_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan")
