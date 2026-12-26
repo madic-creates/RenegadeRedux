@@ -436,6 +436,12 @@ void Rhi_Set_Ray_Traced_AO_Strength(int percent);
 int Rhi_Get_Ray_Traced_AO_Strength(void);
 void Rhi_Set_Ray_Traced_Reflections(bool on);
 bool Rhi_Get_Ray_Traced_Reflections(void);
+// Sharpening strengths in percent, 0..100 (RhiEnhancement::SHARPEN; INI SharpenStrength / ClarityStrength, 0 turns that
+// step off). Read every frame (vk_post.cpp); OPENW3D_SHARPEN_STRENGTH / OPENW3D_CLARITY_STRENGTH override them.
+void Rhi_Set_Sharpen_Strength(int percent);
+int Rhi_Get_Sharpen_Strength(void);
+void Rhi_Set_Clarity_Strength(int percent);
+int Rhi_Get_Clarity_Strength(void);
 void Rhi_Set_Ray_Traced_GI(bool on);
 bool Rhi_Get_Ray_Traced_GI(void);
 // Ray traced lighting of the prelit level geometry (sun, level lights and one bounce, replacing the bake).

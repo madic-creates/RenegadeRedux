@@ -101,6 +101,8 @@ static const int DEFAULT_RT_GI = 1;	// only acts with ray queries (RtEnabled sta
 static const int DEFAULT_RT_RELIGHT = 1;	// with GI (VU-06); only acts with ray queries
 static const int DEFAULT_DEBRIS = 0;
 static const int DEFAULT_VOLUMETRIC_FOG_QUALITY = 2;
+static const int DEFAULT_SHARPEN_STRENGTH = 45;	// CAS sharpness in percent (vk_sharpen.h SHARPEN_CAS_PERCENT_DEFAULT)
+static const int DEFAULT_CLARITY_STRENGTH = 40;	// Clarity strength in percent (vk_sharpen.h SHARPEN_CLARITY_PERCENT_DEFAULT)
 
 cRegistryInt cUserOptions::PreferredLanNic(						APPLICATION_SUB_KEY_NAME_NETOPTIONS, "PreferredLanNic",					0);
 cRegistryInt cUserOptions::Upscaler(								APPLICATION_SUB_KEY_NAME_OPTIONS,	"Upscaler",								0);
@@ -128,6 +130,9 @@ cRegistryInt cUserOptions::ScreenSpaceAO(						APPLICATION_SUB_KEY_NAME_OPTIONS,
 cRegistryInt cUserOptions::Materials(							APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(MATERIALS));
 cRegistryInt cUserOptions::DetailTextures(						APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(DETAIL_TEXTURES));
 cRegistryInt cUserOptions::Lens(									APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(LENS));
+cRegistryInt cUserOptions::Sharpen(								APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(SHARPEN));
+cRegistryInt cUserOptions::SharpenStrength(						APPLICATION_SUB_KEY_NAME_OPTIONS,	"SharpenStrength",					DEFAULT_SHARPEN_STRENGTH);
+cRegistryInt cUserOptions::ClarityStrength(						APPLICATION_SUB_KEY_NAME_OPTIONS,	"ClarityStrength",					DEFAULT_CLARITY_STRENGTH);
 cRegistryInt cUserOptions::FieldOfView(							APPLICATION_SUB_KEY_NAME_OPTIONS,	"FieldOfView",							0);
 cRegistryInt cUserOptions::HudScale(								APPLICATION_SUB_KEY_NAME_OPTIONS,	"HudScale",								0);		// automatic: 100% up to 720 lines, 200% at 1440
 cRegistryInt cUserOptions::MotionBlur(							APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(MOTION_BLUR));
@@ -159,6 +164,7 @@ cRegistryInt &cUserOptions::Enhancement_Option(RhiEnhancement which)
 		&BumpMaps, &SmoothSilhouettes, &SoftParticles, &VolumetricFog, &DynamicLights, &Hdr, &EmissiveLights, &Water,
 		&MotionBlur, &DepthOfField, &VolumetricSmoke, &Grass,
 		&Filmic, &Clouds, &AerialHaze, &ShadowMaps, &ScreenSpaceAO, &Materials, &DetailTextures, &Lens,
+		&Sharpen,
 	};
 	static_assert(sizeof(options) / sizeof(options[0]) == size_t(RhiEnhancement::COUNT), "one option per enhancement");
 	return *options[int(which)];
@@ -180,6 +186,8 @@ static const char *Forced_Option_Env(const char *ini_key)
 		{ "RayTracedShadows",     "OPENW3D_RT_SHADOWS" },
 		{ "RayTracedAO",          "OPENW3D_RT_AO" },
 		{ "RayTracedAOStrength",  "OPENW3D_RT_AO_STRENGTH" },
+		{ "SharpenStrength",      "OPENW3D_SHARPEN_STRENGTH" },
+		{ "ClarityStrength",      "OPENW3D_CLARITY_STRENGTH" },
 		{ "RayTracedReflections", "OPENW3D_RT_REFLECTIONS" },
 		{ "RayTracedGI",          "OPENW3D_RT_GI" },
 		{ "RayTracedRelight",     "OPENW3D_RT_RELIGHT" },
@@ -260,6 +268,8 @@ cUserOptions::ParseResult cUserOptions::Parse_Command_Line(int argc, char *argv[
 			Rhi_Set_Enhancement(which, visual_defaults ? Rhi_Enhancement_Info(which).default_on : Enhancement_Option(which).Get() != 0);
 		}
 		Rhi_Set_Volumetric_Fog_Quality(visual_defaults ? DEFAULT_VOLUMETRIC_FOG_QUALITY : VolumetricFogQuality.Get());
+		Rhi_Set_Sharpen_Strength(visual_defaults ? DEFAULT_SHARPEN_STRENGTH : SharpenStrength.Get());
+		Rhi_Set_Clarity_Strength(visual_defaults ? DEFAULT_CLARITY_STRENGTH : ClarityStrength.Get());
 		CCameraClass::Set_Field_Of_View(float(FieldOfView.Get()));
 		Render2DClass::Set_UI_Scale(float(HudScale.Get()) / 100.0f);
 		TimeManager::Set_Max_Fps(float(MaxFps.Get()));

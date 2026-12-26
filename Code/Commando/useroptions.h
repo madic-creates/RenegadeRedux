@@ -122,6 +122,9 @@ class cUserOptions
 		static cRegistryInt Materials;
 		static cRegistryInt DetailTextures;
 		static cRegistryInt Lens;
+		static cRegistryInt Sharpen;
+		static cRegistryInt SharpenStrength;		// percent, CAS sharpness (0 = CAS off)
+		static cRegistryInt ClarityStrength;		// percent, Clarity local contrast (0 = off)
 		// The registry option of an enhancement table row (key and default from rhi_enhancements.h).
 		static cRegistryInt &Enhancement_Option(RhiEnhancement which);
 		// True when a command-line flag or an environment variable forces the option with this INI key for this

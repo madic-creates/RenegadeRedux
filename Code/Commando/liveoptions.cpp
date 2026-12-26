@@ -72,6 +72,8 @@ namespace
 			{ "RayTracedGI",          &cUserOptions::RayTracedGI },
 			{ "RayTracedRelight",     &cUserOptions::RayTracedRelight },
 			{ "RayTracedAOStrength",  &cUserOptions::RayTracedAOStrength },
+			{ "SharpenStrength",      &cUserOptions::SharpenStrength },
+			{ "ClarityStrength",      &cUserOptions::ClarityStrength },
 			{ "VolumetricFogQuality", &cUserOptions::VolumetricFogQuality },
 			{ "Upscaler",             &cUserOptions::Upscaler },
 			{ "RenderScalePercent",   &cUserOptions::RenderScalePercent },
@@ -124,6 +126,17 @@ bool LiveOptions::Set_Option (const char *ini_key, int value)
 	if (_stricmp (ini_key, "RayTracedAOStrength") == 0) {
 		cUserOptions::RayTracedAOStrength.Set (value);
 		Rhi_Set_Ray_Traced_AO_Strength (value);
+		return true;
+	}
+	// Sharpening strengths: read every frame by the device (vk_post.cpp), no rebuild.
+	if (_stricmp (ini_key, "SharpenStrength") == 0) {
+		cUserOptions::SharpenStrength.Set (value);
+		Rhi_Set_Sharpen_Strength (value);
+		return true;
+	}
+	if (_stricmp (ini_key, "ClarityStrength") == 0) {
+		cUserOptions::ClarityStrength.Set (value);
+		Rhi_Set_Clarity_Strength (value);
 		return true;
 	}
 	if (_stricmp (ini_key, "VolumetricFogQuality") == 0) {

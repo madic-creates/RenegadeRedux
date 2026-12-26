@@ -12,6 +12,8 @@ enum class RhiEnhancement {
 	MOTION_BLUR, DEPTH_OF_FIELD, VOLUMETRIC_SMOKE, GRASS,
 	// Visual upgrade phase 2 (docs/plans/2026-12-25-visual-upgrade-phase2.md); each task wires its own value.
 	FILMIC, CLOUDS, AERIAL_HAZE, SHADOW_MAPS, SCREEN_SPACE_AO, MATERIALS, DETAIL_TEXTURES, LENS,
+	// Clarity + CAS on the world image after the upscaler (vk_sharpen.h, vk_post.cpp).
+	SHARPEN,
 	COUNT
 };
 
@@ -46,6 +48,7 @@ inline constexpr RhiEnhancementInfo RhiEnhancementTable[] = {
 	{ RhiEnhancement::MATERIALS,           "Materials",         "--materials",          nullptr,                   true,  false, false },
 	{ RhiEnhancement::DETAIL_TEXTURES,     "DetailTextures",    "--detail-textures",    nullptr,                   true,  false, false },
 	{ RhiEnhancement::LENS,                "Lens",              "--lens",               nullptr,                   false, false, false },
+	{ RhiEnhancement::SHARPEN,             "Sharpen",           "--sharpen",            "OPENW3D_SHARPEN",         true,  false, false },
 };
 
 static_assert(sizeof(RhiEnhancementTable) / sizeof(RhiEnhancementTable[0]) == size_t(RhiEnhancement::COUNT),

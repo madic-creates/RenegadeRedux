@@ -66,6 +66,7 @@ int main()
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::MOTION_BLUR), true) == 0);
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::DEPTH_OF_FIELD), true) == 0);
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::LENS), true) == 0);
+	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::SHARPEN), true) == 0);	// vk_post.cpp reads it every frame
 
 	// Table rows with groups.
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::BUMP_MAPS), true) == (REBUILD_FLAGS | REBUILD_TRACES_ROCKS | REBUILD_RELIGHT_PIPELINES));

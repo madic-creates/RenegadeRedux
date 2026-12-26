@@ -100,6 +100,12 @@ bool Rhi_Get_Ray_Traced_AO(void) { return RayTracedAO; }
 static int RayTracedAOStrength = 100;
 void Rhi_Set_Ray_Traced_AO_Strength(int percent) { RayTracedAOStrength = percent; }
 int Rhi_Get_Ray_Traced_AO_Strength(void) { return RayTracedAOStrength; }
+static int SharpenStrength = 45;	// vk_sharpen.h SHARPEN_CAS_PERCENT_DEFAULT
+static int ClarityStrength = 40;	// vk_sharpen.h SHARPEN_CLARITY_PERCENT_DEFAULT
+void Rhi_Set_Sharpen_Strength(int percent) { SharpenStrength = percent; }
+int Rhi_Get_Sharpen_Strength(void) { return SharpenStrength; }
+void Rhi_Set_Clarity_Strength(int percent) { ClarityStrength = percent; }
+int Rhi_Get_Clarity_Strength(void) { return ClarityStrength; }
 void Rhi_Set_Ray_Traced_Reflections(bool on) { RayTracedReflections = on; }
 bool Rhi_Get_Ray_Traced_Reflections(void) { return RayTracedReflections; }
 void Rhi_Set_Ray_Traced_GI(bool on) { RayTracedGI = on; }

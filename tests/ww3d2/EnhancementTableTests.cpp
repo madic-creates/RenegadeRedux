@@ -71,6 +71,7 @@ int main()
 	// Environment variable column: what the device reads, unique where set.
 	CHECK(Rhi_Enhancement_Info(RhiEnhancement::HDR).env != nullptr && std::strcmp(Rhi_Enhancement_Info(RhiEnhancement::HDR).env, "OPENW3D_HDR") == 0);
 	CHECK(Rhi_Enhancement_Info(RhiEnhancement::LENS).env == nullptr);
+	CHECK(Rhi_Enhancement_Info(RhiEnhancement::SHARPEN).env != nullptr && std::strcmp(Rhi_Enhancement_Info(RhiEnhancement::SHARPEN).env, "OPENW3D_SHARPEN") == 0);
 	CHECK(Rhi_Enhancement_Info(RhiEnhancement::AERIAL_HAZE).env != nullptr && std::strcmp(Rhi_Enhancement_Info(RhiEnhancement::AERIAL_HAZE).env, "OPENW3D_HAZE") == 0);
 	CHECK(Rhi_Enhancement_Info(RhiEnhancement::SHADOW_MAPS).env != nullptr && std::strcmp(Rhi_Enhancement_Info(RhiEnhancement::SHADOW_MAPS).env, "OPENW3D_SHADOW_MAPS") == 0);
 	CHECK(Rhi_Enhancement_Info(RhiEnhancement::SCREEN_SPACE_AO).env != nullptr && std::strcmp(Rhi_Enhancement_Info(RhiEnhancement::SCREEN_SPACE_AO).env, "OPENW3D_SSAO") == 0);
@@ -85,12 +86,13 @@ int main()
 				CHECK(envs.insert(info.env).second);
 			}
 		}
-		CHECK(with_env == 17);
+		CHECK(with_env == 18);
 	}
 
 	// New rows of the visual upgrade, appended in this order.
 	CHECK(int(RhiEnhancement::FILMIC) == int(RhiEnhancement::GRASS) + 1);
-	CHECK(int(RhiEnhancement::LENS) + 1 == int(RhiEnhancement::COUNT));
+	CHECK(int(RhiEnhancement::SHARPEN) == int(RhiEnhancement::LENS) + 1);
+	CHECK(int(RhiEnhancement::SHARPEN) + 1 == int(RhiEnhancement::COUNT));
 	Check_Row(RhiEnhancement::FILMIC, "Filmic", "--filmic", true);
 	Check_Row(RhiEnhancement::CLOUDS, "Clouds", "--clouds", true);
 	Check_Row(RhiEnhancement::AERIAL_HAZE, "AerialHaze", "--aerial-haze", true);
@@ -99,6 +101,7 @@ int main()
 	Check_Row(RhiEnhancement::MATERIALS, "Materials", "--materials", true);
 	Check_Row(RhiEnhancement::DETAIL_TEXTURES, "DetailTextures", "--detail-textures", true);
 	Check_Row(RhiEnhancement::LENS, "Lens", "--lens", false);
+	Check_Row(RhiEnhancement::SHARPEN, "Sharpen", "--sharpen", true);	// Clarity + CAS after the upscaler (2026-12-26)
 
 	// Flag lookup.
 	CHECK(Rhi_Enhancement_By_Flag("--ssao") != nullptr && Rhi_Enhancement_By_Flag("--ssao")->which == RhiEnhancement::SCREEN_SPACE_AO);
