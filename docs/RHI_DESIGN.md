@@ -760,13 +760,14 @@ when the device is created, so a change applies after a restart.
 All off (or at the original value) by default, so the D3D9 baselines stay pixel-exact and the Vulkan
 ones within tolerance. Exception since 2026-12-25: HDR is on by default for new installs (an existing
 INI keeps its `HDR` value); it is internal RGBA16F rendering plus tone mapping, not HDR display
-output, so the menu calls it "Internal HDR, bloom".
+output, so the menu calls it "Internal HDR, bloom". RT water is on by default too since 2026-12-26
+(VU-09, "RT water by default"); it does nothing without ray queries.
 
 | Option | Registry | Command line | Environment |
 |---|---|---|---|
 | Weapon lights | `DynamicLights` | `--dynamic-lights` | `OPENW3D_DYNAMIC_LIGHTS`, `_STRENGTH`, `OPENW3D_FLASH_SCALE` |
 | Glowing surfaces | `EmissiveLights` | `--emissive-lights` | `OPENW3D_EMISSIVE_LIGHTS`, `OPENW3D_EMISSIVE_STRENGTH` |
-| RT water | `Water` | `--water` | `OPENW3D_WATER`, `_WAVES` (1), `_CLARITY` (4 m) |
+| RT water (default on, RT only) | `Water` | `--water` | `OPENW3D_WATER`, `_WAVES` (1), `_CLARITY` (4 m) |
 | Internal HDR, bloom (default on) | `HDR` | `--hdr` | `OPENW3D_HDR`, `OPENW3D_BLOOM` (2), `_THRESHOLD` (0.8), `OPENW3D_HDR_SHOULDER` (0.9), `_EXPOSURE` |
 | Lit decals | `LitDecals` | `--lit-decals` | (both renderers) |
 | Field of view | `FieldOfView` (0) | `--fov DEG` | (both renderers) |
@@ -1591,3 +1592,13 @@ All BLAS builds of a frame go into one `vkCmdBuildAccelerationStructuresKHR` wit
   differs from v2 only in the clock text. Every step must
 yield **0.000 mean error** on D3D9. Vulkan (Phase 2) will be judged by the same harness with
 tolerances.
+
+## RT water by default (2026-12-26)
+
+VU-09 of the visual upgrade (`docs/visual-audit.md`): the RT water (reflections, refraction, waves, shore foam) and what comes with the Water option (waterfall sheets, wet ground in rain) on by default where ray tracing exists.
+
+- **What it does:** no new code path. `RhiEnhancement::WATER` defaults to on in the enhancement table (`rhi_enhancements.h`), so new installs, `--visual-defaults` and the INI default get the existing `rt_water.comp` pass ("RT water", "Waterfalls" and "Wet ground" above).
+- **Toggle and default:** INI `Water`, `--water`, Options > Video "RT water"; on (was off). `OPENW3D_WATER=0/1` overrides, `OPENW3D_WATER_WAVES` and `OPENW3D_WATER_CLARITY` as before. An existing INI keeps its `Water` value.
+- **RT / non-RT:** RT only. `WaterOn` is read in the RT setup, so without ray queries it stays false: no water pass, no waterfall shading, no wet ground, and the picture is the same bit for bit (`OPENW3D_RT=0` Islands before/after: mean error 0.000 in all ten views). The table row keeps `needs_ray_query` false because VU-12 (raster water) will add a non-RT path under the same toggle. With the RT lighting items already on by default, the RT scene is built every frame anyway, so the water adds no scene cost.
+- **Constants:** unchanged (waves 1, clarity 4 m, Fresnel F0 0.02 capped at 80 %).
+- **Result:** changes over noise where water is in view. `islands_shore_water` (mean error 8.3): the rocks and the far island reflect in the sea, the shore gets a foam line and clear shallow water instead of the flat scrolling texture. `islands_beach_n` (4.4): the far sea reflects the rocks and the sunset sky, the near channel keeps its texture look. Small changes in the other Islands views with water in the distance. Cost Islands +0.34 ms (water pass 0.14 ms, the rest CPU in draws +0.36 ms, see `docs/BENCHMARK.md`), Field 0.00 (no water at the spawn); running total Islands 1.76 ms, Field 2.98 ms. Captures: `~/renegade-captures/td-38ee02/`.
