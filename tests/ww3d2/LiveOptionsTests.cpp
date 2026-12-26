@@ -74,6 +74,9 @@ int main()
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::GRASS), true) == (REBUILD_FLAGS | REBUILD_GRASS_TREES | REBUILD_TEXTURES));
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::CLOUDS), true) == (REBUILD_FLAGS | REBUILD_CLOUDS | REBUILD_WATER_WEATHER));
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::VOLUMETRIC_FOG), true) == (REBUILD_FLAGS | REBUILD_VOLUMETRIC));
+	// Haze pipeline lives with the HDR resources (vk_haze.cpp), the weather reads HazeOn for the horizon colour.
+	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::AERIAL_HAZE), true) == (REBUILD_FLAGS | REBUILD_HDR | REBUILD_WATER_WEATHER));
+	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::AERIAL_HAZE), false) == (REBUILD_FLAGS | REBUILD_HDR | REBUILD_WATER_WEATHER));
 
 	// Fog quality only matters while the fog is on.
 	{

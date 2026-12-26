@@ -67,6 +67,9 @@ constexpr uint32_t Live_Enhancement_Rebuild(RhiEnhancement which)
 		case RhiEnhancement::VOLUMETRIC_SMOKE:   return REBUILD_SMOKE_FIRE;
 		case RhiEnhancement::GRASS:              return REBUILD_GRASS_TREES | REBUILD_TEXTURES;
 		case RhiEnhancement::CLOUDS:             return REBUILD_CLOUDS | REBUILD_WATER_WEATHER;
+		// HazeOn and the haze pipeline are made with the HDR resources (vk_haze.cpp, from Create_Hdr_Resources);
+		// the weather reads HazeOn for the horizon colour (vk_weather.cpp).
+		case RhiEnhancement::AERIAL_HAZE:        return REBUILD_HDR | REBUILD_WATER_WEATHER;
 		default:                                 return 0;
 	}
 }
