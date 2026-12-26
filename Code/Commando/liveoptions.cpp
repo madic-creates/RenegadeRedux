@@ -2,6 +2,7 @@
 
 #include "always.h"
 #include "combat.h"
+#include "datasafe.h"
 #include "decalmsh.h"
 #include "dx8wrapper.h"
 #include "hdtexture.h"
@@ -65,10 +66,13 @@ void LiveOptions::Apply_Pending (void)
 	if (device->PendingOptionsRebuild () != 0) {
 		Draw_Wait_Message (WideStringClass (Local_Text (U_CHAR ("Applying graphics settings..."))));
 	}
+	GenericDataSafeClass::Debug_Verify ("apply: before");	// OPENW3D_DATASAFE_LOG only
 	DX8Wrapper::Apply_Options (LastResult);
+	GenericDataSafeClass::Debug_Verify ("apply: after rebuild");
 	FailurePending = Apply_Failure_Shown (LastResult.failed_enhancement, LastResult.failed_upscaler);
 	if (LastResult.rebuilt & REBUILD_TEXTURES) {
 		WW3D::_Invalidate_Textures ();
+		GenericDataSafeClass::Debug_Verify ("apply: after texture invalidation");
 	}
 }
 

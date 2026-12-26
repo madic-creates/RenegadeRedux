@@ -38,6 +38,7 @@
 #include "crandom.h"
 #include "datasafe.h"
 #include "datasafefault.h"
+#include "datasafedebug.h"
 #include "vector.h"
 
 #include <malloc.h>
@@ -56,6 +57,8 @@
 #include "string_ids.h"
 #include "translatedb.h"
 #include <algorithm>
+#include <cstdlib>
+#include <cstring>
 
 /*
 ** Put this data in the lib init area so it gets initialised first.
@@ -1419,4 +1422,174 @@ void GenericDataSafeClass::Dump_Safe_Stats([[maybe_unused]] char *dump_buffer, [
 	UPDATE_PTR;
 
 #endif	//WWDEBUG
+}
+
+
+
+/*
+** OpenW3D: data safe debug log (OPENW3D_DATASAFE_LOG). See datasafedebug.h.
+*/
+namespace
+{
+	bool Data_Safe_Debug_Enabled(void)
+	{
+		static int enabled = -1;
+		if (enabled < 0) {
+			const char *value = getenv("OPENW3D_DATASAFE_LOG");
+			enabled = (value != nullptr && value[0] != 0 && strcmp(value, "0") != 0) ? 1 : 0;
+			if (enabled) {
+				fprintf(stderr, "datasafe: debug log on\n");
+				fflush(stderr);
+			}
+		}
+		return enabled == 1;
+	}
+
+	/*
+	** Kept on the heap and never freed: safe values of static objects are deleted (and checked) after the statics of
+	** this file may already be gone.
+	*/
+	struct DataSafeDebugState
+	{
+		DataSafeDebugSnapshot Snapshot;
+		bool HaveSnapshot = false;
+		unsigned int KnownDelta = 0;		// checksum mismatch already reported (0 = safe consistent)
+		unsigned int Verifies = 0;
+		bool InVerify = false;
+	};
+
+	DataSafeDebugState &Data_Safe_Debug_State(void)
+	{
+		static DataSafeDebugState *state = new DataSafeDebugState;
+		return *state;
+	}
+
+	const DataSafeDebugEntry *Find_Debug_Entry(const DataSafeDebugSnapshot &snapshot, unsigned int handle)
+	{
+		for (const DataSafeDebugEntry &entry : snapshot) {
+			if (entry.Handle == handle) {
+				return &entry;
+			}
+		}
+		return nullptr;
+	}
+}
+
+void GenericDataSafeClass::Debug_Verify(const char *where)
+{
+	if (!Data_Safe_Debug_Enabled()) {
+		return;
+	}
+	DataSafeDebugState &state = Data_Safe_Debug_State();
+	if (state.InVerify) {
+		return;
+	}
+	state.InVerify = true;
+	state.Verifies++;
+
+	/*
+	** The same sum as Security_Check (each list's words counted with its first entry's size), plus a decrypted copy of
+	** every entry with its type's size.
+	*/
+	DataSafeDebugSnapshot snapshot;
+	std::vector<std::string> problems;
+	unsigned int checkey = ~SimpleKey;
+	for (int i=0 ; i<NumLists ; i++) {
+		if (Safe[i] == nullptr) {
+			problems.push_back("null list " + std::to_string(i));
+			continue;
+		}
+		if (Safe[i]->EntryCount <= 0) {
+			continue;
+		}
+		DataSafeEntryClass *entry_ptr = Safe[i]->SafeList;
+		if (entry_ptr == nullptr) {
+			problems.push_back("list " + std::to_string(i) + " has entries but no first entry");
+			continue;
+		}
+		const int check_words = int(entry_ptr->Size >> 2);
+		const int type_words = Get_Type_Size(Safe[i]->EntryType) >> 2;
+		for (int j=0 ; j<Safe[i]->EntryCount && entry_ptr != nullptr ; j++) {
+			checkey ^= entry_ptr->Handle;
+			unsigned int *data = (unsigned int *) (((char*)entry_ptr) + sizeof(*entry_ptr));
+			for (int z=0 ; z<check_words ; z++) {
+				checkey ^= data[z];
+			}
+			DataSafeDebugEntry entry;
+			entry.Ptr = entry_ptr;
+			entry.List = i;
+			entry.Handle = (unsigned int)(int)entry_ptr->Handle ^ SimpleKey;
+			entry.Size = entry_ptr->Size;
+			entry.IsSlop = entry_ptr->IsSlop;
+			for (int z=0 ; z<type_words ; z++) {
+				entry.Words.push_back(data[z] ^ SimpleKey);
+			}
+			if (int(entry_ptr->Size) != Get_Type_Size(Safe[i]->EntryType)) {
+				problems.push_back("size field " + std::to_string(entry_ptr->Size) + " of " + Format_Data_Safe_Debug_Entry(entry));
+			}
+			snapshot.push_back(std::move(entry));
+			entry_ptr = entry_ptr->Next;
+		}
+	}
+
+	if (HandleKey - SimpleKey == HandleKey) {
+		problems.push_back("simple key is zero");
+	}
+	if (SimpleKey - HandleKey == SimpleKey) {
+		problems.push_back("handle key is zero");
+	}
+	const DataSafeHandleClass sentinels[2] = {SentinelOne, SentinelTwo};
+	const unsigned int sentinel_values[2] = {SENTINEL_ONE, SENTINEL_TWO};
+	for (int s=0 ; s<2 ; s++) {
+		if ((int)sentinels[s] == 0) {
+			continue;
+		}
+		const DataSafeDebugEntry *entry = Find_Debug_Entry(snapshot, (unsigned int)(int)sentinels[s] ^ HandleKey);
+		if (entry == nullptr || entry->Words.empty() || entry->Words[0] != sentinel_values[s]) {
+			problems.push_back(std::string("sentinel ") + (s == 0 ? "one" : "two") + (entry == nullptr ? " missing" : " wrong"));
+		}
+	}
+
+	const unsigned int delta = checkey ^ Checksum;
+	if (delta != state.KnownDelta || !problems.empty()) {
+		fprintf(stderr, "datasafe: %s (check %u, time %u, CRCErrors %d): checksum delta %08x (before %08x), %d entries, %d lists\n",
+			where != nullptr ? where : "?", state.Verifies, (unsigned int)TIMEGETTIME(), CRCErrors, delta, state.KnownDelta,
+			int(snapshot.size()), NumLists);
+		for (const std::string &problem : problems) {
+			fprintf(stderr, "datasafe:   problem: %s\n", problem.c_str());
+		}
+		if (state.HaveSnapshot) {
+			const std::vector<DataSafeDebugDiff> diffs = Diff_Data_Safe_Snapshots(state.Snapshot, snapshot);
+			int shown = 0;
+			for (const DataSafeDebugDiff &diff : diffs) {
+				if (++shown > 64) {
+					fprintf(stderr, "datasafe:   ... %d more\n", int(diffs.size()) - 64);
+					break;
+				}
+				fprintf(stderr, "datasafe:   %s", Data_Safe_Debug_Change_Name(diff.Kind));
+				if (diff.Kind != DataSafeDebugChange::Added) {
+					fprintf(stderr, " old %s", Format_Data_Safe_Debug_Entry(diff.Old).c_str());
+				}
+				if (diff.Kind != DataSafeDebugChange::Removed) {
+					fprintf(stderr, " new %s", Format_Data_Safe_Debug_Entry(diff.New).c_str());
+				}
+				fprintf(stderr, "\n");
+			}
+		}
+		fflush(stderr);
+		state.KnownDelta = delta;
+	}
+	state.Snapshot = std::move(snapshot);
+	state.HaveSnapshot = true;
+	state.InVerify = false;
+}
+
+void GenericDataSafeClass::Debug_Report_Fault(const char *what)
+{
+	if (!Data_Safe_Debug_Enabled()) {
+		return;
+	}
+	fprintf(stderr, "datasafe: security check failed: %s (time %u)\n", what, (unsigned int)TIMEGETTIME());
+	fflush(stderr);
+	Debug_Verify(what);
 }

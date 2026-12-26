@@ -535,6 +535,13 @@ class GenericDataSafeClass
 		static void Print_Safe_Stats_To_Debug_Output(void);
 		static void Reset(void);
 
+		/*
+		** OpenW3D: OPENW3D_DATASAFE_LOG=1 checks the whole safe at each call (the main loop calls it once per frame and
+		** around a live option apply) and logs to stderr which entries changed behind the safe's back when the checksum
+		** no longer matches. Does nothing without the environment variable.
+		*/
+		static void Debug_Verify(const char *where);
+
 
 #ifdef THREAD_SAFE_DATA_SAFE
 		static void Set_Preferred_Thread(unsigned int){};
@@ -566,6 +573,7 @@ class GenericDataSafeClass
 		static void Security_Check(void);
 		static void Security_Fault(void);
 		static void Say_Security_Fault(void);
+		static void Debug_Report_Fault(const char *what);
 
 		/*
 		** Insertion support.
@@ -1066,6 +1074,7 @@ inline void GenericDataSafeClass::Security_Check(void)
 	*/
 	if (HandleKey - SimpleKey == HandleKey) {
 		WWDEBUG_SAY(("Data Safe: Simple Key compromised!\n"));
+		Debug_Report_Fault("simple key");
 		Security_Fault();
 	}
 
@@ -1074,6 +1083,7 @@ inline void GenericDataSafeClass::Security_Check(void)
 	*/
 	if (SimpleKey - HandleKey == SimpleKey) {
 		WWDEBUG_SAY(("Data Safe: Handle Key compromised!\n"));
+		Debug_Report_Fault("handle key");
 		Security_Fault();
 	}
 
@@ -1157,6 +1167,7 @@ inline void GenericDataSafeClass::Security_Check(void)
 
 			if (checkey != Checksum) {
 				WWDEBUG_SAY(("Data Safe: Incorrect checksum!\n"));
+				Debug_Report_Fault("checksum");
 				Security_Fault();
 			}
 
@@ -1169,6 +1180,7 @@ inline void GenericDataSafeClass::Security_Check(void)
 					bool got = DataSafeClass<int>::Get(SentinelOne, val);
 					if (!got || val == nullptr || *val != SENTINEL_ONE) {
 						WWDEBUG_SAY(("Data Safe: Incorrect sentinel value!\n"));
+						Debug_Report_Fault("sentinel");
 						Security_Fault();
 					}
 				}
@@ -1177,6 +1189,7 @@ inline void GenericDataSafeClass::Security_Check(void)
 					bool got = DataSafeClass<int>::Get(SentinelTwo, val);
 					if (!got || val == nullptr || *val != SENTINEL_TWO) {
 						WWDEBUG_SAY(("Data Safe: Incorrect sentinel value!\n"));
+						Debug_Report_Fault("sentinel");
 						Security_Fault();
 					}
 				}

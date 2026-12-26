@@ -59,6 +59,7 @@
 #include "wwprofile.h"
 #include "crandom.h"
 #include "dialogmgr.h"
+#include "datasafe.h"
 #include "ccamera.h"
 #include "pathmgr.h"
 #include "networkobjectmgr.h"
@@ -163,6 +164,7 @@ void _Game_Main_Loop_Loop(void)
    MenuTour::Begin_Frame();	// tests only
    GameLanguage::Apply_Request();	// OpenW3D: language chosen in the options
    DlgConfigVideoTabClass::Apply_Pending_Resolution();	// OpenW3D: resolution chosen in the options
+   GenericDataSafeClass::Debug_Verify("frame");	// OpenW3D: OPENW3D_DATASAFE_LOG only
    LiveOptions::Apply_Pending();	// OpenW3D: graphics options changed in the options (or by the test hook)
    OptionNotes::Think();
    Rhi_Reflex_Simulation_Start();	// NVIDIA Reflex: latency sleep before input is read

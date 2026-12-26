@@ -206,6 +206,11 @@ w3d_add_test(commando_datasafe_fault_tests
     SOURCES Commando/DataSafeFaultTests.cpp)
 target_include_directories(commando_datasafe_fault_tests PRIVATE "${code_dir}/Commando")
 
+# Snapshot diff behind OPENW3D_DATASAFE_LOG (which data safe entry changed behind the safe's back), portable.
+w3d_add_test(commando_datasafe_debug_tests
+    SOURCES Commando/DataSafeDebugTests.cpp)
+target_include_directories(commando_datasafe_debug_tests PRIVATE "${code_dir}/Commando")
+
 w3d_add_test(ww3d2_materials_tests
     SOURCES ww3d2/MaterialsTests.cpp)
 target_include_directories(ww3d2_materials_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan")
