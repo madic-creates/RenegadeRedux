@@ -149,6 +149,43 @@ constexpr bool Live_Upscaler_Possible(int upscaler, bool streamline_loaded)
 	return upscaler != int(RhiUpscaler::DLSS) || streamline_loaded;
 }
 
+// Whether Streamline (DLSS, Reflex) is loaded at start. Whenever its DLL is there, so DLSS can be chosen later without
+// a restart; env (OPENW3D_STREAMLINE) "0" keeps the old rule: only when DLSS or Reflex is asked for at start.
+inline bool Streamline_Load_Wanted(bool dlss_requested, bool reflex_requested, const char *env)
+{
+	if (env != nullptr && env[0] != 0 && std::atoi(env) == 0) {
+		return dlss_requested || reflex_requested;
+	}
+	return true;
+}
+
+// What a live switch to an upscaler gives. RESTART: DLSS without Streamline loaded at start (TAAU runs until the next
+// start, as it would at start). FAILED: the upscaler cannot run (DLSS unsupported, no FSR loader): the device switches
+// to TAAU and reports it (RhiApplyResult::failed_upscaler).
+enum class RhiUpscalerSwitch
+{
+	LIVE,
+	RESTART,
+	FAILED,
+};
+
+constexpr RhiUpscalerSwitch Upscaler_Switch(int upscaler, bool streamline_loaded, bool dlss_available, bool fsr_available)
+{
+	if (upscaler == int(RhiUpscaler::DLSS)) {
+		return !streamline_loaded ? RhiUpscalerSwitch::RESTART : dlss_available ? RhiUpscalerSwitch::LIVE : RhiUpscalerSwitch::FAILED;
+	}
+	if (upscaler == int(RhiUpscaler::FSR)) {
+		return fsr_available ? RhiUpscalerSwitch::LIVE : RhiUpscalerSwitch::FAILED;
+	}
+	return RhiUpscalerSwitch::LIVE;
+}
+
+// DLAA is DLSS at the full resolution (the options screen's 100 % with DLSS).
+constexpr bool Dlaa_For(int upscaler, int render_scale_percent)
+{
+	return upscaler == int(RhiUpscaler::DLSS) && render_scale_percent >= 100;
+}
+
 // Options a command-line flag forced for this run (keyed by INI key, cUserOptions). Their dialog controls are greyed
 // out and closing the options neither writes them to the INI nor changes them. Keys must outlive the set (string
 // literals or RhiEnhancementTable entries); they are compared by text.

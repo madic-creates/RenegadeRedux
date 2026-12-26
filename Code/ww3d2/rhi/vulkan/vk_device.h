@@ -367,7 +367,8 @@ public:
 	** Live graphics options (vk_options.cpp, docs/specs/live-graphics-options.md)
 	*/
 	void ApplyOptions(RhiApplyResult &result) override { Apply_Options(result); }
-	uint32_t PendingOptionsRebuild() const override { return Live_Rebuild_Set(AppliedOptions, Rhi_Current_Option_State(), RayTracingSupported); }
+	uint32_t PendingOptionsRebuild() const override { return Live_Rebuild_Set(AppliedOptions, Rhi_Current_Option_State(), RayTracingSupported) | RequestedRebuild; }
+	void RequestOptionsRebuild(uint32_t groups) override { RequestedRebuild |= groups; }
 	void Apply_Options(RhiApplyResult &result);
 	// The cached option flags and strengths that need no resources of their own (smooth silhouettes, filmic,
 	// the RT switches and strengths, RtEnabled), each followed by its environment override as at creation.
@@ -390,6 +391,12 @@ public:
 	bool Rebuild_Relight_Pipelines(RhiApplyResult &result);
 	bool Rebuild_Particle_Lighting(RhiApplyResult &result);
 	bool Rebuild_Grass_Trees(RhiApplyResult &result);
+	// FSR (REBUILD_FSR): load the FidelityFX loader if that was not done at start; failure: upscaler TAAU.
+	bool Rebuild_Fsr(RhiApplyResult &result);
+	// Not in the group table: before the groups when the upscaler changed. Frees what the old upscaler held (DLSS
+	// feature, FSR context) and checks that DLSS can run (Upscaler_Switch): without Streamline loaded at start TAAU runs
+	// until the next start (result.restart_upscaler); Streamline loaded but DLSS unsupported: upscaler TAAU, failed.
+	void Switch_Upscaler(RhiApplyResult &result, int old_upscaler);
 	// Not in the group table: runs after the final flag read, since any group may switch RtEnabled (RT sun shadows win).
 	bool Rebuild_Shadow_Maps(RhiApplyResult &result);
 	// The failure contract: each enhancement in 'failed' (Enhancement_Bit) is switched off in the options and marked in
@@ -405,6 +412,7 @@ public:
 	uint32_t Create_Smoke_Fire(void);
 	uint32_t Create_Dynamic_Lights(void);
 	uint32_t Create_Water_Weather(void);
+	uint32_t RequestedRebuild = 0;			// RequestOptionsRebuild, added to the next apply's set
 	RhiOptionState AppliedOptions = {};		// what the resources were made for (end of Create_Draw_Resources, each apply)
 	// Copies CPU data into a GPU image level (recorded into the upload command buffer).
 	void Upload_Level(GpuImage &image, unsigned level, D3DFORMAT format, const uint8_t *bits, unsigned pitch, unsigned width, unsigned height);

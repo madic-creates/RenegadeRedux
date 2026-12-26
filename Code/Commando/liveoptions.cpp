@@ -2,7 +2,9 @@
 
 #include "always.h"
 #include "combat.h"
+#include "decalmsh.h"
 #include "dx8wrapper.h"
+#include "hdtexture.h"
 #include "localtext.h"
 #include "useroptions.h"
 #include "widestring.h"
@@ -16,6 +18,7 @@
 namespace
 {
 	bool Requested = false;
+	bool TexturesPending = false;		// the HD texture switch changed: the next apply reloads the textures
 	RhiApplyResult LastResult = {};
 
 	struct RtOption
@@ -45,6 +48,10 @@ void LiveOptions::Apply_Pending (void)
 	RhiDevice *device = DX8Wrapper::_Get_D3D_Device8 ();
 	if (device == nullptr) {
 		return;
+	}
+	if (TexturesPending) {
+		device->RequestOptionsRebuild (REBUILD_TEXTURES);		// HD textures: not part of the renderer's option snapshot
+		TexturesPending = false;
 	}
 	// The wait text only when there is something to rebuild (closing the options without a change shows nothing).
 	if (device->PendingOptionsRebuild () != 0) {
@@ -77,6 +84,9 @@ namespace
 			{ "VolumetricFogQuality", &cUserOptions::VolumetricFogQuality },
 			{ "Upscaler",             &cUserOptions::Upscaler },
 			{ "RenderScalePercent",   &cUserOptions::RenderScalePercent },
+			{ "HDTextures",           &cUserOptions::HDTexturesOption },
+			{ "HDTexturesOption",     &cUserOptions::HDTexturesOption },
+			{ "LitDecals",            &cUserOptions::LitDecals },
 		};
 		for (const auto &other : others) {
 			if (_stricmp (other.IniKey, ini_key) == 0) {
@@ -146,9 +156,10 @@ bool LiveOptions::Set_Option (const char *ini_key, int value)
 	}
 	if (_stricmp (ini_key, "Upscaler") == 0) {
 		// 0-3 the RhiUpscaler values, UPSCALER_OPTION_DLAA DLSS at the full resolution (as Parse_Command_Line reads it).
+		// DLSS at a render scale of 100 % is DLAA too, as the options screen shows it.
 		if (value >= int(RhiUpscaler::NONE) && value <= int(RhiUpscaler::FSR)) {
 			Rhi_Set_Upscaler (RhiUpscaler(value));
-			Rhi_Set_Dlaa (false);
+			Rhi_Set_Dlaa (Dlaa_For (value, cUserOptions::RenderScalePercent.Get ()));
 		} else if (value == UPSCALER_OPTION_DLAA) {
 			Rhi_Set_Upscaler (RhiUpscaler::DLSS);
 			Rhi_Set_Dlaa (true);
@@ -161,6 +172,28 @@ bool LiveOptions::Set_Option (const char *ini_key, int value)
 	if (_stricmp (ini_key, "RenderScalePercent") == 0) {
 		cUserOptions::RenderScalePercent.Set (value);
 		Rhi_Set_Render_Scale (float(value) / 100.0f);
+		int upscaler = cUserOptions::Upscaler.Get ();
+		if (upscaler == UPSCALER_OPTION_DLAA) {
+			upscaler = int(RhiUpscaler::DLSS);
+		}
+		Rhi_Set_Dlaa (Dlaa_For (upscaler, value));		// DLSS at 100 % is DLAA, below it DLSS again
+		return true;
+	}
+	// HD textures: the loaded textures are reloaded by the next apply (REBUILD_TEXTURES), only when the effective switch
+	// changed (no pack installed: nothing to reload).
+	if (_stricmp (ini_key, "HDTextures") == 0 || _stricmp (ini_key, "HDTexturesOption") == 0) {
+		cUserOptions::HDTexturesOption.Set (value != 0 ? 1 : 0);
+		const bool was_enabled = HDTextures::Is_Enabled ();
+		HDTextures::Set_Enabled (value != 0);
+		if (HDTextures::Is_Enabled () != was_enabled) {
+			TexturesPending = true;
+		}
+		return true;
+	}
+	// Lit decals: at once, for the marks made from now on (existing ones keep their kind, as at start).
+	if (_stricmp (ini_key, "LitDecals") == 0) {
+		cUserOptions::LitDecals.Set (value != 0 ? 1 : 0);
+		DecalMeshClass::Set_Lit_Decals (value != 0);
 		return true;
 	}
 	return false;

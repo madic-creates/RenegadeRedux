@@ -167,9 +167,18 @@ VkFormat Get_Depth_Format(D3DFORMAT format)
 bool Context::Create(void)
 {
 	// DLSS goes through Streamline, whose interposer must see instance/device creation and present:
-	// all of Vulkan is loaded through its vkGetInstanceProcAddr when DLSS is requested and available.
-	// Reflex also comes through Streamline, so it is loaded for either.
-	PFN_vkGetInstanceProcAddr streamline = (Rhi_Get_Upscaler() == RhiUpscaler::DLSS || Reflex_Requested()) ? Dlss_Initialize() : nullptr;
+	// all of Vulkan is loaded through its vkGetInstanceProcAddr when it is available. Reflex also comes
+	// through Streamline. It is loaded whenever its DLL is there, so DLSS can be chosen later without a
+	// restart (live options); OPENW3D_STREAMLINE=0 loads it only when DLSS or Reflex is asked for.
+	const bool dlss_requested = Rhi_Get_Upscaler() == RhiUpscaler::DLSS;
+	const bool reflex_requested = Reflex_Requested();
+	const char *streamline_env = getenv("OPENW3D_STREAMLINE");
+	const bool streamline_wanted = Streamline_Load_Wanted(dlss_requested, reflex_requested, streamline_env);
+	PFN_vkGetInstanceProcAddr streamline = streamline_wanted ? Dlss_Initialize() : nullptr;
+	Log("Streamline: %s (%s)%c", streamline != nullptr ? "loaded" : "not loaded",
+		!streamline_wanted ? "OPENW3D_STREAMLINE=0, DLSS and Reflex not asked for" :
+		streamline != nullptr ? (dlss_requested || reflex_requested ? "asked for" : "loaded so DLSS can be chosen live") :
+		"not available", 10);
 	if (streamline != nullptr) {
 		volkInitializeCustom(streamline);
 	} else if (volkInitialize() != VK_SUCCESS) {

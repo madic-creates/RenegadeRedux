@@ -178,6 +178,29 @@ int main()
 	CHECK(Live_Upscaler_Possible(int(RhiUpscaler::TAAU), false) == true);
 	CHECK(Live_Upscaler_Possible(int(RhiUpscaler::NONE), false) == true);
 
+	// Streamline is loaded at start whenever possible; OPENW3D_STREAMLINE=0 keeps the old rule (only when asked for).
+	CHECK(Streamline_Load_Wanted(false, false, nullptr) == true);
+	CHECK(Streamline_Load_Wanted(false, false, "") == true);
+	CHECK(Streamline_Load_Wanted(false, false, "1") == true);
+	CHECK(Streamline_Load_Wanted(false, false, "0") == false);
+	CHECK(Streamline_Load_Wanted(true, false, "0") == true);
+	CHECK(Streamline_Load_Wanted(false, true, "0") == true);
+
+	// What a live switch to an upscaler gives.
+	CHECK(Upscaler_Switch(int(RhiUpscaler::DLSS), true, true, false) == RhiUpscalerSwitch::LIVE);
+	CHECK(Upscaler_Switch(int(RhiUpscaler::DLSS), false, false, true) == RhiUpscalerSwitch::RESTART);
+	CHECK(Upscaler_Switch(int(RhiUpscaler::DLSS), true, false, true) == RhiUpscalerSwitch::FAILED);
+	CHECK(Upscaler_Switch(int(RhiUpscaler::FSR), false, false, true) == RhiUpscalerSwitch::LIVE);
+	CHECK(Upscaler_Switch(int(RhiUpscaler::FSR), true, true, false) == RhiUpscalerSwitch::FAILED);
+	CHECK(Upscaler_Switch(int(RhiUpscaler::TAAU), false, false, false) == RhiUpscalerSwitch::LIVE);
+	CHECK(Upscaler_Switch(int(RhiUpscaler::NONE), false, false, false) == RhiUpscalerSwitch::LIVE);
+
+	// DLAA is DLSS at 100 %.
+	CHECK(Dlaa_For(int(RhiUpscaler::DLSS), 100) == true);
+	CHECK(Dlaa_For(int(RhiUpscaler::DLSS), 67) == false);
+	CHECK(Dlaa_For(int(RhiUpscaler::FSR), 100) == false);
+	CHECK(Dlaa_For(int(RhiUpscaler::TAAU), 100) == false);
+
 	// Options forced by the command line: one entry per key.
 	{
 		RhiForcedOptions f;

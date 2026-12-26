@@ -220,6 +220,7 @@ struct RhiApplyResult
 	uint32_t failed;
 	bool failed_enhancement[int(RhiEnhancement::COUNT)];
 	bool failed_upscaler;
+	bool restart_upscaler;		// DLSS chosen but Streamline was not loaded at start: TAAU runs until the next start
 	float ms;
 };
 
@@ -384,6 +385,9 @@ public:
 	virtual void ApplyOptions(RhiApplyResult &result) { result = {}; }
 	// The RhiRebuild groups ApplyOptions would re-create now; 0 = nothing to do (no wait message needed).
 	virtual uint32_t PendingOptionsRebuild() const { return 0; }
+	// Groups the next ApplyOptions rebuilds whatever the option snapshot says (game-side options outside RhiOptionState,
+	// such as HD textures: REBUILD_TEXTURES).
+	virtual void RequestOptionsRebuild(uint32_t groups) { (void)groups; }
 };
 
 /*
@@ -417,6 +421,9 @@ bool Rhi_Parse_Upscaler(const char *name, RhiUpscaler &upscaler);	// "dlaa" give
 void Rhi_Set_Dlaa(bool dlaa);
 bool Rhi_Get_Dlaa(void);		// set, or OPENW3D_UPSCALER=dlaa
 bool Rhi_Is_Dlaa_Name(const char *name);
+// Streamline was loaded at start (Windows, its DLL next to the game, not OPENW3D_STREAMLINE=0): only then can DLSS
+// be switched on without a restart (Live_Upscaler_Possible).
+bool Rhi_Streamline_Loaded(void);
 
 // NVIDIA Reflex low latency (Vulkan, through Streamline; no frame generation). 0 off, 1 on, 2 on + boost.
 // Set before the renderer starts (turning it on later needs a restart); OPENW3D_REFLEX overrides.

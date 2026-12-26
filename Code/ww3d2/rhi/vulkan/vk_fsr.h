@@ -30,6 +30,9 @@ bool Fsr_Initialize(VkDevice device, VkPhysicalDevice physical);
 bool Fsr_Available(void);
 // Creates or re-creates the upscaler context for this output size, then records the dispatch.
 bool Fsr_Evaluate(const UpscaleFrame &frame);
+// Live switch away from FSR (vk_options.cpp; the GPU must be idle): frees the context, made again on the
+// next Fsr_Evaluate.
+void Fsr_Release_Context(void);
 // Before the device is destroyed (the GPU must be idle).
 void Fsr_Shutdown(void);
 

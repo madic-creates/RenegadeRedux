@@ -46,6 +46,8 @@ struct UpscaleFrame
 // DLSS. Returns the vkGetInstanceProcAddr to load Vulkan with (SL's proxy), or nullptr if unavailable.
 PFN_vkGetInstanceProcAddr Dlss_Initialize(void);
 bool Dlss_Available(void);
+// Streamline was initialised at start (its interposer saw vkCreateInstance): DLSS can be switched on live.
+bool Dlss_Streamline_Loaded(void);
 // After device creation: is DLSS supported on this GPU/driver?
 bool Dlss_Check_Device(VkPhysicalDevice physical);
 // Render resolution DLSS wants for this output size and render scale (scale picks the mode).
@@ -53,6 +55,9 @@ bool Dlss_Render_Size(unsigned output_width, unsigned output_height, float scale
 bool Dlss_Evaluate(const UpscaleFrame &frame);
 // Before a device is destroyed (frees the DLSS feature resources).
 void Dlss_Release_Device(void);
+// Live switch away from DLSS (vk_options.cpp): frees the DLSS feature resources; Reflex stays. The next
+// Dlss_Render_Size sets the mode again.
+void Dlss_Free_Feature(void);
 // Before the instance is destroyed.
 void Dlss_Shutdown(void);
 

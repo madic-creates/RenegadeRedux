@@ -247,6 +247,11 @@ bool Dlss_Available(void)
 	return g_Initialized && g_Supported;
 }
 
+bool Dlss_Streamline_Loaded(void)
+{
+	return g_Initialized;
+}
+
 bool Dlss_Check_Device(VkPhysicalDevice physical)
 {
 	if (!g_Initialized) {
@@ -368,14 +373,19 @@ bool Dlss_Evaluate(const UpscaleFrame &frame)
 	return true;
 }
 
-void Dlss_Release_Device(void)
+void Dlss_Free_Feature(void)
 {
-	Reflex_Release_Device();
 	if (g_Initialized && g_Mode != sl::DLSSMode::eOff) {
 		slFreeResources(sl::kFeatureDLSS, kViewport);
 	}
 	g_Mode = sl::DLSSMode::eOff;
 	g_OutputWidth = g_OutputHeight = 0;
+}
+
+void Dlss_Release_Device(void)
+{
+	Reflex_Release_Device();
+	Dlss_Free_Feature();
 }
 
 void Dlss_Shutdown(void)
@@ -399,10 +409,12 @@ namespace vkrhi {
 
 PFN_vkGetInstanceProcAddr Dlss_Initialize(void) { return nullptr; }
 bool Dlss_Available(void) { return false; }
+bool Dlss_Streamline_Loaded(void) { return false; }
 bool Dlss_Check_Device(VkPhysicalDevice) { return false; }
 bool Dlss_Render_Size(unsigned, unsigned, float, unsigned &, unsigned &) { return false; }
 bool Dlss_Evaluate(const UpscaleFrame &) { return false; }
 void Dlss_Release_Device(void) {}
+void Dlss_Free_Feature(void) {}
 void Dlss_Shutdown(void) {}
 
 } // namespace vkrhi

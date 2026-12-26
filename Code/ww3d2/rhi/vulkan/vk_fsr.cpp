@@ -233,6 +233,13 @@ bool Fsr_Evaluate(const UpscaleFrame &frame)
 	return true;
 }
 
+void Fsr_Release_Context(void)
+{
+	if (g_Loader != nullptr) {
+		Destroy_Context();
+	}
+}
+
 void Fsr_Shutdown(void)
 {
 	if (g_Loader != nullptr) {
@@ -251,6 +258,7 @@ namespace vkrhi {
 bool Fsr_Initialize(VkDevice, VkPhysicalDevice) { return false; }
 bool Fsr_Available(void) { return false; }
 bool Fsr_Evaluate(const UpscaleFrame &) { return false; }
+void Fsr_Release_Context(void) {}
 void Fsr_Shutdown(void) {}
 
 } // namespace vkrhi

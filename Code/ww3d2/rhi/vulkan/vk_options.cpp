@@ -25,6 +25,8 @@
 
 #include "vk_device.h"
 #include "vk_clouds.h"
+#include "vk_dlss.h"
+#include "vk_fsr.h"
 #include "vk_shadowmap.h"
 
 #include <algorithm>
@@ -53,6 +55,7 @@ static_assert(int(RhiEnhancement::COUNT) <= 32, "Enhancement_Bit masks hold ever
 // are done by Apply_Options itself, as REBUILD_SHADOW_MAPS (after the final flag read); REBUILD_TEXTURES by the game
 // (WW3D::_Invalidate_Textures).
 const GroupEntry Groups[] = {
+	{ REBUILD_FSR, &Device::Rebuild_Fsr },		// first: a failed FSR switches to TAAU before the relight pipelines read it
 	{ REBUILD_PARTICLE_LIGHTING, &Device::Rebuild_Particle_Lighting },
 	{ REBUILD_TRACES_ROCKS, &Device::Rebuild_Traces_Rocks },
 	{ REBUILD_RELIGHT_PIPELINES, &Device::Rebuild_Relight_Pipelines },
@@ -63,7 +66,6 @@ const GroupEntry Groups[] = {
 	{ REBUILD_HDR, &Device::Rebuild_Hdr },
 	{ REBUILD_SMOKE_FIRE, &Device::Rebuild_Smoke_Fire },
 	{ REBUILD_GRASS_TREES, &Device::Rebuild_Grass_Trees },
-	{ REBUILD_FSR, nullptr },
 };
 
 } // namespace
@@ -233,6 +235,51 @@ bool Device::Rebuild_Grass_Trees(RhiApplyResult &result)
 	return true;
 }
 
+bool Device::Rebuild_Fsr(RhiApplyResult &result)
+{
+	if (Rhi_Get_Upscaler() != RhiUpscaler::FSR) {
+		return true;
+	}
+	// Loaded at start only when FSR was chosen then; the context is made by the first Fsr_Evaluate.
+	const bool loaded = !Test_Fail_Group("fsr") && Fsr_Initialize(Dev, Ctx->Physical);
+	if (Upscaler_Switch(int(RhiUpscaler::FSR), Rhi_Streamline_Loaded(), Dlss_Available(), loaded) == RhiUpscalerSwitch::LIVE) {
+		return true;
+	}
+	Rhi_Set_Upscaler(RhiUpscaler::TAAU);		// the INI keeps the player's choice (game side)
+	result.failed_upscaler = true;
+	Log("options: FSR could not be loaded; upscaler TAAU%c", 10);
+	return false;
+}
+
+void Device::Switch_Upscaler(RhiApplyResult &result, int old_upscaler)
+{
+	// The GPU is idle. What the old upscaler held goes; switching back makes it again (Dlss_Render_Size, Fsr_Evaluate).
+	if (old_upscaler == int(RhiUpscaler::DLSS)) {
+		Dlss_Free_Feature();
+	} else if (old_upscaler == int(RhiUpscaler::FSR)) {
+		Fsr_Release_Context();
+	}
+	if (Rhi_Get_Upscaler() != RhiUpscaler::DLSS) {
+		return;
+	}
+	const bool dlss = Dlss_Available() && !Test_Fail_Group("dlss");
+	switch (Upscaler_Switch(int(RhiUpscaler::DLSS), Rhi_Streamline_Loaded(), dlss, Fsr_Available())) {
+		case RhiUpscalerSwitch::LIVE:
+			break;
+		case RhiUpscalerSwitch::RESTART:
+			// As at start without Streamline: the frame falls back to TAAU (vk_upscale.cpp), the choice stays DLSS.
+			result.restart_upscaler = true;
+			Log("options: DLSS needs Streamline, which loads only at start (OPENW3D_STREAMLINE=0 or no sl.interposer.dll); "
+				"TAAU runs until the next start%c", 10);
+			break;
+		case RhiUpscalerSwitch::FAILED:
+			Rhi_Set_Upscaler(RhiUpscaler::TAAU);
+			result.failed_upscaler = true;
+			Log("options: DLSS is not supported here; upscaler TAAU%c", 10);
+			break;
+	}
+}
+
 bool Device::Rebuild_Shadow_Maps(RhiApplyResult &result)
 {
 	// Sampler, layouts, shaders and caster pipelines are made at start whatever the option says; only the decision
@@ -314,7 +361,8 @@ void Device::Apply_Options(RhiApplyResult &result)
 {
 	result = {};
 	const RhiOptionState current = Rhi_Current_Option_State();
-	const uint32_t set = Live_Rebuild_Set(AppliedOptions, current, RayTracingSupported);
+	const uint32_t set = Live_Rebuild_Set(AppliedOptions, current, RayTracingSupported) | RequestedRebuild;
+	RequestedRebuild = 0;
 	if (set == 0) {
 		AppliedOptions = current;		// e.g. motion blur: read every frame, nothing to rebuild
 		Log("options: apply skipped%c", 10);
@@ -329,6 +377,10 @@ void Device::Apply_Options(RhiApplyResult &result)
 	Flush_And_Wait();
 	vkDeviceWaitIdle(Dev);
 
+	// The upscaler before the groups: a DLSS that cannot run turns into TAAU, and the relight pipelines follow it.
+	if (AppliedOptions.upscaler != current.upscaler) {
+		Switch_Upscaler(result, AppliedOptions.upscaler);
+	}
 	// The RT switches first: the HDR group's SSAO reads RtEnabled and RtAoStrength (RT AO wins, vk_ssao.cpp).
 	const bool rt_was_enabled = RtEnabled;
 	Read_Option_Flags();

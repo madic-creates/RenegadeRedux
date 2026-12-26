@@ -160,7 +160,9 @@ RhiOptionState Rhi_Current_Option_State(void)
 	return state;
 }
 
+#include "vulkan/vk_dlss.h"
 #include "vulkan/vk_reflex.h"
+bool Rhi_Streamline_Loaded(void) { return vkrhi::Dlss_Streamline_Loaded(); }
 void Rhi_Set_Reflex_Mode(int mode)
 {
 	vkrhi::Reflex_Set_Mode(mode >= 2 ? vkrhi::ReflexMode::Boost : mode == 1 ? vkrhi::ReflexMode::On : vkrhi::ReflexMode::Off);
