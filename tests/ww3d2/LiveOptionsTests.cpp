@@ -82,6 +82,9 @@ int main()
 	// Haze pipeline lives with the HDR resources (vk_haze.cpp), the weather reads HazeOn for the horizon colour.
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::AERIAL_HAZE), true) == (REBUILD_FLAGS | REBUILD_HDR | REBUILD_WATER_WEATHER));
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::AERIAL_HAZE), false) == (REBUILD_FLAGS | REBUILD_HDR | REBUILD_WATER_WEATHER));
+	// SSAO is made with the HDR resources and needs SceneColor with storage usage (re-made with the histories).
+	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::SCREEN_SPACE_AO), true) == (REBUILD_FLAGS | REBUILD_HDR | REBUILD_HISTORY));
+	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::SCREEN_SPACE_AO), false) == (REBUILD_FLAGS | REBUILD_HDR | REBUILD_HISTORY));
 
 	// Fog quality only matters while the fog is on.
 	{

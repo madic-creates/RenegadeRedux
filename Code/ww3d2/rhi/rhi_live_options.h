@@ -72,6 +72,9 @@ constexpr uint32_t Live_Enhancement_Rebuild(RhiEnhancement which)
 		// HazeOn and the haze pipeline are made with the HDR resources (vk_haze.cpp, from Create_Hdr_Resources);
 		// the weather reads HazeOn for the horizon colour (vk_weather.cpp).
 		case RhiEnhancement::AERIAL_HAZE:        return REBUILD_HDR | REBUILD_WATER_WEATHER;
+		// SSAO is made with the HDR resources (vk_ssao.cpp, from Create_Hdr_Resources) and applies in place: SceneColor
+		// needs storage usage, which the scene targets re-made with the histories pick up (Ensure_Scene_Targets).
+		case RhiEnhancement::SCREEN_SPACE_AO:    return REBUILD_HDR | REBUILD_HISTORY;
 		default:                                 return 0;
 	}
 }
