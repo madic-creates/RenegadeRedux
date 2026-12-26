@@ -47,6 +47,7 @@
 #include "vector3.h"
 #include "vector2.h"
 #include "matrix4.h"
+#include "fire_group_seed.h"
 
 class VertexMaterialClass;
 class RenderInfoClass;
@@ -129,6 +130,9 @@ public:
 	// kind: Fire_Emitter_Kind (2: an explosion's emitter); scale: the size of the emitter's largest particles.
 	void						Set_Fire_Candidate(int kind, float scale)	{ FireCandidate = kind; FireScale = scale; }
 	static int				Fire_Emitter_Kind(const char *name);
+	// The capture harness, when the level is up: fire groups take their noise seeds anew in the order they draw
+	// (fire_group_seed.h), so the same frame of two runs shows the same fireballs.
+	static void				Restart_Fire_Seeds(void);
 
 protected:
 	// OpenW3D: volumetric smoke (see pointgr.cpp)
@@ -187,6 +191,7 @@ protected:
 	bool						VolumeCandidate = false;	// OpenW3D: see Set_Volume_Candidate
 	int						FireCandidate = 0;		// see Set_Fire_Candidate
 	float						FireScale = 1.0f;
+	FireGroupSeeds::Slot	FireSeed;					// see Restart_Fire_Seeds
 	float						DefaultPointSize;			// point size (size array overrides if present)
 	Vector3					DefaultPointColor;		// point color (color array overrides if present)
 	float						DefaultPointAlpha;		// point alpha (alpha array overrides if present)

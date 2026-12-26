@@ -58,6 +58,7 @@
 #include "menutour.h"
 #include "mapper.h"
 #include "part_buf.h"
+#include "pointgr.h"
 #include "rhi/rhi.h"
 #include "v3_rnd.h"
 #include "crandom.h"
@@ -1160,6 +1161,7 @@ void RenderCaptureClass::Think(void)
 				if (RhiDevice *device = DX8Wrapper::_Get_D3D_Device8()) {
 					device->RestartFrameSequence();	// noise and jitter of frame N the same in every run
 				}
+				PointGroupClass::Restart_Fire_Seeds();	// fireball patterns the same in every run
 				Manifest.push_back("settle sync_time " + std::to_string(WW3D::Get_Sync_Time()) +
 					" total_seconds " + std::to_string(TimeManager::Get_Total_Seconds()));
 				Set_State(CaptureState::SETTLE);

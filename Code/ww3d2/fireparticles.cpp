@@ -69,6 +69,15 @@ int PointGroupClass::Fire_Emitter_Kind(const char *name)
 	return has({ "tshell", "fiery", "_19_", "exp", "brl", "c4_", "xe_", "xe5", "newsmk" }) ? 2 : 1;
 }
 
+namespace {
+FireGroupSeeds Fire_Seeds;
+}
+
+void PointGroupClass::Restart_Fire_Seeds(void)
+{
+	Fire_Seeds.Restart();
+}
+
 bool PointGroupClass::Submit_Fire_Particles(const Matrix4 &view, const Vector3 *loc, const Vector4 *diffuse,
 	const float *size, const unsigned char *frame)
 {
@@ -103,7 +112,7 @@ bool PointGroupClass::Submit_Fire_Particles(const Matrix4 &view, const Vector3 *
 	// What the pictures fill of their cell: a triangle of size s shows the cell 3.46 s wide, a quad s wide.
 	const float radius_scale = (PointMode == QUADS ? 1.0f : 3.46f) * (flame ? 0.31f : jet ? 0.30f : 0.235f);
 	const unsigned int *indices = APT != nullptr ? APT->Get_Array() : nullptr;
-	const unsigned int group = (unsigned int)((reinterpret_cast<uintptr_t>(this) >> 4) * 2654435761u >> 12) & 1023u;
+	const unsigned int group = Fire_Seeds.Get(FireSeed);		// not from the address: the same in every run
 
 	static std::vector<RhiVolumeParticle> particles;
 	particles.clear();

@@ -83,6 +83,11 @@ w3d_add_test(ww3d2_smoke_time_tests
     SOURCES ww3d2/SmokeTimeTests.cpp)
 target_include_directories(ww3d2_smoke_time_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan")
 
+# Fire particle group seeds (header only, portable).
+w3d_add_test(ww3d2_fire_group_seed_tests
+    SOURCES ww3d2/FireGroupSeedTests.cpp)
+target_include_directories(ww3d2_fire_group_seed_tests PRIVATE "${code_dir}/ww3d2")
+
 # Enhancement options table (portable, no Vulkan).
 w3d_add_test(ww3d2_enhancement_table_tests
     SOURCES ww3d2/EnhancementTableTests.cpp)
