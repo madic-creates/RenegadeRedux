@@ -50,15 +50,6 @@ VkPipeline Rt_Compute_Pipeline(VkDevice device, VkPipelineLayout layout, const u
 
 namespace {
 
-// Percent setting, or the environment variable when set (0..100).
-int Percent_Setting(int option, const char *env)
-{
-	if (const char *text = getenv(env)) {
-		return std::min(std::max(atoi(text), 0), 100);
-	}
-	return std::min(std::max(option, 0), 100);
-}
-
 bool Sharpen_On(void)
 {
 	static const char *forced = getenv("OPENW3D_SHARPEN");
@@ -99,8 +90,8 @@ GpuImage &Device::Sharpen_Pass(VkCommandBuffer cmd, GpuImage &input, bool tempor
 	if (SharpenPipeline == VK_NULL_HANDLE || input.Image == VK_NULL_HANDLE || !Sharpen_On()) {
 		return input;
 	}
-	const float clarity = Sharpen_Percent(Percent_Setting(Rhi_Get_Clarity_Strength(), "OPENW3D_CLARITY_STRENGTH"));
-	const int cas_percent = Percent_Setting(Rhi_Get_Sharpen_Strength(), "OPENW3D_SHARPEN_STRENGTH");
+	const float clarity = Sharpen_Percent(Sharpen_Effective_Percent(Rhi_Get_Clarity_Strength(), getenv("OPENW3D_CLARITY_STRENGTH")));
+	const int cas_percent = Sharpen_Effective_Percent(Rhi_Get_Sharpen_Strength(), getenv("OPENW3D_SHARPEN_STRENGTH"));
 	static const bool fsr_sharpening = getenv("OPENW3D_FSR_SHARPNESS") != nullptr;
 	const bool fsr = temporal && Rhi_Get_Upscaler() == RhiUpscaler::FSR && Fsr_Available();
 	const bool cas = Sharpen_Cas_Runs(cas_percent > 0, fsr, fsr_sharpening);

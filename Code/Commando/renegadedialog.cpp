@@ -1693,8 +1693,10 @@ static const DialogResource dialog_IDD_CONFIG_ENHANCEMENTS = {
 // OpenW3D: visual upgrade options (rhi_enhancements.h FILMIC .. SHARPEN), a tab of its own so the Enhancements
 // page keeps its size. Every checkbox is created hidden: the task that builds an effect adds WS_VISIBLE to its
 // checkbox, so the menu never offers an option that does nothing yet. TechOptionsMenuClass adds this tab only
-// once one checkbox is visible. Worst case, all nine visible: last row bottom 35 + 10 = 45, forced note 40..50, i.e.
-// dialog y 59 + 50 = 109, far inside the 400x300 options screen and the tab control (59..255).
+// once one checkbox is visible. The two sharpening strength sliders sit under the Sharpening checkbox, across the
+// middle and right columns so the slider has room (rows 36 and 48).
+// Last row bottom 48 + 10 = 58, forced note 64..74, i.e. dialog y 59 + 74 = 133, far inside the 400x300 options screen
+// and the tab control (59..255).
 static const DialogResourceControl controls_IDD_CONFIG_VISUAL_UPGRADE[] = {
 	{ CONTROL_BUTTON,     4,   0,  84,  10, IDC_FILMIC_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Filmic look") },
 	{ CONTROL_BUTTON,     4,  12,  84,  10, IDC_CLOUDS_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Sunlit clouds") },
@@ -1705,11 +1707,18 @@ static const DialogResourceControl controls_IDD_CONFIG_VISUAL_UPGRADE[] = {
 	{ CONTROL_BUTTON,   180,   0,  84,  10, IDC_DETAIL_TEXTURES_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Detail textures") },
 	{ CONTROL_BUTTON,   180,  12,  84,  10, IDC_LENS_CHECK, WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Vignette and grain") },
 	{ CONTROL_BUTTON,   180,  24,  84,  10, IDC_SHARPEN_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Sharpening") },
-	{ CONTROL_STATIC,     0,  40, 265,  10, IDC_FORCED_NOTE, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("Greyed out: set by the command line or an environment variable.") },
+	// Sharpening strengths (SharpenStrength = CAS, ClarityStrength; percent, 0 = that step off): label, slider, value.
+	{ CONTROL_STATIC,    92,  36,  64,  10, -1, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("Sharpen strength") },
+	{ CONTROL_SLIDER,   156,  36,  84,  10, IDC_SHARPEN_STRENGTH_SLIDER, WS_VISIBLE|TBS_BOTTOM|WS_TABSTOP|TBS_HORZ|TBS_BOTH|WS_CHILD|TBS_RIGHT|TBS_NOTICKS, nullptr },
+	{ CONTROL_STATIC,   240,  36,  24,  10, IDC_SHARPEN_STRENGTH_SETTING, WS_VISIBLE|WS_GROUP|SS_CENTERIMAGE|WS_CHILD|SS_RIGHT, U_CHAR("45%") },
+	{ CONTROL_STATIC,    92,  48,  64,  10, -1, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("Clarity strength") },
+	{ CONTROL_SLIDER,   156,  48,  84,  10, IDC_CLARITY_STRENGTH_SLIDER, WS_VISIBLE|TBS_BOTTOM|WS_TABSTOP|TBS_HORZ|TBS_BOTH|WS_CHILD|TBS_RIGHT|TBS_NOTICKS, nullptr },
+	{ CONTROL_STATIC,   240,  48,  24,  10, IDC_CLARITY_STRENGTH_SETTING, WS_VISIBLE|WS_GROUP|SS_CENTERIMAGE|WS_CHILD|SS_RIGHT, U_CHAR("40%") },
+	{ CONTROL_STATIC,     0,  64, 265,  10, IDC_FORCED_NOTE, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("Greyed out: set by the command line or an environment variable.") },
 };
 static const DialogResource dialog_IDD_CONFIG_VISUAL_UPGRADE = {
 	(int)RenegadeDialogID::IDD_CONFIG_VISUAL_UPGRADE,
-	  0,   0, 265,  63,
+	  0,   0, 265,  87,
 	U_CHAR("Visual upgrade"),
 	controls_IDD_CONFIG_VISUAL_UPGRADE, ARRAYSIZE(controls_IDD_CONFIG_VISUAL_UPGRADE)
 };

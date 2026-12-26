@@ -172,6 +172,7 @@ public:
 	static bool Has_Visible_Options (void);
 
 	void On_Init_Dialog (void) override;
+	void On_SliderCtrl_Pos_Changed (SliderCtrlClass *slider_ctrl, int ctrl_id, int new_pos) override;
 	void On_Destroy (void) override;
 };
 

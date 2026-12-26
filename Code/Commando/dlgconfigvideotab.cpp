@@ -63,6 +63,7 @@
 #include "decalmsh.h"
 #include "rhi/rhi.h"
 #include "rhi/vulkan/vk_rt_defaults.h"
+#include "rhi/vulkan/vk_sharpen.h"
 #include "directinput.h"
 #include <algorithm>
 #include <cmath>
@@ -164,6 +165,21 @@ static bool Rt_Ao_Strength_Forced (void)
 {
 	// OPENW3D_RT_AO sets the strength too (1 = the default, else the strength itself).
 	return cUserOptions::Is_Forced ("RayTracedAOStrength") || cUserOptions::Is_Forced ("RayTracedAO");
+}
+
+// Sharpening strength sliders on the Visual upgrade tab (SharpenStrength = CAS, ClarityStrength): percent, 0..100,
+// 0 turns that step off. The device reads both every frame, so they apply live without a rebuild.
+static const struct { int SliderId; int SettingId; cRegistryInt *Option; const char *IniKey; const char *Env; int (*Applied) (void); }
+	SharpenSliders[] = {
+	{ IDC_SHARPEN_STRENGTH_SLIDER, IDC_SHARPEN_STRENGTH_SETTING, &cUserOptions::SharpenStrength, "SharpenStrength", "OPENW3D_SHARPEN_STRENGTH", Rhi_Get_Sharpen_Strength },
+	{ IDC_CLARITY_STRENGTH_SLIDER, IDC_CLARITY_STRENGTH_SETTING, &cUserOptions::ClarityStrength, "ClarityStrength", "OPENW3D_CLARITY_STRENGTH", Rhi_Get_Clarity_Strength },
+};
+
+static void Show_Percent (DialogBaseClass *dialog, int setting_id, int percent)
+{
+	WideStringClass text;
+	text.Format (U_CHAR("%d%%"), percent);
+	dialog->Set_Dlg_Item_Text (setting_id, text);
 }
 
 static bool Fog_Forced (void)
@@ -1032,7 +1048,8 @@ DlgConfigVisualUpgradeTabClass::Has_Visible_Options (void)
 	const DialogResource *res = GetRenegadeDialog (RenegadeDialogID::IDD_CONFIG_VISUAL_UPGRADE);
 	for (size_t i = 0; res != nullptr && i < res->count_controls; ++i) {
 		const DialogResourceControl &ctrl = res->controls[i];
-		if (ctrl.id != IDC_FORCED_NOTE && (ctrl.style & WS_VISIBLE) != 0) {
+		// The checkboxes decide; the sharpening strength sliders belong to the Sharpening checkbox.
+		if (ctrl.type == CONTROL_BUTTON && (ctrl.style & WS_VISIBLE) != 0) {
 			return true;
 		}
 	}
@@ -1056,8 +1073,34 @@ DlgConfigVisualUpgradeTabClass::On_Init_Dialog (void)
 			any_forced = true;
 		}
 	}
+	for (const auto &strength : SharpenSliders) {
+		SliderCtrlClass *slider = (SliderCtrlClass *)Get_Dlg_Item (strength.SliderId);
+		if (slider == nullptr) {
+			continue;
+		}
+		int percent = std::min (std::max (strength.Option->Get (), 0), 100);
+		if (Grey_If_Forced (slider, cUserOptions::Is_Forced (strength.IniKey))) {
+			// The strength this run uses, as the device reads it (the environment variable or --visual-defaults).
+			percent = vkrhi::Sharpen_Effective_Percent (strength.Applied (), getenv (strength.Env));
+			any_forced = true;
+		}
+		slider->Set_Range (0, 100);
+		slider->Set_Pos (percent);
+		Show_Percent (this, strength.SettingId, percent);
+	}
 	Show_Forced_Note (Get_Dlg_Item (IDC_FORCED_NOTE), any_forced);
 	ChildDialogClass::On_Init_Dialog ();
+}
+
+void
+DlgConfigVisualUpgradeTabClass::On_SliderCtrl_Pos_Changed (SliderCtrlClass *slider_ctrl, int ctrl_id, int new_pos)
+{
+	for (const auto &strength : SharpenSliders) {
+		if (ctrl_id == strength.SliderId && !cUserOptions::Is_Forced (strength.IniKey)) {
+			Show_Percent (this, strength.SettingId, slider_ctrl->Get_Pos ());
+		}
+	}
+	ChildDialogClass::On_SliderCtrl_Pos_Changed (slider_ctrl, ctrl_id, new_pos);
 }
 
 void
@@ -1073,6 +1116,12 @@ DlgConfigVisualUpgradeTabClass::On_Destroy (void)
 			continue;		// forced by the command line or the environment: the INI keeps the player's value
 		}
 		Set_Live_Option_If_Changed (info.ini_key, Is_Dlg_Button_Checked (check.Id) ? 1 : 0);
+	}
+	for (const auto &strength : SharpenSliders) {
+		const SliderCtrlClass *slider = (const SliderCtrlClass *)Get_Dlg_Item (strength.SliderId);
+		if (slider != nullptr && !cUserOptions::Is_Forced (strength.IniKey)) {
+			Set_Live_Option_If_Changed (strength.IniKey, slider->Get_Pos ());
+		}
 	}
 	LiveOptions::Request_Apply ();		// applied live by the main loop once the options are closed
 }

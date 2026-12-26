@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 
 namespace vkrhi {
 
@@ -47,6 +48,13 @@ inline float Sharpen_Smoothstep(float e0, float e1, float x)
 inline float Sharpen_Percent(int percent)
 {
 	return float(std::min(std::max(percent, 0), 100)) / 100.0f;
+}
+
+// The percent this run uses: the setting, or env_value (OPENW3D_SHARPEN_STRENGTH / OPENW3D_CLARITY_STRENGTH) when set
+// (nullptr = not set); 0..100. The device (Sharpen_Pass) and the greyed-out options slider both read it.
+inline int Sharpen_Effective_Percent(int option, const char *env_value)
+{
+	return std::min(std::max(env_value != nullptr ? atoi(env_value) : option, 0), 100);
 }
 
 // Rec. 709 luma of the display-referred colour.
