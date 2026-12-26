@@ -34,6 +34,7 @@
  * Functions:                                                                                  *
  * - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
 
+#include "rendercapture.h"
 #include "gamemode.h"
 #include "wwprofile.h"
 #include "ww3d.h"
@@ -264,7 +265,7 @@ void	GameModeManager::Render( void )
 
 		{
 			WWPROFILE( "Message Window" );
-			if (CombatManager::Get_Message_Window () != nullptr) {
+			if (CombatManager::Get_Message_Window () != nullptr && !RenderCaptureClass::Overlays_Hidden ()) {
 				CombatManager::Get_Message_Window ()->Render();
 			}
 		}

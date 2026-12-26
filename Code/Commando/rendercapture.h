@@ -46,6 +46,9 @@ public:
 
 	static bool	Is_Enabled(void);
 	static bool	Is_Playing(void);	// --capture-play: real time and real focus
+	// OPENW3D_CAPTURE_SEQUENCE_VIEW (live-check): the camera is at the view; no score lists, timer or messages either,
+	// so frames of different game times differ only in the world.
+	static bool	Overlays_Hidden(void);
 
 	// Call once per main-loop frame, after game logic and before rendering.
 	static void	Think(void);

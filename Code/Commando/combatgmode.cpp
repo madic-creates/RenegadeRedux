@@ -1439,6 +1439,9 @@ void 	CombatGameModeClass::Render()
 		}
    }
 
+	if (RenderCaptureClass::Overlays_Hidden()) {
+		return;		// live-check captures: the world only
+	}
 	MultiHUDClass::Render();
 	cBandwidthGraph::Render();
 	Render2DClass::Begin_UI_Scale();	// the score lists grow with the HUD

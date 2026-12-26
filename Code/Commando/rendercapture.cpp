@@ -718,6 +718,8 @@ void Spawn_Test_Effects(void)
 ** OPENW3D_TEST_OPTION_REPEAT="<count> <every>": after that first change, they flip back and forth 'count' times,
 ** every 'every' frames (leak runs).
 */
+static bool SequenceViewSet = false;
+
 static void Update_Test_Option(int frame)
 {
 	if (frame == 2 && getenv("OPENW3D_CAPTURE_SEQUENCE_VIEW") != nullptr && !ViewsFile.empty() && Load_Views_File() &&
@@ -727,6 +729,7 @@ static void Update_Test_Option(int frame)
 		Matrix3D tm(true);
 		tm.Look_At(Views[0].Eye, Views[0].Target, 0.0f);
 		COMBAT_CAMERA->Set_Capture_Override(tm);
+		SequenceViewSet = true;
 		Manifest.push_back("sequence view " + Views[0].Name);
 	}
 	static const char *spec = getenv("OPENW3D_TEST_OPTION");
@@ -1066,6 +1069,11 @@ int RenderCaptureClass::Parse_Argument(int argc, char *argv[], int i)
 	return 0;
 }
 
+
+bool RenderCaptureClass::Overlays_Hidden(void)
+{
+	return SequenceViewSet;
+}
 
 bool RenderCaptureClass::Is_Enabled(void)
 {
