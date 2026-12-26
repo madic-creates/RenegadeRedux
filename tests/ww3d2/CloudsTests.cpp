@@ -61,6 +61,27 @@ int main()
 	Cloud_Light(white_sun, 0.8f, sky, lit, shade);
 	Check(Luma(lit) > Luma(shade) * 1.2f, "day: lit side clearly brighter");
 
+	// By day the shade side is clearly darker and greyer than the sky around it, so the clouds read as clouds and do
+	// not melt into a bright sunset sky (td-eb0c65: pale, washed-out clouds).
+	Cloud_Light(orange_sun, 0.3f, sky, lit, shade);
+	Check(Luma(shade) < Luma(sky) * 0.6f, "day: shade side clearly darker than the sky");
+	const float sky_spread = sky[0] - sky[2], shade_spread = shade[0] - shade[2];
+	Check(shade_spread / Luma(shade) < 0.85f * sky_spread / Luma(sky), "day: shade side greyer than the sky");
+	// At night it stays the sky colour (no grey pattern on the night dome).
+	Cloud_Light(orange_sun, -0.1f, sky, lit, shade);
+	Check(shade[0] == sky[0] && shade[2] == sky[2], "night: shade side is the sky colour");
+
+	// The engine's sky draws: first cloud picture, sun's halo, second cloud picture, sun's disc.
+	Check(Cloud_Sky_Draw(0, true, false) == CloudSkyDraw::KEEP, "not a sky draw: kept");
+	Check(Cloud_Sky_Draw(2, false, false) == CloudSkyDraw::SUN, "the sun's disc");
+	Check(Cloud_Sky_Draw(2, true, true) == CloudSkyDraw::SUN, "the sun's disc, also at night");
+	// By day the first picture becomes the clear sky (under the halo, which then still glows), the second the clouds.
+	Check(Cloud_Sky_Draw(1, true, false) == CloudSkyDraw::CLEAR, "day: first picture is the clear sky");
+	Check(Cloud_Sky_Draw(1, false, false) == CloudSkyDraw::CLOUDS, "day: second picture is the clouds");
+	// At night the first is left out, so the dome and its stars show between the clouds.
+	Check(Cloud_Sky_Draw(1, true, true) == CloudSkyDraw::SKIP, "night: first picture left out");
+	Check(Cloud_Sky_Draw(1, false, true) == CloudSkyDraw::CLOUDS, "night: second picture is the clouds");
+
 	// Night: sparser clouds; by day the level's cover is kept.
 	Check(Cloud_Cover(0.6f, false) == 0.6f, "day: cover kept");
 	Check(Cloud_Cover(0.6f, true) < 0.6f, "night: sparser");

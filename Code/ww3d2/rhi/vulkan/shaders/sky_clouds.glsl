@@ -1,6 +1,7 @@
 // Clouds in the sky (vk_weather.cpp): drawn instead of the game's two scrolling cloud pictures, on the same flat dome,
 // with the sky colours, cloud cover and gloominess of the level.
-// fall[0] = 7, cover, gloominess, time (s); fall[1] = how far the air has moved (m), z: 1 = moonlight, w: noise seed;
+// fall[0] = 7, cover, gloominess, time (s); fall[1] = how far the air has moved (m), z: 0 = clouds by day, 1 = clouds by
+// moonlight, 2 = the clear sky between them (the first of the two draws, under the sun's halo), w: noise seed;
 // fall[2] = colour of the horizon; tfactor = colour of cloud the sun reaches, particle_ambient = cloud in its own shade
 // (vk_clouds.h Cloud_Light: the sun's colour on the lit side, the sky's on the shaded one; both the sky's at night);
 // bump_matrix[0] = the clear sky towards the sun, bump_matrix[1] = away from it (the old cloud pictures' tints).
@@ -8,6 +9,11 @@
 #include "clouds.glsl"
 
 const float CLOUD_GAP_FILL = 0.9;		// how much of the dome the clear-sky colour covers between the clouds
+const float CLOUD_STEP_FILTER = 1.0;	// share of a step's length along the view that the noise is filtered over
+const float CLOUD_JITTER = 0.2;			// per-pixel shift of the steps' start, in steps
+const float CLOUD_EDGE = 0.28;
+const float CLOUD_SELF_SHADE = 2.0;		// how fast the sun's light dims through the cloud above a step
+const float CLOUD_BASE_LIT = 0.3;		// how much sun a cloud's thick base gets, seen from below			// width of the band of the field over which a cloud's edge rises to full density
 
 vec4 Sky_Clouds(void)
 {
@@ -18,9 +24,19 @@ vec4 Sky_Clouds(void)
 	if (dir.z <= 0.0 || cover <= 0.001) {
 		return vec4(0.0);
 	}
+	vec3 to_sun = particle_sun.w > 0.5 ? particle_sun.xyz : vec3(0.3, 0.3, 0.9);
+	float toward = dot(dir, to_sun);
+	if (fall[1].z > 1.5) {
+		// The clear sky, by day: the dome alone is a flat grey-blue that the old cloud pictures tinted; without them it would
+		// show as grey-blue blotches on an orange sky. Drawn in place of the first picture, so the sun's halo, which the
+		// engine draws next, still glows through (drawn over by the clouds, it was washed out).
+		vec3 clear = mix(bump_matrix[1].rgb, bump_matrix[0].rgb, clamp(toward * 0.5 + 0.5, 0.0, 1.0));
+		float gap = CLOUD_GAP_FILL * smoothstep(0.0, 0.15, cover);
+		clear = mix(fall[2].rgb, clear, smoothstep(0.02, 0.30, dir.z) * 0.75 + 0.25 * smoothstep(0.0, 0.10, dir.z));		// (the haze at the horizon, as the clouds below)
+		return vec4(max(clear, vec3(0.0)), clamp(gap * smoothstep(0.012, 0.13, dir.z), 0.0, 1.0));
+	}
 	vec2 moved = fall[1].xy;
 	bool moon = fall[1].z > 0.5;
-	vec3 to_sun = particle_sun.w > 0.5 ? particle_sun.xyz : vec3(0.3, 0.3, 0.9);
 	vec2 slant = Cloud_Slant(to_sun);
 	float threshold = Cloud_Threshold(cover);
 	float up = sqrt(dir.z * dir.z + 0.0035);		// the layer bends down to the horizon
@@ -28,13 +44,12 @@ vec4 Sky_Clouds(void)
 	vec2 along = dir.xy / up;
 	float pixel = 2.0 / max(abs(proj[1][1]) * float(stage_misc[1].w), 1.0);		// radians
 
-	float toward = dot(dir, to_sun);
 	// Lit side: brighter still looking towards the sun (light scattered forward). Shade side: the sky's colour, a little of
 	// the horizon's (no grey-blue blotches on an orange sky). An overcast sky lights both alike.
 	vec3 lit = tfactor.rgb, shade = particle_ambient.rgb;
 	vec3 bright = lit * (0.88 + 0.18 * clamp(toward, 0.0, 1.0)) * (1.0 - 0.05 * gloom);
 	bright = mix(bright, mix(shade, lit, 0.5), 0.6 * gloom * smoothstep(0.5, 1.0, cover));
-	vec3 dark = mix(shade * mix(0.92, 1.0, gloom), fall[2].rgb, 0.2);
+	vec3 dark = mix(shade * mix(0.92, 1.0, gloom), fall[2].rgb, 0.08);
 
 	float closed = smoothstep(0.6, 1.0, cover);
 
@@ -43,7 +58,7 @@ vec4 Sky_Clouds(void)
 	// at the cloud edges (the noise of interleaved gradient noise that the upscaler does not average away on the sky).
 	const int STEPS = 9;
 	float dither = fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * fall[1].w, vec2(0.06711056, 0.00583715))));
-	float start = 0.5 + (dither - 0.5) * 0.5;
+	float start = 0.5 + (dither - 0.5) * CLOUD_JITTER;
 	float stride = CLOUD_THICK / float(STEPS);
 	float path = min(1.0 / up, 4.0) * stride;
 	float transmit = 1.0;
@@ -52,10 +67,12 @@ vec4 Sky_Clouds(void)
 		float h = (float(i) + start) / float(STEPS);
 		float away = below + h * CLOUD_THICK;
 		vec2 q = eye.xy + along * away - moved;
-		float footprint = max(away / up * pixel / up, stride * length(along) * 0.15);
+		// The noise is filtered over what a step covers along the view, not only over the pixel: with 9 steps through the
+		// layer, finer grain than a step's length showed again in every step, shifted, as horizontal echoes (streaks).
+		float footprint = max(away / up * pixel / up, stride * length(along) * CLOUD_STEP_FILTER);
 		float field = Cloud_Field(q, h * CLOUD_THICK, time, footprint, 1.0) - threshold;
 		// A soft edge: density rises over a wide band of the field, smoothly, so the outlines are not hard and noisy.
-		float density = smoothstep(0.0, 0.42, field - h * h * 0.55) * smoothstep(0.0, 0.12, h);
+		float density = smoothstep(0.0, CLOUD_EDGE, field - h * h * 0.55) * smoothstep(0.0, 0.12, h);
 		if (density <= 0.0) {
 			continue;
 		}
@@ -71,7 +88,10 @@ vec4 Sky_Clouds(void)
 				between += clamp((f - hk * hk * 0.55) / 0.26, 0.0, 1.0) * float(2 * k - 1) * 14.0;
 			}
 		}
-		float sunlit = exp(-between * 0.035) * 0.75 + exp(-between * 0.009) * 0.25;
+		float sunlit = exp(-between * 0.035 * CLOUD_SELF_SHADE) * 0.75 + exp(-between * 0.009 * CLOUD_SELF_SHADE) * 0.25;
+		// Seen from below, a cloud's base lies in its own shade (the sun reaches the flanks and the tops): dark bellies,
+		// lit edges, so that the clouds stand out against a bright sky instead of melting into it.
+		sunlit *= mix(CLOUD_BASE_LIT, 1.0, smoothstep(0.0, 0.7, h) * (1.0 - smoothstep(0.1, 0.6, field)));
 		sunlit *= 1.0 - 0.75 * gloom * smoothstep(0.5, 1.0, cover);
 		// From below, thick cloud is darker than thin cloud.
 		float thin = exp(-max(field - 0.10, 0.0) * 1.7);
@@ -103,12 +123,7 @@ vec4 Sky_Clouds(void)
 	light += mix(bright, fall[2].rgb, 0.25) * veil * transmit;
 	alpha += veil * transmit;
 
-	// The gaps: by day the clear sky of the level (the dome alone is a flat grey-blue that the old cloud pictures tinted;
-	// without them the gaps would be grey-blue blotches on an orange sky). At night the dome and its stars show through.
-	vec3 clear = mix(bump_matrix[1].rgb, bump_matrix[0].rgb, clamp(toward * 0.5 + 0.5, 0.0, 1.0));
-	float gap = (1.0 - alpha) * CLOUD_GAP_FILL * smoothstep(0.0, 0.15, cover) * (1.0 - fall[1].z);
-	light += clear * gap;
-	alpha += gap;
+	// (The gaps: the clear sky of the first draw above, and at night the dome and its stars.)
 
 	// Into the haze at the horizon.
 	vec3 color = alpha > 1e-4 ? light / alpha : bright;

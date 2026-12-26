@@ -336,32 +336,30 @@ float Device::GetSunThroughClouds(const float *eye) const
 }
 
 /*
-** A draw of the engine's sky: 0 nothing special, 1 leave it out, 2 the clouds, 3 the sun's disc (dimmed by the clouds).
+** A draw of the engine's sky (vk_clouds.h CloudSkyDraw): 0 nothing special, 1 leave it out, 2 the clouds, 3 the sun's disc
+** (dimmed by the clouds), 4 the clear sky between the clouds (by day, in place of the first cloud picture).
 */
 int Device::Weather_Sky_Draw(const Texture *texture)
 {
 	if (!CloudsOn || !WeatherValid || CloudNoise.View == VK_NULL_HANDLE || texture->Sky == 0 || !World_Redirect()) {
 		return 0;
 	}
-	if (texture->Sky == 2) {
-		return 3;
-	}
-	if (CloudDrawFrame != FrameNumber) {
+	const bool first_layer = texture->Sky != 2 && CloudDrawFrame != FrameNumber;
+	if (first_layer) {
 		CloudDrawFrame = FrameNumber;
-		return 1;
 	}
-	return 2;
+	return int(Cloud_Sky_Draw(texture->Sky, first_layer, Weather.night));
 }
 
 void Device::Weather_Sky_Constants(int kind, const float eye[3], float fall[12], float toward[4], float away[4], float clear[8]) const
 {
-	if (kind == 3) {
+	if (kind == int(CloudSkyDraw::SUN)) {
 		fall[0] = 8.0f;
 		fall[1] = GetSunThroughClouds(eye);
 		return;
 	}
 	const float first[4] = { 7.0f, Weather.cloud_cover, Weather.cloud_gloom, Weather.cloud_time };
-	const float second[4] = { Weather.cloud_offset[0], Weather.cloud_offset[1], Weather.night ? 1.0f : 0.0f,
+	const float second[4] = { Weather.cloud_offset[0], Weather.cloud_offset[1], kind == int(CloudSkyDraw::CLEAR) ? 2.0f : Weather.night ? 1.0f : 0.0f,
 		Temporal_Active() ? float(RtFrameCounter & 63) : 0.0f };
 	memcpy(fall, first, sizeof(first));
 	memcpy(fall + 4, second, sizeof(second));

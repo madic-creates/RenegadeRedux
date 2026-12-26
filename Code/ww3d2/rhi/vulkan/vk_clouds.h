@@ -25,7 +25,9 @@ constexpr bool Cloud_Shadows_On(bool clouds_on, bool has_ray_query)
 // islands/islands_sky_sun and islands_gdi_ref: below 0.6 the clouds still read as grey on the orange sky.
 constexpr float CLOUD_SUN_SHARE = 0.75f;
 // How much the shade side loses against the sky by day (the cloud blocks part of the sky above it).
-constexpr float CLOUD_SHADE_DIM = 0.30f;
+constexpr float CLOUD_SHADE_DIM = 0.55f;
+// How much of its colour the shade side loses by day (greyer than the sky around it: a cloud that reads as a cloud).
+constexpr float CLOUD_SHADE_GREY = 0.35f;
 // The sun's light that bounces into the shade side.
 constexpr float CLOUD_SHADE_BOUNCE = 0.08f;
 // Night levels (moonlight): fewer clouds, so the dark dome is not covered by a busy pattern (field/field_sky).
@@ -57,6 +59,31 @@ inline void Cloud_Light(const float sun_color[3], float sun_elevation, const flo
 		out_lit[k] = air * (1.0f - CLOUD_SUN_SHARE * day) + sun * CLOUD_SUN_SHARE * day;
 		out_shade[k] = air * (1.0f - CLOUD_SHADE_DIM * day) + sun * CLOUD_SHADE_BOUNCE * day;
 	}
+	const float grey = (0.299f * out_shade[0] + 0.587f * out_shade[1] + 0.114f * out_shade[2]) * CLOUD_SHADE_GREY * day;
+	for (int k = 0; k < 3; ++k) {
+		out_shade[k] = out_shade[k] * (1.0f - CLOUD_SHADE_GREY * day) + grey;
+	}
+}
+
+// The engine's sky draws, in its order (Combat/backgroundmgr.cpp SkyClass::Render): the first cloud picture, the sun's
+// halo, the second cloud picture, the sun's disc. What each becomes with the clouds on.
+enum class CloudSkyDraw {
+	KEEP = 0,		// not a sky draw of the clouds: as the engine draws it
+	SKIP = 1,		// left out
+	CLOUDS = 2,		// the cloud layer (sky_clouds.glsl)
+	SUN = 3,		// the sun's disc, dimmed by the clouds in front of it
+	CLEAR = 4,		// the clear sky between the clouds, under the sun's halo (sky_clouds.glsl, mode 2)
+};
+
+// sky_kind: Texture::Sky (1 cloud picture, 2 the sun's disc); first_layer: the first cloud picture of this frame.
+// By day the first picture becomes the clear sky, so that the halo drawn after it still glows through; at night it is
+// left out (the dome and its stars show between the clouds).
+constexpr CloudSkyDraw Cloud_Sky_Draw(int sky_kind, bool first_layer, bool night)
+{
+	return sky_kind == 0 ? CloudSkyDraw::KEEP
+		: sky_kind == 2 ? CloudSkyDraw::SUN
+		: !first_layer ? CloudSkyDraw::CLOUDS
+		: night ? CloudSkyDraw::SKIP : CloudSkyDraw::CLEAR;
 }
 
 // The level's cloud cover as drawn: sparser at night.
