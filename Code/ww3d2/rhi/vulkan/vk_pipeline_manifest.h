@@ -1,0 +1,216 @@
+/*
+** Command & Conquer Renegade(tm)
+** Copyright 2026 OpenW3D Contributors.
+**
+** This program is free software: you can redistribute it and/or modify
+** it under the terms of the GNU General Public License as published by
+** the Free Software Foundation, either version 3 of the License, or
+** (at your option) any later version.
+**
+** This program is distributed in the hope that it will be useful,
+** but WITHOUT ANY WARRANTY; without even the implied warranty of
+** MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+** GNU General Public License for more details.
+**
+** You should have received a copy of the GNU General Public License
+** along with this program.  If not, see <http://www.gnu.org/licenses/>.
+*/
+
+/*
+** Pipeline manifest: the state descriptions of the graphics pipelines the player's sessions built, saved as text next
+** to the pipeline cache (vk_pipeline_manifest.txt). At the next level load worker threads build them all into the
+** VkPipelineCache, so a draw that needs one later finds it there instead of compiling it on the spot (~100-400 ms
+** each with a cold cache). Unlike the cache data, the manifest survives a driver or GPU change and a game update.
+**
+** An entry is a kind ("ffp", "traces", ...) plus a list of numbers that fully describe that kind's pipeline. Bump
+** PIPELINE_MANIFEST_VERSION whenever the meaning of any kind's numbers changes: a manifest of another version is
+** dropped whole. Header-only and free of Vulkan headers, so it is testable without the renderer
+** (tests/ww3d2/PipelineManifestTests.cpp).
+*/
+
+#pragma once
+
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+#include <vector>
+
+namespace vkrhi {
+
+static const unsigned PIPELINE_MANIFEST_VERSION = 1;
+
+struct PipelineManifestEntry
+{
+	std::string Kind;
+	std::vector<uint32_t> Params;
+
+	bool operator==(const PipelineManifestEntry &other) const { return Kind == other.Kind && Params == other.Params; }
+};
+
+class PipelineManifest
+{
+public:
+	static const unsigned MAX_ENTRIES = 1024;	// a session builds 1 to ~50; this is many maps and settings
+
+	const std::vector<PipelineManifestEntry> &Entries() const { return List; }
+	bool Dirty() const { return Changed; }
+	void Clear_Dirty() { Changed = false; }
+
+	// True if the entry was new (and fit under MAX_ENTRIES).
+	bool Add(const PipelineManifestEntry &entry)
+	{
+		for (const PipelineManifestEntry &known : List) {
+			if (known == entry) {
+				return false;
+			}
+		}
+		if (List.size() >= MAX_ENTRIES) {
+			return false;
+		}
+		List.push_back(entry);
+		Changed = true;
+		return true;
+	}
+
+	std::string Format() const
+	{
+		char line[64];
+		snprintf(line, sizeof(line), "OpenW3D pipeline manifest %u\n", PIPELINE_MANIFEST_VERSION);
+		std::string text = line;
+		for (const PipelineManifestEntry &entry : List) {
+			text += entry.Kind;
+			for (uint32_t value : entry.Params) {
+				snprintf(line, sizeof(line), " %x", (unsigned)value);
+				text += line;
+			}
+			text += '\n';
+		}
+		return text;
+	}
+
+	// Replaces the entries with those of 'text'. False (and empty) without the header of this version; malformed
+	// lines are skipped.
+	bool Parse(const std::string &text)
+	{
+		List.clear();
+		Changed = false;
+		std::vector<std::string> lines;
+		size_t start = 0;
+		while (start < text.size()) {
+			size_t end = text.find('\n', start);
+			if (end == std::string::npos) end = text.size();
+			std::string line = text.substr(start, end - start);
+			if (!line.empty() && line.back() == '\r') line.pop_back();
+			lines.push_back(line);
+			start = end + 1;
+		}
+		char header[64];
+		snprintf(header, sizeof(header), "OpenW3D pipeline manifest %u", PIPELINE_MANIFEST_VERSION);
+		if (lines.empty() || lines[0] != header) {
+			return false;
+		}
+		for (size_t i = 1; i < lines.size(); ++i) {
+			PipelineManifestEntry entry;
+			if (Parse_Line(lines[i], entry)) {
+				Add(entry);
+			}
+		}
+		Changed = false;
+		return true;
+	}
+
+private:
+	static bool Parse_Line(const std::string &line, PipelineManifestEntry &entry)
+	{
+		size_t pos = line.find(' ');
+		entry.Kind = line.substr(0, pos);
+		if (entry.Kind.empty()) {
+			return false;
+		}
+		for (char c : entry.Kind) {
+			if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_')) return false;
+		}
+		while (pos != std::string::npos && pos < line.size()) {
+			const size_t begin = pos + 1;
+			pos = line.find(' ', begin);
+			const std::string word = line.substr(begin, pos == std::string::npos ? std::string::npos : pos - begin);
+			if (word.empty() || word.size() > 8) return false;
+			char *end = nullptr;
+			const unsigned long value = strtoul(word.c_str(), &end, 16);
+			if (end == nullptr || *end != '\0') return false;
+			entry.Params.push_back(uint32_t(value));
+		}
+		return !entry.Params.empty();
+	}
+
+	std::vector<PipelineManifestEntry> List;
+	bool Changed = false;
+};
+
+/*
+** What Device::Get_Pipeline (vk_draw.cpp) builds an FFP pipeline from: the state Vulkan cannot change dynamically.
+** The draw path and the prebuild both build from this, so a prebuilt pipeline matches the live one in the cache.
+*/
+struct FfpPipelineDesc
+{
+	uint32_t Fvf;
+	uint32_t Stride;
+	uint32_t Type;			// D3DPRIMITIVETYPE
+	uint32_t Blend;			// alpha blending on; the three below are 0 when off
+	uint32_t SrcBlend;
+	uint32_t DestBlend;
+	uint32_t BlendOp;
+	uint32_t ColorWrite;	// D3DRS_COLORWRITEENABLE
+	uint32_t FillMode;
+	uint32_t ColorFormat;	// VkFormat of the colour target
+	uint32_t DepthFormat;	// VkFormat of the depth target, 0 without one
+	uint32_t DepthStencil;	// the depth target has a stencil aspect
+	uint32_t Flags;			// FFP_* below
+
+	static const unsigned FIELD_COUNT = 13;
+};
+
+enum : uint32_t {
+	FFP_OBJECT_MOTION = 1,		// motion vector and reactive attachments
+	FFP_WRITES_MOTION = 2,
+	FFP_REACTIVE_SHIFT = 2,		// 3 bits of reactive mode
+	FFP_VERTEX_MOTION = 32,
+	FFP_PN = 64,				// tessellated (smooth silhouettes)
+	FFP_PARTICLE_LIT = 128,
+	FFP_ROCK = 256,
+	FFP_LEAN = 512,
+	FFP_SHADOW_MAPS = 1024,
+};
+
+inline uint64_t Ffp_Pipeline_Key(const FfpPipelineDesc &desc)
+{
+	const uint32_t *fields = &desc.Fvf;
+	uint64_t h = 0;
+	for (unsigned i = 0; i < FfpPipelineDesc::FIELD_COUNT; ++i) {
+		h ^= fields[i] + 0x9E3779B97F4A7C15ull + (h << 6) + (h >> 2);
+	}
+	return h;
+}
+
+inline PipelineManifestEntry Ffp_Manifest_Entry(const FfpPipelineDesc &desc)
+{
+	PipelineManifestEntry entry;
+	entry.Kind = "ffp";
+	entry.Params.assign(&desc.Fvf, &desc.Fvf + FfpPipelineDesc::FIELD_COUNT);
+	return entry;
+}
+
+inline bool Ffp_From_Manifest_Entry(const PipelineManifestEntry &entry, FfpPipelineDesc &desc)
+{
+	if (entry.Kind != "ffp" || entry.Params.size() != FfpPipelineDesc::FIELD_COUNT) {
+		return false;
+	}
+	uint32_t *fields = &desc.Fvf;
+	for (unsigned i = 0; i < FfpPipelineDesc::FIELD_COUNT; ++i) {
+		fields[i] = entry.Params[i];
+	}
+	return true;
+}
+
+} // namespace vkrhi
