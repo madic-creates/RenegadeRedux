@@ -718,8 +718,22 @@ void Spawn_Test_Effects(void)
 ** options screen sets them (LiveOptions::Set_Option) and applied (LiveOptions::Request_Apply).
 ** OPENW3D_TEST_OPTION_REPEAT="<count> <every>": after that first change, they flip back and forth 'count' times,
 ** every 'every' frames (leak runs).
+** OPENW3D_TEST_OPTION_THEN="<frame> <IniKey>=<value>[,...]": one more change at a later frame (two applies in a row, e.g.
+** Filmic on while HDR is off, then HDR on). Setting a value an option already has changes nothing (apply skipped).
 */
 static bool SequenceViewSet = false;
+
+static void Update_Test_Option_Then(int frame)
+{
+	static const char *spec = getenv("OPENW3D_TEST_OPTION_THEN");
+	int at = 0, used = 0;
+	if (spec == nullptr || sscanf(spec, "%d %n", &at, &used) < 1 || used == 0 || frame != at) {
+		return;
+	}
+	LiveOptions::Set_Options_From_Text(spec + used);
+	LiveOptions::Request_Apply();
+	Manifest.push_back("option " + std::string(spec + used) + " at " + std::to_string(frame));
+}
 
 static void Update_Test_Option(int frame)
 {
@@ -733,6 +747,7 @@ static void Update_Test_Option(int frame)
 		SequenceViewSet = true;
 		Manifest.push_back("sequence view " + Views[0].Name);
 	}
+	Update_Test_Option_Then(frame);
 	static const char *spec = getenv("OPENW3D_TEST_OPTION");
 	int at = 0, used = 0;
 	if (spec == nullptr || sscanf(spec, "%d %n", &at, &used) < 1 || used == 0) {
