@@ -777,6 +777,8 @@ VU-08 (screen-space AO, `docs/RHI_DESIGN.md` "Screen-space AO without ray tracin
 
 VU-09 (RT water, `docs/RHI_DESIGN.md` "RT water by default") only flips the default of the existing Water option. On Islands at `beach_n` the cost is +0.34 ms: the `water+reflections` pass takes 0.14 ms, and CPU in draws rises by 0.36 ms (2.07 vs 1.71 ms/frame) while the fence wait drops by 0.29 ms, so the frame becomes partly CPU-bound. The CPU part is most likely the waterfall test in `Device::Draw*` (`vk_draw.cpp`, part of the Water option), which hashes every world draw once a level has waterfalls; a follow-up issue looks at it. Field has no water at the spawn: no water pass, frame time within noise. The off runs add `--water off`. An earlier measurement of the same switch (row "Water on (off in the INI)" above) gave +0.33 ms. Runs `td-38ee02_vu09_<islands|field>_<on|off>`, copies in `~/renegade-captures/td-38ee02/bench/`.
 
+Sharpening (`docs/RHI_DESIGN.md` "Sharpening: Clarity and CAS") is three compute passes at the output resolution (3440 x 1440 here, after DLSS): two half-resolution 15-tap luma blurs and the full-resolution Clarity + CAS pass. Its own profile row `sharpen` (marks around the pass) gives 0.34 ms on both maps; the frame time moves by +0.13 ms Islands and +0.06 ms Field, so part of it overlaps. The first version, which computed the Clarity of all nine CAS taps per pixel, cost 0.50 ms (frame +0.52 / +0.45); the shipped one computes each pixel's Clarity once per 8 x 8 group in shared memory, with bit-identical output. Slightly above the 0.3 ms target; the blur passes are the next place to save if needed. The off runs add `--sharpen off`. Runs `td-b71271_<islands|field>_<on2|off>` (first version `_on`), copies in `~/renegade-captures/td-b71271/bench/`.
+
 | Item | Toggle (default) | Islands ms | Field ms | Running total Islands / Field | Date | Build |
 |---|---|---:|---:|---|---|---|
 | VU-18 filmic tone mapping and grading (needs HDR) | `--filmic` (on) | 0.00 (2.49 on / 2.50 off, -0.01, noise) | 0.00 (2.69 / 2.68, +0.00) | 0.00 / 0.00 | 2026-12-25 | `1f787f7a` |
@@ -791,6 +793,7 @@ VU-09 (RT water, `docs/RHI_DESIGN.md` "RT water by default") only flips the defa
 | VU-07 cascaded sun shadow maps (only without ray queries; RT sun shadows win); **non-RT only, not counted** | `--shadow-maps` (on) | 0.10 (3.01 on / 2.90 off, `OPENW3D_RT=0`) | 0.21 (3.30 / 3.09, `OPENW3D_RT=0`) | 1.42 / 2.98 (unchanged) | 2026-12-26 | `943f34f4` |
 | VU-08 screen-space AO (only without the RT AO; needs HDR); **non-RT only, not counted** | `--ssao` (on) | 0.10 (3.11 on / 3.01 off, `OPENW3D_RT=0`) | 0.37 (3.67 / 3.30, `OPENW3D_RT=0`) | 1.42 / 2.98 (unchanged) | 2026-12-26 | `778afc1e` |
 | VU-09 RT water, waterfalls and wet ground (needs ray queries) | `--water` (on, was off) | 0.34 (4.43 on / 4.09 off; water+reflections 0.14, CPU in draws 2.07 vs 1.71) | 0.00 (5.67 / 5.74, -0.07, noise; no water at the spawn) | 1.76 / 2.98 | 2026-12-26 | `6c67d7de` |
+| Sharpening: Clarity + CAS after the upscaler (also without RT, HDR on or off) | `--sharpen` (on), `SharpenStrength` 45, `ClarityStrength` 40 | 0.34 (pass `sharpen` 0.34; frame 5.77 on / 5.64 off) | 0.34 (pass 0.34; 5.80 / 5.74) | 2.10 / 3.32 | 2026-12-26 | `4b5a105f` + tiled `sharpen.comp` |
 
 ## BLAS batch at level start (2026-12-26)
 
