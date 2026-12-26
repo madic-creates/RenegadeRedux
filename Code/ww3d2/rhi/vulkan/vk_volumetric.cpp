@@ -24,7 +24,7 @@
 ** ray is marched through a thin medium derived from the level's fog; each sample gathers the sun (one
 ** shadow ray: light shafts) and one of the level's lights from the light grid (one shadow ray: halos
 ** around lamps), with a Henyey-Greenstein phase. The result (scene x transmittance + in-scatter) is
-** written to RtOutput and copied over SceneColor. Between the two a resolve run blends the march into a history
+** written straight into SceneColor (Rt_In_Place), else to RtOutput and copied over it. Between the two a resolve run blends the march into a history
 ** reprojected from the last frame (RtFogHistory, vk_volumetric_quality.h Fog_History_Weight): the one lamp picked per
 ** stretch made halos noisy. With the history (default) or a temporal upscaler the march offset and the shadow ray noise
 ** change every frame; with neither they stay fixed (OPENW3D_VOLUMETRIC_TEMPORAL=0 turns the history off).
@@ -137,7 +137,7 @@ bool Device::Rt_Ensure_Fog_History(GpuImage &image)
 
 /*
 ** rt_volumetric   runs (sun.w = sun valid + 2 x run): 0 march -> RtFogHalf; 2 / 3 resolve with / without a history ->
-**                 RtFogHistory; 1 upsample + composite -> RtOutput, copied over the world image.
+**                 RtFogHistory; 1 upsample + composite -> the world image (in place, else RtOutput and a copy).
 ** params: x = extinction per metre, y = in-scatter strength, z = fog colour (raw D3DCOLOR bits),
 **         w = max march distance (sky pixels march this far; surfaces beyond it are clamped).
 ** Resolve: inverse_vp = this frame's clip -> last frame's clip, params = column 4 of this frame's inverse view-projection
@@ -192,9 +192,14 @@ void Device::Rt_Volumetric_Pass(VkCommandBuffer cmd)
 		RtFogHistoryValid = false;
 	}
 	constants.sun[3] += 2.0f;
-	Rt_Dispatch(cmd, RtVolumetricPipeline, &constants, RtOutput, SceneColor, *fog);
-	Copy_Image(cmd, RtOutput, SceneColor);
-	Barrier_All(cmd);
+	// The upsample reads the world image only at the pixel it writes: straight into it where it is a storage image.
+	if (Rt_In_Place()) {
+		Rt_Dispatch(cmd, RtVolumetricPipeline, &constants, SceneColor, SceneColor, *fog);
+	} else {
+		Rt_Dispatch(cmd, RtVolumetricPipeline, &constants, RtOutput, SceneColor, *fog);
+		Copy_Image(cmd, RtOutput, SceneColor);
+		Barrier_All(cmd);
+	}
 	VolumetricInFrame = true;		// the aerial haze stays off this frame (vk_haze.cpp)
 }
 

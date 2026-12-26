@@ -155,4 +155,23 @@ inline bool Fog_History_Match(float stored_depth, float expected_depth)
 	return difference <= expected_depth * FOG_HISTORY_DEPTH_TOLERANCE + 0.1f;
 }
 
+// The upsample (rt_volumetric.comp apply_fog) compares the view distance of the pixel with those of its 9 half-resolution taps.
+// Each tap's distance is its view depth (1 / inv_w, inv_w = row 4 of the inverse view-projection . clip, one dot product) times
+// the pixel's own distance per unit view depth: within 2 pixels the ray length barely changes, far under the weight's 5 %
+// tolerance, and it saves a full inverse view-projection, a divide and a square root per tap.
+inline float Fog_Ray_Scale(float distance, float inv_w)
+{
+	return distance * inv_w;
+}
+
+// A tap's view distance, clamped to the march's max distance; sky (depth 1) is the max distance.
+inline float Fog_Tap_Distance(float depth, float inv_w, float ray_scale, float max_distance)
+{
+	if (depth >= 1.0f) {
+		return max_distance;
+	}
+	const float distance = ray_scale / (inv_w > 1e-9f ? inv_w : 1e-9f);
+	return distance < max_distance ? distance : max_distance;
+}
+
 } // namespace vkrhi

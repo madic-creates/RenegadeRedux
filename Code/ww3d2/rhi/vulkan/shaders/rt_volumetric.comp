@@ -29,7 +29,8 @@
 // Runs (pc.sun.w = sun valid + 2 x run):
 //   0 march    one sample per 2 x 2 pixels -> result's top left quarter (rgb in-scatter, a transmittance)
 //   2, 3       resolve with / without a history (resolve_fog): the march blended into last frame's fog, reprojected
-//   1 apply    upsample (half_fog: the march or the resolved history) and composite -> result, a = 1
+//   1 apply    upsample (half_fog: the march or the resolved history) and composite -> result (may be scene_color itself:
+//              only the pixel written is read), a = 1
 //   scene_color (binding 3)   the world image (SceneColor); in the resolve last frame's history
 //   result      (binding 2)   see the runs
 
@@ -169,7 +170,16 @@ void apply_fog(ivec2 p)
 	vec4 color = texelFetch(scene_color, p, 0);
 	float max_distance = pc.params.w;
 	float depth = texelFetch(scene_depth, p, 0).r;
-	float here = depth >= 1.0 ? max_distance : min(length(world_at(vec2(p), depth) - pc.eye.xyz), max_distance);
+	// The taps' view distances from their view depths (one dot product each) x this pixel's distance per unit view depth
+	// (vk_volumetric_quality.h Fog_Tap_Distance; sky: along the ray at depth 0.5).
+	vec4 row_w = vec4(pc.inverse_vp[0][3], pc.inverse_vp[1][3], pc.inverse_vp[2][3], pc.inverse_vp[3][3]);
+	vec2 to_clip = vec2(2.0 / pc.render.x, -2.0 / pc.render.y);
+	vec2 clip_base = vec2(-1.0, 1.0) - pc.render.zw * to_clip;
+	vec4 clip = vec4(clip_base + vec2(p) * to_clip, depth >= 1.0 ? 0.5 : depth, 1.0);
+	vec4 h = pc.inverse_vp * clip;
+	float distance = length(h.xyz / h.w - pc.eye.xyz);
+	float ray_scale = distance * h.w;
+	float here = depth >= 1.0 ? max_distance : min(distance, max_distance);
 	ivec2 last = (ivec2(pc.render.xy) - 1) / 2;
 	vec2 at = vec2(p) * 0.5;
 	ivec2 base = ivec2(floor(at + 0.5));
@@ -179,7 +189,8 @@ void apply_fog(ivec2 p)
 	for (int k = 0; k < 9; ++k) {
 		ivec2 q = clamp(base + ivec2(k % 3 - 1, k / 3 - 1), ivec2(0), last);
 		float d = texelFetch(scene_depth, q * 2, 0).r;
-		float there = d >= 1.0 ? max_distance : min(length(world_at(vec2(q * 2), d) - pc.eye.xyz), max_distance);
+		float inv_w = dot(row_w, vec4(clip_base + vec2(q * 2) * to_clip, d, 1.0));
+		float there = d >= 1.0 ? max_distance : min(ray_scale / max(inv_w, 1e-9), max_distance);
 		vec2 off = vec2(q) - at;
 		float w = exp(-dot(off, off) * 0.9);
 		w *= exp(-abs(there - here) / (here * 0.05 + 0.1)) + 1e-4;

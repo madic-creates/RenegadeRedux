@@ -159,5 +159,42 @@ int main()
 		std::cerr << "Fog_History_Match: sky (negative depth) must match sky only\n";
 		++Failures;
 	}
+	// Upsample taps: the view distance from the tap's view depth (1 / inv_w, one dot product) times the centre pixel's distance
+	// per unit view depth, instead of a full inverse view-projection per tap. A D3D perspective (eye at the origin, looking down
+	// +z, 90 degree horizontal fov, 3440 x 1440): inverse gives h = (ndc_x / sx, ndc_y / sy, 1, (depth - a) / b), h.w = 1 / view z.
+	{
+		const float width = 3440.0f, height = 1440.0f, sx = 1.0f, sy = sx * width / height, zn = 0.5f, zf = 1000.0f;
+		const float a = zf / (zf - zn), b = -zn * zf / (zf - zn);
+		auto exact = [&](float px, float py, float depth, float &inv_w) {
+			const float nx = 2.0f * px / width - 1.0f, ny = 1.0f - 2.0f * py / height;
+			inv_w = (depth - a) / b;
+			const float x = nx / sx / inv_w, y = ny / sy / inv_w, z = 1.0f / inv_w;
+			return std::sqrt(x * x + y * y + z * z);
+		};
+		const float max_distance = 500.0f;
+		float worst = 0.0f;
+		for (float px : { 0.0f, 1000.0f, 3438.0f }) {
+			for (float py : { 0.0f, 720.0f, 1438.0f }) {
+				float centre_w;
+				const float centre = exact(px, py, 0.99f, centre_w);
+				const float scale = vkrhi::Fog_Ray_Scale(centre, centre_w);
+				for (float depth : { 0.9f, 0.99f, 0.999f }) {
+					float tap_w;
+					const float want = std::fmin(exact(px + 2.0f, py + 2.0f, depth, tap_w), max_distance);
+					const float got = vkrhi::Fog_Tap_Distance(depth, tap_w, scale, max_distance);
+					worst = std::fmax(worst, std::fabs(got - want) / want);
+				}
+			}
+		}
+		// 2 pixels away the ray length differs by well under the 5 % depth tolerance of the bilateral weight.
+		if (worst > 0.002f) {
+			std::cerr << "Fog_Tap_Distance: relative error " << worst << " 2 px from the centre, expected under 0.2 %\n";
+			++Failures;
+		}
+		if (vkrhi::Fog_Tap_Distance(1.0f, 0.0f, 1.0f, max_distance) != max_distance) {
+			std::cerr << "Fog_Tap_Distance: sky (depth 1) must be the max distance\n";
+			++Failures;
+		}
+	}
 	return Failures == 0 ? 0 : 1;
 }
