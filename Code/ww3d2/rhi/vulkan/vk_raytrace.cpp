@@ -312,7 +312,7 @@ bool Device::Rt_Create_Static_Buffer(VkDeviceSize size, VkBufferUsageFlags usage
 {
 	out = RtBuffer();
 	const VkDeviceSize bytes = std::max<VkDeviceSize>(size, 256);
-	if (!Create_Static_Buffer(bytes, usage | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, alignment, 2, out.Buffer, out.Allocation, out.Mapped)) {
+	if (!Create_Static_Buffer(bytes, usage | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, alignment, STATIC_BLAS_INPUT, out.Buffer, out.Allocation, out.Mapped)) {
 		out = RtBuffer();
 		return false;
 	}
@@ -1292,8 +1292,7 @@ void Device::Rt_End_World(VkCommandBuffer cmd)
 				continue;
 			}
 
-			// Static geometry: write-once device-local memory (staged on PCs without ReBAR, see vk_static_buffer.h).
-			// Skinned meshes get new vertices every frame and stay in mapped memory.
+			// Static geometry is counted as write-once data (Log_Static_Placement); skinned meshes, new every frame, are not.
 			RtBuffer input;
 			const VkDeviceSize input_bytes = normal_offset + normal_bytes + 16;
 			const VkBufferUsageFlags input_usage = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
@@ -1301,22 +1300,16 @@ void Device::Rt_End_World(VkCommandBuffer cmd)
 				failed(pending.Key);
 				continue;
 			}
-			uint8_t *const dst = Static_Write(input.Buffer, input.Mapped, 0, normal_offset + normal_bytes);
-			if (dst == nullptr) {
-				Rt_Destroy_Buffer(input, false);		// (no command uses it yet)
-				failed(pending.Key);
-				continue;
-			}
-			memcpy(dst, pending.Positions.data(), size_t(position_bytes));
-			memcpy(dst + index_offset, pending.Indices.data(), size_t(index_bytes));
+			memcpy(input.Mapped, pending.Positions.data(), size_t(position_bytes));
+			memcpy(input.Mapped + index_offset, pending.Indices.data(), size_t(index_bytes));
 			if (uv_bytes > 0) {
-				memcpy(dst + uv_offset, pending.Uvs.data(), size_t(uv_bytes));
+				memcpy(input.Mapped + uv_offset, pending.Uvs.data(), size_t(uv_bytes));
 			}
 			if (color_bytes > 0) {
-				memcpy(dst + color_offset, pending.Colors.data(), size_t(color_bytes));
+				memcpy(input.Mapped + color_offset, pending.Colors.data(), size_t(color_bytes));
 			}
 			if (normal_bytes > 0) {
-				memcpy(dst + normal_offset, pending.Normals.data(), size_t(normal_bytes));
+				memcpy(input.Mapped + normal_offset, pending.Normals.data(), size_t(normal_bytes));
 			}
 			vmaFlushAllocation(Allocator, input.Allocation, 0, VK_WHOLE_SIZE);
 			triangles.vertexData.deviceAddress = input.Address;

@@ -17,12 +17,12 @@
 */
 
 /*
-** Placement of write-once GPU data (grass tufts, BLAS inputs; Device::Create_Static_Buffer). The GPU reads it every
-** frame, so it belongs in device-local memory. Where all of VRAM is host-visible (ReBAR, or an integrated GPU) it is
-** written through its mapping. On a discrete GPU without ReBAR the host-visible device-local window is small (typically
-** 256 MB); data that lands there crowds out the per-frame rings, and once the window is full VMA falls back to host
-** memory, which the GPU reads over PCIe. There the data goes into plain device-local memory instead, filled by a copy
-** from staging memory in the frame's upload command buffer. Portable, no Vulkan headers (vk_draw_perf.h's bits).
+** Placement of write-once GPU data (grass tufts, tree meshes, BLAS inputs; Device::Create_Static_Buffer). It is mapped
+** and written once, then read by the GPU every frame. VMA prefers the host-visible device-local memory for it: all of
+** VRAM with Resizable BAR or on an integrated GPU, a window of typically 256 MB on a discrete GPU without ReBAR, after
+** which VMA falls back to host memory that the GPU reads over PCIe. Measured 2026-12-26 (docs/BENCHMARK.md, "Write-once
+** GPU data placement"): the data is 7-11 MB per level and host memory costs at most 0.15 ms, so it is not staged into
+** plain VRAM; the level log (Log_Static_Placement) shows where it landed. Portable, no Vulkan headers.
 */
 
 #pragma once
@@ -49,7 +49,6 @@ inline uint32_t Static_Bar_Type_Bits(const StaticMemoryType *types, uint32_t cou
 }
 
 // Whether host-visible device-local memory spans (at least half of) the largest device-local heap: ReBAR or UMA.
-// Then write-once data is written through its mapping; otherwise it is staged.
 inline bool Static_Large_Bar(const StaticMemoryType *types, uint32_t type_count, const StaticMemoryHeap *heaps, uint32_t heap_count)
 {
 	uint64_t vram = 0;
@@ -67,37 +66,11 @@ inline bool Static_Large_Bar(const StaticMemoryType *types, uint32_t type_count,
 	return false;
 }
 
-// Memory types a staged buffer may use: everything but the BAR window, unless every device-local type is in it (UMA).
-inline uint32_t Static_Staged_Type_Bits(const StaticMemoryType *types, uint32_t count)
+// OPENW3D_STATIC_MEMORY=host: write-once data avoids the host-visible device-local types and lands in host memory, a
+// proxy for a PC without ReBAR whose BAR window is full.
+inline bool Static_Memory_No_Bar(const char *value)
 {
-	const uint32_t bar = Static_Bar_Type_Bits(types, count);
-	for (uint32_t i = 0; i < count && i < 32; ++i) {
-		if ((types[i].PropertyFlags & MEMORY_DEVICE_LOCAL) != 0 && (bar & (1u << i)) == 0) {
-			return ~bar;
-		}
-	}
-	return ~0u;
-}
-
-// OPENW3D_STATIC_MEMORY: unset or "auto" = the placement above; "legacy" = mapped wherever VMA puts it (before
-// 2026-12-26); "host" = legacy without the BAR window, a proxy for a PC whose small BAR is full (host memory);
-// "nobar" = the placement above as if the BAR window were small (staged into device-local memory).
-struct StaticMemoryMode { bool Staging; bool NoBar; };
-
-inline StaticMemoryMode Static_Memory_Mode(const char *value)
-{
-	const auto is = [value](const char *name) {
-		for (int i = 0;; ++i) {
-			const char c = value[i];
-			if ((c >= 'A' && c <= 'Z' ? char(c - 'A' + 'a') : c) != name[i]) return false;
-			if (c == '\0') return true;
-		}
-	};
-	if (value == nullptr) return { true, false };
-	if (is("legacy")) return { false, false };
-	if (is("host")) return { false, true };
-	if (is("nobar")) return { true, true };
-	return { true, false };
+	return Ring_Prefer_Host(value);
 }
 
 } // namespace vkrhi

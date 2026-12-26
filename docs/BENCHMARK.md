@@ -76,6 +76,7 @@ Variations used so far: RT features with `--rt-shadows|--rt-ao|--rt-reflections|
 - `bench_x/play.log`: per-frame wall time. Use only frames with focus = 1 and combat = 1, skip the first ~60.
 - `_vulkan.log`, `perf:` lines (every 300 frames): average frame interval and where the CPU waited. A large `fence` wait means the CPU waits for the GPU (GPU-bound); frame minus fence wait is roughly the CPU's own time. The tail gives the highest use of the per-frame ring (vertices, indices, draw constants) and of the staging buffer (uploads) in those 300 frames, and how often a full one forced a mid-frame `Flush_And_Wait` (submit, then wait for the GPU). Then per frame: `draws` that copy into the ring, MB `copied` (vertices, indices, draw constants, motion, welded normals), `cpu` ms spent in `DrawIndexedPrimitive` and the part of it in the `copy`. The first line also covers everything since the start (menu, level load).
 - `_vulkan.log`, `Memory:` lines (once at startup): memory type, heap and heap budget of each frame ring and staging buffer, and whether that is device-local host-visible memory (ReBAR/BAR) or host memory. `OPENW3D_RING_MEMORY=host` forces the rings into host memory, a proxy for a PC without Resizable BAR.
+- `_vulkan.log`, `Memory: grass|trees|BLAS input ...` lines (600 frames into each level, at each level change and at exit): where the write-once data (grass tufts, tree meshes, static BLAS input) landed, plus the BAR heap budget; `OPENW3D_STATIC_MEMORY=host` forces it into host memory (see "Write-once GPU data placement").
 - `_vulkan.log`, `RT profile (ms):` lines (every 60 frames): GPU time of each ray traced pass at the render resolution in brackets (`vk_profile.cpp`), then after the total the `world raster` (all world draws, from the start of the world phase to the ray traced passes; not part of the total).
 
 ## Baseline (2026-12-24, release 0.2.0)
@@ -851,3 +852,31 @@ How long do graphics pipeline builds freeze the game when neither our pipeline c
 - **Left:** the 670 ms of menu builds at frame 4 (startup, before any level: the prebuild starts at level load by decision; td-1c9337). The first session after install is covered since the shipped default manifest (`docs/RHI_DESIGN.md`, "Shipped default pipeline manifest"): the `ad7415_*` rows use the setup's default `openw3d.ini` instead of the player's, the player's own manifest moved aside; its 194-entry prebuild takes ~10.4 s of worker CPU (2.7 s wall), longer than the loading screen, and ends a few seconds into play (frame 300-340) without a frame over 20 ms; what is not ready by the first in-game frame is built there (Field 96 ms, Canyon 329 ms; per-level order is td-61d3ed).
 - **Image check:** 8-view Field capture new vs base build (a9b09352): bit-identical (max diff 0). `capture-set` interior and effects bit-identical; firing differs by mean error at most 0.025 (grass sway on the wall clock, within the documented 1.0-1.5 run-to-run noise of that entry).
 - **Not measured:** AMD and Intel compile times (only an NVIDIA GPU here; their compilers are often slower, so the cold numbers above are likely a lower bound there), a real driver update (simulated by switching off both caches).
+
+## Write-once GPU data placement (2026-12-26)
+
+Question: grass tufts and the BLAS input buffers (positions, indices, UVs, colours, normals that the any-hit test and hit shading read on every ray) are written once into mapped memory (`VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT`). On a PC without Resizable BAR the host-visible device-local window is about 256 MB; once it is full VMA puts such buffers into host memory, which the GPU reads over PCIe every frame. How much is that data, and what does host placement cost? Close rule: if the forced-host proxy costs under 0.5 ms at 1440p native, no staging into plain VRAM.
+
+New log (`Log_Static_Placement`, `_vulkan.log`, always on): at startup one `Memory: host-visible device-local memory ...` line (none / spans VRAM, i.e. ReBAR or UMA / small window, i.e. no ReBAR); 600 frames after each level start, at each level change and at exit, per class (grass, trees, static BLAS input) the bytes and buffers created since the level started in device-local host-visible, other device-local and host memory, and each BAR heap's usage and budget. `OPENW3D_STATIC_MEMORY=host` keeps these buffers out of the device-local host-visible types (VMA `memoryTypeBits`), so they land in host memory like on a PC whose BAR window is full: the proxy.
+
+Cross build, RTX 5060 Ti (ReBAR on, PCIe 5.0 x8), 3440x1440, `--upscaler none --render-scale 1 --rt-shadows on`, own `openw3d.ini`, Reflex off, grass on (30 tufts/m²). Field and Islands 45 s at the spawn (Islands also `--rt-ao on --rt-reflections on --rt-gi on --rt-relight on`), the densest meadow 30 s with the camera fixed at `meadowA_e` (47 577 tufts, 1.7 M grass triangles in view, from "Grass pass in grass-heavy views"). Run names `td-efe591_<field|islands|meadow>_<mode>` under `build/rrtest/`. `nobar` is a staging path that was built and measured, then dropped (below): the same buffers in plain device-local memory, filled by a copy.
+
+Placement (per level, first 600 frames; the same at level end): Field grass 11.2 MB in 7 buffers (plus the 15 KB shared index buffer, not counted), static BLAS input 0.2-0.3 MB in 164-172 buffers; Islands grass 7.0 MB in 3 buffers, BLAS input 0.1 MB in 64-68 buffers; no trees on either map. All of it in memory type 4 (`DEVICE_LOCAL|HOST_VISIBLE`, the 16 GB heap) by default, in host memory with the proxy. BAR heap usage 1.15 GB of 13 GB budget.
+
+| Run | Frame avg / p99 | Fence wait | World raster | RT total |
+|---|---:|---:|---:|---:|
+| Field, default (legacy placement) | 14.69 / 15.2 ms | 11.37 ms | 2.17 ms | 12.17 ms |
+| Field, proxy: host memory | 14.81 / 15.4 ms | 11.53 ms | 2.22 ms | 12.22 ms |
+| Field, staged into device-local | 14.71 / 15.3 ms | 11.42 ms | 2.17 ms | 12.16 ms |
+| Islands, all RT, default | 14.85 / 15.2 ms | 13.25 ms | 2.09 ms | 12.48 ms |
+| Islands, all RT, proxy: host memory | 14.80 / 15.3 ms | 13.18 ms | 2.09 ms | 12.39 ms |
+| Islands, all RT, staged into device-local | 14.81 / 15.2 ms | 13.23 ms | 2.07 ms | 12.44 ms |
+| Meadow, default (two runs) | 6.67 / 7.7, 6.68 / 7.6 ms | 3.13 ms | 1.96 ms | 4.19-4.23 ms |
+| Meadow, proxy: host memory | 6.82 / 8.1 ms | 3.26 ms | 2.05 ms | 4.25 ms |
+| Meadow, staged into device-local (later runs) | 6.69 / 8.0, 6.69 / 7.5 ms | 3.14 ms | 1.96 ms | 4.21 ms |
+
+Findings:
+- The data is small: 7-11 MB of grass and well under 1 MB of static BLAS input per level, far below the 96 MB grass cap. It takes a few percent of a 256 MB BAR window, so it does not push the frame rings out either.
+- Host memory costs 0.12 ms of frame time at the Field spawn (0.05 ms world raster), nothing measurable on Islands with every RT feature on (the hit shading's attribute reads are not visible), and 0.15 ms in the densest meadow (0.09 ms world raster, the tuft vertex fetch over PCIe). All under the 0.5 ms close rule, so the staging path was not kept (it was built and measured: commit `c77cd407` on the issue branch, same frame times as the default within noise; its first meadow run had a one-off hitch, 7.64 / 13.9 ms, that two later runs did not repeat).
+- Estimate for a PC without ReBAR: the same proxy, with the PCIe link of that PC. At PCIe 3.0 x16 (about 16 GB/s, half of this card's link) the meadow cost would be roughly 0.3 ms, still under the rule.
+- Limits: one GPU, with ReBAR, so the proxy shows host placement, not a real 256 MB window or another PCIe generation. Only grass and BLAS input on two maps; trees were not on these maps. Skinned-mesh BLAS input (new every frame) stays out of the count and in mapped memory as before.
