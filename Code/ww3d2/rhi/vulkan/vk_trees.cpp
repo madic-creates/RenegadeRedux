@@ -972,11 +972,36 @@ Device::TreeSway::~TreeSway()
 
 VkPipeline Device::Tree_Pipeline(bool motion)
 {
+	const std::vector<uint32_t> params = { uint32_t(SceneColor.Format), uint32_t(SceneDepth.Format), (SceneDepth.Aspect & VK_IMAGE_ASPECT_STENCIL_BIT) ? 1u : 0u,
+		uint32_t(GrassHeight.Format), uint32_t(ObjectMotion.Format), uint32_t(Reactive.Format), motion ? 1u : 0u };
 	const uint64_t key = (uint64_t(SceneColor.Format) << 33) | (uint64_t(SceneDepth.Format) << 1) | (motion ? 1u : 0u);
 	const auto found = TreePipelines.find(key);
 	if (found != TreePipelines.end()) {
 		return found->second;
 	}
+	VkPipeline pipeline = VK_NULL_HANDLE;
+	if (Build_Tree_Pipeline(params, PipelineCache, true, &pipeline) != VK_SUCCESS) {
+		Log("Trees: pipeline creation failed%c", 10);
+		pipeline = VK_NULL_HANDLE;
+	} else {
+		Note_Manifest_Entry({ "trees", params });
+	}
+	TreePipelines.emplace(key, pipeline);
+	return pipeline;
+}
+
+// Builds the pipeline from what Tree_Pipeline captured (also a manifest entry, on a prebuild worker).
+VkResult Device::Build_Tree_Pipeline(const std::vector<uint32_t> &params, VkPipelineCache cache, bool timed, VkPipeline *pipeline)
+{
+	const VkPipelineLayout layout = TreeLayout;
+	if (params.size() != 7 || layout == VK_NULL_HANDLE) {
+		*pipeline = VK_NULL_HANDLE;
+		return VK_ERROR_INITIALIZATION_FAILED;
+	}
+	const VkFormat color_format = VkFormat(params[0]), depth_format = VkFormat(params[1]);
+	const bool depth_stencil = params[2] != 0;
+	const VkFormat height_format = VkFormat(params[3]), motion_format = VkFormat(params[4]), reactive_format = VkFormat(params[5]);
+	const bool motion = params[6] != 0;
 	VkShaderModule modules[2] = {};
 	VkShaderModuleCreateInfo module_info = { VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO };
 	module_info.codeSize = sizeof(tree_vert_spv);
@@ -1027,13 +1052,13 @@ VkPipeline Device::Tree_Pipeline(bool motion)
 	VkPipelineDynamicStateCreateInfo dynamic = { VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO };
 	dynamic.dynamicStateCount = 2;
 	dynamic.pDynamicStates = dynamic_states;
-	const VkFormat formats[4] = { SceneColor.Format, GrassHeight.Format, ObjectMotion.Format, Reactive.Format };
+	const VkFormat formats[4] = { color_format, height_format, motion_format, reactive_format };
 	VkPipelineRenderingCreateInfo rendering = { VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO };
 	rendering.colorAttachmentCount = motion ? 4 : 2;
 	rendering.pColorAttachmentFormats = formats;
-	rendering.depthAttachmentFormat = SceneDepth.Format;
-	if (SceneDepth.Aspect & VK_IMAGE_ASPECT_STENCIL_BIT) {
-		rendering.stencilAttachmentFormat = SceneDepth.Format;
+	rendering.depthAttachmentFormat = depth_format;
+	if (depth_stencil) {
+		rendering.stencilAttachmentFormat = depth_format;
 	}
 	VkGraphicsPipelineCreateInfo info = { VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO };
 	info.pNext = &rendering;
@@ -1047,16 +1072,12 @@ VkPipeline Device::Tree_Pipeline(bool motion)
 	info.pDepthStencilState = &depth;
 	info.pColorBlendState = &blend;
 	info.pDynamicState = &dynamic;
-	info.layout = TreeLayout;
-	VkPipeline pipeline = VK_NULL_HANDLE;
-	if (Create_Graphics_Pipeline("trees", info, PipelineCache, &pipeline) != VK_SUCCESS) {
-		Log("Trees: pipeline creation failed%c", 10);
-	}
+	info.layout = layout;
+	const VkResult result = Create_Graphics_Pipeline("trees", info, cache, pipeline, timed);
 	for (VkShaderModule module : modules) {
 		vkDestroyShaderModule(Dev, module, nullptr);
 	}
-	TreePipelines.emplace(key, pipeline);
-	return pipeline;
+	return result;
 }
 
 /*

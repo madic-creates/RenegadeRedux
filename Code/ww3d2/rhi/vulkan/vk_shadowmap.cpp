@@ -367,11 +367,32 @@ bool Device::Shadow_Ensure_Map(int size)
 
 VkPipeline Device::Shadow_Pipeline(uint32_t stride, uint32_t uv_offset)
 {
+	const std::vector<uint32_t> params = { stride, uv_offset };
 	const uint64_t key = uint64_t(stride) | (uint64_t(uv_offset) << 32);
-	auto found = ShadowPipelines.find(key);
+	const auto found = ShadowPipelines.find(key);
 	if (found != ShadowPipelines.end()) {
 		return found->second;
 	}
+	VkPipeline pipeline = VK_NULL_HANDLE;
+	if (Build_Shadow_Pipeline(params, PipelineCache, true, &pipeline) != VK_SUCCESS) {
+		Log("Sun shadow maps: caster pipeline failed (stride %u, uv %u)%c", stride, uv_offset, 10);
+		pipeline = VK_NULL_HANDLE;
+	} else {
+		Note_Manifest_Entry({ "shadow", params });
+	}
+	ShadowPipelines.emplace(key, pipeline);
+	return pipeline;
+}
+
+// Builds the pipeline from what Shadow_Pipeline captured (also a manifest entry, on a prebuild worker).
+VkResult Device::Build_Shadow_Pipeline(const std::vector<uint32_t> &params, VkPipelineCache cache, bool timed, VkPipeline *pipeline)
+{
+	const VkPipelineLayout layout = ShadowLayout;
+	if (params.size() != 2 || layout == VK_NULL_HANDLE) {
+		*pipeline = VK_NULL_HANDLE;
+		return VK_ERROR_INITIALIZATION_FAILED;
+	}
+	const uint32_t stride = params[0], uv_offset = params[1];
 	const VkVertexInputBindingDescription bindings[2] = {
 		{ 0, stride, VK_VERTEX_INPUT_RATE_VERTEX },
 		{ 1, 0, VK_VERTEX_INPUT_RATE_VERTEX },		// DefaultAttributes: a constant uv for opaque casters
@@ -425,14 +446,9 @@ VkPipeline Device::Shadow_Pipeline(uint32_t stride, uint32_t uv_offset)
 	info.pDepthStencilState = &depth;
 	info.pColorBlendState = &blend;
 	info.pDynamicState = &dynamic;
-	info.layout = ShadowLayout;
-	VkPipeline pipeline = VK_NULL_HANDLE;
-	if (Create_Graphics_Pipeline("shadow", info, PipelineCache, &pipeline) != VK_SUCCESS) {
-		Log("Sun shadow maps: caster pipeline failed (stride %u, uv %u)%c", stride, uv_offset, 10);
-		pipeline = VK_NULL_HANDLE;
-	}
-	ShadowPipelines.emplace(key, pipeline);
-	return pipeline;
+	info.layout = layout;
+	const VkResult result = Create_Graphics_Pipeline("shadow", info, cache, pipeline, timed);
+	return result;
 }
 
 /*

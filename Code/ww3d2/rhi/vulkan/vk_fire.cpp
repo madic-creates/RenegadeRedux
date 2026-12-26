@@ -268,11 +268,36 @@ void Device::Fire_Add_Dust(void)
 VkPipeline Device::Fire_Spark_Pipeline(void)
 {
 	const bool motion = Temporal_Active() && ObjectMotion.Image != VK_NULL_HANDLE && Reactive.Image != VK_NULL_HANDLE;
+	const std::vector<uint32_t> params = { uint32_t(SceneColor.Format), uint32_t(SceneDepth.Format), (SceneDepth.Aspect & VK_IMAGE_ASPECT_STENCIL_BIT) ? 1u : 0u,
+		uint32_t(ObjectMotion.Format), uint32_t(Reactive.Format), motion ? 1u : 0u };
 	const uint64_t key = (uint64_t(SceneColor.Format) << 32) | (uint64_t(SceneDepth.Format) << 1) | (motion ? 1u : 0u);
 	const auto found = FirePipelines.find(key);
 	if (found != FirePipelines.end()) {
 		return found->second;
 	}
+	VkPipeline pipeline = VK_NULL_HANDLE;
+	if (Build_Fire_Spark_Pipeline(params, PipelineCache, true, &pipeline) != VK_SUCCESS) {
+		Log("Fire: spark pipeline creation failed%c", 10);
+		pipeline = VK_NULL_HANDLE;
+	} else {
+		Note_Manifest_Entry({ "fire", params });
+	}
+	FirePipelines.emplace(key, pipeline);
+	return pipeline;
+}
+
+// Builds the pipeline from what Fire_Spark_Pipeline captured (also a manifest entry, on a prebuild worker).
+VkResult Device::Build_Fire_Spark_Pipeline(const std::vector<uint32_t> &params, VkPipelineCache cache, bool timed, VkPipeline *pipeline)
+{
+	const VkPipelineLayout layout = FireLayout;
+	if (params.size() != 6 || layout == VK_NULL_HANDLE) {
+		*pipeline = VK_NULL_HANDLE;
+		return VK_ERROR_INITIALIZATION_FAILED;
+	}
+	const VkFormat color_format = VkFormat(params[0]), depth_format = VkFormat(params[1]);
+	const bool depth_stencil = params[2] != 0;
+	const VkFormat motion_format = VkFormat(params[3]), reactive_format = VkFormat(params[4]);
+	const bool motion = params[5] != 0;
 	VkShaderModule modules[2] = {};
 	VkShaderModuleCreateInfo module_info = { VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO };
 	module_info.codeSize = sizeof(spark_vert_spv);
@@ -315,13 +340,13 @@ VkPipeline Device::Fire_Spark_Pipeline(void)
 	VkPipelineDynamicStateCreateInfo dynamic = { VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO };
 	dynamic.dynamicStateCount = 2;
 	dynamic.pDynamicStates = dynamic_states;
-	const VkFormat formats[3] = { SceneColor.Format, ObjectMotion.Format, Reactive.Format };
+	const VkFormat formats[3] = { color_format, motion_format, reactive_format };
 	VkPipelineRenderingCreateInfo rendering = { VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO };
 	rendering.colorAttachmentCount = motion ? 3 : 1;
 	rendering.pColorAttachmentFormats = formats;
-	rendering.depthAttachmentFormat = SceneDepth.Format;
-	if (SceneDepth.Aspect & VK_IMAGE_ASPECT_STENCIL_BIT) {
-		rendering.stencilAttachmentFormat = SceneDepth.Format;
+	rendering.depthAttachmentFormat = depth_format;
+	if (depth_stencil) {
+		rendering.stencilAttachmentFormat = depth_format;
 	}
 	VkGraphicsPipelineCreateInfo info = { VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO };
 	info.pNext = &rendering;
@@ -335,16 +360,12 @@ VkPipeline Device::Fire_Spark_Pipeline(void)
 	info.pDepthStencilState = &depth;
 	info.pColorBlendState = &blend;
 	info.pDynamicState = &dynamic;
-	info.layout = FireLayout;
-	VkPipeline pipeline = VK_NULL_HANDLE;
-	if (Create_Graphics_Pipeline("fire", info, PipelineCache, &pipeline) != VK_SUCCESS) {
-		Log("Fire: spark pipeline creation failed%c", 10);
-	}
+	info.layout = layout;
+	const VkResult result = Create_Graphics_Pipeline("fire", info, cache, pipeline, timed);
 	for (VkShaderModule module : modules) {
 		vkDestroyShaderModule(Dev, module, nullptr);
 	}
-	FirePipelines.emplace(key, pipeline);
-	return pipeline;
+	return result;
 }
 
 /*

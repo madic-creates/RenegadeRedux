@@ -1320,9 +1320,18 @@ private:
 	unsigned PipelineBuildsSeen = 0, PipelineBuildsSaved = 0, PipelineQuietFrames = 0;
 	void Save_Pipeline_Cache(void);
 	// Every lazily built graphics pipeline goes through here: counts and times it, logs it with the frame number.
-	VkResult Create_Graphics_Pipeline(const char *kind, const VkGraphicsPipelineCreateInfo &info, VkPipelineCache cache, VkPipeline *pipeline);
+	// 'timed' false (prebuild workers): only creates it, the workers keep their own counts.
+	VkResult Create_Graphics_Pipeline(const char *kind, const VkGraphicsPipelineCreateInfo &info, VkPipelineCache cache, VkPipeline *pipeline,
+		bool timed = true);
 	VkResult Build_Ffp_Pipeline(const vkrhi::FfpPipelineDesc &desc, VkPipelineCache cache, VkPipelineCreateFlags flags,
 		bool timed, VkPipeline *pipeline);
+	// The other lazily built pipelines, from the numbers their X_Pipeline captured (= the manifest entry's).
+	VkResult Build_Trace_Pipeline(const std::vector<uint32_t> &params, VkPipelineCache cache, bool timed, VkPipeline *pipeline);
+	VkResult Build_Fire_Spark_Pipeline(const std::vector<uint32_t> &params, VkPipelineCache cache, bool timed, VkPipeline *pipeline);
+	VkResult Build_Grass_Pipeline(const std::vector<uint32_t> &params, VkPipelineCache cache, bool timed, VkPipeline *pipeline);
+	VkResult Build_Tree_Pipeline(const std::vector<uint32_t> &params, VkPipelineCache cache, bool timed, VkPipeline *pipeline);
+	VkResult Build_Shadow_Pipeline(const std::vector<uint32_t> &params, VkPipelineCache cache, bool timed, VkPipeline *pipeline);
+	VkResult Build_Manifest_Pipeline(const vkrhi::PipelineManifestEntry &entry, VkPipeline *pipeline);
 	// Pipeline manifest (vk_pipeline_manifest.h): what this player's sessions built, prebuilt into PipelineCache by
 	// worker threads when a level starts loading. OPENW3D_PIPELINE_PREBUILD=0: recorded, never prebuilt.
 	vkrhi::PipelineManifest Manifest;

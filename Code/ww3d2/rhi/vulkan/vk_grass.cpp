@@ -1143,11 +1143,37 @@ void Device::Tib_Add_Lights(const float eye[3])
 VkPipeline Device::Grass_Pipeline(int kind)
 {
 	const bool motion = Object_Motion_Attached();
+	const std::vector<uint32_t> params = { uint32_t(SceneColor.Format), uint32_t(SceneDepth.Format), (SceneDepth.Aspect & VK_IMAGE_ASPECT_STENCIL_BIT) ? 1u : 0u,
+		uint32_t(GrassHeight.Format), uint32_t(ObjectMotion.Format), uint32_t(Reactive.Format), uint32_t(kind), motion ? 1u : 0u };
 	const uint64_t key = (uint64_t(SceneColor.Format) << 35) | (uint64_t(SceneDepth.Format) << 3) | (uint64_t(kind) << 1) | (motion ? 1u : 0u);
 	const auto found = GrassPipelines.find(key);
 	if (found != GrassPipelines.end()) {
 		return found->second;
 	}
+	VkPipeline pipeline = VK_NULL_HANDLE;
+	if (Build_Grass_Pipeline(params, PipelineCache, true, &pipeline) != VK_SUCCESS) {
+		Log("Grass: pipeline creation failed%c", 10);
+		pipeline = VK_NULL_HANDLE;
+	} else {
+		Note_Manifest_Entry({ "grass", params });
+	}
+	GrassPipelines.emplace(key, pipeline);
+	return pipeline;
+}
+
+// Builds the pipeline from what Grass_Pipeline captured (also a manifest entry, on a prebuild worker).
+VkResult Device::Build_Grass_Pipeline(const std::vector<uint32_t> &params, VkPipelineCache cache, bool timed, VkPipeline *pipeline)
+{
+	const VkPipelineLayout layout = GrassLayout;
+	if (params.size() != 8 || layout == VK_NULL_HANDLE) {
+		*pipeline = VK_NULL_HANDLE;
+		return VK_ERROR_INITIALIZATION_FAILED;
+	}
+	const VkFormat color_format = VkFormat(params[0]), depth_format = VkFormat(params[1]);
+	const bool depth_stencil = params[2] != 0;
+	const VkFormat height_format = VkFormat(params[3]), motion_format = VkFormat(params[4]), reactive_format = VkFormat(params[5]);
+	const int kind = int(params[6]);
+	const bool motion = params[7] != 0;
 	VkShaderModule modules[2] = {};
 	VkShaderModuleCreateInfo module_info = { VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO };
 	module_info.codeSize = kind == 2 ? sizeof(tibmist_vert_spv) : kind == 1 ? sizeof(tiberium_vert_spv) : sizeof(grass_vert_spv);
@@ -1210,13 +1236,13 @@ VkPipeline Device::Grass_Pipeline(int kind)
 	VkPipelineDynamicStateCreateInfo dynamic = { VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO };
 	dynamic.dynamicStateCount = 2;
 	dynamic.pDynamicStates = dynamic_states;
-	const VkFormat formats[4] = { SceneColor.Format, GrassHeight.Format, ObjectMotion.Format, Reactive.Format };
+	const VkFormat formats[4] = { color_format, height_format, motion_format, reactive_format };
 	VkPipelineRenderingCreateInfo rendering = { VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO };
 	rendering.colorAttachmentCount = motion ? 4 : 2;
 	rendering.pColorAttachmentFormats = formats;
-	rendering.depthAttachmentFormat = SceneDepth.Format;
-	if (SceneDepth.Aspect & VK_IMAGE_ASPECT_STENCIL_BIT) {
-		rendering.stencilAttachmentFormat = SceneDepth.Format;
+	rendering.depthAttachmentFormat = depth_format;
+	if (depth_stencil) {
+		rendering.stencilAttachmentFormat = depth_format;
 	}
 	VkGraphicsPipelineCreateInfo info = { VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO };
 	info.pNext = &rendering;
@@ -1230,16 +1256,12 @@ VkPipeline Device::Grass_Pipeline(int kind)
 	info.pDepthStencilState = &depth;
 	info.pColorBlendState = &blend;
 	info.pDynamicState = &dynamic;
-	info.layout = GrassLayout;
-	VkPipeline pipeline = VK_NULL_HANDLE;
-	if (Create_Graphics_Pipeline("grass", info, PipelineCache, &pipeline) != VK_SUCCESS) {
-		Log("Grass: pipeline creation failed%c", 10);
-	}
+	info.layout = layout;
+	const VkResult result = Create_Graphics_Pipeline("grass", info, cache, pipeline, timed);
 	for (VkShaderModule module : modules) {
 		vkDestroyShaderModule(Dev, module, nullptr);
 	}
-	GrassPipelines.emplace(key, pipeline);
-	return pipeline;
+	return result;
 }
 
 /*

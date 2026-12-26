@@ -319,11 +319,33 @@ int Device::AddTrace(const RhiTrace &trace, int id)
 VkPipeline Device::Trace_Pipeline(bool embers)
 {
 	const bool reactive = embers && Object_Motion_Attached();
+	const std::vector<uint32_t> params = { uint32_t(SceneColor.Format), uint32_t(Reactive.Format), embers ? 1u : 0u, reactive ? 1u : 0u };
 	const uint64_t key = (uint64_t(SceneColor.Format) << 2) | (embers ? 2u : 0u) | (reactive ? 1u : 0u);
 	const auto found = TraceData->Pipelines.find(key);
 	if (found != TraceData->Pipelines.end()) {
 		return found->second;
 	}
+	VkPipeline pipeline = VK_NULL_HANDLE;
+	if (Build_Trace_Pipeline(params, PipelineCache, true, &pipeline) != VK_SUCCESS) {
+		Log("Traces: pipeline creation failed%c", 10);
+		pipeline = VK_NULL_HANDLE;
+	} else {
+		Note_Manifest_Entry({ "traces", params });
+	}
+	TraceData->Pipelines.emplace(key, pipeline);
+	return pipeline;
+}
+
+// Builds the pipeline from what Trace_Pipeline captured (also a manifest entry, on a prebuild worker).
+VkResult Device::Build_Trace_Pipeline(const std::vector<uint32_t> &params, VkPipelineCache cache, bool timed, VkPipeline *pipeline)
+{
+	const VkPipelineLayout layout = TraceData != nullptr ? TraceData->Layout : VK_NULL_HANDLE;
+	if (params.size() != 4 || layout == VK_NULL_HANDLE) {
+		*pipeline = VK_NULL_HANDLE;
+		return VK_ERROR_INITIALIZATION_FAILED;
+	}
+	const VkFormat color_format = VkFormat(params[0]), reactive_format = VkFormat(params[1]);
+	const bool embers = params[2] != 0, reactive = params[3] != 0;
 	VkShaderModule modules[2] = {};
 	VkShaderModuleCreateInfo module_info = { VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO };
 	module_info.codeSize = sizeof(trace_vert_spv);
@@ -366,7 +388,7 @@ VkPipeline Device::Trace_Pipeline(bool embers)
 	VkPipelineDynamicStateCreateInfo dynamic = { VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO };
 	dynamic.dynamicStateCount = 2;
 	dynamic.pDynamicStates = dynamic_states;
-	const VkFormat formats[2] = { SceneColor.Format, Reactive.Format };
+	const VkFormat formats[2] = { color_format, reactive_format };
 	VkPipelineRenderingCreateInfo rendering = { VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO };
 	rendering.colorAttachmentCount = reactive ? 2 : 1;
 	rendering.pColorAttachmentFormats = formats;
@@ -381,16 +403,12 @@ VkPipeline Device::Trace_Pipeline(bool embers)
 	info.pMultisampleState = &multisample;
 	info.pColorBlendState = &blend;
 	info.pDynamicState = &dynamic;
-	info.layout = TraceData->Layout;
-	VkPipeline pipeline = VK_NULL_HANDLE;
-	if (Create_Graphics_Pipeline("traces", info, PipelineCache, &pipeline) != VK_SUCCESS) {
-		Log("Traces: pipeline creation failed%c", 10);
-	}
+	info.layout = layout;
+	const VkResult result = Create_Graphics_Pipeline("traces", info, cache, pipeline, timed);
 	for (VkShaderModule module : modules) {
 		vkDestroyShaderModule(Dev, module, nullptr);
 	}
-	TraceData->Pipelines.emplace(key, pipeline);
-	return pipeline;
+	return result;
 }
 
 /*

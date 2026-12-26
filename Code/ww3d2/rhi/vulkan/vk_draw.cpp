@@ -521,11 +521,7 @@ void Device::Start_Pipeline_Prebuild(void)
 	if (!Pipeline_Prebuild_Enabled()) {
 		return;
 	}
-	for (const vkrhi::PipelineManifestEntry &entry : Manifest.Entries()) {
-		if (entry.Kind == "ffp") {
-			PrebuildList.push_back(entry);
-		}
-	}
+	PrebuildList = Manifest.Entries();
 	if (PrebuildList.empty() || PipelineCache == VK_NULL_HANDLE) {
 		return;
 	}
@@ -552,17 +548,13 @@ void Device::Prebuild_Worker(void)
 		if (index >= PrebuildList.size() || PrebuildCancel) {
 			break;
 		}
-		vkrhi::FfpPipelineDesc desc = {};
-		if (!vkrhi::Ffp_From_Manifest_Entry(PrebuildList[index], desc)) {
-			continue;
-		}
 		const auto start = std::chrono::steady_clock::now();
 		VkPipeline pipeline = VK_NULL_HANDLE;
-		if (Build_Ffp_Pipeline(desc, PipelineCache, 0, false, &pipeline) == VK_SUCCESS && pipeline != VK_NULL_HANDLE) {
+		if (Build_Manifest_Pipeline(PrebuildList[index], &pipeline) == VK_SUCCESS && pipeline != VK_NULL_HANDLE) {
 			vkDestroyPipeline(Dev, pipeline, nullptr);
 			++PrebuildBuilt;
 		} else {
-			++PrebuildFailed;		// e.g. the rock shader is off this session
+			++PrebuildFailed;		// unknown kind, or its shader or layout is off this session
 		}
 		PrebuildCpuUs += uint64_t(std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count());
 	}
@@ -843,8 +835,12 @@ uint8_t *Device::Allocate_Ring(VkDeviceSize size, VkDeviceSize alignment, VkDevi
 /*
 ** Pipelines and samplers
 */
-VkResult Device::Create_Graphics_Pipeline(const char *kind, const VkGraphicsPipelineCreateInfo &info, VkPipelineCache cache, VkPipeline *pipeline)
+VkResult Device::Create_Graphics_Pipeline(const char *kind, const VkGraphicsPipelineCreateInfo &info, VkPipelineCache cache, VkPipeline *pipeline,
+	bool timed)
 {
+	if (!timed) {
+		return vkCreateGraphicsPipelines(Dev, cache, 1, &info, nullptr, pipeline);
+	}
 	const auto start = std::chrono::steady_clock::now();
 	const VkResult result = vkCreateGraphicsPipelines(Dev, cache, 1, &info, nullptr, pipeline);
 	const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
@@ -1080,10 +1076,20 @@ VkResult Device::Build_Ffp_Pipeline(const vkrhi::FfpPipelineDesc &desc, VkPipeli
 	info.pDynamicState = &dynamic;
 	info.layout = layout;
 
-	if (timed) {
-		return Create_Graphics_Pipeline(rock ? "rock" : (lean ? "ffp lean" : "ffp"), info, cache, pipeline);
-	}
-	return vkCreateGraphicsPipelines(Dev, cache, 1, &info, nullptr, pipeline);
+	return Create_Graphics_Pipeline(rock ? "rock" : (lean ? "ffp lean" : "ffp"), info, cache, pipeline, timed);
+}
+
+VkResult Device::Build_Manifest_Pipeline(const vkrhi::PipelineManifestEntry &entry, VkPipeline *pipeline)
+{
+	*pipeline = VK_NULL_HANDLE;
+	vkrhi::FfpPipelineDesc desc = {};
+	if (vkrhi::Ffp_From_Manifest_Entry(entry, desc)) return Build_Ffp_Pipeline(desc, PipelineCache, 0, false, pipeline);
+	if (entry.Kind == "traces") return Build_Trace_Pipeline(entry.Params, PipelineCache, false, pipeline);
+	if (entry.Kind == "fire") return Build_Fire_Spark_Pipeline(entry.Params, PipelineCache, false, pipeline);
+	if (entry.Kind == "grass") return Build_Grass_Pipeline(entry.Params, PipelineCache, false, pipeline);
+	if (entry.Kind == "trees") return Build_Tree_Pipeline(entry.Params, PipelineCache, false, pipeline);
+	if (entry.Kind == "shadow") return Build_Shadow_Pipeline(entry.Params, PipelineCache, false, pipeline);
+	return VK_ERROR_INITIALIZATION_FAILED;
 }
 
 // OPENW3D_PIPELINE_STATS=1: what the driver reports for the fragment stage of a new pipeline (NVIDIA: registers per thread, ...).
