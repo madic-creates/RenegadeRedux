@@ -114,7 +114,7 @@ struct DrawConstants
 
 	Vec4 fall[3];				// waterfalls (vk_water.cpp)
 
-	Vec4 material;				// generated material (ffp.frag MATERIALS): roughness, metalness, strength (0 off), 0
+	Vec4 material;				// generated material (ffp.frag MATERIALS): roughness scale, 0, strength (0 off), Fresnel weight
 	Vec4 material_sun;			// camera-space direction towards the sun, 0
 	Vec4 material_sun_color;	// rgb sun colour (SetSunColor), 0
 };
@@ -597,7 +597,7 @@ bool Device::Create_Draw_Resources(void)
 	vkGetPhysicalDeviceProperties(Ctx->Physical, &props);
 	UniformAlignment = std::max<VkDeviceSize>(16, props.limits.minUniformBufferOffsetAlignment);
 
-	VkDescriptorSetLayoutBinding bindings[7] = {};
+	VkDescriptorSetLayoutBinding bindings[8] = {};
 	bindings[0] = { 0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT |
 		VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT | VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT, nullptr };
 	bindings[1] = { 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr };
@@ -606,9 +606,10 @@ bool Device::Create_Draw_Resources(void)
 	bindings[4] = { 4, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr };	// soft particles: depth copy
 	bindings[5] = { 5, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr };	// sun shadow map (vk_shadowmap.cpp)
 	bindings[6] = { 6, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr };			// its ShadowState
+	bindings[7] = { 7, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr };	// stage 0's material map (vk_materials.h)
 	VkDescriptorSetLayoutCreateInfo set_info = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
 	set_info.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR;
-	set_info.bindingCount = 7;
+	set_info.bindingCount = 8;
 	set_info.pBindings = bindings;
 	if (vkCreateDescriptorSetLayout(Dev, &set_info, nullptr, &SetLayout) != VK_SUCCESS) {
 		return false;
@@ -1211,6 +1212,12 @@ void Device::Prepare_Textures(void)
 		StageStates[0][D3DTSS_COLOROP] != D3DTOP_DISABLE && (FVF & D3DFVF_NORMAL) != 0 && (StageStates[0][D3DTSS_TEXCOORDINDEX] >> 16) == 0) {
 		DrawNormalMap = static_cast<Texture *>(Textures[0])->Get_Normal_Map(BumpStrength);
 	}
+	// Generated material map (vk_materials.h): opaque draws whose stage 0 picture has one; DrawIndexedPrimitive narrows it down.
+	DrawMaterialMap = nullptr;
+	if (MaterialsOn && RenderStates[D3DRS_ALPHABLENDENABLE] == 0 && Textures[0] != nullptr && Textures[0]->GetType() == D3DRTYPE_TEXTURE &&
+		StageStates[0][D3DTSS_COLOROP] != D3DTOP_DISABLE && static_cast<Texture *>(Textures[0])->Material) {
+		DrawMaterialMap = static_cast<Texture *>(Textures[0])->Get_Material_Map();
+	}
 	for (unsigned stage = 0; stage < 2; ++stage) {
 		if (StageStates[stage][D3DTSS_COLOROP] == D3DTOP_DISABLE) {
 			break;
@@ -1630,11 +1637,12 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 				   RenderStates[D3DRS_SPECULARENABLE] ? 1 : 0, Debug_Draw() ? 1 : 0 };
 	// Generated materials (vk_materials.h): the sun's highlight on opaque world surfaces whose picture has a material. Not on
 	// blended draws (particles, decals, glass), the special materials, foliage, water, the sky, lamps and screens.
-	if (MaterialsOn && SunValid && World_Redirect() && RenderStates[D3DRS_ALPHABLENDENABLE] == 0 && c.fall[0].x == 0.0f &&
+	bool material_draw = false;
+	if (DrawMaterialMap != nullptr && SunValid && World_Redirect() && c.fall[0].x == 0.0f &&
 		particle_kind == 0 && !rock && Textures[0] != nullptr && Textures[0]->GetType() == D3DRTYPE_TEXTURE &&
 		c.stage_color[0].x > 1 && (StageStates[0][D3DTSS_TEXCOORDINDEX] >> 16) == 0) {
 		const Texture *t = static_cast<const Texture *>(Textures[0]);
-		if (Materials_Active(true, t->Roughness >= 0.0f) && t->Tree <= 0 && !t->Water && !t->Fall && t->Sky == 0 && !t->Halo &&
+		if (Materials_Active(MaterialsOn, DrawMaterialMap != nullptr) && t->Tree <= 0 && !t->Water && !t->Fall && t->Sky == 0 && !t->Halo &&
 			!t->Glow && !t->SelfLit && !t->Crystal) {
 			float sun[3];
 			for (int j = 0; j < 3; ++j) {		// world -> camera (D3D row vectors: rotation part of the view matrix)
@@ -1651,7 +1659,8 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 				Log("Materials: sun colour %.2f %.2f %.2f, strength %.2f, roughness scale %.2f, fresnel %.2f%c", SunColor[0], SunColor[1], SunColor[2],
 					strength, rough_scale, fresnel, 10);
 			}
-			c.material = { t->Roughness * rough_scale, t->Metalness, strength, fresnel };
+			material_draw = true;
+			c.material = { rough_scale, 0.0f, strength, fresnel };
 			c.material_sun = { sun[0], sun[1], sun[2], 0.0f };
 			c.material_sun_color = { SunColor[0], SunColor[1], SunColor[2], env };
 			c.particle_ambient = To_Vec4(D3DCOLOR(RtGlobalAmbient));		// (unused by material draws otherwise) the sky's light
@@ -1873,7 +1882,8 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 	VkDescriptorImageInfo shadow_map_info;
 	VkDescriptorBufferInfo shadow_state_info;
 	Shadow_Descriptors(constants_offset, shadow_map_info, shadow_state_info);
-	VkWriteDescriptorSet writes[7] = {};
+	const VkDescriptorImageInfo material_info = { Get_Sampler(0), material_draw ? DrawMaterialMap->View : DummyTexture.View, VK_IMAGE_LAYOUT_GENERAL };
+	VkWriteDescriptorSet writes[8] = {};
 	writes[0] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 0, 0, 1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, nullptr, &constants_info, nullptr };
 	writes[1] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 1, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &image_infos[0], nullptr, nullptr };
 	writes[2] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 2, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &image_infos[1], nullptr, nullptr };
@@ -1881,8 +1891,9 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 	writes[4] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 4, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &particle_depth_info, nullptr, nullptr };
 	writes[5] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 5, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &shadow_map_info, nullptr, nullptr };
 	writes[6] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 6, 0, 1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, nullptr, &shadow_state_info, nullptr };
+	writes[7] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 7, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &material_info, nullptr, nullptr };
 	const VkPipelineLayout draw_layout = particle_lit ? ParticlePipelineLayout : PipelineLayout;
-	vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, draw_layout, 0, 7, writes);
+	vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, draw_layout, 0, 8, writes);
 	if (particle_lit) {
 		vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, ParticlePipelineLayout, 1, 1, &ParticleSets[FrameIndex], 0, nullptr);
 	}
@@ -1970,8 +1981,9 @@ void Device::Fall_Draw_Spray(void)
 	VkDescriptorImageInfo shadow_map_info;
 	VkDescriptorBufferInfo shadow_state_info;
 	Shadow_Descriptors(constants_offset[0], shadow_map_info, shadow_state_info);
-	VkWriteDescriptorSet writes[7] = {};
+	VkWriteDescriptorSet writes[8] = {};
 	writes[0] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 0, 0, 1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, nullptr, &constants_info, nullptr };
+	writes[7] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 7, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &white, nullptr, nullptr };
 	for (uint32_t i = 1; i < 5; ++i) {
 		writes[i] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, i, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, i == 4 ? &depth : &white, nullptr, nullptr };
 	}
@@ -1984,7 +1996,7 @@ void Device::Fall_Draw_Spray(void)
 	for (int part = 0; part < 2; ++part) {
 		if (first[part + 1] > first[part]) {
 			constants_info.offset = constants_offset[part];
-			vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, PipelineLayout, 0, 7, writes);
+			vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, PipelineLayout, 0, 8, writes);
 			vkCmdDraw(cmd, first[part + 1] - first[part], 1, first[part], 0);
 		}
 	}

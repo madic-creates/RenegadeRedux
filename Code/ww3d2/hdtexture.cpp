@@ -265,3 +265,10 @@ bool HDTextures::Find_Material(const char* texture_name, float* roughness, float
 	if (ao) *ao = it->second.Ao;
 	return true;
 }
+
+bool HDTextures::Find_Material_Map(const char* texture_name, std::string* path)
+{
+	if (!Find_Material(texture_name, nullptr, nullptr, nullptr)) return false;
+	if (path) *path = Directory + "\\materials\\" + Stem_Of(texture_name) + "_mat.png";
+	return true;
+}

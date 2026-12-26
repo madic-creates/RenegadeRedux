@@ -61,6 +61,10 @@ namespace HDTextures
 	// false when there is no entry; values are 0..1 (roughness, metalness, ambient occlusion).
 	bool Find_Material(const char* texture_name, float* roughness, float* metalness, float* ao);
 
+	// The per-pixel material map of a texture (<dir>\materials\<stem>_mat.png: R roughness, G metalness, B AO). True
+	// when materials.txt has an entry for it; path receives where the PNG should be (it may still be missing).
+	bool Find_Material_Map(const char* texture_name, std::string* path);
+
 	// Number of replacements found in the override folder.
 	unsigned Get_Count();
 }

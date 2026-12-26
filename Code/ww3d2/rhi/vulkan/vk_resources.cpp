@@ -21,6 +21,9 @@
 */
 
 #include "vk_device.h"
+#include "vk_png.h"
+
+#include "../../hdtexture.h"
 
 #include <algorithm>
 #include <cmath>
@@ -418,6 +421,9 @@ Texture::~Texture()
 	if (NormalGpu.Image != VK_NULL_HANDLE) {
 		Dev->Destroy_Image_Deferred(NormalGpu);
 	}
+	if (MaterialGpu.Image != VK_NULL_HANDLE) {
+		Dev->Destroy_Image_Deferred(MaterialGpu);
+	}
 	Dev->Release();
 }
 
@@ -562,6 +568,60 @@ bool Texture::Get_Glow_Color(float rgb[3])
 	}
 	memcpy(rgb, GlowColor, sizeof(GlowColor));
 	return true;
+}
+
+/*
+** Generated material map (docs/RHI_DESIGN.md "Generated materials in shading"): the texture's <stem>_mat.png from the HD
+** pack's materials folder, decoded (vk_png.h) and uploaded with a box-filtered mip chain. R roughness, G metalness, B AO.
+*/
+GpuImage *Texture::Get_Material_Map(void)
+{
+	if (MaterialState == 1) {
+		return &MaterialGpu;
+	}
+	if (MaterialState < 0) {
+		return nullptr;
+	}
+	MaterialState = -1;
+	std::string path;
+	if (!Material || Is_Render_Target() || !HDTextures::Find_Material_Map(Name.c_str(), &path)) {
+		return nullptr;
+	}
+	FILE *f = fopen(path.c_str(), "rb");
+	if (f == nullptr) {
+		return nullptr;
+	}
+	std::vector<uint8_t> bytes;
+	uint8_t block[65536];
+	for (size_t n; (n = fread(block, 1, sizeof(block), f)) > 0;) {
+		bytes.insert(bytes.end(), block, block + n);
+	}
+	fclose(f);
+	std::vector<uint8_t> rgba;
+	unsigned w = 0, h = 0, levels = 0;
+	if (!Png_Decode_Rgba8(bytes.data(), bytes.size(), rgba, w, h)) {
+		Log("Materials: %s could not be decoded (8-bit RGB/RGBA PNG expected)%c", path.c_str(), 10);
+		return nullptr;
+	}
+	const std::vector<uint32_t> chain = Png_Mip_Chain_Argb(rgba, w, h, levels);
+	if (levels == 0 || !Dev->Create_Image(MaterialGpu, Get_Upload_Format(D3DFMT_A8R8G8B8), w, h, levels,
+		VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT)) {
+		return nullptr;
+	}
+	unsigned lw = w, lh = h;
+	size_t offset = 0;
+	for (unsigned l = 0; l < levels; ++l) {
+		Dev->Upload_Level(MaterialGpu, l, D3DFMT_A8R8G8B8, reinterpret_cast<const uint8_t *>(chain.data() + offset), lw * 4, lw, lh);
+		offset += size_t(lw) * lh;
+		lw = std::max(lw / 2, 1u);
+		lh = std::max(lh / 2, 1u);
+	}
+	MaterialState = 1;
+	static unsigned loaded = 0;		// (main thread)
+	if (++loaded == 1 || loaded % 100 == 0) {
+		Log("Materials: %u material maps loaded (%s %ux%u)%c", loaded, path.c_str(), w, h, 10);
+	}
+	return &MaterialGpu;
 }
 
 GpuImage *Texture::Get_Normal_Map(float strength)

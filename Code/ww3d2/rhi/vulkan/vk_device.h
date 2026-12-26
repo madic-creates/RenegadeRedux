@@ -128,8 +128,11 @@ public:
 	GpuImage *Get_Gpu_Image(void) { return &Gpu; }
 	void Mark_Dirty(void) { Dirty = true; }
 	uint32_t SurfaceClass = 0;	// RT_SURFACE_* from the file name (SetTextureName): glossy reflections
-	float Roughness = -1.0f;	// generated material (HDTextures::Find_Material, SetTextureName): < 0 none; ffp.frag's sun highlight
-	float Metalness = 0.0f;
+	bool Material = false;		// has a generated material (HDTextures::Find_Material, SetTextureName): ffp.frag's sun highlight
+
+	// The generated per-pixel material map (Data\HD\materials\<stem>_mat.png, vk_png.h), made on first use (main thread,
+	// outside rendering); nullptr when the texture has none or it cannot be read.
+	GpuImage *Get_Material_Map(void);
 
 	// Makes sure the GPU image exists and holds the current CPU contents (main thread, outside rendering).
 	void Prepare_For_Sampling(void);
@@ -173,6 +176,8 @@ private:
 	GpuImage Gpu;
 	GpuImage NormalGpu;
 	int NormalState = 0;	// 0 not tried, 1 made, -1 none
+	GpuImage MaterialGpu;
+	int MaterialState = 0;	// 0 not tried, 1 made, -1 none
 	int GlowState = 0;		// 0 not tried, 1 known, -1 none
 	float GlowColor[3] = {};
 	std::atomic<bool> Dirty{true};
@@ -1379,6 +1384,7 @@ private:
 	void Destroy_Particle_Lighting(void);
 	void Rt_Update_Particle_Set(void);
 	GpuImage *DrawNormalMap = nullptr;	// this draw's (Prepare_Textures)
+	GpuImage *DrawMaterialMap = nullptr;	// this draw's generated material map (Prepare_Textures, MaterialsOn)
 	float BumpStrength = 1.0f;	// OPENW3D_BUMP / --bump: generated normal maps on lit surfaces (0 off)
 	VkDeviceSize UniformAlignment = 256;
 	VkPipeline BoundPipeline = VK_NULL_HANDLE;

@@ -12,6 +12,7 @@ layout(set = 0, binding = 1) uniform sampler2D tex0;
 layout(set = 0, binding = 2) uniform sampler2D tex1;
 layout(set = 0, binding = 3) uniform sampler2D normal_map;	// stage 0's generated normal map (stage_misc[0].z)
 layout(set = 0, binding = 4) uniform sampler2D particle_depth;	// soft particles: the world depth before blended draws
+layout(set = 0, binding = 7) uniform sampler2D material_map;	// stage 0's generated material map: R roughness, G metalness, B AO
 
 layout(location = 0) in vec4 in_diffuse;
 layout(location = 1) in vec4 in_specular;
@@ -640,6 +641,7 @@ void main()
 	g_current = in_diffuse;
 	g_temp = vec4(0.0);
 	vec3 albedo = vec3(1.0);		// stage 0's picture (generated materials)
+	vec2 albedo_uv = vec2(0.0);		// where it was read (the material map is read there too)
 	vec2 bump_offset = vec2(0.0);
 	float luminance = 1.0;
 
@@ -665,6 +667,7 @@ void main()
 			g_texture = stage == 0 ? texture(tex0, uv) : texture(tex1, uv);
 			if (stage == 0) {
 				albedo = g_texture.rgb;
+				albedo_uv = uv;
 			}
 			if (stage == 0 && cracked) {
 				g_texture.rgb = soil;
@@ -714,6 +717,11 @@ void main()
 		// The sun's highlight. Normal: the generated normal map's, else the vertex normal, else the face (prelit meshes may
 		// carry none). Where the sun reaches is not known for the baked light: the light the pixel got (its colour over its
 		// picture) stands in, so the shaded side of a building stays matte; sun shadow maps and the RT passes darken it more.
+		// Roughness, metalness and AO of this texel (setup/hd/hd_materials.py): smooth paint and bare metal panels shine,
+		// grime, rust, seams and cavities stay matte.
+		vec3 texel_material = texture(material_map, albedo_uv).rgb;
+		float roughness = texel_material.r * material.x;
+		float metalness = texel_material.g;
 		vec3 v = normalize(-in_view_position);
 		vec3 n = dot(bumped_normal, bumped_normal) > 0.5 ? bumped_normal :
 			dot(in_view_normal, in_view_normal) > 1e-8 ? normalize(in_view_normal) : normalize(material_face);
@@ -723,18 +731,18 @@ void main()
 		float albedo_luma = Luma(albedo);
 		float light = Luma(color.rgb) / max(albedo_luma, 0.04);
 		float sunlit = smoothstep(0.3, 0.75, light);
-		float f0 = mix(0.04, albedo_luma, clamp(material.y, 0.0, 1.0));		// Material_F0
-		vec3 tint = mix(vec3(1.0), min(albedo / max(albedo_luma, 0.04), vec3(2.0)), clamp(material.y, 0.0, 1.0));		// metal: coloured
-		float highlight = Material_Highlight(n, v, normalize(material_sun.xyz), material.x, f0, material.z, material.w) * sunlit;
+		float f0 = mix(0.04, albedo_luma, metalness);		// Material_F0
+		vec3 tint = mix(vec3(1.0), min(albedo / max(albedo_luma, 0.04), vec3(2.0)), metalness);		// metal: coloured
+		float highlight = Material_Highlight(n, v, normalize(material_sun.xyz), roughness, f0, material.z, material.w) * sunlit * texel_material.b;
 		// The sky in it (split-sum approximation of the pre-filtered environment, Karis 2014): metal and polished floors take on
 		// the sky's colour, scaled by the light the pixel got so dark corners do not glow.
-		float r = clamp(material.x, 0.25, 1.0);
+		float r = clamp(roughness, 0.25, 1.0);
 		vec4 r4 = r * vec4(-1.0, -0.0275, -0.572, 0.022) + vec4(1.0, 0.0425, 1.04, -0.04);
 		float nv = clamp(dot(n, v), 0.0, 1.0);
 		float a004 = min(r4.x * r4.x, exp2(-9.28 * nv)) * r4.x + r4.y;
 		vec2 ab = vec2(-1.04, 1.04) * a004 + r4.zw;
 		vec3 sky = max(particle_ambient.rgb, fog_color.rgb * 0.5);
-		vec3 reflected = sky * (f0 * ab.x + ab.y) * clamp(light, 0.0, 1.0) * material_sun_color.w;
+		vec3 reflected = sky * (f0 * ab.x + ab.y) * clamp(light, 0.0, 1.0) * material_sun_color.w * texel_material.b;
 		if (!isnan(highlight) && !isinf(highlight) && !any(isnan(reflected))) {
 			color.rgb += (material_sun_color.rgb * highlight + reflected) * tint;
 		}

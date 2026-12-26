@@ -1647,17 +1647,12 @@ void Device::SetTextureName(RhiBaseTexture *texture, const char *name)
 		Texture *material_texture = static_cast<Texture *>(texture);
 		const uint32_t name_class = Rt_Classify_Surface(name);
 		material_texture->SurfaceClass = Rt_Material_Surface(name, name_class, MaterialsOn);
-		// The sun highlight of the raster draws (ffp.frag MATERIALS): kept whatever the option, the draw reads MaterialsOn.
-		// Glass keeps none (its look is the reflection's).
-		float roughness = -1.0f, metalness = 0.0f, ao = 1.0f;
-		if (name == nullptr || name_class == RT_SURFACE_GLASS || !HDTextures::Find_Material(name, &roughness, &metalness, &ao)) {
-			roughness = -1.0f;
-			metalness = 0.0f;
-		} else if (++MaterialTextures == 1 || MaterialTextures % 100 == 0) {
+		// The sun highlight of the raster draws (ffp.frag MATERIALS, per pixel from the material map): kept whatever the
+		// option, the draw reads MaterialsOn. Glass keeps none (its look is the reflection's).
+		material_texture->Material = name != nullptr && name_class != RT_SURFACE_GLASS && HDTextures::Find_Material(name, nullptr, nullptr, nullptr);
+		if (material_texture->Material && (++MaterialTextures == 1 || MaterialTextures % 100 == 0)) {
 			Log("Materials: %u textures named with a generated material (sun highlight %s)%c", MaterialTextures, MaterialsOn ? "on" : "off", 10);
 		}
-		material_texture->Roughness = roughness;
-		material_texture->Metalness = metalness;
 		static_cast<Texture *>(texture)->Glow = Rt_Is_Glow_Name(name);
 		std::string &lower = static_cast<Texture *>(texture)->Name;
 		lower = name != nullptr ? name : "";

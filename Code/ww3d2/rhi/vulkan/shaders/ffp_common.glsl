@@ -62,10 +62,11 @@ layout(set = 0, binding = 0, std140) uniform DrawState
 	// ground around the field, at uv = fall[1].xy * world.xy + fall[2].x, .zw and .y for v; w = 1: normal_map is TibMap); inverse_view and particle_sun are valid.
 	vec4 fall[3];
 
-	// Generated materials (vk_materials.h, ffp.frag MATERIALS): x roughness, y metalness, z strength (0: no highlight)
+	// Generated materials (vk_materials.h, ffp.frag MATERIALS; roughness and metalness per pixel from material_map): x roughness
+	// scale, z strength (0: no highlight), w Fresnel weight
 	vec4 material;
 	vec4 material_sun;			// camera-space direction towards the sun
-	vec4 material_sun_color;	// rgb sun colour
+	vec4 material_sun_color;	// rgb sun colour, w sky reflection strength
 };
 
 // vs_flags.x bits
