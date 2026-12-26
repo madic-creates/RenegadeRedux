@@ -11,9 +11,10 @@
 
 namespace vkrhi {
 
-// Extinction per metre at the ground reference. Chosen so the haze is clearly visible on the far shore and the hills of
-// Islands (about 0.36 at 300 m, 0.78 at 1000 m) while a soldier at 100 m stays readable (0.14 <= HAZE_MAX_AT_100M).
-constexpr float HAZE_DENSITY = 0.0015f;
+// Extinction per metre at the ground reference. Chosen by eye on islands_beach_n and islands_distance_haze: 0.0015 read as
+// barely there; 0.002 gives clearly hazed far rocks (about 0.33 at 200 m, 0.45 at 300 m, 0.86 at 1000 m) while a soldier
+// at 100 m stays readable (0.18 <= HAZE_MAX_AT_100M).
+constexpr float HAZE_DENSITY = 0.002f;
 // Density halves about every 87 m above the ground reference (exp(-0.008 h)): hill tops and the high sky are clearer.
 constexpr float HAZE_HEIGHT_FALLOFF = 0.008f;
 // Readability: at the default density, at most this much haze over something 100 m away at ground height.

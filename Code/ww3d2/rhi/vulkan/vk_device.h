@@ -464,6 +464,15 @@ private:
 	void Hdr_Dispatch(VkCommandBuffer cmd, VkPipeline pipeline, GpuImage &input, VkSampler sampler, GpuImage *second, GpuImage &output,
 		const float size[4], const float params[4], const float grade[4] = nullptr, const float balance[4] = nullptr);
 	void Hdr_Resolve(VkCommandBuffer cmd);
+	// Aerial perspective (vk_haze.cpp, RhiEnhancement::AERIAL_HAZE, OPENW3D_HAZE): only with HDR, at the start of Hdr_Resolve.
+	bool HazeOn = false;
+	float HazeDensity = 0.0f, HazeFalloff = 0.0f;	// per metre (vk_haze.h, OPENW3D_HAZE_DENSITY / _FALLOFF)
+	bool VolumetricInFrame = false;		// the volumetric fog ran this frame (it has its own haze)
+	VkPipeline HazePipeline = VK_NULL_HANDLE;
+	GpuImage HazeOutput;				// render size RGBA16F
+	bool Create_Haze_Resources(void);
+	void Destroy_Haze_Resources(void);
+	GpuImage &Haze_Pass(VkCommandBuffer cmd);
 	// Motion blur and depth of field (vk_post.cpp, --motion-blur / --depth-of-field).
 	VkPipeline PostFocusPipeline = VK_NULL_HANDLE, PostDofPipeline = VK_NULL_HANDLE, PostBlurPipeline = VK_NULL_HANDLE;
 	GpuImage PostColor[2], PostFocus;	// output size RGBA16F ping-pong; 1x1 focus distance

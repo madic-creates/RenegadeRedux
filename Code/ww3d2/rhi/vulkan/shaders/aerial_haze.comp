@@ -1,0 +1,67 @@
+#version 450
+
+// Aerial perspective (RhiEnhancement::AERIAL_HAZE, vk_haze.cpp / vk_haze.h): distance and height haze over the HDR world
+// image, after the world lighting and before bloom and tone mapping. Per pixel: the world position from depth, the haze
+// amount 1 - exp(-density * distance * exp(-falloff * mean height)) (vk_haze.h Haze_Amount), the haze colour = horizon
+// colour + forward-scattered sunlight (Haze_Forward x the per-frame sun term). Sky pixels (depth at the far plane) are
+// left alone: the sky already is the haze. Same pass with and without ray tracing.
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform sampler2D scene;		// point clamp, render size, RGBA16F
+layout(set = 0, binding = 1) uniform sampler2D depth;		// point clamp, render size
+layout(set = 0, binding = 2, rgba16f) uniform writeonly image2D result;
+
+layout(push_constant) uniform Constants
+{
+	mat4 inverse_vp;	// clip -> world (D3D row-vector layout, read as column-major: inverse_vp * clip works)
+	vec4 size;			// x, y = render size
+	vec4 eye;			// xyz = camera position, w = ground reference height (world z)
+	vec4 sun;			// xyz = direction toward the sun (unit), w = density per metre
+	vec4 horizon;		// rgb = horizon colour, w = height falloff per metre
+	vec4 sun_term;		// rgb = forward-scattered sunlight at full strength, w = debug (1: show the amount)
+} pc;
+
+float haze_forward(float c)
+{
+	c = clamp(c, 0.0, 1.0);
+	float c2 = c * c;
+	float c4 = c2 * c2;
+	return 0.6 * c4 * c4 + 0.25 * c2;
+}
+
+void main()
+{
+	ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+	if (p.x >= int(pc.size.x) || p.y >= int(pc.size.y)) {
+		return;
+	}
+	vec4 c = texelFetch(scene, p, 0);
+	float d = texelFetch(depth, p, 0).r;
+	if (d >= 0.999999) {
+		imageStore(result, p, c);		// sky and cleared pixels
+		return;
+	}
+	vec2 uv = (vec2(p) + 0.5) / pc.size.xy;
+	vec4 world = pc.inverse_vp * vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, d, 1.0);
+	if (abs(world.w) < 1e-12) {
+		imageStore(result, p, c);
+		return;
+	}
+	vec3 position = world.xyz / world.w;
+	vec3 ray = position - pc.eye.xyz;
+	float distance = length(ray);
+	float height = max(0.5 * (pc.eye.z + position.z) - pc.eye.w, 0.0);
+	float amount = 1.0 - exp(-pc.sun.w * distance * exp(-pc.horizon.w * height));
+	if (!(amount > 0.0)) {
+		imageStore(result, p, c);		// also catches NaN
+		return;
+	}
+	vec3 view = distance > 1e-4 ? ray / distance : vec3(0.0, 0.0, 1.0);
+	vec3 haze = pc.horizon.rgb + pc.sun_term.rgb * haze_forward(dot(view, pc.sun.xyz));
+	if (pc.sun_term.w > 0.5) {
+		imageStore(result, p, vec4(vec3(amount), c.a));
+		return;
+	}
+	imageStore(result, p, vec4(mix(c.rgb, haze, amount), c.a));
+}

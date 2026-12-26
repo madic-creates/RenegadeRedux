@@ -134,6 +134,7 @@ void Device::Rt_Volumetric_Pass(VkCommandBuffer cmd)
 	Rt_Dispatch(cmd, RtVolumetricPipeline, &constants, RtOutput, SceneColor, RtFogHalf);
 	Copy_Image(cmd, RtOutput, SceneColor);
 	Barrier_All(cmd);
+	VolumetricInFrame = true;		// the aerial haze stays off this frame (vk_haze.cpp)
 }
 
 /*

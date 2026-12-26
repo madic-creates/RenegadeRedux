@@ -257,7 +257,7 @@ void Device::Destroy_Weather(void)
 
 int Device::WantsWeather(void) const
 {
-	return (CloudsOn ? 1 : 0) | (WetOn ? 2 : 0);
+	return (CloudsOn ? 1 : 0) | (WetOn ? 2 : 0) | (HazeOn ? 4 : 0);		// 4: the aerial haze takes the horizon colour
 }
 
 void Device::SetWeather(const RhiWeather &weather)

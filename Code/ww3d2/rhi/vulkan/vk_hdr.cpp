@@ -31,6 +31,7 @@
 **   filmic (RhiEnhancement::FILMIC, default on, OPENW3D_FILMIC): the tone map uses an ACES-style curve over the
 **          whole range instead of the shoulder, then the level's colour grade (vk_filmic.h Level_Grade by
 **          Rhi_Get_Level_Name). Off: the old output bit for bit.
+**   aerial haze (RhiEnhancement::AERIAL_HAZE, vk_haze.cpp): before the bloom, distance and height haze over the scene.
 ** Compute passes on the upscaler's push-descriptor layout (ComputeLayout); no ray tracing needed.
 */
 
@@ -104,6 +105,7 @@ bool Device::Create_Hdr_Resources(void)
 		HdrOn = false;
 		return true;
 	}
+	Create_Haze_Resources();		// vk_haze.cpp: needs the HDR image
 	Log("HDR: on (bloom %.2f above %.2f, shoulder %.2f, exposure %.2f, filmic %s)%c", HdrBloomStrength, HdrBloomThreshold, HdrShoulder,
 		HdrExposure, Filmic_Active(HdrOn, FilmicOn) ? "on" : "off", 10);
 	return true;
@@ -117,6 +119,7 @@ void Device::Destroy_Hdr_Resources(void)
 			*pipeline = VK_NULL_HANDLE;
 		}
 	}
+	Destroy_Haze_Resources();
 	for (GpuImage &image : BloomDown) {
 		Destroy_Image_Deferred(image);
 	}
@@ -202,6 +205,8 @@ void Device::Hdr_Resolve(VkCommandBuffer cmd)
 		return;
 	}
 	Barrier_All(cmd);
+	// Aerial haze first: it is part of the scene that blooms and is tone mapped (vk_haze.cpp).
+	GpuImage &scene = Haze_Pass(cmd);
 	// Bloom chain.
 	GpuImage *bloom = nullptr;
 	if (HdrBloomStrength > 0.0f) {
@@ -219,7 +224,7 @@ void Device::Hdr_Resolve(VkCommandBuffer cmd)
 			++levels;
 		}
 		for (int i = 0; i < levels; ++i) {
-			GpuImage &source = i == 0 ? SceneColor : BloomDown[i - 1];
+			GpuImage &source = i == 0 ? scene : BloomDown[i - 1];
 			const float size[4] = { float(widths[i]), float(heights[i]), 1.0f / float(source.Width), 1.0f / float(source.Height) };
 			const float params[4] = { i == 0 ? 1.0f : 0.0f, HdrBloomThreshold, HdrBloomThreshold * 0.5f, 0.0f };
 			Hdr_Dispatch(cmd, BloomDownPipeline, source, LinearClamp, nullptr, BloomDown[i], size, params);
@@ -247,7 +252,7 @@ void Device::Hdr_Resolve(VkCommandBuffer cmd)
 	}
 	const float params[4] = { bloom != nullptr ? HdrBloomStrength / float(HDR_BLOOM_LEVELS) : 0.0f, HdrShoulder,
 		filmic ? HdrExposure * FilmicExposure : HdrExposure, 0.5f };
-	Hdr_Dispatch(cmd, TonemapPipeline, SceneColor, PointClamp, bloom != nullptr ? bloom : &SceneColor, HdrOutput, size, params,
+	Hdr_Dispatch(cmd, TonemapPipeline, scene, PointClamp, bloom != nullptr ? bloom : &scene, HdrOutput, size, params,
 		filmic ? FilmicGrade : nullptr, filmic ? FilmicBalance : nullptr);
 	Copy_Image(cmd, HdrOutput, SceneColor);
 	Barrier_All(cmd);
