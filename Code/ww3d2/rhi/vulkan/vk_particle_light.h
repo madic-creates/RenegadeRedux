@@ -1,0 +1,125 @@
+/*
+** Command & Conquer Renegade(tm)
+** Copyright 2026 OpenW3D Contributors.
+**
+** This program is free software: you can redistribute it and/or modify
+** it under the terms of the GNU General Public License as published by
+** the Free Software Foundation, either version 3 of the License, or
+** (at your option) any later version.
+**
+** This program is distributed in the hope that it will be useful,
+** but WITHOUT ANY WARRANTY; without even the implied warranty of
+** MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+** GNU General Public License for more details.
+**
+** You should have received a copy of the GNU General Public License
+** along with this program.  If not, see <http://www.gnu.org/licenses/>.
+*/
+
+/*
+** Lit particles without ray tracing (VU-17): with soft particles on and no ray queries, alpha-blended smoke sprites
+** are lit in ffp.frag by the sun, without shadows. Each pixel gets an approximate normal from the alpha gradient (the
+** puff's edges face sideways): the side facing the sun brightens, the side away darkens where the sprite is dense and
+** glows where it is thin (the sun shining through). Light above the authored look is also added in the sun's colour,
+** so the game's dark soot shows it. With ray queries ffp_particle.vert lights them
+** instead (sun shadow ray, the level's lights). Header-only so it is testable without the renderer
+** (tests/ww3d2/ParticleLightTests.cpp). Particle_Sun_Term, Particle_Normal, Particle_Raster_Light and Particle_Raster_Glow are the reference for
+** Particle_Raster_Lit in ffp.frag (with Particle_Normal): keep them in step.
+*/
+
+#pragma once
+
+#include <algorithm>
+#include <cmath>
+
+namespace vkrhi {
+
+const float PARTICLE_SUN_TERM_MAX = 1.5f;		// the same cap as the RT particle light
+const float PARTICLE_LIGHT_MIN = 0.25f;			// darkest a sprite gets (the RT particle light's floor)
+const float PARTICLE_LIT_GAIN = 0.5f;			// side facing the sun: brighter than authored
+const float PARTICLE_SELF_SHADE = 0.12f;		// a dense sprite shades itself a little whatever the angle
+const float PARTICLE_BACK_SHADE = 0.45f;		// dense sprite, side away from the sun: darker
+const float PARTICLE_RIM = 1.0f;				// thin sprite, side away from the sun: light through it (a bright rim)
+const float PARTICLE_NORMAL_TILT = 0.8f;		// how far the alpha gradient tilts the sprite's normal from the camera axis
+const float PARTICLE_GRADIENT_FULL = 0.03f;		// alpha change per pixel from which the tilt is full
+
+// The sun's share of a smoke sprite's light relative to the look it was authored for (1). n_dot_l_approx: cosine
+// between the sprite's approximate normal at the pixel (Particle_Normal) and the direction towards the sun: 1 = the
+// side facing the sun, -1 = facing away (the sun behind it). density: the pixel's alpha (0 thin .. 1 opaque).
+// In 0..PARTICLE_SUN_TERM_MAX; thin is never darker than dense at the same angle.
+inline float Particle_Sun_Term(float n_dot_l_approx, float density)
+{
+	float c = n_dot_l_approx == n_dot_l_approx ? std::min(std::max(n_dot_l_approx, -1.0f), 1.0f) : 0.0f;		// (NaN: side-lit)
+	float d = density == density ? std::min(std::max(density, 0.0f), 1.0f) : 1.0f;
+	const float front = std::max(c, 0.0f), back = std::max(-c, 0.0f);
+	const float body = 1.0f + PARTICLE_LIT_GAIN * front - d * (PARTICLE_SELF_SHADE + PARTICLE_BACK_SHADE * back);
+	const float rim = (1.0f - d) * PARTICLE_RIM * back * (0.5f + 0.5f * back);		// peaked where the sun is right behind
+	return std::min(std::max(body + rim, 0.0f), PARTICLE_SUN_TERM_MAX);
+}
+
+// The sprite's approximate normal at a pixel, in view space (right-handed, +z towards the camera, +y up), from the
+// screen-space derivatives of its alpha (dFdx, dFdy; screen y down): it leans outwards, from dense to thin, so the
+// edges of a puff face sideways and its middle faces the camera. Writes the unit normal to n[3].
+inline void Particle_Normal(float alpha_dx, float alpha_dy, float n[3])
+{
+	float gx = alpha_dx == alpha_dx ? alpha_dx : 0.0f, gy = alpha_dy == alpha_dy ? alpha_dy : 0.0f;
+	const float g = std::sqrt(gx * gx + gy * gy);
+	const float tilt = PARTICLE_NORMAL_TILT * std::min(g / PARTICLE_GRADIENT_FULL, 1.0f);
+	float x = 0.0f, y = 0.0f;
+	if (g > 1e-6f) {
+		x = -gx / g * tilt;		// outwards: against the gradient
+		y = gy / g * tilt;		// (screen y down, view y up)
+	}
+	const float z = std::sqrt(std::max(1.0f - x * x - y * y, 0.0f));
+	n[0] = x;
+	n[1] = y;
+	n[2] = z;
+}
+
+const float PARTICLE_SUN_SHARE = 0.7f;			// the sun's share of a sprite's authored light in full sun
+const float PARTICLE_FULL_SUN_LUMA = 0.45f;		// sun colour luma from which the share is full (C&C_Field 0.52, Islands about 0.8)
+
+// The factor on the sprite's colour: the authored look (1) with the sun's share scaled by its term. sun_luma: luma of the
+// level's sun colour; a dim sun gets a smaller share. The device's global ambient is no measure of the sky here (W3D keeps
+// D3DRS_AMBIENT white and puts the ambient in its lights), so the share is a constant. No sun: unchanged.
+inline float Particle_Raster_Light(float sun_luma, float sun_term)
+{
+	if (!(sun_luma > 0.0f) || !(sun_term == sun_term)) {
+		return 1.0f;
+	}
+	const float share = PARTICLE_SUN_SHARE * std::min(sun_luma / PARTICLE_FULL_SUN_LUMA, 1.0f);
+	return std::min(std::max(1.0f + share * (sun_term - 1.0f), PARTICLE_LIGHT_MIN), PARTICLE_SUN_TERM_MAX);
+}
+
+const float PARTICLE_GLOW = 1.0f;				// sun light added per unit of term above 1 (scaled by the share)
+const float PARTICLE_GLOW_MAX = 0.35f;			// most sun colour added to a pixel
+
+// Sun light scattered towards the eye, added to the sprite's colour times the sun's colour: the part of the term above
+// the authored look. The game's smoke is dark soot, which a factor alone barely changes; this lights its sunny edges and
+// back-lit rim in the sun's colour. 0 where the term is at most 1, and with no sun.
+inline float Particle_Raster_Glow(float sun_luma, float sun_term)
+{
+	if (!(sun_luma > 0.0f) || !(sun_term > 1.0f)) {
+		return 0.0f;
+	}
+	const float share = PARTICLE_SUN_SHARE * std::min(sun_luma / PARTICLE_FULL_SUN_LUMA, 1.0f);
+	return std::min(share * (std::min(sun_term, PARTICLE_SUN_TERM_MAX) - 1.0f) * PARTICLE_GLOW, PARTICLE_GLOW_MAX);
+}
+
+enum ParticleLightMode
+{
+	PARTICLE_LIGHT_NONE = 0,
+	PARTICLE_LIGHT_RT = 1,			// ffp_particle.vert (particle_params.z = 1)
+	PARTICLE_LIGHT_RASTER = 2,		// ffp.frag Particle_Raster_Lit (particle_params.z = 2)
+};
+
+// Which lighting soft particles get. light_allowed: OPENW3D_PARTICLE_LIGHT is not 0.
+inline ParticleLightMode Particle_Light_Mode(bool soft_particles, bool has_ray_query, bool light_allowed)
+{
+	if (!soft_particles || !light_allowed) {
+		return PARTICLE_LIGHT_NONE;
+	}
+	return has_ray_query ? PARTICLE_LIGHT_RT : PARTICLE_LIGHT_RASTER;
+}
+
+} // namespace vkrhi

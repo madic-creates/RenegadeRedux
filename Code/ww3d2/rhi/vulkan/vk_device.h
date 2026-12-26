@@ -1450,6 +1450,8 @@ private:
 	// Soft / lit particles (--soft-particles, OPENW3D_SOFT_PARTICLES, OPENW3D_PARTICLE_LIGHT=0).
 	bool SoftParticles = false;
 	bool LitParticles = false;			// particle lighting set up (needs ray tracing)
+	bool RasterLitParticles = false;	// soft particles lit in ffp.frag by the sun: no ray queries (vk_particle_light.h)
+	bool RasterLitLogged = false;		// "Raster lit particles: first draw" written
 	bool ParticleLitDraw = false;		// this draw (Get_Pipeline key)
 	bool RtWorldEnded = false;			// Rt_End_World ran this frame: the slot's TLAS is being rebuilt
 	GpuImage ParticleDepth;				// world depth copied before the first blended draw (again once stale)

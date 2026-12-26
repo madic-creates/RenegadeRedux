@@ -33,6 +33,7 @@
 #include "vk_device.h"
 #include "vk_pipeline_manifest.h"
 #include "vk_materials.h"
+#include "vk_particle_light.h"
 
 #include "ffp_vert.h"
 #include "ffp_frag.h"
@@ -809,7 +810,7 @@ bool Device::Create_Draw_Resources(void)
 	Create_Tree_Resources();
 	Create_Traces();
 	Create_Rock_Resources();
-	Log("Soft particles: %s, lit: %s%c", SoftParticles ? "on" : "off", LitParticles ? "on" : "off", 10);
+	Log("Soft particles: %s, lit: %s%c", SoftParticles ? "on" : "off", LitParticles ? "on" : RasterLitParticles ? "raster (no ray queries)" : "off", 10);
 	if (!Create_Upscale_Resources()) {
 		return false;
 	}
@@ -1580,6 +1581,7 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 	// depth is copied at the first one of a frame, and again if world depth was written since (vk_soft_particles.h).
 	int particle_kind = 0;		// SoftParticleKind (vk_soft_particles.h): 1 alpha blend (fade alpha), 2 additive or screen (fade colour)
 	bool particle_lit = false;
+	bool particle_raster_lit = false;
 	static const bool particle_log = getenv("OPENW3D_PARTICLE_LOG") != nullptr;
 	if (particle_log && RenderStates[D3DRS_ALPHABLENDENABLE] != 0) {
 		static unsigned counts[8] = {};
@@ -1631,6 +1633,20 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 		}
 		particle_lit = particle_kind == 1 && LitParticles && !RtWorldEnded && ParticleSetValid[FrameIndex] && (FVF & D3DFVF_NORMAL) == 0 &&
 			RenderStates[D3DRS_LIGHTING] == 0;
+	}
+	// Without ray queries: alpha-blended sprites lit in ffp.frag by the sun (vk_particle_light.h). The light needs
+	// no depth copy, so it also takes the sprites that write depth (the C&C_Field blast smoke, e_master01), which get no fade.
+	if (RasterLitParticles && World_Redirect() && Depth_Target() == &SceneDepth && RenderStates[D3DRS_ZFUNC] != D3DCMP_ALWAYS &&
+		DrawLighting == RhiDrawLighting::UNKNOWN && RenderStates[D3DRS_LIGHTING] == 0 &&		// (W3D's particle buffers carry a normal: no FVF test)
+		!(Textures[0] != nullptr && Textures[0]->GetType() == D3DRTYPE_TEXTURE && static_cast<Texture *>(Textures[0])->Halo) &&
+		RenderStates[D3DRS_ALPHABLENDENABLE] != 0 && RenderStates[D3DRS_ZENABLE] != D3DZB_FALSE && RenderStates[D3DRS_DEPTHBIAS] == 0 &&
+		RenderStates[D3DRS_SLOPESCALEDEPTHBIAS] == 0 && !Debug_Draw()) {
+		particle_raster_lit = Soft_Particle_Kind(RenderStates[D3DRS_SRCBLEND], RenderStates[D3DRS_DESTBLEND]) == SOFT_PARTICLE_FADE_ALPHA;
+		if (particle_raster_lit && !RasterLitLogged) {
+			RasterLitLogged = true;
+			Log("Raster lit particles: first draw (sun %s %.2f %.2f %.2f, colour %.2f %.2f %.2f)%c", SunValid ? "valid" : "none",
+				SunDirection[0], SunDirection[1], SunDirection[2], SunColor[0], SunColor[1], SunColor[2], 10);
+		}
 	}
 	if (Writes_Particle_Depth(World_Redirect(), Depth_Target() == &SceneDepth, RenderStates[D3DRS_ZENABLE] != D3DZB_FALSE,
 		RenderStates[D3DRS_ZWRITEENABLE] != 0, RenderStates[D3DRS_ALPHABLENDENABLE] != 0)) {
@@ -1782,12 +1798,15 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 								 As_Float(ts[D3DTSS_BUMPENVMAT10]), As_Float(ts[D3DTSS_BUMPENVMAT11]) };
 		c.bump_luminance[stage] = { As_Float(ts[D3DTSS_BUMPENVLSCALE]), As_Float(ts[D3DTSS_BUMPENVLOFFSET]), 0.0f, 0.0f };
 	}
-	if (particle_kind != 0) {
+	if (particle_kind != 0 || particle_raster_lit) {
 		static const float fade = getenv("OPENW3D_SOFT_FADE") ? float(atof(getenv("OPENW3D_SOFT_FADE"))) : 0.75f;
 		c.inverse_view = Rigid_Inverse(view);
 		c.particle_sun = { SunDirection[0], SunDirection[1], SunDirection[2], SunValid ? 1.0f : 0.0f };
-		c.particle_params = { fade, float(particle_kind), particle_lit ? 1.0f : 0.0f, 0.0f };
+		c.particle_params = { particle_kind != 0 ? fade : 0.0f, float(particle_kind), particle_lit ? float(PARTICLE_LIGHT_RT) : particle_raster_lit ? float(PARTICLE_LIGHT_RASTER) : 0.0f, 0.0f };
 		c.particle_ambient = To_Vec4(D3DCOLOR(RtGlobalAmbient));
+		if (particle_raster_lit) {
+			c.material_sun_color = { SunColor[0], SunColor[1], SunColor[2], 0.0f };		// (no material on particles) the sun's colour
+		}
 	} else if ((vs & VS_LIGHTING) == 0 && RenderStates[D3DRS_ALPHABLENDENABLE] == 0 && Textures[0] != nullptr &&
 			Textures[0]->GetType() == D3DRTYPE_TEXTURE && static_cast<Texture *>(Textures[0])->Glow) {
 		c.particle_params.w = 1.0f;		// an unlit lamp or screen picture: all its own light, AO spares it (ffp.frag AO_SHARE)
@@ -1798,7 +1817,7 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 	// blended draws (particles, decals, glass), the special materials, foliage, water, the sky, lamps and screens.
 	bool material_draw = false;
 	if (DrawMaterialMap != nullptr && SunValid && World_Redirect() && c.fall[0].x == 0.0f &&
-		particle_kind == 0 && !rock && Textures[0] != nullptr && Textures[0]->GetType() == D3DRTYPE_TEXTURE &&
+		particle_kind == 0 && !particle_raster_lit && !rock && Textures[0] != nullptr && Textures[0]->GetType() == D3DRTYPE_TEXTURE &&
 		c.stage_color[0].x > 1 && (StageStates[0][D3DTSS_TEXCOORDINDEX] >> 16) == 0) {
 		const Texture *t = static_cast<const Texture *>(Textures[0]);
 		if (Materials_Active(MaterialsOn, DrawMaterialMap != nullptr) && t->Tree <= 0 && !t->Water && !t->Fall && t->Sky == 0 && !t->Halo &&
@@ -1970,7 +1989,7 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 	PnDraw = welded != nullptr;
 	ParticleLitDraw = particle_lit;
 	RockDrawOn = rock;
-	LeanDraw = c.fall[0].x == 0.0f && c.particle_params.x <= 0.0f;		// none of ffp.frag's special paths (LEAN)
+	LeanDraw = c.fall[0].x == 0.0f && c.particle_params.x <= 0.0f && c.particle_params.z <= 0.0f;		// none of ffp.frag's special paths (LEAN)
 	VkPipeline pipeline = Get_Pipeline(type);
 	LeanDraw = false;
 	VertexMotionDraw = false;
@@ -2291,7 +2310,14 @@ const float *Device::Get_Welded_Normals(const Buffer &buffer, unsigned stride)
 void Device::Create_Particle_Lighting(void)
 {
 	LitParticles = false;
-	if (!SoftParticles || RtLayout == VK_NULL_HANDLE || (getenv("OPENW3D_PARTICLE_LIGHT") && atoi(getenv("OPENW3D_PARTICLE_LIGHT")) == 0)) {
+	RasterLitParticles = false;
+	const char *light = getenv("OPENW3D_PARTICLE_LIGHT");
+	const ParticleLightMode mode = Particle_Light_Mode(SoftParticles, RtLayout != VK_NULL_HANDLE, light == nullptr || atoi(light) != 0);
+	if (mode == PARTICLE_LIGHT_RASTER) {
+		RasterLitParticles = true;		// no resources: ffp.frag lights them from the draw constants
+		return;
+	}
+	if (mode != PARTICLE_LIGHT_RT) {
 		return;
 	}
 	const VkDescriptorSetLayoutBinding bindings[3] = {
@@ -2358,6 +2384,7 @@ void Device::Destroy_Particle_Lighting(void)
 		ParticleSetValid[i] = false;
 	}
 	LitParticles = false;
+	RasterLitParticles = false;
 }
 
 } // namespace vkrhi
