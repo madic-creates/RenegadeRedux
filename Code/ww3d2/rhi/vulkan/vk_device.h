@@ -585,6 +585,9 @@ private:
 		VkImageView Texture;
 		VkSampler Sampler;
 		D3DMATRIX World;
+		VkBuffer Buffer;			// its own vertex and index buffer (a tree's crown); null: this frame's ring
+		VkDeviceSize IndexOffset;	// of the indices in Buffer
+		float Centre[3], Radius;	// world bounding sphere; Radius > 0: culled per layer (Shadow_Sphere_Reaches)
 	};
 	bool ShadowMapsOption = false;		// the option (ShadowMaps, --shadow-maps)
 	bool ShadowMapsActive = false;		// option on and no RT sun shadows (Shadow_Maps_Active)
@@ -998,6 +1001,16 @@ private:
 		D3DVIEWPORT9 Viewport = {};
 		std::vector<uint8_t> Constants;
 	};
+	struct TreeShadow			// a tree's crown as a sun shadow map caster, kept while it is out of view (vk_shadowmap.cpp)
+	{
+		uint64_t Mesh = 0;
+		D3DMATRIX World = {};
+		TreeSite Site;
+		VkImageView Texture = VK_NULL_HANDLE;
+		VkSampler Sampler = VK_NULL_HANDLE;
+		float AlphaRef = 0.5f;
+		uint64_t LastFrame = 0;
+	};
 	struct TreeInstance			// a tree's part in the ray traced scene, kept while it is out of view
 	{
 		RtInstanceRecord Record;
@@ -1041,6 +1054,10 @@ private:
 	void Tree_Keep(uint64_t key, const RtInstanceRecord &record, const D3DMATRIX &world, const TreeSite &site);
 	void Tree_Trace(void);
 	void Tree_Forget_View(VkImageView view);
+	void Tree_Shadow_Forget_Dead(void);
+	void Tree_Shadow_Casters(void);
+	std::unordered_map<uint64_t, TreeShadow> TreeShadows;	// crowns that cast into the sun shadow maps (no RT)
+	std::vector<VkImageView> ShadowDeadViews;		// views of images being destroyed while tree crowns cast (DeferredMutex)
 	VkPipeline Tree_Pipeline(bool motion);
 	void Tree_Draw_All(void);
 	uint64_t Grass_Draw_Key(uint32_t start_index, uint32_t index_count) const;

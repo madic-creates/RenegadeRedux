@@ -227,6 +227,7 @@ void Device::Tree_Clear(void)
 	TreeSites.clear();
 	TreeKept.clear();
 	TreeDraws.clear();
+	TreeShadows.clear();
 }
 
 void Device::Destroy_Tree_Resources(void)
@@ -814,6 +815,17 @@ bool Device::Tree_Draw(UINT first_vertex, UINT num_vertices, UINT min_index, UIN
 	TreeDraws.push_back(std::move(draw));
 
 	GpuImage *image = texture->Get_Gpu_Image();
+	if (ShadowMapsActive && image != nullptr && image->View != VK_NULL_HANDLE) {
+		// The crown casts into the sun shadow maps (no RT), kept like its part of the ray traced scene.
+		TreeShadow &kept = TreeShadows[Place_Key(key, world)];
+		kept.Mesh = key;
+		kept.World = world;
+		kept.Site = site;
+		kept.Texture = image->View;
+		kept.Sampler = Get_Sampler(0);
+		kept.AlphaRef = c.ambient[3];
+		kept.LastFrame = FrameNumber;
+	}
 	if (RtEnabled && image != nullptr && image->View != VK_NULL_HANDLE) {
 		RtInstanceRecord record;
 		record.Key = Mix(key, TREE_RT_KEY);
@@ -902,6 +914,67 @@ void Device::Tree_Forget_View(VkImageView view)
 {
 	for (auto it = TreeKept.begin(); it != TreeKept.end();) {
 		it = it->second.Record.Texture == view ? TreeKept.erase(it) : std::next(it);
+	}
+}
+
+// Images destroyed since the last frame (Destroy_Image_Deferred): kept crowns stop using their views (a later image may get
+// the same handle). Every frame, so the list does not grow.
+void Device::Tree_Shadow_Forget_Dead(void)
+{
+	std::vector<VkImageView> dead;
+	{
+		std::lock_guard<std::mutex> lock(DeferredMutex);
+		dead.swap(ShadowDeadViews);
+	}
+	for (VkImageView view : dead) {
+		for (auto it = TreeShadows.begin(); it != TreeShadows.end();) {
+			it = it->second.Texture == view ? TreeShadows.erase(it) : std::next(it);
+		}
+	}
+}
+
+/*
+** Shadow_End_World (vk_shadowmap.cpp): the crowns of the trees as alpha-tested dynamic casters of the sun shadow maps,
+** leaning with this frame's wind like their trunks and their part of the ray traced scene. Kept for TREE_KEEP_FRAMES
+** after their last draw, so that a tree just out of view still throws its shadow into it. (The few centimetres the
+** branches and leaves move in tree.vert are left out.) Dynamic rather than static casters: the static ones also make the
+** top-down roof layer, and a crown there would count the ground under it as indoors and take its own shadow away.
+*/
+void Device::Tree_Shadow_Casters(void)
+{
+	for (auto it = TreeShadows.begin(); it != TreeShadows.end();) {
+		const TreeShadow &kept = it->second;
+		const auto found = TreeMeshes.find(kept.Mesh);
+		if (FrameNumber - kept.LastFrame > TREE_KEEP_FRAMES || found == TreeMeshes.end() || found->second.Buffer == VK_NULL_HANDLE) {
+			it = TreeShadows.erase(it);
+			continue;
+		}
+		const TreeMesh &mesh = found->second;
+		float now[2], before[2];
+		Tree_Lean(kept.Site, now, before);
+		ShadowCaster caster = {};
+		caster.World = Leaning(kept.World, now, kept.Site.Foot);
+		caster.Buffer = mesh.Buffer;
+		caster.IndexOffset = mesh.IndexOffset;
+		caster.IndexCount = mesh.IndexCount;
+		caster.IndexType = VK_INDEX_TYPE_UINT32;
+		caster.Stride = sizeof(TreeVertex);
+		caster.UvOffset = offsetof(TreeVertex, uv);
+		caster.Dynamic = true;
+		caster.AlphaRef = kept.AlphaRef;
+		caster.Texture = kept.Texture;
+		caster.Sampler = kept.Sampler;
+		const D3DMATRIX &w = caster.World;
+		const float centre[3] = { 0.5f * (mesh.Lo[0] + mesh.Hi[0]), 0.5f * (mesh.Lo[1] + mesh.Hi[1]), 0.5f * (mesh.Lo[2] + mesh.Hi[2]) };
+		const float half[3] = { 0.5f * (mesh.Hi[0] - mesh.Lo[0]), 0.5f * (mesh.Hi[1] - mesh.Lo[1]), 0.5f * (mesh.Hi[2] - mesh.Lo[2]) };
+		float scale = 0.0f;
+		for (int r = 0; r < 3; ++r) {
+			scale = std::max(scale, std::sqrt(w.m[r][0] * w.m[r][0] + w.m[r][1] * w.m[r][1] + w.m[r][2] * w.m[r][2]));
+			caster.Centre[r] = centre[0] * w.m[0][r] + centre[1] * w.m[1][r] + centre[2] * w.m[2][r] + w.m[3][r];
+		}
+		caster.Radius = std::max(scale * std::sqrt(half[0] * half[0] + half[1] * half[1] + half[2] * half[2]), 0.01f);
+		ShadowCasters.push_back(caster);
+		++it;
 	}
 }
 

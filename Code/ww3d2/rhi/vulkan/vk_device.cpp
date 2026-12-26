@@ -1023,6 +1023,9 @@ void Device::Destroy_Image_Deferred(GpuImage &image)
 		if (RtEnabled && image.View != VK_NULL_HANDLE) {
 			RtDeadViews.push_back(image.View);	// kept RT instances must stop using it
 		}
+		if (ShadowMapsActive && TreesOn && image.View != VK_NULL_HANDLE) {
+			ShadowDeadViews.push_back(image.View);	// kept tree shadow casters too (Tree_Shadow_Casters)
+		}
 	}
 	image = GpuImage();
 }

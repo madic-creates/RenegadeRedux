@@ -123,6 +123,13 @@ int main()
 			finite = finite && std::isfinite(v);
 		}
 		Check(finite, "basis valid with the sun at the zenith");
+		// Casters culled per layer by bounding sphere (kept static casters, tree crowns): inside, overlapping the edge, outside.
+		Check(Shadow_Sphere_Reaches(m, centre, 1.0f), "caster at the cascade centre is drawn");
+		const float beside[3] = { centre[0] + radius * 3.0f, centre[1] + radius * 3.0f, centre[2] };
+		Check(!Shadow_Sphere_Reaches(m, beside, 1.0f), "caster far beside the cascade is culled");
+		Check(Shadow_Sphere_Reaches(m, beside, radius * 4.0f), "large caster overlapping the cascade is drawn");
+		const float behind[3] = { centre[0] - toward_sun[0] * radius * 4.0f, centre[1] - toward_sun[1] * radius * 4.0f, centre[2] - toward_sun[2] * radius * 4.0f };
+		Check(!Shadow_Sphere_Reaches(m, behind, 1.0f), "caster beyond the far side (away from the sun) is culled");
 	}
 
 	// Same look as the RT sun shadows: the floor of a fully shadowed prelit pixel.

@@ -208,6 +208,9 @@ void Device::Shadow_Clear_Static(bool deferred)
 	ShadowGeometries.clear();
 	ShadowInstances.clear();
 	ShadowGeometryBytes = 0;
+	TreeShadows.clear();		// kept tree crowns (vk_trees.cpp Tree_Shadow_Casters)
+	std::lock_guard<std::mutex> lock(DeferredMutex);
+	ShadowDeadViews.clear();
 }
 
 // An opaque static caster: its geometry (once, by content, Geometry_Key) and its placement are kept and drawn every frame
@@ -582,6 +585,10 @@ void Device::Shadow_Prepare_State(void)
 void Device::Shadow_End_World(VkCommandBuffer cmd)
 {
 	ShadowMapValid = false;
+	Tree_Shadow_Forget_Dead();
+	if (!ShadowMapsActive) {
+		TreeShadows.clear();
+	}
 	if (!ShadowMapsActive || !HaveWorldCamera || !SunValid || SceneColor.Height == 0) {
 		ShadowCasters.clear();
 		return;
@@ -636,6 +643,10 @@ void Device::Shadow_End_World(VkCommandBuffer cmd)
 		memcpy(&ShadowRoof, m, sizeof(m));
 	}
 
+	static const bool tree_shadows = getenv("OPENW3D_TREE_SHADOWS") == nullptr || atoi(getenv("OPENW3D_TREE_SHADOWS")) != 0;
+	if (TreesOn && tree_shadows) {
+		Tree_Shadow_Casters();		// the trees' crowns, drawn with their own pipeline (vk_trees.cpp)
+	}
 	const VkBuffer ring = Frames[FrameIndex].Ring;
 	ShadowStaticDraws = 0;
 	for (int layer = 0; layer < SHADOW_LAYERS; ++layer) {
@@ -661,6 +672,9 @@ void Device::Shadow_End_World(VkCommandBuffer cmd)
 		VkPipeline bound = VK_NULL_HANDLE;
 		VkIndexType bound_index = VK_INDEX_TYPE_MAX_ENUM;
 		VkBuffer bound_buffer = VK_NULL_HANDLE;
+		VkDeviceSize bound_index_offset = 0;
+		float light_m[16];
+		memcpy(light_m, &light, sizeof(light_m));
 		if (!dynamic_layer) {
 			// Kept static casters whose bounding sphere reaches the layer's box.
 			VkPipeline pipeline = Shadow_Pipeline(12, 0);
@@ -668,19 +682,10 @@ void Device::Shadow_End_World(VkCommandBuffer cmd)
 				vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
 				bound = pipeline;
 			}
-			const float depth_scale = std::sqrt(light._13 * light._13 + light._23 * light._23 + light._33 * light._33);
-			const float xy_scale = std::sqrt(light._11 * light._11 + light._21 * light._21 + light._31 * light._31);
 			for (const auto &entry : ShadowInstances) {
 				const ShadowInstance &instance = entry.second;
-				if (pipeline == VK_NULL_HANDLE || FrameNumber - instance.LastFrame > SHADOW_PERSIST_FRAMES) {
-					continue;
-				}
-				const float *p = instance.Centre;
-				const float x = p[0] * light._11 + p[1] * light._21 + p[2] * light._31 + light._41;
-				const float y = p[0] * light._12 + p[1] * light._22 + p[2] * light._32 + light._42;
-				const float z = p[0] * light._13 + p[1] * light._23 + p[2] * light._33 + light._43;
-				const float rxy = instance.Radius * xy_scale, rz = instance.Radius * depth_scale;
-				if (std::fabs(x) > 1.0f + rxy || std::fabs(y) > 1.0f + rxy || z < -rz || z > 1.0f + rz) {
+				if (pipeline == VK_NULL_HANDLE || FrameNumber - instance.LastFrame > SHADOW_PERSIST_FRAMES ||
+					!Shadow_Sphere_Reaches(light_m, instance.Centre, instance.Radius)) {
 					continue;
 				}
 				auto geometry = ShadowGeometries.find(instance.Geometry);
@@ -708,8 +713,9 @@ void Device::Shadow_End_World(VkCommandBuffer cmd)
 			}
 			bound_index = VK_INDEX_TYPE_MAX_ENUM;		// the ring is bound again below
 		}
+		bound_buffer = VK_NULL_HANDLE;
 		for (const ShadowCaster &caster : ShadowCasters) {
-			if (caster.Dynamic != dynamic_layer) {
+			if (caster.Dynamic != dynamic_layer || (caster.Radius > 0.0f && !Shadow_Sphere_Reaches(light_m, caster.Centre, caster.Radius))) {
 				continue;
 			}
 			VkPipeline pipeline = Shadow_Pipeline(caster.Stride, caster.UvOffset);
@@ -730,12 +736,15 @@ void Device::Shadow_End_World(VkCommandBuffer cmd)
 				VkWriteDescriptorSet write = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 0, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &image, nullptr, nullptr };
 				vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, ShadowLayout, 0, 1, &write);
 			}
-			const VkBuffer buffers[2] = { ring, DefaultAttributes };
+			const VkBuffer source = caster.Buffer != VK_NULL_HANDLE ? caster.Buffer : ring;
+			const VkBuffer buffers[2] = { source, DefaultAttributes };
 			const VkDeviceSize offsets[2] = { caster.VertexOffset, 0 };
 			vkCmdBindVertexBuffers(cmd, 0, 2, buffers, offsets);
-			if (caster.IndexType != bound_index) {
-				vkCmdBindIndexBuffer(cmd, ring, 0, caster.IndexType);
+			if (caster.IndexType != bound_index || source != bound_buffer || caster.IndexOffset != bound_index_offset) {
+				vkCmdBindIndexBuffer(cmd, source, caster.IndexOffset, caster.IndexType);
 				bound_index = caster.IndexType;
+				bound_buffer = source;
+				bound_index_offset = caster.IndexOffset;
 			}
 			vkCmdDrawIndexed(cmd, caster.IndexCount, 1, caster.FirstIndex, caster.VertexBase, 0);
 		}
@@ -765,8 +774,8 @@ void Device::Shadow_End_World(VkCommandBuffer cmd)
 		for (const ShadowCaster &caster : ShadowCasters) {
 			dynamic += caster.Dynamic ? 1 : 0;
 		}
-		Log("Sun shadow maps: %zu casters from the ring (%zu dynamic), %zu kept static (%zu geometries, %.1f MB, %llu layer draws), splits %.1f / %.1f / %.1f m, map %d%c",
-			ShadowCasters.size(), dynamic, ShadowInstances.size(), ShadowGeometries.size(), double(ShadowGeometryBytes) / (1024.0 * 1024.0),
+		Log("Sun shadow maps: %zu casters from the ring (%zu dynamic, %zu tree crowns), %zu kept static (%zu geometries, %.1f MB, %llu layer draws), splits %.1f / %.1f / %.1f m, map %d%c",
+			ShadowCasters.size(), dynamic, TreeShadows.size(), ShadowInstances.size(), ShadowGeometries.size(), double(ShadowGeometryBytes) / (1024.0 * 1024.0),
 			(unsigned long long)ShadowStaticDraws, ShadowSplits[0], ShadowSplits[1], ShadowSplits[2], size, 10);
 	}
 	ShadowCasters.clear();

@@ -99,6 +99,20 @@ inline void Shadow_Cascade_Matrix(const float centre[3], float radius, const flo
 	out[15] = 1.0f;
 }
 
+// Whether a caster's bounding sphere (world space) reaches the box of one layer's light matrix (Shadow_Cascade_Matrix
+// layout): x, y within -1..1 and depth within 0..1, each widened by the radius in that axis' units.
+inline bool Shadow_Sphere_Reaches(const float light[16], const float centre[3], float radius)
+{
+	const float *p = centre;
+	const float x = p[0] * light[0] + p[1] * light[4] + p[2] * light[8] + light[12];
+	const float y = p[0] * light[1] + p[1] * light[5] + p[2] * light[9] + light[13];
+	const float z = p[0] * light[2] + p[1] * light[6] + p[2] * light[10] + light[14];
+	const float xy_scale = std::sqrt(light[0] * light[0] + light[4] * light[4] + light[8] * light[8]);
+	const float depth_scale = std::sqrt(light[2] * light[2] + light[6] * light[6] + light[10] * light[10]);
+	const float rxy = radius * xy_scale, rz = radius * depth_scale;
+	return std::fabs(x) <= 1.0f + rxy && std::fabs(y) <= 1.0f + rxy && z >= -rz && z <= 1.0f + rz;
+}
+
 // Lit surfaces (characters, vehicles, doors) lose the sun's share of their light, as the RT sun shadows do:
 // S N.L / (S N.L + 1), S = the sun's diffuse over the rest of the draw's light (Rt_Record_Draw's SunRatio).
 inline float Shadow_Sun_Share(float sun_ratio, float n_dot_l)
