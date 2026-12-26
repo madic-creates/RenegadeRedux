@@ -224,9 +224,11 @@ const float *Device::Rock_Normals(size_t vertex_begin, UINT num_vertices, UINT m
 	return mesh.Normals.data();
 }
 
+// VK_NULL_HANDLE while the rock relief is off (bump maps or ground detail off): a manifest entry recorded in a session
+// with it on then is skipped by the prebuild instead of dereferencing Rocks.
 VkShaderModule Device::Rock_Shader(void) const
 {
-	return Rocks->Shader;
+	return Rocks != nullptr ? Rocks->Shader : VK_NULL_HANDLE;
 }
 
 // Uploads the relief, made by a thread since the start. Outside rendering.
