@@ -1,0 +1,38 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// Screen-space AO (vk_ssao.cpp): depth-aware 5 x 5 blur of ssao.comp's half-resolution occlusion. Gaussian weights times a
+// depth test: a neighbour more than the tolerance (fraction of the centre's distance) nearer or farther does not count, so
+// no AO bleeds across silhouettes. Hides the 4 x 4 noise pattern of the horizon search. In and out: r = occlusion,
+// g = distance.
+
+#include "ssao_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform sampler2D raw;		// point clamp, AO size
+layout(set = 0, binding = 2, rgba16f) uniform writeonly image2D result;
+
+void main()
+{
+	ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+	ivec2 size = ivec2(pc.size.xy);
+	if (p.x >= size.x || p.y >= size.y) {
+		return;
+	}
+	vec4 centre = texelFetch(raw, p, 0);
+	float dist = centre.g;
+	float tolerance = max(pc.apply.w * dist, 1e-3);
+	const float gauss[3] = float[3](1.0, 0.6, 0.15);
+	float sum = 0.0;
+	float weight = 0.0;
+	for (int y = -2; y <= 2; ++y) {
+		for (int x = -2; x <= 2; ++x) {
+			vec4 s = texelFetch(raw, clamp(p + ivec2(x, y), ivec2(0), size - 1), 0);
+			float w = gauss[abs(x)] * gauss[abs(y)] * clamp(1.0 - abs(s.g - dist) / tolerance, 0.0, 1.0);
+			sum += s.r * w;
+			weight += w;
+		}
+	}
+	imageStore(result, p, vec4(weight > 1e-6 ? sum / weight : centre.r, dist, 0.0, 0.0));
+}

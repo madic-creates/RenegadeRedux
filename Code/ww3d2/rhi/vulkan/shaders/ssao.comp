@@ -1,0 +1,158 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// Screen-space ambient occlusion for GPUs without ray tracing (RhiEnhancement::SCREEN_SPACE_AO, vk_ssao.cpp / vk_ssao.h).
+// GTAO-style horizon search (Jimenez et al. 2016, the integration of XeGTAO) at half resolution from the world depth:
+// per AO pixel DIRECTIONS slices through the view vector, STEPS depth taps on each side find the highest horizon within
+// the AO radius (metres, falling off over its outer 60 %), and the visible arc between the two horizons, projected on the
+// surface normal (from the depth), is the visibility. Out: r = occlusion (0 open, 1 closed, 0 in front of the near fade),
+// g = distance to the camera (for the depth-aware blur and upsample). Sky pixels get 0.
+
+#include "ssao_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(constant_id = 0) const int DIRECTIONS = 2;	// vk_ssao.h SSAO_DIRECTIONS
+layout(constant_id = 1) const int STEPS = 6;		// vk_ssao.h SSAO_STEPS
+
+layout(set = 0, binding = 1) uniform sampler2D depth;		// point clamp, render size
+layout(set = 0, binding = 2, rgba16f) uniform writeonly image2D result;
+
+const float PI = 3.14159265;
+const float HALF_PI = 1.57079633;
+
+float depth_at(vec2 render_pixel)
+{
+	ivec2 q = clamp(ivec2(render_pixel), ivec2(0), ivec2(pc.size.zw) - 1);
+	return texelFetch(depth, q, 0).r;
+}
+
+// Neighbour on one side, preferring the side whose depth continues the surface (no edge), as rt_lighting.comp.
+vec3 neighbour(vec2 q, vec2 step_dir, vec3 centre, float d)
+{
+	float da = depth_at(q + step_dir);
+	float db = depth_at(q - step_dir);
+	if (abs(da - d) <= abs(db - d)) {
+		return ssao_view_at(q + step_dir, da) - centre;
+	}
+	return centre - ssao_view_at(q - step_dir, db);
+}
+
+float fast_acos(float x)
+{
+	x = clamp(x, -1.0, 1.0);
+	float a = abs(x);
+	float r = (-0.156583 * a + HALF_PI) * sqrt(1.0 - a);
+	return x >= 0.0 ? r : PI - r;
+}
+
+// 4 x 4 interleaved gradient (Bayer), 0..15 / 16.
+float bayer4(ivec2 p)
+{
+	const int m[16] = int[16](0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5);
+	return float(m[(p.y & 3) * 4 + (p.x & 3)]) / 16.0;
+}
+
+void main()
+{
+	ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+	if (p.x >= int(pc.size.x) || p.y >= int(pc.size.y)) {
+		return;
+	}
+	// The AO pixel stands for the render pixel at 2p (its centre).
+	vec2 q = vec2(min(2 * p, ivec2(pc.size.zw) - 1)) + 0.5;
+	float d = depth_at(q);
+	if (ssao_sky(d)) {
+		imageStore(result, p, vec4(0.0, 1e6, 0.0, 0.0));
+		return;
+	}
+	vec3 P = ssao_view_at(q, d);
+	float dist = length(P);
+	float fade = clamp((dist - pc.fade.x) / max(pc.fade.y - pc.fade.x, 1e-4), 0.0, 1.0);
+	// Search radius in AO pixels (vk_ssao.h Ssao_Radius_Pixels).
+	float radius_px = min(pc.params.x * pc.params.y / max(dist, 1e-4), pc.params.z);
+	if (fade <= 0.0 || pc.params.x * pc.params.y / max(dist, 1e-4) < 1.0 || !(dist > 0.0)) {
+		imageStore(result, p, vec4(0.0, dist, 0.0, 0.0));
+		return;
+	}
+	vec3 V = -P / dist;
+	vec3 N = cross(neighbour(q, vec2(1.0, 0.0), P, d), neighbour(q, vec2(0.0, 1.0), P, d));
+	float n_len = length(N);
+	if (!(n_len > 1e-12)) {
+		imageStore(result, p, vec4(0.0, dist, 0.0, 0.0));
+		return;
+	}
+	N /= n_len;
+	if (dot(N, V) < 0.0) {
+		N = -N;
+	}
+
+	float falloff_range = 0.6 * pc.params.x;
+	float falloff_mul = -1.0 / falloff_range;
+	float falloff_add = (pc.params.x - falloff_range) / falloff_range + 1.0;
+	// Noise: the slice rotation from the 4 x 4 pattern, the step offset from its transpose; the seed moves both every frame
+	// under a temporal upscaler (its accumulation averages them), otherwise the pattern is fixed and the blur hides it.
+	float seed = pc.params.w;
+	float slice_noise = fract(bayer4(p) + seed * 0.618034);
+	float step_noise = fract(bayer4(p.yx + ivec2(1, 2)) + seed * 0.754878);
+
+	float visibility = 0.0;
+	for (int slice = 0; slice < DIRECTIONS; ++slice) {
+		float phi = (float(slice) + slice_noise) * PI / float(DIRECTIONS);
+		vec2 omega = vec2(cos(phi), sin(phi));		// AO pixels (y down)
+		// The slice direction in view space: where one render pixel along omega lands at the same depth.
+		vec3 along = ssao_view_at(q + omega, d) - P;
+		vec3 ortho = along - dot(along, V) * V;
+		float ortho_len = length(ortho);
+		if (!(ortho_len > 1e-12)) {
+			visibility += 1.0;
+			continue;
+		}
+		ortho /= ortho_len;
+		vec3 axis = cross(ortho, V);
+		vec3 projected = N - axis * dot(N, axis);
+		float projected_len = length(projected);
+		if (!(projected_len > 1e-6)) {
+			visibility += 1.0;
+			continue;
+		}
+		float cos_n = clamp(dot(projected, V) / projected_len, 0.0, 1.0);
+		float n = sign(dot(ortho, projected)) * fast_acos(cos_n);
+		float low0 = cos(n + HALF_PI);		// +omega side: the tangent plane
+		float low1 = cos(n - HALF_PI);		// -omega side
+		float horizon0 = low0;
+		float horizon1 = low1;
+		for (int s = 0; s < STEPS; ++s) {
+			float t = (float(s) + step_noise) / float(STEPS);
+			float offset = max(t * t * radius_px, float(s) + 1.0);		// quadratic: denser near the pixel, at least a pixel apart
+			vec2 delta = omega * (2.0 * offset);		// AO pixels -> render pixels
+			vec2 a = q + delta;
+			vec2 b = q - delta;
+			float da = depth_at(a);
+			float db = depth_at(b);
+			vec3 sa = ssao_view_at(a, da) - P;
+			vec3 sb = ssao_view_at(b, db) - P;
+			float la = length(sa);
+			float lb = length(sb);
+			if (la > 1e-6 && !ssao_sky(da)) {
+				float h = dot(sa / la, V);
+				horizon0 = max(horizon0, mix(low0, h, clamp(la * falloff_mul + falloff_add, 0.0, 1.0)));
+			}
+			if (lb > 1e-6 && !ssao_sky(db)) {
+				float h = dot(sb / lb, V);
+				horizon1 = max(horizon1, mix(low1, h, clamp(lb * falloff_mul + falloff_add, 0.0, 1.0)));
+			}
+		}
+		float h0 = -fast_acos(horizon1);
+		float h1 = fast_acos(horizon0);
+		h0 = n + clamp(h0 - n, -HALF_PI, HALF_PI);
+		h1 = n + clamp(h1 - n, -HALF_PI, HALF_PI);
+		float sin_n = sin(n);
+		float arc0 = (cos_n + 2.0 * h0 * sin_n - cos(2.0 * h0 - n)) * 0.25;
+		float arc1 = (cos_n + 2.0 * h1 * sin_n - cos(2.0 * h1 - n)) * 0.25;
+		visibility += projected_len * (arc0 + arc1);
+	}
+	visibility = clamp(visibility / float(DIRECTIONS), 0.0, 1.0);
+	float occlusion = (1.0 - visibility) * fade;
+	imageStore(result, p, vec4(occlusion, dist, 0.0, 0.0));
+}

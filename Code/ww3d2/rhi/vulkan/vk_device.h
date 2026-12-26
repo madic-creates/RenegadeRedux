@@ -496,6 +496,17 @@ private:
 	bool Create_Haze_Resources(void);
 	void Destroy_Haze_Resources(void);
 	GpuImage &Haze_Pass(VkCommandBuffer cmd);
+	// Screen-space AO without ray tracing (vk_ssao.cpp, RhiEnhancement::SCREEN_SPACE_AO, vk_ssao.h): only with HDR and when
+	// the RT AO does not run; after the world pass, before the RT passes, haze and tone mapping, in place on SceneColor.
+	bool SsaoActive = false;			// option on, HDR on, no RT AO (Ssao_Active)
+	float SsaoStrength = 0.0f, SsaoRadius = 0.0f;	// vk_ssao.h, OPENW3D_SSAO_STRENGTH / _RADIUS
+	bool SsaoDebug = false;				// OPENW3D_SSAO_DEBUG=1: shows the AO factor as grey
+	uint32_t SsaoFrame = 0;				// noise seed under a temporal upscaler
+	VkPipeline SsaoPipeline = VK_NULL_HANDLE, SsaoBlurPipeline = VK_NULL_HANDLE, SsaoApplyPipeline = VK_NULL_HANDLE;
+	GpuImage SsaoRaw, SsaoBlur;			// half render size RGBA16F: occlusion, distance
+	bool Create_Ssao_Resources(void);
+	void Destroy_Ssao_Resources(void);
+	void Ssao_Pass(VkCommandBuffer cmd);
 	// Sun shadow maps without ray tracing (vk_shadowmap.cpp, RhiEnhancement::SHADOW_MAPS, vk_shadowmap.h): the world pass's
 	// opaque casters are drawn into a cascaded map when it ends; the next frame's ffp.frag samples it (SHADOW_MAPS).
 	struct ShadowCaster {

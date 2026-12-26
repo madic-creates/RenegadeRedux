@@ -42,7 +42,7 @@ inline constexpr RhiEnhancementInfo RhiEnhancementTable[] = {
 	{ RhiEnhancement::CLOUDS,              "Clouds",            "--clouds",             "OPENW3D_CLOUDS",          true,  false, false },
 	{ RhiEnhancement::AERIAL_HAZE,         "AerialHaze",        "--aerial-haze",        "OPENW3D_HAZE",            true,  false, false },
 	{ RhiEnhancement::SHADOW_MAPS,         "ShadowMaps",        "--shadow-maps",        "OPENW3D_SHADOW_MAPS",     true,  false, false },
-	{ RhiEnhancement::SCREEN_SPACE_AO,     "ScreenSpaceAO",     "--ssao",               nullptr,                   true,  false, false },
+	{ RhiEnhancement::SCREEN_SPACE_AO,     "ScreenSpaceAO",     "--ssao",               "OPENW3D_SSAO",            true,  false, false },
 	{ RhiEnhancement::MATERIALS,           "Materials",         "--materials",          nullptr,                   true,  false, false },
 	{ RhiEnhancement::DETAIL_TEXTURES,     "DetailTextures",    "--detail-textures",    nullptr,                   true,  false, false },
 	{ RhiEnhancement::LENS,                "Lens",              "--lens",               nullptr,                   false, false, false },
