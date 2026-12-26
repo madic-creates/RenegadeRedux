@@ -23,7 +23,8 @@
 ** Waterfalls (the blended, scrolling sheets with a waterfall or steep creek texture) are not flat water: ffp.frag
 ** shades them as falling streaks and foam. This file finds out where such a mesh falls, how wide it is and where
 ** it meets the pool or the ground (Fall_Find, Fall_Test_Ground), and makes the mist and foam there (Fall_Build_Spray).
-** OPENW3D_FALLS=0 turns that off, OPENW3D_FALL_LOG=1 logs what is found. OPENW3D_WATER_WAVES scales the wave slopes (1), OPENW3D_WATER_CLARITY is how deep one sees (m, 4).
+** Without the ray traced pass (no ray queries) the same water planes are shaded by ffp.frag instead (vk_water_raster.h);
+** Water_Raster_Plane finds them. OPENW3D_FALLS=0 turns the waterfalls off, OPENW3D_FALL_LOG=1 logs what is found. OPENW3D_WATER_WAVES scales the wave slopes (1), OPENW3D_WATER_CLARITY is how deep one sees (m, 4).
 */
 
 #include "vk_device.h"

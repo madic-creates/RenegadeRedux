@@ -801,6 +801,8 @@ VU-10 (generated materials, `docs/RHI_DESIGN.md` "Generated materials in shading
 
 VU-11 (close-range detail textures, `docs/RHI_DESIGN.md` "Close-range detail textures") adds up to six texture reads (two layers on at most three world planes, usually one plane) on ground, rock, sand, snow, ice and concrete pixels: +0.02 ms on both maps, at the edge of run-to-run noise, below the audit's 0.1 ms estimate. Field measured as two interleaved pairs (on, off, off, on). Without RT the same raster code runs. Runs `td-899baf_vu11_<islands|field>_<on|off>[2]`, copies in `~/renegade-captures/td-899baf/bench/`.
 
+VU-12 (raster water, `docs/RHI_DESIGN.md` "Raster water without ray tracing") only runs where the RT water does not, so its row does not count toward the total; it gives the cost for a player without RT. Both benches with `OPENW3D_RT=0`, the off runs add `--water off`. The cost at Islands `beach_n` is the longer water shader on the one water draw (six waves, Fresnel, sky, foam noise) and one more copy of the scene depth per frame before it (the soft particles' copy, which ends the render pass once): +0.09 ms (3.62 on / 3.53 off; fence wait +0.06, CPU in draws +0.04), steady over the whole run. Field has no water at the spawn: +0.04 ms, noise. With RT the raster path is off and the RT captures are bit-identical to the VU-11 ones. Runs `td-6b402e_vu12_<islands|field>_<on|off>`, copies in `~/renegade-captures/td-6b402e/bench/`.
+
 | Item | Toggle (default) | Islands ms | Field ms | Running total Islands / Field | Date | Build |
 |---|---|---:|---:|---|---|---|
 | VU-18 filmic tone mapping and grading (needs HDR) | `--filmic` (on) | 0.00 (2.49 on / 2.50 off, -0.01, noise) | 0.00 (2.69 / 2.68, +0.00) | 0.00 / 0.00 | 2026-12-25 | `1f787f7a` |
@@ -818,6 +820,7 @@ VU-11 (close-range detail textures, `docs/RHI_DESIGN.md` "Close-range detail tex
 | Sharpening: Clarity + CAS after the upscaler (also without RT, HDR on or off) | `--sharpen` (on), `SharpenStrength` 45, `ClarityStrength` 40 | 0.34 (pass `sharpen` 0.34; frame 5.77 on / 5.64 off) | 0.34 (pass 0.34; 5.80 / 5.74) | 1.76 / 2.98 (unchanged; not a VU item, **not counted**, 2.10 / 3.32 with it) | 2026-12-26 | `4b5a105f` + tiled `sharpen.comp` |
 | VU-10 generated materials in shading (per-pixel roughness, metalness, AO from the HD pack's material maps; also without RT) | `--materials` (on) | 0.00 (4.09 on / 4.10 off, noise) | 0.24 (5.67 / 5.42 and 5.67 / 5.43; world raster GPU) | 1.76 / 3.22 (2.10 / 3.56 with Sharpening) | 2026-12-26 | `555b05f4` |
 | VU-11 close-range detail textures (six procedural tiles from the HD setup, world-space, under 15 m; also without RT) | `--detail-textures` (on) | 0.02 (4.46 on / 4.44 off) | 0.02 (5.87 / 5.86 and 5.90 / 5.88) | 1.78 / 3.24 (2.12 / 3.58 with Sharpening) | 2026-12-26 | `2457c3ab` |
+| VU-12 raster water: waves, sky reflection, depth colour, shore foam, glint (only without the RT water); **non-RT only, not counted** | `--water` (on) | 0.09 (3.62 on / 3.53 off, `OPENW3D_RT=0`) | 0.04 (4.19 / 4.15, `OPENW3D_RT=0`, noise; no water at the spawn) | 1.78 / 3.24 (unchanged) | 2026-12-26 | `4536544d` |
 
 ## BLAS batch at level start (2026-12-26)
 
