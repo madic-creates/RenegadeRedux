@@ -1,0 +1,158 @@
+// Live graphics options (rhi_live_options.h): which resource groups a change of the option snapshot rebuilds,
+// and which upscaler switches can happen without a restart.
+
+#include "rhi_live_options.h"
+
+#include <cstdio>
+
+static int Failures = 0;
+
+#define CHECK(cond) \
+	do { \
+		if (!(cond)) { \
+			std::printf("FAILED %s:%d: %s\n", __FILE__, __LINE__, #cond); \
+			++Failures; \
+		} \
+	} while (0)
+
+static RhiOptionState Defaults()
+{
+	RhiOptionState s = {};
+	for (int i = 0; i < int(RhiEnhancement::COUNT); ++i) {
+		s.enhancement[i] = Rhi_Enhancement_Info(RhiEnhancement(i)).default_on;
+	}
+	s.fog_quality = 2;
+	s.rt_shadows = s.rt_ao = s.rt_reflections = s.rt_gi = s.rt_relight = true;
+	s.rt_ao_strength = 100;
+	s.upscaler = int(RhiUpscaler::DLSS);
+	s.render_scale = 0.67f;
+	s.dlaa = false;
+	return s;
+}
+
+static RhiOptionState Flipped(RhiEnhancement which)
+{
+	RhiOptionState s = Defaults();
+	s.enhancement[int(which)] = !s.enhancement[int(which)];
+	return s;
+}
+
+static bool Has(uint32_t set, uint32_t bits)
+{
+	return (set & bits) == bits;
+}
+
+int main()
+{
+	const RhiOptionState a = Defaults();
+
+	// Nothing changed: nothing to rebuild.
+	CHECK(Live_Rebuild_Set(a, a, true) == 0);
+	CHECK(Live_Rebuild_Set(a, a, false) == 0);
+
+	// HDR.
+	{
+		const uint32_t set = Live_Rebuild_Set(a, Flipped(RhiEnhancement::HDR), true);
+		CHECK(Has(set, REBUILD_HDR | REBUILD_SMOKE_FIRE | REBUILD_HISTORY | REBUILD_FLAGS));
+		CHECK((set & REBUILD_GRASS_TREES) == 0);
+	}
+
+	// Read every frame or not wired yet: nothing.
+	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::MOTION_BLUR), true) == 0);
+	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::DEPTH_OF_FIELD), true) == 0);
+	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::LENS), true) == 0);
+
+	// Table rows with groups.
+	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::BUMP_MAPS), true) == (REBUILD_FLAGS | REBUILD_TRACES_ROCKS | REBUILD_RELIGHT_PIPELINES));
+	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::SMOOTH_SILHOUETTES), true) == REBUILD_FLAGS);
+	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::FILMIC), true) == REBUILD_FLAGS);
+	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::SOFT_PARTICLES), true) == (REBUILD_FLAGS | REBUILD_PARTICLE_LIGHTING));
+	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::DYNAMIC_LIGHTS), true) == (REBUILD_FLAGS | REBUILD_DYNLIGHT));
+	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::EMISSIVE_LIGHTS), true) == (REBUILD_FLAGS | REBUILD_DYNLIGHT));
+	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::WATER), true) == (REBUILD_FLAGS | REBUILD_WATER_WEATHER));
+	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::VOLUMETRIC_SMOKE), true) == (REBUILD_FLAGS | REBUILD_SMOKE_FIRE));
+	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::GRASS), true) == (REBUILD_FLAGS | REBUILD_GRASS_TREES | REBUILD_TEXTURES));
+	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::CLOUDS), true) == (REBUILD_FLAGS | REBUILD_CLOUDS | REBUILD_WATER_WEATHER));
+	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::VOLUMETRIC_FOG), true) == (REBUILD_FLAGS | REBUILD_VOLUMETRIC));
+
+	// Fog quality only matters while the fog is on.
+	{
+		RhiOptionState fog_off = a;
+		fog_off.enhancement[int(RhiEnhancement::VOLUMETRIC_FOG)] = false;
+		RhiOptionState fog_off_q3 = fog_off;
+		fog_off_q3.fog_quality = 3;
+		CHECK(Live_Rebuild_Set(fog_off, fog_off_q3, true) == 0);
+
+		RhiOptionState fog_on = a;
+		fog_on.enhancement[int(RhiEnhancement::VOLUMETRIC_FOG)] = true;
+		RhiOptionState fog_on_q3 = fog_on;
+		fog_on_q3.fog_quality = 3;
+		CHECK(Live_Rebuild_Set(fog_on, fog_on_q3, true) == (REBUILD_FLAGS | REBUILD_VOLUMETRIC));
+		CHECK(Live_Rebuild_Set(fog_on, fog_on_q3, false) == 0);	// fog needs ray queries
+	}
+
+	// RT options: nothing without ray queries.
+	{
+		RhiOptionState b = a;
+		b.rt_gi = !b.rt_gi;
+		CHECK(Live_Rebuild_Set(a, b, false) == 0);
+		CHECK(Live_Rebuild_Set(a, b, true) == (REBUILD_FLAGS | REBUILD_HISTORY));
+
+		RhiOptionState c = a;
+		c.rt_ao_strength = 50;
+		CHECK(Live_Rebuild_Set(a, c, true) == (REBUILD_FLAGS | REBUILD_HISTORY));
+		CHECK(Live_Rebuild_Set(a, c, false) == 0);
+
+		RhiOptionState d = a;
+		d.rt_shadows = false;
+		d.rt_ao = false;
+		d.rt_reflections = false;
+		d.rt_relight = false;
+		CHECK(Live_Rebuild_Set(a, d, true) == (REBUILD_FLAGS | REBUILD_HISTORY));
+		CHECK(Live_Rebuild_Set(a, d, false) == 0);
+	}
+	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::VOLUMETRIC_SMOKE), false) == 0);
+	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::DYNAMIC_LIGHTS), false) == 0);
+	// A row without ray queries still rebuilds on a device without them.
+	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::HDR), false) != 0);
+
+	// Upscaler.
+	{
+		RhiOptionState fsr = a;
+		fsr.upscaler = int(RhiUpscaler::FSR);
+		const uint32_t to_fsr = Live_Rebuild_Set(a, fsr, true);
+		CHECK(Has(to_fsr, REBUILD_FSR | REBUILD_HISTORY | REBUILD_RELIGHT_PIPELINES | REBUILD_FLAGS));
+
+		RhiOptionState taau = a;
+		taau.upscaler = int(RhiUpscaler::TAAU);
+		const uint32_t to_taau = Live_Rebuild_Set(fsr, taau, true);
+		CHECK((to_taau & REBUILD_FSR) == 0);
+		CHECK(Has(to_taau, REBUILD_HISTORY | REBUILD_RELIGHT_PIPELINES | REBUILD_FLAGS));
+	}
+
+	// Render scale and DLAA.
+	{
+		RhiOptionState b = a;
+		b.render_scale = 1.0f;
+		CHECK(Live_Rebuild_Set(a, b, true) == (REBUILD_FLAGS | REBUILD_HISTORY));
+		b.dlaa = true;
+		CHECK(Live_Rebuild_Set(a, b, true) == (REBUILD_FLAGS | REBUILD_HISTORY));
+		RhiOptionState c = a;
+		c.dlaa = true;
+		CHECK(Live_Rebuild_Set(a, c, false) == (REBUILD_FLAGS | REBUILD_HISTORY));
+	}
+
+	// DLSS needs Streamline loaded at start.
+	CHECK(Live_Upscaler_Possible(int(RhiUpscaler::DLSS), false) == false);
+	CHECK(Live_Upscaler_Possible(int(RhiUpscaler::DLSS), true) == true);
+	CHECK(Live_Upscaler_Possible(int(RhiUpscaler::FSR), false) == true);
+	CHECK(Live_Upscaler_Possible(int(RhiUpscaler::TAAU), false) == true);
+	CHECK(Live_Upscaler_Possible(int(RhiUpscaler::NONE), false) == true);
+
+	if (Failures != 0) {
+		std::printf("%d failure(s)\n", Failures);
+		return 1;
+	}
+	std::printf("all live options tests passed\n");
+	return 0;
+}

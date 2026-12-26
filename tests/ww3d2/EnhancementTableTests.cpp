@@ -58,15 +58,31 @@ int main()
 	Check_Row(RhiEnhancement::VOLUMETRIC_SMOKE, "VolumetricSmoke", "--volumetric-smoke", true);
 	Check_Row(RhiEnhancement::GRASS, "Grass", "--grass", true);
 
-	// Ray query and restart flags of the existing rows.
+	// Ray query and restart flags.
 	for (int i = 0; i < int(RhiEnhancement::COUNT); ++i) {
 		const RhiEnhancement which = RhiEnhancement(i);
 		const RhiEnhancementInfo &info = Rhi_Enhancement_Info(which);
 		const bool rq = which == RhiEnhancement::VOLUMETRIC_FOG || which == RhiEnhancement::DYNAMIC_LIGHTS ||
 			which == RhiEnhancement::EMISSIVE_LIGHTS || which == RhiEnhancement::VOLUMETRIC_SMOKE;
 		CHECK(info.needs_ray_query == rq);
-		const bool at_once = which == RhiEnhancement::MOTION_BLUR || which == RhiEnhancement::DEPTH_OF_FIELD;
-		CHECK(info.restart == !at_once);
+		CHECK(info.restart == false);	// every option applies live (docs/specs/live-graphics-options.md)
+	}
+
+	// Environment variable column: what the device reads, unique where set.
+	CHECK(Rhi_Enhancement_Info(RhiEnhancement::HDR).env != nullptr && std::strcmp(Rhi_Enhancement_Info(RhiEnhancement::HDR).env, "OPENW3D_HDR") == 0);
+	CHECK(Rhi_Enhancement_Info(RhiEnhancement::LENS).env == nullptr);
+	CHECK(Rhi_Enhancement_Info(RhiEnhancement::DEPTH_OF_FIELD).env != nullptr && std::strcmp(Rhi_Enhancement_Info(RhiEnhancement::DEPTH_OF_FIELD).env, "OPENW3D_DOF") == 0);
+	{
+		std::set<std::string> envs;
+		int with_env = 0;
+		for (const RhiEnhancementInfo &info : RhiEnhancementTable) {
+			if (info.env != nullptr) {
+				++with_env;
+				CHECK(std::strncmp(info.env, "OPENW3D_", 8) == 0);
+				CHECK(envs.insert(info.env).second);
+			}
+		}
+		CHECK(with_env == 14);
 	}
 
 	// New rows of the visual upgrade, appended in this order.

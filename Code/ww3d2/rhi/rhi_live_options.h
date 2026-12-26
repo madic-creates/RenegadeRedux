@@ -1,0 +1,129 @@
+#pragma once
+
+// Live graphics options (docs/specs/live-graphics-options.md): a snapshot of every renderer option that applies
+// when the options screen closes, and the pure mapping from "what changed" to "which resource groups the device
+// rebuilds". Portable, no Vulkan: the device (RhiDevice::ApplyOptions), the game side and the tests use it.
+
+#include "rhi_enhancements.h"
+
+#include <cstdint>
+
+// How the world pass gets from the render resolution to the back buffer (Vulkan backend, Rhi_Set_Upscaler in rhi.h).
+//   NONE: bilinear blit, no jitter. TAAU: built-in temporal upscaler (jitter + motion vectors).
+//   DLSS: NVIDIA DLSS Super Resolution through Streamline. FSR: AMD FidelityFX Super Resolution.
+//   Both fall back to TAAU where unavailable.
+// Set from --upscaler none|taau|dlss|fsr; the environment variable OPENW3D_UPSCALER overrides it.
+enum class RhiUpscaler
+{
+	NONE,
+	TAAU,
+	DLSS,
+	FSR,
+};
+
+// Every option value the live apply compares.
+struct RhiOptionState {
+	bool enhancement[int(RhiEnhancement::COUNT)];
+	int fog_quality;					// 1..3
+	bool rt_shadows, rt_ao, rt_reflections, rt_gi, rt_relight;
+	int rt_ao_strength;					// 0..100
+	int upscaler;						// int(RhiUpscaler)
+	float render_scale;					// effective, 1 with DLAA
+	bool dlaa;
+};
+
+// Resource groups the device re-creates (Destroy_* / Create_* pairs) after an option change.
+enum RhiRebuild : uint32_t {
+	REBUILD_FLAGS = 1u << 0,				// cached flags and strengths, RtEnabled and friends
+	REBUILD_HISTORY = 1u << 1,				// temporal histories, scene targets re-evaluated
+	REBUILD_PARTICLE_LIGHTING = 1u << 2,
+	REBUILD_TRACES_ROCKS = 1u << 3,
+	REBUILD_RELIGHT_PIPELINES = 1u << 4,
+	REBUILD_VOLUMETRIC = 1u << 5,
+	REBUILD_DYNLIGHT = 1u << 6,
+	REBUILD_SMOKE_FIRE = 1u << 7,
+	REBUILD_WATER_WEATHER = 1u << 8,
+	REBUILD_CLOUDS = 1u << 9,
+	REBUILD_HDR = 1u << 10,
+	REBUILD_GRASS_TREES = 1u << 11,
+	REBUILD_TEXTURES = 1u << 12,			// WW3D::_Invalidate_Textures (game side)
+	REBUILD_FSR = 1u << 13,
+};
+
+// Groups an enhancement rebuilds when it flips (REBUILD_FLAGS is added by Live_Rebuild_Set). 0: read every frame
+// (motion blur, depth of field) or not wired yet.
+constexpr uint32_t Live_Enhancement_Rebuild(RhiEnhancement which)
+{
+	switch (which) {
+		case RhiEnhancement::BUMP_MAPS:          return REBUILD_TRACES_ROCKS | REBUILD_RELIGHT_PIPELINES;
+		case RhiEnhancement::SMOOTH_SILHOUETTES: return REBUILD_FLAGS;
+		case RhiEnhancement::FILMIC:             return REBUILD_FLAGS;
+		case RhiEnhancement::SOFT_PARTICLES:     return REBUILD_PARTICLE_LIGHTING;
+		case RhiEnhancement::VOLUMETRIC_FOG:     return REBUILD_VOLUMETRIC;
+		case RhiEnhancement::DYNAMIC_LIGHTS:     return REBUILD_DYNLIGHT;
+		case RhiEnhancement::EMISSIVE_LIGHTS:    return REBUILD_DYNLIGHT;
+		case RhiEnhancement::HDR:                return REBUILD_HDR | REBUILD_SMOKE_FIRE | REBUILD_HISTORY;
+		case RhiEnhancement::WATER:              return REBUILD_WATER_WEATHER;
+		case RhiEnhancement::VOLUMETRIC_SMOKE:   return REBUILD_SMOKE_FIRE;
+		case RhiEnhancement::GRASS:              return REBUILD_GRASS_TREES | REBUILD_TEXTURES;
+		case RhiEnhancement::CLOUDS:             return REBUILD_CLOUDS | REBUILD_WATER_WEATHER;
+		default:                                 return 0;
+	}
+}
+
+// Which groups to rebuild going from old_state to new_state; 0 when nothing that needs a rebuild changed. Any
+// non-zero result contains REBUILD_FLAGS. Without ray queries, changes to ray-query-only rows and to the RT
+// options do nothing (they are "effective off", as at start).
+inline uint32_t Live_Rebuild_Set(const RhiOptionState &old_state, const RhiOptionState &new_state, bool has_ray_query)
+{
+	uint32_t set = 0;
+
+	for (const RhiEnhancementInfo &info : RhiEnhancementTable) {
+		const int i = int(info.which);
+		if (old_state.enhancement[i] == new_state.enhancement[i]) {
+			continue;
+		}
+		if (info.needs_ray_query && !has_ray_query) {
+			continue;
+		}
+		set |= Live_Enhancement_Rebuild(info.which);
+	}
+
+	// Fog quality matters only while the fog is (effectively) on.
+	const RhiEnhancementInfo &fog = Rhi_Enhancement_Info(RhiEnhancement::VOLUMETRIC_FOG);
+	if (old_state.fog_quality != new_state.fog_quality &&
+		Enhancement_Effective(new_state.enhancement[int(RhiEnhancement::VOLUMETRIC_FOG)], fog.needs_ray_query, has_ray_query)) {
+		set |= REBUILD_VOLUMETRIC;
+	}
+
+	if (has_ray_query &&
+		(old_state.rt_shadows != new_state.rt_shadows || old_state.rt_ao != new_state.rt_ao ||
+		 old_state.rt_reflections != new_state.rt_reflections || old_state.rt_gi != new_state.rt_gi ||
+		 old_state.rt_relight != new_state.rt_relight || old_state.rt_ao_strength != new_state.rt_ao_strength)) {
+		set |= REBUILD_FLAGS | REBUILD_HISTORY;
+	}
+
+	// Relight samples come from the upscaler (vk_raytrace.cpp), so its pipelines follow an upscaler change.
+	if (old_state.upscaler != new_state.upscaler) {
+		set |= REBUILD_HISTORY | REBUILD_RELIGHT_PIPELINES;
+		if (new_state.upscaler == int(RhiUpscaler::FSR)) {
+			set |= REBUILD_FSR;
+		}
+	}
+
+	if (old_state.render_scale != new_state.render_scale || old_state.dlaa != new_state.dlaa) {
+		set |= REBUILD_HISTORY;
+	}
+
+	if (set != 0) {
+		set |= REBUILD_FLAGS;
+	}
+	return set;
+}
+
+// Whether switching to this upscaler can happen live. False only for DLSS when Streamline was not loaded at start
+// (its interposer must see vkCreateInstance); that switch keeps the restart note.
+constexpr bool Live_Upscaler_Possible(int upscaler, bool streamline_loaded)
+{
+	return upscaler != int(RhiUpscaler::DLSS) || streamline_loaded;
+}

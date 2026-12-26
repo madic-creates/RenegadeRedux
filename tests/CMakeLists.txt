@@ -97,6 +97,11 @@ w3d_add_test(ww3d2_enhancement_table_tests
     SOURCES ww3d2/EnhancementTableTests.cpp)
 target_include_directories(ww3d2_enhancement_table_tests PRIVATE "${code_dir}/ww3d2/rhi")
 
+# Live graphics options: option snapshot and rebuild set (portable, no Vulkan).
+w3d_add_test(ww3d2_live_options_tests
+    SOURCES ww3d2/LiveOptionsTests.cpp)
+target_include_directories(ww3d2_live_options_tests PRIVATE "${code_dir}/ww3d2/rhi")
+
 w3d_add_test(ww3d2_draw_perf_tests
     SOURCES ww3d2/DrawPerfTests.cpp)
 target_include_directories(ww3d2_draw_perf_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan")

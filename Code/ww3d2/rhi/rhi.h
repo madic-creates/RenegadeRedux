@@ -36,6 +36,7 @@
 #include "always.h"
 #include <d3d9.h>
 #include "rhi_enhancements.h"
+#include "rhi_live_options.h"
 
 // Image file formats for RhiDevice::SaveSurfaceToFile (values match D3DXIMAGE_FILEFORMAT).
 // Filters for LoadSurfaceFromSurface/FilterTexture (values match D3DX_FILTER_*).
@@ -385,18 +386,8 @@ public:
 void Rhi_Set_Render_Scale(float scale);
 float Rhi_Get_Render_Scale(void);
 
-// How the world pass gets from the render resolution to the back buffer (Vulkan backend).
-//   NONE: bilinear blit, no jitter. TAAU: built-in temporal upscaler (jitter + motion vectors).
-//   DLSS: NVIDIA DLSS Super Resolution through Streamline. FSR: AMD FidelityFX Super Resolution.
-//   Both fall back to TAAU where unavailable.
-// Set from --upscaler none|taau|dlss|fsr; the environment variable OPENW3D_UPSCALER overrides it.
-enum class RhiUpscaler
-{
-	NONE,
-	TAAU,
-	DLSS,
-	FSR,
-};
+// How the world pass gets from the render resolution to the back buffer (Vulkan backend). The values
+// (enum class RhiUpscaler: NONE, TAAU, DLSS, FSR) are in rhi_live_options.h, portable for its tests.
 void Rhi_Set_Upscaler(RhiUpscaler upscaler);
 RhiUpscaler Rhi_Get_Upscaler(void);
 bool Rhi_Parse_Upscaler(const char *name, RhiUpscaler &upscaler);	// "dlaa" gives DLSS (see below)

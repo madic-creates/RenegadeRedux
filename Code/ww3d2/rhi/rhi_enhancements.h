@@ -1,12 +1,12 @@
 #pragma once
 
 // Vulkan rendering enhancements: one table row per option with its INI key (Options registry), command-line
-// flag (followed by on|off), code default and whether it needs ray queries or a restart. A new toggle is one
+// flag (followed by on|off), environment variable, code default and whether it needs ray queries or a restart. A new toggle is one
 // enum value plus one row. Portable, no Vulkan: the option loading (useroptions.cpp) and the tests use it.
 
 #include <cstring>
 
-// Values are read when the device is created (see Rhi_Set_Enhancement in rhi.h).
+// Every value applies live when the options screen closes (docs/specs/live-graphics-options.md).
 enum class RhiEnhancement {
 	BUMP_MAPS, SMOOTH_SILHOUETTES, SOFT_PARTICLES, VOLUMETRIC_FOG, DYNAMIC_LIGHTS, HDR, EMISSIVE_LIGHTS, WATER,
 	MOTION_BLUR, DEPTH_OF_FIELD, VOLUMETRIC_SMOKE, GRASS,
@@ -19,32 +19,33 @@ struct RhiEnhancementInfo {
 	RhiEnhancement which;
 	const char *ini_key;		// cRegistryInt key under the Options key
 	const char *flag;			// command line: <flag> on|off
+	const char *env;			// environment variable the device reads for it (overrides the option), nullptr if none
 	bool default_on;			// code default (INI default and --visual-defaults)
 	bool needs_ray_query;		// does nothing without ray queries (Enhancement_Effective)
-	bool restart;				// read when the device is created; false: applies at once
+	bool restart;				// true: read only when the device is created
 };
 
 inline constexpr RhiEnhancementInfo RhiEnhancementTable[] = {
-	{ RhiEnhancement::BUMP_MAPS,          "BumpMaps",          "--bump-maps",          false, false, true  },
-	{ RhiEnhancement::SMOOTH_SILHOUETTES, "SmoothSilhouettes", "--smooth-silhouettes", false, false, true  },
-	{ RhiEnhancement::SOFT_PARTICLES,     "SoftParticles",     "--soft-particles",     false, false, true  },
-	{ RhiEnhancement::VOLUMETRIC_FOG,     "VolumetricFog",     "--volumetric-fog",     false, true,  true  },
-	{ RhiEnhancement::DYNAMIC_LIGHTS,     "DynamicLights",     "--dynamic-lights",     false, true,  true  },
-	{ RhiEnhancement::HDR,                "HDR",               "--hdr",                true,  false, true  },
-	{ RhiEnhancement::EMISSIVE_LIGHTS,    "EmissiveLights",    "--emissive-lights",    false, true,  true  },
-	{ RhiEnhancement::WATER,              "Water",             "--water",              false, false, true  },
-	{ RhiEnhancement::MOTION_BLUR,        "MotionBlur",        "--motion-blur",        false, false, false },
-	{ RhiEnhancement::DEPTH_OF_FIELD,     "DepthOfField",      "--depth-of-field",     false, false, false },
-	{ RhiEnhancement::VOLUMETRIC_SMOKE,   "VolumetricSmoke",   "--volumetric-smoke",   true,  true,  true  },
-	{ RhiEnhancement::GRASS,              "Grass",             "--grass",              true,  false, true  },
-	{ RhiEnhancement::FILMIC,             "Filmic",            "--filmic",             true,  false, true  },
-	{ RhiEnhancement::CLOUDS,             "Clouds",            "--clouds",             true,  false, true  },
-	{ RhiEnhancement::AERIAL_HAZE,        "AerialHaze",        "--aerial-haze",        true,  false, true  },
-	{ RhiEnhancement::SHADOW_MAPS,        "ShadowMaps",        "--shadow-maps",        true,  false, true  },
-	{ RhiEnhancement::SCREEN_SPACE_AO,    "ScreenSpaceAO",     "--ssao",               true,  false, true  },
-	{ RhiEnhancement::MATERIALS,          "Materials",         "--materials",          true,  false, true  },
-	{ RhiEnhancement::DETAIL_TEXTURES,    "DetailTextures",    "--detail-textures",    true,  false, true  },
-	{ RhiEnhancement::LENS,               "Lens",              "--lens",               false, false, true  },
+	{ RhiEnhancement::BUMP_MAPS,           "BumpMaps",          "--bump-maps",          "OPENW3D_BUMP",            false, false, false },
+	{ RhiEnhancement::SMOOTH_SILHOUETTES,  "SmoothSilhouettes", "--smooth-silhouettes", "OPENW3D_PN",              false, false, false },
+	{ RhiEnhancement::SOFT_PARTICLES,      "SoftParticles",     "--soft-particles",     "OPENW3D_SOFT_PARTICLES",  false, false, false },
+	{ RhiEnhancement::VOLUMETRIC_FOG,      "VolumetricFog",     "--volumetric-fog",     "OPENW3D_VOLUMETRIC",      false, true,  false },
+	{ RhiEnhancement::DYNAMIC_LIGHTS,      "DynamicLights",     "--dynamic-lights",     "OPENW3D_DYNAMIC_LIGHTS",  false, true,  false },
+	{ RhiEnhancement::HDR,                 "HDR",               "--hdr",                "OPENW3D_HDR",             true,  false, false },
+	{ RhiEnhancement::EMISSIVE_LIGHTS,     "EmissiveLights",    "--emissive-lights",    "OPENW3D_EMISSIVE_LIGHTS", false, true,  false },
+	{ RhiEnhancement::WATER,               "Water",             "--water",              "OPENW3D_WATER",           false, false, false },
+	{ RhiEnhancement::MOTION_BLUR,         "MotionBlur",        "--motion-blur",        "OPENW3D_MOTION_BLUR",     false, false, false },
+	{ RhiEnhancement::DEPTH_OF_FIELD,      "DepthOfField",      "--depth-of-field",     "OPENW3D_DOF",             false, false, false },
+	{ RhiEnhancement::VOLUMETRIC_SMOKE,    "VolumetricSmoke",   "--volumetric-smoke",   "OPENW3D_SMOKE",           true,  true,  false },
+	{ RhiEnhancement::GRASS,               "Grass",             "--grass",              "OPENW3D_GRASS",           true,  false, false },
+	{ RhiEnhancement::FILMIC,              "Filmic",            "--filmic",             "OPENW3D_FILMIC",          true,  false, false },
+	{ RhiEnhancement::CLOUDS,              "Clouds",            "--clouds",             "OPENW3D_CLOUDS",          true,  false, false },
+	{ RhiEnhancement::AERIAL_HAZE,         "AerialHaze",        "--aerial-haze",        nullptr,                   true,  false, false },
+	{ RhiEnhancement::SHADOW_MAPS,         "ShadowMaps",        "--shadow-maps",        nullptr,                   true,  false, false },
+	{ RhiEnhancement::SCREEN_SPACE_AO,     "ScreenSpaceAO",     "--ssao",               nullptr,                   true,  false, false },
+	{ RhiEnhancement::MATERIALS,           "Materials",         "--materials",          nullptr,                   true,  false, false },
+	{ RhiEnhancement::DETAIL_TEXTURES,     "DetailTextures",    "--detail-textures",    nullptr,                   true,  false, false },
+	{ RhiEnhancement::LENS,                "Lens",              "--lens",               nullptr,                   false, false, false },
 };
 
 static_assert(sizeof(RhiEnhancementTable) / sizeof(RhiEnhancementTable[0]) == size_t(RhiEnhancement::COUNT),
