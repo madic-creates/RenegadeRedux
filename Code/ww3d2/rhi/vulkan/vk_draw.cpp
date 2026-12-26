@@ -425,9 +425,11 @@ static std::vector<uint8_t> Load_Pipeline_Cache(const VkPhysicalDeviceProperties
 	return data;
 }
 
-void Device::Save_Pipeline_Cache(void)
+// 'builds' and 'build_ms' only go into the log line (copies: this may run on PipelineSaveJob).
+void Device::Save_Pipeline_Cache(unsigned builds, double build_ms, bool worker)
 {
 	if (!PipelineCache || !Pipeline_Cache_Enabled()) return;
+	const auto start = std::chrono::steady_clock::now();
 	size_t size = 0;
 	VkResult r = vkGetPipelineCacheData(Dev, PipelineCache, &size, nullptr);
 	if (r != VK_SUCCESS || size == 0) {
@@ -456,8 +458,9 @@ void Device::Save_Pipeline_Cache(void)
 	ok = (fclose(f) == 0) && ok;
 	if (ok && MoveFileExA(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) {
 		PipelineCacheSize = size;
-		Log("Pipeline cache saved: %zu KB, %u pipelines built this session in %.1f ms%c",
-			size / 1024, PipelineBuilds, PipelineBuildMs, 10);
+		Log("Pipeline cache saved: %zu KB in %.1f ms (%s), %u pipelines built this session in %.1f ms%c", size / 1024,
+			std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count(),
+			worker ? "worker" : "render thread", builds, build_ms, 10);
 	} else {
 		Log("Pipeline cache: writing %s failed (error %lu)%c", path.c_str(), GetLastError(), 10);
 		DeleteFileA(tmp.c_str());
@@ -539,21 +542,55 @@ void Device::Note_Manifest_Entry(const vkrhi::PipelineManifestEntry &entry)
 	SessionManifest.Add(entry);
 }
 
+// False only if a write was tried and failed (no path to write to is not a failure).
+static bool Write_Session_Manifest(const vkrhi::PipelineManifest &manifest)
+{
+	const std::string path = Session_Pipeline_Manifest_Path();
+	if (path.empty()) return true;
+	if (!Write_Pipeline_Manifest(path, manifest)) return false;
+	Log("Pipeline manifest: %zu entries of this session written to %s%c", manifest.Entries().size(), path.c_str(), 10);
+	return true;
+}
+
+static bool Write_Main_Manifest(const vkrhi::PipelineManifest &manifest)
+{
+	const std::string path = Pipeline_Manifest_Path();
+	if (path.empty()) return true;
+	if (!Write_Pipeline_Manifest(path, manifest)) return false;
+	Log("Pipeline manifest saved: %zu entries%c", manifest.Entries().size(), 10);
+	return true;
+}
+
 void Device::Save_Pipeline_Manifest(void)
 {
-	const std::string session_path = Session_Pipeline_Manifest_Path();
-	if (!session_path.empty() && SessionManifest.Dirty() && Write_Pipeline_Manifest(session_path, SessionManifest)) {
-		Log("Pipeline manifest: %zu entries of this session written to %s%c", SessionManifest.Entries().size(),
-			session_path.c_str(), 10);
-		SessionManifest.Clear_Dirty();
-	}
-	if (!Manifest.Dirty()) return;
-	std::string path = Pipeline_Manifest_Path();
-	if (path.empty()) return;
-	if (Write_Pipeline_Manifest(path, Manifest)) {
-		Log("Pipeline manifest saved: %zu entries%c", Manifest.Entries().size(), 10);
-		Manifest.Clear_Dirty();
-	}
+	Wait_Pipeline_Save();
+	if (SessionManifest.Dirty() && Write_Session_Manifest(SessionManifest)) SessionManifest.Clear_Dirty();
+	if (Manifest.Dirty() && Write_Main_Manifest(Manifest)) Manifest.Clear_Dirty();
+}
+
+void Device::Start_Pipeline_Save(void)
+{
+	if (!PipelineSavePending || PipelineSaveJob.Busy()) return;
+	Wait_Pipeline_Save();
+	PipelineSavePending = false;
+	// The job writes copies, so the draw path can keep adding entries meanwhile.
+	const vkrhi::PipelineManifest session = SessionManifest, manifest = Manifest;
+	SessionManifest.Clear_Dirty();
+	Manifest.Clear_Dirty();
+	const unsigned builds = PipelineBuilds;
+	const double build_ms = PipelineBuildMs;
+	PipelineSaveJob.Start([this, session, manifest, builds, build_ms]() {
+		Save_Pipeline_Cache(builds, build_ms, true);
+		if (session.Dirty() && !Write_Session_Manifest(session)) SessionManifestWriteFailed = true;
+		if (manifest.Dirty() && !Write_Main_Manifest(manifest)) ManifestWriteFailed = true;
+	});
+}
+
+void Device::Wait_Pipeline_Save(void)
+{
+	PipelineSaveJob.Wait();
+	if (SessionManifestWriteFailed.exchange(false)) SessionManifest.Mark_Dirty();
+	if (ManifestWriteFailed.exchange(false)) Manifest.Mark_Dirty();
 }
 
 // A level started loading: build every manifest pipeline into PipelineCache on worker threads while the loading screen
@@ -625,7 +662,7 @@ void Device::Finish_Pipeline_Prebuild(bool wait)
 	size_t size = 0;
 	if (!PrebuildCancel && PrebuildBuilt != 0 && vkGetPipelineCacheData(Dev, PipelineCache, &size, nullptr) == VK_SUCCESS
 		&& size != PipelineCacheSize) {
-		Save_Pipeline_Cache();
+		PipelineSavePending = true;		// Present starts it on PipelineSaveJob
 	}
 }
 
@@ -699,8 +736,9 @@ bool Device::Create_Draw_Resources(void)
 		cache_data.clear();
 	}
 	Log("Pipeline cache: %s (%zu KB)%c", cache_data.empty() ? "empty" : "loaded from disk", cache_data.size() / 1024, 10);
-	PipelineCacheSize = 0;
-	vkGetPipelineCacheData(Dev, PipelineCache, &PipelineCacheSize, nullptr);
+	size_t cache_size = 0;
+	vkGetPipelineCacheData(Dev, PipelineCache, &cache_size, nullptr);
+	PipelineCacheSize = cache_size;
 	PipelineBuilds = PipelineBuildsSeen = PipelineBuildsSaved = PipelineQuietFrames = 0;
 	PipelineBuildMs = 0.0;
 	Load_Pipeline_Manifest(Pipeline_Manifest_Path(), Manifest);
@@ -847,7 +885,9 @@ void Device::Destroy_Draw_Resources(void)
 		DefaultAttributes = VK_NULL_HANDLE;
 	}
 	if (PipelineCache) {
-		Save_Pipeline_Cache();
+		Wait_Pipeline_Save();
+		Save_Pipeline_Cache(PipelineBuilds, PipelineBuildMs, false);
+		PipelineSavePending = false;
 		vkDestroyPipelineCache(Dev, PipelineCache, nullptr);
 		PipelineCache = VK_NULL_HANDLE;
 	}

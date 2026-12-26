@@ -56,6 +56,7 @@ public:
 	const std::vector<PipelineManifestEntry> &Entries() const { return List; }
 	bool Dirty() const { return Changed; }
 	void Clear_Dirty() { Changed = false; }
+	void Mark_Dirty() { Changed = true; }		// a write of it failed: try again at the next save
 
 	// True if the entry was new (and fit under MAX_ENTRIES).
 	bool Add(const PipelineManifestEntry &entry)

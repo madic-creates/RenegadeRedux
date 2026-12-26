@@ -1246,11 +1246,11 @@ HRESULT Device::Present(const RECT *, const RECT *, HWND, const RGNDATA *)
 			PipelineBuildsSeen = PipelineBuilds;
 			PipelineQuietFrames = 0;
 		} else if (++PipelineQuietFrames >= 180) {
-			Save_Pipeline_Cache();
-			Save_Pipeline_Manifest();
+			PipelineSavePending = true;
 			PipelineBuildsSaved = PipelineBuilds;
 		}
 	}
+	Start_Pipeline_Save();
 	// A level started loading (its name is set before the loader thread runs): prebuild the manifest pipelines.
 	Finish_Pipeline_Prebuild(false);
 	const char *level = Rhi_Get_Level_Name();

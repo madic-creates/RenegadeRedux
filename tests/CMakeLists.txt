@@ -142,6 +142,10 @@ w3d_add_test(ww3d2_pipeline_manifest_tests
     SOURCES ww3d2/PipelineManifestTests.cpp)
 target_include_directories(ww3d2_pipeline_manifest_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan")
 
+w3d_add_test(ww3d2_background_job_tests
+    SOURCES ww3d2/BackgroundJobTests.cpp)
+target_include_directories(ww3d2_background_job_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan")
+
 # Sun test choice of PhysClass (header only, portable).
 w3d_add_test(wwphys_sun_test_tests
     SOURCES wwphys/SunTestTests.cpp)

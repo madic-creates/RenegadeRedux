@@ -26,6 +26,7 @@
 #include "vk_detail.h"
 #include "vk_water_raster.h"
 #include "vk_pipeline_manifest.h"
+#include "vk_background_job.h"
 #include "vk_rt_defaults.h"
 
 #include <chrono>
@@ -1399,7 +1400,15 @@ private:
 	unsigned PipelineBuilds = 0;		// graphics pipelines created this session
 	double PipelineBuildMs = 0.0;		// time spent creating them
 	unsigned PipelineBuildsSeen = 0, PipelineBuildsSaved = 0, PipelineQuietFrames = 0;
-	void Save_Pipeline_Cache(void);
+	void Save_Pipeline_Cache(unsigned builds, double build_ms, bool worker);
+	// Cache and manifest saves during play run on PipelineSaveJob, never on the render thread (vkGetPipelineCacheData
+	// plus writing ~30 MB was one 15-20 ms frame in the first seconds of every map). Whoever wants a save sets
+	// PipelineSavePending; Present starts it once the job is idle. A pipeline cache needs no external sync to be read.
+	vkrhi::BackgroundJob PipelineSaveJob;
+	bool PipelineSavePending = false;
+	std::atomic<bool> ManifestWriteFailed{ false }, SessionManifestWriteFailed{ false };
+	void Start_Pipeline_Save(void);
+	void Wait_Pipeline_Save(void);		// joins the job; a manifest it failed to write is dirty again
 	// Every lazily built graphics pipeline goes through here: counts and times it, logs it with the frame number.
 	// 'timed' false (prebuild workers): only creates it, the workers keep their own counts.
 	VkResult Create_Graphics_Pipeline(const char *kind, const VkGraphicsPipelineCreateInfo &info, VkPipelineCache cache, VkPipeline *pipeline,
@@ -1427,7 +1436,7 @@ private:
 	std::atomic<uint64_t> PrebuildCpuUs{ 0 };
 	std::chrono::steady_clock::time_point PrebuildStart;
 	std::string PrebuildLevel;		// the level the last prebuild was started for
-	size_t PipelineCacheSize = 0;	// cache data size when loaded or last saved: a prebuild that compiled nothing new keeps it
+	std::atomic<size_t> PipelineCacheSize{ 0 };	// cache data size when loaded or last saved: a prebuild that compiled nothing new keeps it
 	void Start_Pipeline_Prebuild(void);
 	void Prebuild_Worker(void);
 	void Finish_Pipeline_Prebuild(bool wait);	// joins the workers once done (or at once, cancelling, with wait)
