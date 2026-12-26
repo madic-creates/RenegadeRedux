@@ -49,6 +49,8 @@
 #include "render2dsentence.h"
 #include "ffactory.h"
 #include "wwfile.h"
+#include "rendercapture.h"
+#include "startupmovies.h"
 
 enum {
 	STARTUP_MOVIE_OFF,
@@ -211,18 +213,22 @@ void	MovieGameModeClass::Startup_Movies( void )
 {
 	// Test hook: OPENW3D_PLAY_MOVIE=<name as the campaign writes it> plays that movie at startup, then
 	// goes on to the main menu.
-	if ( const char *test_movie = ::getenv( "OPENW3D_PLAY_MOVIE" ) ) {
-		MovieStartupMode = STARTUP_MOVIE_INTRO;
-		Start_Movie( test_movie );
-		return;
-	}
+	const char *test_movie = ::getenv( "OPENW3D_PLAY_MOVIE" );
 
-	if ( SkipAllIntroMovies ) {
-		MovieStartupMode = STARTUP_MOVIE_INTRO;
-		MovieGameModeClass::Movie_Done();
-	} else {
-		MovieStartupMode = STARTUP_MOVIE_EA;
-		Start_Movie( "MOVIES/EA_WW.BIK" );		// Play WW/EA movie
+	// Capture, bench and live-check runs (--capture-map) skip the logo and intro.
+	switch ( Select_Startup_Movies( test_movie != nullptr, SkipAllIntroMovies, RenderCaptureClass::Is_Enabled() ) ) {
+		case StartupMovies::TestMovie:
+			MovieStartupMode = STARTUP_MOVIE_INTRO;
+			Start_Movie( test_movie );
+			break;
+		case StartupMovies::Skip:
+			MovieStartupMode = STARTUP_MOVIE_INTRO;
+			MovieGameModeClass::Movie_Done();
+			break;
+		case StartupMovies::Intro:
+			MovieStartupMode = STARTUP_MOVIE_EA;
+			Start_Movie( "MOVIES/EA_WW.BIK" );		// Play WW/EA movie
+			break;
 	}
 }
 
@@ -249,9 +255,12 @@ void	MovieGameModeClass::Movie_Done( void )
 
 		IntroMovieSkipAllowed = true;
 
-		RegistryClass registry( APPLICATION_SUB_KEY_NAME_OPTIONS );
-		if ( registry.Is_Valid() ) {
-			registry.Set_Bool( "IntroMovieSkipAllowed", true );
+		// A capture run skipped the intro unseen: it must not change the player's options.
+		if ( !RenderCaptureClass::Is_Enabled() ) {
+			RegistryClass registry( APPLICATION_SUB_KEY_NAME_OPTIONS );
+			if ( registry.Is_Valid() ) {
+				registry.Set_Bool( "IntroMovieSkipAllowed", true );
+			}
 		}
 
 		Deactivate();
