@@ -354,6 +354,16 @@ void Device::Read_Surface_Flags(void)
 	}
 }
 
+int Device::Displace_Height_Now(void)
+{
+	// Read per draw: the slider applies on Apply without a rebuild (Live_Rebuild_Set ignores the height).
+	static const char *env = getenv("OPENW3D_ROCK_DISPLACEMENT_HEIGHT");
+	if (env != nullptr && env[0] != 0) {
+		return vkrhi::Displace_Height_Cm(atoi(env));
+	}
+	return vkrhi::Displace_Height_Cm(Rhi_Get_Rock_Displacement_Height());
+}
+
 void Device::Read_Option_Flags(void)
 {
 	SmoothSilhouettes = Rhi_Get_Enhancement(RhiEnhancement::SMOOTH_SILHOUETTES);
@@ -361,6 +371,7 @@ void Device::Read_Option_Flags(void)
 		SmoothSilhouettes = atoi(pn) != 0;
 	}
 	SmoothSilhouettes = SmoothSilhouettes && TessellationOn;		// PN triangles need tessellation shaders (vk_tessellation.h)
+	Displace.On = Enhancement_Wanted(RhiEnhancement::ROCK_DISPLACEMENT) && DispControlShader != VK_NULL_HANDLE;
 	Read_Filmic_Flag();
 	Read_Surface_Flags();
 	// The RT part only once Create_Rt_Resources made its pipelines (never without ray queries: RtEnabled stays off).
@@ -434,6 +445,12 @@ void Device::Apply_Options(RhiApplyResult &result)
 	if (current.enhancement[smooth] && !AppliedOptions.enhancement[smooth] &&
 		vkrhi::Smooth_Silhouettes_Failed(Enhancement_Wanted(RhiEnhancement::SMOOTH_SILHOUETTES), TessellationOn)) {
 		Fail_Enhancements(result, Enhancement_Bit(RhiEnhancement::SMOOTH_SILHOUETTES));
+	}
+	// Rock displacement turned on without tessellation shaders: the same ("Could not turn on").
+	const int displace = int(RhiEnhancement::ROCK_DISPLACEMENT);
+	if (current.enhancement[displace] && !AppliedOptions.enhancement[displace] &&
+		vkrhi::Displace_Failed(Enhancement_Wanted(RhiEnhancement::ROCK_DISPLACEMENT), DispControlShader != VK_NULL_HANDLE)) {
+		Fail_Enhancements(result, Enhancement_Bit(RhiEnhancement::ROCK_DISPLACEMENT));
 	}
 	// Shadow maps stand in for RT sun shadows, so they follow the option, the RT shadow switch and RtEnabled, which any
 	// group above may have switched (fog, smoke, lights, water).

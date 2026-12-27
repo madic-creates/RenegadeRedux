@@ -229,7 +229,24 @@ static const struct { int Id; RhiEnhancement Which; } VisualUpgradeChecks[] = {
 	{ IDC_LENS_CHECK, RhiEnhancement::LENS },
 	{ IDC_SHARPEN_CHECK, RhiEnhancement::SHARPEN },
 	{ IDC_SMOOTH_VEHICLES_CHECK, RhiEnhancement::SMOOTH_VEHICLES },
+	{ IDC_ROCK_DISPLACEMENT_CHECK, RhiEnhancement::ROCK_DISPLACEMENT },
 };
+
+// Rock displacement height slider (RockDisplacementHeight): cm, 35..100. The device reads it per draw, so it applies live
+// without a rebuild.
+static const int ROCK_HEIGHT_MIN_CM = 35, ROCK_HEIGHT_MAX_CM = 100;
+
+static int Clamp_Rock_Height (int cm)
+{
+	return std::min (std::max (cm, ROCK_HEIGHT_MIN_CM), ROCK_HEIGHT_MAX_CM);
+}
+
+static void Show_Rock_Height (DialogBaseClass *dialog, int cm)
+{
+	WideStringClass text;
+	text.Format (U_CHAR("%d cm"), cm);
+	dialog->Set_Dlg_Item_Text (IDC_ROCK_HEIGHT_SETTING, text);
+}
 
 // FOV (0 = original in its right proportions, 1 = original stretched from 4:3), HUD scale (percent, 0 = automatic) and frame limit (0 = off) choices.
 static const struct { int Value; const unichar_t *Name; } FovChoices[] = {
@@ -1118,6 +1135,36 @@ DlgConfigVisualUpgradeTabClass::On_Init_Dialog (void)
 		}
 		Fill_Choice_Combo (clutter, ClutterChoices, level);
 	}
+	// Rock displacement: its height slider; both greyed with the note while Bump maps is off (the rock relief it pushes
+	// the rock out by comes with them). Inactive then, not failed: the option keeps its value. Bump maps is on another
+	// tab, so this follows its value when the options were opened.
+	if (SliderCtrlClass *slider = (SliderCtrlClass *)Get_Dlg_Item (IDC_ROCK_HEIGHT_SLIDER)) {
+		int cm = Clamp_Rock_Height (cUserOptions::RockDisplacementHeight.Get ());
+		if (Grey_If_Forced (slider, cUserOptions::Is_Forced ("RockDisplacementHeight"))) {
+			cm = Rhi_Get_Rock_Displacement_Height ();		// as the device reads it (vk_options.cpp Displace_Height_Now)
+			if (const char *env = getenv ("OPENW3D_ROCK_DISPLACEMENT_HEIGHT")) {
+				if (env[0] != 0) {
+					cm = Clamp_Rock_Height (atoi (env));
+				}
+			}
+			any_forced = true;
+		}
+		slider->Set_Range (ROCK_HEIGHT_MIN_CM, ROCK_HEIGHT_MAX_CM);
+		slider->Set_Pos (cm);
+		Show_Rock_Height (this, cm);
+	}
+	if (DialogControlClass *note = Get_Dlg_Item (IDC_ROCK_DISPLACEMENT_NOTE)) {
+		const bool bump_maps = Effective_Enhancement (RhiEnhancement::BUMP_MAPS);
+		note->Set_Text_Color (Vector3 (1.0F, 1.0F, 1.0F));
+		note->Show (!bump_maps);
+		if (!bump_maps) {
+			for (int id : { IDC_ROCK_DISPLACEMENT_CHECK, IDC_ROCK_HEIGHT_SLIDER }) {
+				if (DialogControlClass *ctrl = Get_Dlg_Item (id)) {
+					ctrl->Enable (false);
+				}
+			}
+		}
+	}
 	// Smooth vehicles: nothing to switch until the setup generated the models (the box keeps the INI value, unchanged on
 	// close); otherwise the note says that models loaded after a change get it, i.e. from the next map.
 	if (DialogControlClass *note = Get_Dlg_Item (IDC_SMOOTH_VEHICLES_NOTE)) {
@@ -1141,6 +1188,9 @@ DlgConfigVisualUpgradeTabClass::On_SliderCtrl_Pos_Changed (SliderCtrlClass *slid
 			Show_Percent (this, strength.SettingId, slider_ctrl->Get_Pos ());
 		}
 	}
+	if (ctrl_id == IDC_ROCK_HEIGHT_SLIDER && !cUserOptions::Is_Forced ("RockDisplacementHeight")) {
+		Show_Rock_Height (this, slider_ctrl->Get_Pos ());
+	}
 	ChildDialogClass::On_SliderCtrl_Pos_Changed (slider_ctrl, ctrl_id, new_pos);
 }
 
@@ -1162,6 +1212,13 @@ DlgConfigVisualUpgradeTabClass::On_Destroy (void)
 		const SliderCtrlClass *slider = (const SliderCtrlClass *)Get_Dlg_Item (strength.SliderId);
 		if (slider != nullptr && !cUserOptions::Is_Forced (strength.IniKey)) {
 			Set_Live_Option_If_Changed (strength.IniKey, slider->Get_Pos ());
+		}
+	}
+	{
+		// (greyed with Bump maps off: the slider still holds the INI value, so nothing changes)
+		const SliderCtrlClass *slider = (const SliderCtrlClass *)Get_Dlg_Item (IDC_ROCK_HEIGHT_SLIDER);
+		if (slider != nullptr && !cUserOptions::Is_Forced ("RockDisplacementHeight")) {
+			Set_Live_Option_If_Changed ("RockDisplacementHeight", Clamp_Rock_Height (slider->Get_Pos ()));
 		}
 	}
 	{

@@ -1,7 +1,7 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 
-// Geometry probe 1 (experimental, vk_displace.h): displaced rock. The flat triangle is interpolated linearly and each new
+// Rock displacement (RhiEnhancement::ROCK_DISPLACEMENT, vk_displace.h): displaced rock. The flat triangle is interpolated linearly and each new
 // vertex moves outward along the rock's smooth normal by the relief height at its place in the world (the relief map
 // rock.glsl's parallax reads, same tiles, shifts and mixing; here without the per-draw bedding, so every rock mesh and the
 // soil blended over it move alike). Everything depends on the world place and the smooth normal, both shared at edges
@@ -10,9 +10,9 @@
 
 #include "ffp_common.glsl"
 
-layout(constant_id = 0) const float HEIGHT_METRES = 0.70;
-layout(constant_id = 1) const float FAR_METRES = 40.0;
-layout(constant_id = 2) const float PIXELS_PER_SEGMENT = 6.0;
+// The height (RockDisplacementHeight, metres) comes per draw in fall[2].x (vk_draw.cpp), so changing it makes no pipeline.
+layout(constant_id = 0) const float FAR_METRES = 40.0;
+layout(constant_id = 1) const float PIXELS_PER_SEGMENT = 6.0;
 
 layout(set = 0, binding = 3) uniform sampler2D normal_map;		// the rock relief (vk_rockmap.cpp)
 
@@ -120,7 +120,7 @@ void main()
 		float segment = distance * PIXELS_PER_SEGMENT / max(proj[1][1] * 0.5 * float(stage_misc[1].w), 1.0);
 		float lod = clamp(log2(max(segment * ROCK_TEXELS / ROCK_TILE, 1.0)), 0.0, 10.0);
 		float height = Rock_Relief_Height(world, n, lod);
-		rock_normal.w = height * HEIGHT_METRES * fade;
+		rock_normal.w = height * fall[2].x * fade;
 		position += n_view * rock_normal.w;
 	}
 	out_rock_normal = rock_normal;

@@ -172,7 +172,7 @@ w3d_add_test(ww3d2_tessellation_support_tests
     SOURCES ww3d2/TessellationSupportTests.cpp)
 target_include_directories(ww3d2_tessellation_support_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan")
 
-# Displaced rock (geometry probe 1, header only, portable).
+# Rock displaced by its relief (RockDisplacement, vk_displace.h; header only, portable).
 w3d_add_test(ww3d2_displace_tests
     SOURCES ww3d2/DisplaceTests.cpp)
 target_include_directories(ww3d2_displace_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan")

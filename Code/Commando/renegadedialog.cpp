@@ -1696,8 +1696,10 @@ static const DialogResource dialog_IDD_CONFIG_ENHANCEMENTS = {
 // once one checkbox is visible. The two sharpening strength sliders sit under the Sharpening checkbox, across the
 // middle and right columns so the slider has room (rows 36 and 48).
 // Smooth vehicle shapes (row 64) with its note beside it: "Not generated (setup option)" or when a change applies.
-// Last row bottom 64 + 10 = 74, forced note 76..86, i.e. dialog y 59 + 86 = 145, far inside the 400x300 options screen
-// and the tab control (59..255).
+// Rock displacement (row 76) with its height slider beside it (middle and right columns, like the sharpening sliders)
+// and its note under it (row 88): "Needs Bump maps" while Bump maps is off.
+// Last row bottom 88 + 10 = 98, forced note 100..110, i.e. dialog y 59 + 110 = 169, far inside the 400x300 options
+// screen and the tab control (59..255).
 static const DialogResourceControl controls_IDD_CONFIG_VISUAL_UPGRADE[] = {
 	{ CONTROL_BUTTON,     4,   0,  84,  10, IDC_FILMIC_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Filmic look") },
 	{ CONTROL_BUTTON,     4,  12,  84,  10, IDC_CLOUDS_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Sunlit clouds") },
@@ -1721,11 +1723,17 @@ static const DialogResourceControl controls_IDD_CONFIG_VISUAL_UPGRADE[] = {
 	// Smooth vehicle shapes (SmoothVehicles, hdmesh.h): models the setup generated; the note says when a change applies.
 	{ CONTROL_BUTTON,     4,  64,  84,  10, IDC_SMOOTH_VEHICLES_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Smooth vehicles") },
 	{ CONTROL_STATIC,    92,  64, 172,  10, IDC_SMOOTH_VEHICLES_NOTE, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("Applies from the next map.") },
-	{ CONTROL_STATIC,     0,  76, 265,  10, IDC_FORCED_NOTE, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("Greyed out: set by the command line or an environment variable.") },
+	// Rock displacement (RockDisplacement, vk_displace.h) and its height (RockDisplacementHeight, 35..100 cm).
+	{ CONTROL_BUTTON,     4,  76,  84,  10, IDC_ROCK_DISPLACEMENT_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Rock displacement") },
+	{ CONTROL_STATIC,    92,  76,  64,  10, -1, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("Rock height") },
+	{ CONTROL_SLIDER,   156,  76,  84,  10, IDC_ROCK_HEIGHT_SLIDER, WS_VISIBLE|TBS_BOTTOM|WS_TABSTOP|TBS_HORZ|TBS_BOTH|WS_CHILD|TBS_RIGHT|TBS_NOTICKS, nullptr },
+	{ CONTROL_STATIC,   240,  76,  24,  10, IDC_ROCK_HEIGHT_SETTING, WS_VISIBLE|WS_GROUP|SS_CENTERIMAGE|WS_CHILD|SS_RIGHT, U_CHAR("70 cm") },
+	{ CONTROL_STATIC,     4,  88, 260,  10, IDC_ROCK_DISPLACEMENT_NOTE, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("Rock displacement: needs Bump maps.") },
+	{ CONTROL_STATIC,     0, 100, 265,  10, IDC_FORCED_NOTE, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("Greyed out: set by the command line or an environment variable.") },
 };
 static const DialogResource dialog_IDD_CONFIG_VISUAL_UPGRADE = {
 	(int)RenegadeDialogID::IDD_CONFIG_VISUAL_UPGRADE,
-	  0,   0, 265,  99,
+	  0,   0, 265, 123,
 	U_CHAR("Visual upgrade"),
 	controls_IDD_CONFIG_VISUAL_UPGRADE, ARRAYSIZE(controls_IDD_CONFIG_VISUAL_UPGRADE)
 };

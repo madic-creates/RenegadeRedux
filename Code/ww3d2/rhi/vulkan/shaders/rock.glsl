@@ -5,8 +5,8 @@
 // and the layer blended over it, fit together.
 // fall[0]: x -1 rock, -2 soil lying on rock; y 1 = rt_relight.comp lights the relief (its normal goes out with the motion),
 // z how bedded (0..1), w depth (m). fall[1]: x snow on it, y 1 = soil lies on it by the vertices' alpha, z 1 = this is a
-// layer over ground of another kind, w > 0: the geometry is displaced by the relief up to that distance (geometry probe 1,
-// ffp_disp.tese, vk_displace.h): the parallax gives way to it there.
+// layer over ground of another kind, w > 0: the geometry is displaced by the relief up to that distance (RockDisplacement,
+// ffp_disp.tese, vk_displace.h): the parallax gives way to it there. fall[2].x: the displacement height (m) on such draws.
 
 float rock_parallax = 1.0;		// share of the parallax march (Rock_Surface)
 const float PARALLAX_GIVE_WAY = 0.0;	// share of the march displaced geometry takes over (tried 1 and 0.5: worse, see Rock_Surface)

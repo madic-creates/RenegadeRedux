@@ -23,6 +23,7 @@ static RhiOptionState Defaults()
 	}
 	s.fog_quality = 2;
 	s.ground_clutter_density = 2;
+	s.rock_displacement_height = 70;
 	s.rt_shadows = s.rt_ao = s.rt_reflections = s.rt_gi = s.rt_relight = true;
 	s.rt_ao_strength = 100;
 	s.upscaler = int(RhiUpscaler::DLSS);
@@ -105,7 +106,16 @@ int main()
 	CHECK((Live_Enhancement_Rebuild(RhiEnhancement::GROUND_CLUTTER) & (REBUILD_GRASS_TREES | REBUILD_TEXTURES | REBUILD_RELIGHT_PIPELINES)) == 0);
 	// Smooth vehicles: models the asset manager loads (hdmesh.h); the renderer rebuilds nothing.
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::SMOOTH_VEHICLES), true) == 0);
-	// Its density re-plants while it is on, and does nothing while it is off.
+	// Rock displacement: displaced rock draws use their own pipelines (keyed by FFP_DISPLACE, made on first use); the
+	// draws read the flag again (REBUILD_FLAGS), nothing else is made again. The height is a uniform: no rebuild.
+	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::ROCK_DISPLACEMENT), true) == REBUILD_FLAGS);
+	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::ROCK_DISPLACEMENT), false) == REBUILD_FLAGS);
+	{
+		RhiOptionState high = a;
+		high.rock_displacement_height = 100;
+		CHECK(Live_Rebuild_Set(a, high, true) == 0);
+	}
+	// Ground clutter density re-plants while it is on, and does nothing while it is off.
 	{
 		RhiOptionState low = a;
 		low.ground_clutter_density = 1;

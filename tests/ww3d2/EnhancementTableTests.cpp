@@ -88,7 +88,7 @@ int main()
 				CHECK(envs.insert(info.env).second);
 			}
 		}
-		CHECK(with_env == 23);
+		CHECK(with_env == 24);
 	}
 
 	// New rows of the visual upgrade, appended in this order.
@@ -96,7 +96,8 @@ int main()
 	CHECK(int(RhiEnhancement::SHARPEN) == int(RhiEnhancement::LENS) + 1);
 	CHECK(int(RhiEnhancement::GROUND_CLUTTER) == int(RhiEnhancement::SHARPEN) + 1);
 	CHECK(int(RhiEnhancement::SMOOTH_VEHICLES) == int(RhiEnhancement::GROUND_CLUTTER) + 1);
-	CHECK(int(RhiEnhancement::SMOOTH_VEHICLES) + 1 == int(RhiEnhancement::COUNT));
+	CHECK(int(RhiEnhancement::ROCK_DISPLACEMENT) == int(RhiEnhancement::SMOOTH_VEHICLES) + 1);
+	CHECK(int(RhiEnhancement::ROCK_DISPLACEMENT) + 1 == int(RhiEnhancement::COUNT));
 	Check_Row(RhiEnhancement::FILMIC, "Filmic", "--filmic", true);
 	Check_Row(RhiEnhancement::CLOUDS, "Clouds", "--clouds", true);
 	Check_Row(RhiEnhancement::AERIAL_HAZE, "AerialHaze", "--aerial-haze", true);
@@ -116,6 +117,11 @@ int main()
 	CHECK(Rhi_Enhancement_Info(RhiEnhancement::SMOOTH_VEHICLES).env != nullptr &&
 		std::strcmp(Rhi_Enhancement_Info(RhiEnhancement::SMOOTH_VEHICLES).env, "OPENW3D_SMOOTH_VEHICLES") == 0);
 	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::SMOOTH_VEHICLES).needs_ray_query);
+	// Rock displaced by its relief (GEO-03): on by default, effective only with Bump maps and tessellation.
+	Check_Row(RhiEnhancement::ROCK_DISPLACEMENT, "RockDisplacement", "--rock-displacement", true);
+	CHECK(Rhi_Enhancement_Info(RhiEnhancement::ROCK_DISPLACEMENT).env != nullptr &&
+		std::strcmp(Rhi_Enhancement_Info(RhiEnhancement::ROCK_DISPLACEMENT).env, "OPENW3D_ROCK_DISPLACEMENT") == 0);
+	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::ROCK_DISPLACEMENT).needs_ray_query);
 
 	// Flag lookup.
 	CHECK(Rhi_Enhancement_By_Flag("--ssao") != nullptr && Rhi_Enhancement_By_Flag("--ssao")->which == RhiEnhancement::SCREEN_SPACE_AO);

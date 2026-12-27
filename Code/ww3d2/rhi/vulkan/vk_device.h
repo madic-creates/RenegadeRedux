@@ -1524,8 +1524,10 @@ private:
 	bool SmoothSilhouettes = false;	// --smooth-silhouettes / OPENW3D_PN; never without TessellationOn
 	bool TessellationOn = false;	// tessellationShader enabled (vk_tessellation.h; OPENW3D_NO_TESSELLATION=1 simulates a GPU without it)
 	bool PnDraw = false;			// this draw is tessellated (Get_Pipeline key)
-	// Geometry probe 1 (experimental, vk_displace.h): displaced rock, OPENW3D_GEO_DISPLACE; modules only with it and TessellationOn.
+	// Rock displacement (RhiEnhancement::ROCK_DISPLACEMENT, vk_displace.h): Displace.On from the option (Read_Option_Flags);
+	// modules whenever TessellationOn; a draw is displaced only while Displace_Effective (Bump maps on, modules there).
 	vkrhi::DisplaceSettings Displace;
+	static int Displace_Height_Now(void);	// cm, 35..100: OPENW3D_ROCK_DISPLACEMENT_HEIGHT, else RockDisplacementHeight
 	VkShaderModule DispControlShader = VK_NULL_HANDLE;	// ffp_disp.tesc / .tese
 	VkShaderModule DispEvalShader = VK_NULL_HANDLE;
 	bool DisplaceDraw = false;		// this draw is displaced rock (Get_Pipeline key)

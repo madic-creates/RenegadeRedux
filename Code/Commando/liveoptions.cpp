@@ -97,6 +97,7 @@ namespace
 			{ "ClarityStrength",      &cUserOptions::ClarityStrength },
 			{ "VolumetricFogQuality", &cUserOptions::VolumetricFogQuality },
 			{ "GroundClutterDensity", &cUserOptions::GroundClutterDensity },
+			{ "RockDisplacementHeight", &cUserOptions::RockDisplacementHeight },
 			{ "Upscaler",             &cUserOptions::Upscaler },
 			{ "RenderScalePercent",   &cUserOptions::RenderScalePercent },
 			{ "HDTextures",           &cUserOptions::HDTexturesOption },
@@ -165,6 +166,13 @@ bool LiveOptions::Set_Option (const char *ini_key, int value)
 	if (_stricmp (ini_key, "ClarityStrength") == 0) {
 		cUserOptions::ClarityStrength.Set (value);
 		Rhi_Set_Clarity_Strength (value);
+		return true;
+	}
+	// Rock displacement height: read per draw by the device (vk_draw.cpp, fall[2].x), no rebuild.
+	if (_stricmp (ini_key, "RockDisplacementHeight") == 0) {
+		const int cm = value < 35 ? 35 : value > 100 ? 100 : value;
+		cUserOptions::RockDisplacementHeight.Set (cm);
+		Rhi_Set_Rock_Displacement_Height (cm);
 		return true;
 	}
 	if (_stricmp (ini_key, "VolumetricFogQuality") == 0) {

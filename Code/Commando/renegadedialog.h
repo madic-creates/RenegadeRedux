@@ -932,6 +932,10 @@ enum class RenegadeDialogID {
 #define IDC_GROUND_CLUTTER_COMBO        1756
 #define IDC_SMOOTH_VEHICLES_CHECK       1757
 #define IDC_SMOOTH_VEHICLES_NOTE        1758
+#define IDC_ROCK_DISPLACEMENT_CHECK     1759
+#define IDC_ROCK_HEIGHT_SLIDER          1760
+#define IDC_ROCK_HEIGHT_SETTING         1761
+#define IDC_ROCK_DISPLACEMENT_NOTE      1762
 #define IDC_VISIT_WEB_BUTTON            11037
 #define IDC_EXIT_BUTTON                 11038
 

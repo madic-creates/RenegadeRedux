@@ -467,6 +467,10 @@ void Rhi_Set_Volumetric_Fog_Quality(int quality);		// 1 low, 2 medium, 3 high
 int Rhi_Get_Volumetric_Fog_Quality(void);
 void Rhi_Set_Ground_Clutter_Density(int level);		// 1 low, 2 high (RhiEnhancement::GROUND_CLUTTER; INI GroundClutterDensity)
 int Rhi_Get_Ground_Clutter_Density(void);
+// Rock displacement height in cm, clamped 35..100 (RhiEnhancement::ROCK_DISPLACEMENT; INI RockDisplacementHeight). Read
+// per draw (vk_draw.cpp), so it applies on Apply without a rebuild; OPENW3D_ROCK_DISPLACEMENT_HEIGHT overrides it.
+void Rhi_Set_Rock_Displacement_Height(int cm);
+int Rhi_Get_Rock_Displacement_Height(void);
 // The map file of the level being loaded ("C&C_Islands.mix"): per-level colour grade (RhiEnhancement::FILMIC).
 // Read every frame; "" until a level is loaded.
 void Rhi_Set_Level_Name(const char *map_name);

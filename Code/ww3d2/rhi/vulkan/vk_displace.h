@@ -1,22 +1,36 @@
 #pragma once
 
-// Geometry probe 1 (experimental, phase 3; docs/plans/2026-12-27-visual-geometry-audit.md, Task 4): prelit rock draws
-// (vk_rocks.cpp Rock_Draw) are tessellated by on-screen edge length and displaced along their smooth normal by the same
-// relief the rock shader's parallax uses (ffp_disp.tesc / ffp_disp.tese). Off by default: OPENW3D_GEO_DISPLACE=1 turns it
-// on for rock, OPENW3D_GEO_DISPLACE_CM sets the height, OPENW3D_GEO_DISPLACE_PX the pixels per tessellated segment. Without
-// tessellation (vk_tessellation.h) the draw is today's. The shaders mirror Displace_Edge_Level and Displace_Fade; the
-// values reach them as specialization constants. Portable, no Vulkan: the tests use it.
+// Rock displaced by its relief (RhiEnhancement::ROCK_DISPLACEMENT, visual upgrade phase 3 GEO-03;
+// docs/plans/2026-12-27-visual-geometry-improvements.md, Task 3): prelit rock draws (vk_rocks.cpp Rock_Draw) are
+// tessellated by on-screen edge length and displaced along their smooth normal by the same relief the rock shader's
+// parallax uses (ffp_disp.tesc / ffp_disp.tese). On by default; effective only with Bump maps (the relief) and GPU
+// tessellation (vk_tessellation.h), else the draw is today's. RockDisplacementHeight (cm, 35..100, default 70) reaches
+// the evaluation shader per draw (ffp_common.glsl fall[2].x), so changing it needs no pipeline; the segment size, the
+// maximum level and the far cut-off are specialization constants. The shaders mirror Displace_Edge_Level and
+// Displace_Fade. Portable, no Vulkan: the tests use it.
 
 #include <algorithm>
-#include <cstdlib>
 
 namespace vkrhi {
 
+// RockDisplacementHeight in cm: the range and default the user approved (2026-12-27, docs/specs/visual-geometry.md);
+// 35 cm was hardly visible in the probe, 70 cm its tuned height.
+constexpr int DISPLACE_HEIGHT_MIN_CM = 35;
+constexpr int DISPLACE_HEIGHT_MAX_CM = 100;
+constexpr int DISPLACE_HEIGHT_DEFAULT_CM = 70;
+// Pixels per tessellated segment: the probe's tuned value (OPENW3D_GEO_DISPLACE_PX is gone).
+constexpr float DISPLACE_PIXELS_PER_SEGMENT = 6.0f;
+
+constexpr int Displace_Height_Cm(int height_cm)
+{
+	return height_cm < DISPLACE_HEIGHT_MIN_CM ? DISPLACE_HEIGHT_MIN_CM : height_cm > DISPLACE_HEIGHT_MAX_CM ? DISPLACE_HEIGHT_MAX_CM : height_cm;
+}
+
 struct DisplaceSettings
 {
-	int Mode = 0;					// 0 off, 1 rock, 2 rock plus terrain and walls (not built in this probe)
-	float HeightMetres = 0.70f;		// full relief height (0..1 of the relief map over this); 35 cm was hardly visible
-	float PixelsPerSegment = 6.0f;	// target on-screen length of a tessellated segment
+	bool On = false;				// the option (RockDisplacement); see Displace_Effective for when it acts
+	float HeightMetres = DISPLACE_HEIGHT_DEFAULT_CM * 0.01f;	// full relief height (0..1 of the relief map over this)
+	float PixelsPerSegment = DISPLACE_PIXELS_PER_SEGMENT;	// target on-screen length of a tessellated segment
 	float MaxLevel = 32.0f;			// most segments per edge
 	float FarMetres = 40.0f;		// from here on rock stays one triangle and undisplaced
 };
@@ -43,27 +57,26 @@ inline float Displace_Fade(float distance_metres, const DisplaceSettings &s)
 	return 1.0f - t * t * (3.0f - 2.0f * t);
 }
 
-// The probe's environment variables (read once by the caller): mode, height in cm, pixels per segment.
-inline DisplaceSettings Displace_Read(const char *mode, const char *height_cm, const char *pixels)
+// The settings from the option and its height (cm, clamped to 35..100).
+inline DisplaceSettings Displace_From_Options(bool on, int height_cm)
 {
 	DisplaceSettings s;
-	if (mode != nullptr) {
-		s.Mode = std::min(std::max(std::atoi(mode), 0), 2);
-	}
-	if (height_cm != nullptr) {
-		s.HeightMetres = std::min(std::max(float(std::atof(height_cm)) * 0.01f, 0.0f), 1.0f);
-	}
-	if (pixels != nullptr) {
-		s.PixelsPerSegment = std::min(std::max(float(std::atof(pixels)), 2.0f), 64.0f);
-	}
+	s.On = on;
+	s.HeightMetres = float(Displace_Height_Cm(height_cm)) * 0.01f;
 	return s;
 }
 
-// Is a draw displaced? Only with tessellation, and in this probe only rock (and the soil blended over it, which must
-// move with it).
-constexpr bool Displace_Draw(int mode, bool tessellation_usable, bool rock_draw)
+// Is rock displaced? Only with the option, Bump maps (rock gets its relief only with them, vk_rocks.cpp) and
+// tessellation. Bump maps off: inactive, not failed (the options screen greys the controls, "Needs Bump maps").
+constexpr bool Displace_Effective(bool on, bool bump_maps_on, bool tessellation_usable)
 {
-	return mode > 0 && tessellation_usable && rock_draw;
+	return on && bump_maps_on && tessellation_usable;
+}
+
+// Wanted without tessellation: a failed enhancement ("Could not turn on"), like Smooth silhouettes.
+constexpr bool Displace_Failed(bool wanted, bool tessellation_usable)
+{
+	return wanted && !tessellation_usable;
 }
 
 } // namespace vkrhi

@@ -28,6 +28,7 @@ struct RhiOptionState {
 	bool enhancement[int(RhiEnhancement::COUNT)];
 	int fog_quality;					// 1..3
 	int ground_clutter_density;			// 1 low, 2 high (GroundClutterDensity)
+	int rock_displacement_height;		// cm, 35..100 (RockDisplacementHeight); read per draw, never rebuilds
 	bool rt_shadows, rt_ao, rt_reflections, rt_gi, rt_relight;
 	int rt_ao_strength;					// 0..100
 	int upscaler;						// int(RhiUpscaler)
@@ -89,6 +90,10 @@ constexpr uint32_t Live_Enhancement_Rebuild(RhiEnhancement which)
 		case RhiEnhancement::GROUND_CLUTTER:     return REBUILD_SCATTER;
 		// Generated models the asset manager loads (hdmesh.h): nothing for the renderer; applies from the next map.
 		case RhiEnhancement::SMOOTH_VEHICLES:    return 0;
+		// Displaced rock draws pick their own pipelines (keyed by FFP_DISPLACE, made on first use, like Smooth
+		// silhouettes' PN pipelines); the draws read the flag again. The tessellation modules exist whenever the GPU has
+		// tessellation, so nothing else is made again.
+		case RhiEnhancement::ROCK_DISPLACEMENT:  return REBUILD_FLAGS;
 		default:                                 return 0;
 	}
 }

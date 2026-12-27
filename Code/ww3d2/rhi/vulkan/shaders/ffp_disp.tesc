@@ -1,7 +1,7 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 
-// Geometry probe 1 (experimental, vk_displace.h): tessellation levels for displaced rock. Passes the vertex stage's outputs
+// Rock displacement (RhiEnhancement::ROCK_DISPLACEMENT, vk_displace.h): tessellation levels for displaced rock. Passes the vertex stage's outputs
 // through (location 7: the rock's smooth normal, view space) and picks each edge's level from its on-screen length, as
 // Displace_Edge_Level: it depends only on the edge's two end points, so neighbouring patches agree and no cracks open.
 // From FAR_METRES on the rock stays one triangle.

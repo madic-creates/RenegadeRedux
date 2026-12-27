@@ -1,0 +1,10 @@
+# Views (rendercapture.cpp --capture-views) for rrtest.py capture --map "C&C_Islands.mix" --views <this file>: walking
+# towards the cliff of geo_isl_rock_close (geo_islands.views; its face about 2.5 m in front of y -105) from about 40 m to
+# 5 m, for popping or swimming where rock displacement's tessellation level and fade change (RockDisplacement, plan
+# docs/plans/2026-12-27-visual-geometry-improvements.md Task 3 step 6). Not an entry of visual_set.json: an entry has
+# at most 10 views (tests/linux/test_rrtest.py) and geo_islands has 9.
+geo_isl_rock_step_40 -35 -142 8 -35 -56 8
+geo_isl_rock_step_25 -35 -127 8 -35 -56 8
+geo_isl_rock_step_15 -35 -117 8 -35 -56 8
+geo_isl_rock_step_10 -35 -112 8 -35 -56 8
+geo_isl_rock_step_5 -35 -107 8 -35 -56 8

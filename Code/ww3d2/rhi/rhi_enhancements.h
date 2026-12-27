@@ -21,6 +21,9 @@ enum class RhiEnhancement {
 	// place of the archive's; nothing to do for the renderer. Applies to models loaded after a change, i.e. from the next
 	// map (models are freed at every level end).
 	SMOOTH_VEHICLES,
+	// Rock displaced by its relief (vk_displace.h, ffp_disp.tesc / .tese): effective only with BUMP_MAPS on and GPU
+	// tessellation; height RockDisplacementHeight (35..100 cm, default 70).
+	ROCK_DISPLACEMENT,
 	COUNT
 };
 
@@ -58,6 +61,7 @@ inline constexpr RhiEnhancementInfo RhiEnhancementTable[] = {
 	{ RhiEnhancement::SHARPEN,             "Sharpen",           "--sharpen",            "OPENW3D_SHARPEN",         true,  false, false },
 	{ RhiEnhancement::GROUND_CLUTTER,      "GroundClutter",     "--ground-clutter",     "OPENW3D_GROUND_CLUTTER",  true,  false, false },
 	{ RhiEnhancement::SMOOTH_VEHICLES,     "SmoothVehicles",    "--smooth-vehicles",    "OPENW3D_SMOOTH_VEHICLES", true,  false, false },
+	{ RhiEnhancement::ROCK_DISPLACEMENT,   "RockDisplacement",  "--rock-displacement",  "OPENW3D_ROCK_DISPLACEMENT", true, false, false },
 };
 
 static_assert(sizeof(RhiEnhancementTable) / sizeof(RhiEnhancementTable[0]) == size_t(RhiEnhancement::COUNT),

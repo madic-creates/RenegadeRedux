@@ -824,9 +824,9 @@ bool Device::Create_Draw_Resources(void)
 		module_info.pCode = ffp_pn_tese_spv;
 		vkCreateShaderModule(Dev, &module_info, nullptr, &PnEvalShader);
 	}
-	// Geometry probe 1: displaced rock (vk_displace.h), off unless OPENW3D_GEO_DISPLACE is set; never without tessellation.
-	Displace = vkrhi::Displace_Read(getenv("OPENW3D_GEO_DISPLACE"), getenv("OPENW3D_GEO_DISPLACE_CM"), getenv("OPENW3D_GEO_DISPLACE_PX"));
-	if (Displace.Mode > 0 && TessellationOn) {
+	// Rock displacement (vk_displace.h): the modules exist whenever tessellation does, so the option can be switched on
+	// live; the draws use them only while it is effective (Read_Option_Flags, Displace_Effective).
+	if (TessellationOn) {
 		module_info.codeSize = sizeof(ffp_disp_tesc_spv);
 		module_info.pCode = ffp_disp_tesc_spv;
 		vkCreateShaderModule(Dev, &module_info, nullptr, &DispControlShader);
@@ -835,11 +835,14 @@ bool Device::Create_Draw_Resources(void)
 		vkCreateShaderModule(Dev, &module_info, nullptr, &DispEvalShader);
 	}
 	if (DispControlShader == VK_NULL_HANDLE || DispEvalShader == VK_NULL_HANDLE) {
-		Displace.Mode = 0;
+		if (DispControlShader) vkDestroyShaderModule(Dev, DispControlShader, nullptr);
+		if (DispEvalShader) vkDestroyShaderModule(Dev, DispEvalShader, nullptr);
+		DispControlShader = DispEvalShader = VK_NULL_HANDLE;
 	}
-	if (Displace.Mode > 0) {
-		Log("Geometry probe: displaced rock on (mode %d, %.0f cm, %.0f px per segment, to %.0f m)%c", Displace.Mode, Displace.HeightMetres * 100.0f,
-			Displace.PixelsPerSegment, Displace.FarMetres, 10);
+	if (vkrhi::Displace_Failed(Enhancement_Wanted(RhiEnhancement::ROCK_DISPLACEMENT), DispControlShader != VK_NULL_HANDLE)) {
+		// As Smooth silhouettes: off for this run, so turning it on in the options reports it as failed; the INI keeps it.
+		Rhi_Set_Enhancement(RhiEnhancement::ROCK_DISPLACEMENT, false);
+		Log("Rock displacement could not be turned on: no tessellation shaders%c", 10);
 	}
 	if (vkrhi::Smooth_Silhouettes_Failed(Enhancement_Wanted(RhiEnhancement::SMOOTH_SILHOUETTES), TessellationOn)) {
 		// Off for this run, so turning it on in the options reports it as failed (Apply_Options); the INI keeps the choice.
@@ -848,6 +851,8 @@ bool Device::Create_Draw_Resources(void)
 	}
 	Read_Option_Flags();		// (vk_options.cpp) smooth silhouettes, filmic, bump maps, soft particles; the RT part once its resources exist
 	Log("Smooth silhouettes (PN triangles): %s%c", SmoothSilhouettes ? "on" : "off", 10);
+	Log("Rock displacement: %s (%d cm, needs Bump maps: %s)%c", Displace.On ? "on" : "off", Displace_Height_Now(),
+		BumpStrength > 0.0f ? "on" : "off", 10);
 
 	VkPipelineCacheCreateInfo cache_info = { VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO };
 	std::vector<uint8_t> cache_data;
@@ -1323,12 +1328,13 @@ VkResult Device::Build_Ffp_Pipeline(const vkrhi::FfpPipelineDesc &desc, VkPipeli
 		fragment_shader, "main", (shadow_maps_on || materials_on || detail_on || ao_share || add_share != 0) ? &fragment_specialization : nullptr };
 	stages[2] = { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT, PnControlShader, "main", nullptr };
 	stages[3] = { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT, PnEvalShader, "main", nullptr };
-	// Displaced rock (geometry probe 1): its settings as specialization constants (ffp_disp.tesc 0-2, ffp_disp.tese 0-2).
+	// Displaced rock (vk_displace.h): its constants as specialization constants (ffp_disp.tesc 0-2, ffp_disp.tese 0-1); the
+	// height reaches the evaluation shader per draw (fall[2].x), so changing it makes no pipeline.
 	const float control_constants[3] = { Displace.PixelsPerSegment, Displace.MaxLevel, Displace.FarMetres };
-	const float eval_constants[3] = { Displace.HeightMetres, Displace.FarMetres, Displace.PixelsPerSegment };
+	const float eval_constants[2] = { Displace.FarMetres, Displace.PixelsPerSegment };
 	const VkSpecializationMapEntry float_entries[3] = { { 0, 0, sizeof(float) }, { 1, sizeof(float), sizeof(float) }, { 2, 2 * sizeof(float), sizeof(float) } };
 	const VkSpecializationInfo control_specialization = { 3, float_entries, sizeof(control_constants), control_constants };
-	const VkSpecializationInfo eval_specialization = { 3, float_entries, sizeof(eval_constants), eval_constants };
+	const VkSpecializationInfo eval_specialization = { 2, float_entries, sizeof(eval_constants), eval_constants };
 	if (displace) {
 		stages[2].module = DispControlShader;
 		stages[2].pSpecializationInfo = &control_specialization;
@@ -1656,9 +1662,11 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 
 	RockDrawData rock_data;
 	const bool rock = !Debug_Draw() && Rock_Draw(type, rock_data);
-	// Geometry probe 1: rock (and the soil blended over it, so it stays on it) tessellated and displaced; rock.glsl
-	// learns where (fall[1].w: the cut-off distance) and takes its parallax back there.
-	const bool displaced = vkrhi::Displace_Draw(Displace.Mode, DispControlShader != VK_NULL_HANDLE, rock) && RenderStates[D3DRS_FILLMODE] == D3DFILL_SOLID;
+	// Rock displacement: rock (and the soil blended over it, so it stays on it) tessellated and displaced; rock.glsl
+	// learns where (fall[1].w: the cut-off distance) and takes its parallax back there. Bump maps off or no tessellation:
+	// today's draw, no displaced pipeline bound.
+	const bool displaced = rock && vkrhi::Displace_Effective(Displace.On, BumpStrength > 0.0f, DispControlShader != VK_NULL_HANDLE) &&
+		RenderStates[D3DRS_FILLMODE] == D3DFILL_SOLID;
 	if (displaced) {
 		rock_data.Params[1][3] = Displace.FarMetres;
 	}
@@ -2129,6 +2137,8 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 		c.inverse_view = Rigid_Inverse(view);
 		c.particle_sun = { SunDirection[0], SunDirection[1], SunDirection[2], SunValid ? 1.0f : 0.0f };
 		memcpy(&c.fall[0], rock_data.Params, sizeof(rock_data.Params));
+		// (ffp_disp.tese: the displacement height in metres, read per draw so RockDisplacementHeight needs no rebuild)
+		c.fall[2] = { displaced ? float(Displace_Height_Now()) * 0.01f : 0.0f, 0.0f, 0.0f, 0.0f };
 		if (rock_data.Params[0][0] > -1.5f) {
 			c.motion_misc.w = 0.0f;		// its own fine detail instead
 		}

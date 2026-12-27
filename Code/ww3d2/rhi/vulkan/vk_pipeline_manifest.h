@@ -361,7 +361,7 @@ enum : uint32_t {
 	FFP_SHADOW_MAPS = 1024,
 	FFP_MATERIALS = 2048,		// generated materials (ffp.frag specialization constant 1)
 	FFP_DETAIL = 4096,			// close-range detail tiles (ffp.frag specialization constant 2)
-	FFP_DISPLACE = 8192,		// tessellated and displaced rock (geometry probe 1, vk_displace.h; never in the shipped manifest)
+	FFP_DISPLACE = 8192,		// tessellated and displaced rock (RockDisplacement, vk_displace.h; not in the shipped manifest yet)
 };
 
 inline uint64_t Ffp_Pipeline_Key(const FfpPipelineDesc &desc)

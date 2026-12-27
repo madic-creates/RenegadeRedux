@@ -62,6 +62,7 @@ layout(set = 0, binding = 0, std140) uniform DrawState
 	// ground around the field, at uv = fall[1].xy * world.xy + fall[2].x, .zw and .y for v; w = 1: normal_map is TibMap); inverse_view and particle_sun are valid.
 	// Raster water (vk_water_raster.h, ffp.frag Water_Raster): x = 9; y time (s), z 1 = particle_depth valid + 2 = alpha blended, w strength | horizon colour,
 	// clarity (m) | sky colour, wave strength; inverse_view and particle_sun are valid, material_sun_color carries the sun's colour (w 1 = night).
+	// Rock (rock.glsl): fall[0] and fall[1] as rock.glsl says; fall[2].x the displacement height in metres on displaced rock draws (ffp_disp.tese).
 	vec4 fall[3];
 
 	// Generated materials (vk_materials.h, ffp.frag MATERIALS; roughness and metalness per pixel from material_map): x roughness
