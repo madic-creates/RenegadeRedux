@@ -32,6 +32,7 @@
 #include "vk_device.h"
 #include "rt_surface_comp.h"
 #include "rt_copy_tiles_comp.h"
+#include "vk_smoke_tiles.h"
 #include "rt_denoise_comp.h"
 #include "rt_accumulate_comp.h"
 #include "rt_composite_comp.h"
@@ -52,7 +53,7 @@ namespace {
 
 struct TilesHeader		// rt_tiles.glsl RtTiles
 {
-	uint32_t args[4][4];	// VkDispatchIndirectCommand per list, room per list
+	uint32_t args[5][4];	// VkDispatchIndirectCommand per list (Device::RT_TILE_LISTS), room per list
 	D3DMATRIX vp;
 };
 
@@ -79,6 +80,7 @@ bool Device::Create_Surface_Pipelines(void)
 	RtDynLightInPlace = make(rt_dynlight_comp_spv, sizeof(rt_dynlight_comp_spv), -1, true);
 	RtCopyReflectTiles = make(rt_copy_tiles_comp_spv, sizeof(rt_copy_tiles_comp_spv), RT_TILES_REFLECT, true);
 	RtCopyWaterTiles = make(rt_copy_tiles_comp_spv, sizeof(rt_copy_tiles_comp_spv), RT_TILES_WATER, true);
+	RtCopySmokeTiles = make(rt_copy_tiles_comp_spv, sizeof(rt_copy_tiles_comp_spv), RT_TILES_SMOKE, true);
 	RtAccumMaskPipeline = make(rt_accumulate_comp_spv, sizeof(rt_accumulate_comp_spv), RT_TILES_LIGHT, false, 0);
 	RtAccumGiPipeline = make(rt_accumulate_comp_spv, sizeof(rt_accumulate_comp_spv), RT_TILES_GI, false, 1);
 	RtAccumRelightPipeline = make(rt_accumulate_comp_spv, sizeof(rt_accumulate_comp_spv), -1, false, 1);
@@ -88,7 +90,7 @@ bool Device::Create_Surface_Pipelines(void)
 void Device::Destroy_Surface_Pipelines(void)
 {
 	for (VkPipeline *pipeline : { &RtSurfacePipeline, &RtGiTilesPipeline, &RtCompositeInPlace, &RtGiApplyInPlace, &RtRelightApplyInPlace,
-			&RtReflectTilesPipeline, &RtWaterTilesPipeline, &RtDynLightInPlace, &RtCopyReflectTiles, &RtCopyWaterTiles,
+			&RtReflectTilesPipeline, &RtWaterTilesPipeline, &RtDynLightInPlace, &RtCopyReflectTiles, &RtCopyWaterTiles, &RtCopySmokeTiles,
 			&RtAccumMaskPipeline, &RtAccumGiPipeline, &RtAccumRelightPipeline }) {
 		if (*pipeline) vkDestroyPipeline(Dev, *pipeline, nullptr);
 		*pipeline = VK_NULL_HANDLE;
@@ -100,6 +102,7 @@ void Device::Destroy_Surface_Pipelines(void)
 // The image and the lists at the render resolution (before the frame's descriptors are written).
 bool Device::Rt_Ensure_Surface(void)
 {
+	static_assert(sizeof(TilesHeader) == Rt_Tiles_Header_Bytes(RT_TILE_LISTS), "rt_tiles.glsl RtTiles");
 	if (RtSurface.Image == VK_NULL_HANDLE || RtSurface.Width != SceneColor.Width || RtSurface.Height != SceneColor.Height) {
 		Destroy_Image_Deferred(RtSurface);
 		if (!Create_Image(RtSurface, VK_FORMAT_R32G32B32A32_UINT, SceneColor.Width, SceneColor.Height, 1, VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT)) {

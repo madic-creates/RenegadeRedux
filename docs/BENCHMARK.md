@@ -448,6 +448,21 @@ Does marching the smoke at half resolution when smoke covers much of the view (n
 - Image check (`rrtest.py diff --noise`, native 3440x1440, 8 views): with 25 plumes two full-resolution captures are identical (noise 0), and the default build differs in three views by at most 0.027 % of the pixels above 8/255 (mean error at most 0.21, `OPENW3D_FIRE_HALF=1` the same): a faint, even softening of the smoke's billows, no edge artifacts, not visible side by side (spawn_n, plume in front of the camera). With one plume and with DLSS 67 % the run-to-run noise (drifting smoke, up to 32 % of the pixels) covers any difference; all views within it. Captures `td-dd922f_cap_<1440|dlss>_n<n>_<never_a|never_b|always|def>`.
 - Not measured: DLSS ghosting in motion (stills only; the smoke pass writes no reactive mask, as before with fire), AMD/Intel.
 
+## Volumetric smoke: copy back only the changed tiles (2026-12-27)
+
+What does the smoke pass's full-image copy back to the world image cost, and what does copying only the 8x8 tiles the march changed gain? Same scene as "Volumetric smoke against particle count" (cross build, `rrtest.py bench --seconds 40`, Reflex off, C&C_Field spawn, `OPENW3D_CAPTURE_EFFECTS=Explosion_Barrel_Toxic OPENW3D_CAPTURE_EMITTER=e_dsp_smokebig OPENW3D_CAPTURE_EMITTER_COUNT=n OPENW3D_RT_LOG=1`, `--upscaler none --render-scale 1`), but with `--hdr on`: the `td-f5ed7f_def*.ini` files pin `HDR=0` from before HDR defaulted to on, and the tile copy needs the RGBA16F storage world image (`Rt_In_Place`). One build; "full" = `OPENW3D_SMOKE_TILE_COPY=0` (the old full-image `Copy_Image`), "tiles" = default. "Copy" is the new RT profile row `smoke copy`, "march" the `smoke march` row; two runs each, alternating, values are their mean. Run names `td-f6518d_hdr_<1440|1080>_n<n>_copy<0|1>_r<1|2>` under `build/rrtest/`.
+
+| Run | Particles | Copy full | Copy tiles | March full | March tiles | RT total full / tiles | Frame full / tiles |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Native 3440x1440, 1 plume | 12 | 0.08 ms | 0.007 ms | 0.55 ms | 0.46 ms | 1.90 / 1.72 ms | 5.66 / 5.47 ms |
+| Native 3440x1440, 64 plumes | 277 | 0.08 ms | 0.009 ms | 0.88 ms | 0.78 ms | 2.31 / 2.10 ms | 6.00 / 5.81 ms |
+| Native 1920x1080, 64 plumes | 277 | 0.04 ms | 0.002 ms | 0.25 ms | 0.22 ms | 0.95 / 0.88 ms | 2.47 / 2.42 ms |
+
+- About -0.18 ms of RT time per frame natively at 3440x1440 and -0.07 ms at 1080p, the frame -0.19 / -0.05 ms. Half of it is the copy (0.08 ms of a 40 MB RGBA16F image natively), the other half the march, which no longer writes the tiles it leaves alone.
+- The 0.35 ms floor the earlier section guessed to be "the full-screen pass plus its image copy" is mostly the march: the copy was 0.08 ms with HDR and 0.04 ms without (RGBA8 world image, where the full copy stays; first runs `td-f6518d_<1440|1080>_n<n>_copy<0|1>` with HDR off show the same 0.04 ms in both).
+- Image check (`rrtest.py diff --noise`, native 3440x1440, HDR on, 8 views): 25 plumes within noise in all views (the same pixels differ as between two captures of the full copy); a fuel-barrel fire with heat shimmer (`OPENW3D_CAPTURE_EFFECTS=Explosion_Barrel_Fuel`) and 25 plumes with the half-resolution path forced (`OPENW3D_FIRE_HALF=1`) are pixel-identical to the full copy. Captures `td-f6518d_cap_1440_<n25|fire|n25_half>_copy<0|1>*`.
+- Not measured: AMD/Intel, DLSS/TAAU (the saving scales with the render resolution, like the 1080p row).
+
 ## FFP fragment shader: register count and a lean variant (2026-12-25)
 
 Every world draw used one fragment module (`ffp.frag`) that holds all special materials (sky clouds, waterfalls, crystals, cracked soil, tiberium ground, soft particles) behind uniform branches, so ordinary draws paid for the worst path's register allocation. Measured with the new switches: `OPENW3D_RT_PROFILE` now also logs the `world raster` time (`vk_profile.cpp`), `OPENW3D_PIPELINE_STATS=1` logs the driver's statistics of the fragment stage of each new FFP pipeline (`VK_KHR_pipeline_executable_properties`, works under Proton). Cross build with the tool, C&C_Field spawn, own settings, `--upscaler dlss --render-scale 0.67` (2293x960) unless noted.

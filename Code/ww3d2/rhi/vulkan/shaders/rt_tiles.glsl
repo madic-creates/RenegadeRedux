@@ -5,13 +5,14 @@ const int RT_TILES_LIGHT = 0;		// surfaces that get the shadow / AO mask (not re
 const int RT_TILES_GI = 1;			// dynamically lit surfaces (rt_gi.comp)
 const int RT_TILES_REFLECT = 2;		// reflective ones
 const int RT_TILES_WATER = 3;
+const int RT_TILES_SMOKE = 4;		// tiles the volumetric smoke changed (rt_smoke.comp lists them itself)
 
 layout(constant_id = 10) const int TILE_LIST = -1;	// -1: the whole screen
 layout(constant_id = 11) const int IN_PLACE = 0;	// 1: 'result' is the world image itself; pixels that keep their colour need no write
 
 layout(set = 1, binding = 5, std430) RT_TILES_ACCESS buffer RtTiles
 {
-	uvec4 rt_tile_args[4];	// VkDispatchIndirectCommand per list; w: its room (tiles)
+	uvec4 rt_tile_args[5];	// VkDispatchIndirectCommand per list; w: its room (tiles)
 	mat4 rt_vp;				// this frame's view-projection (the inverse of inverse_vp)
 	uint rt_tiles[];		// tile x, y (16 bits each)
 };

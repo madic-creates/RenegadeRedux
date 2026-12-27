@@ -1319,14 +1319,14 @@ private:
 	std::vector<uint64_t> RtTransientKeys;
 	std::unordered_set<uint64_t> RtSkinKeys;		// RtBlases entries with Skin set
 	// The surface each pixel shows and the tiles with work for each pass (vk_surface.cpp, rt_surface.comp)
-	enum RtTileList { RT_TILES_LIGHT, RT_TILES_GI, RT_TILES_REFLECT, RT_TILES_WATER, RT_TILE_LISTS };	// rt_tiles.glsl
+	enum RtTileList { RT_TILES_LIGHT, RT_TILES_GI, RT_TILES_REFLECT, RT_TILES_WATER, RT_TILES_SMOKE, RT_TILE_LISTS };	// rt_tiles.glsl
 	GpuImage RtSurface;				// render res, RGBA32UI
 	RtBuffer RtTiles;				// indirect dispatches, tiles
 	uint32_t RtTilesRoom = 0;		// tiles per list
 	bool SceneStorage = false;		// SceneColor was made with storage usage
 	VkPipeline RtSurfacePipeline = VK_NULL_HANDLE, RtGiTilesPipeline = VK_NULL_HANDLE, RtCompositeInPlace = VK_NULL_HANDLE,
 		RtGiApplyInPlace = VK_NULL_HANDLE, RtRelightApplyInPlace = VK_NULL_HANDLE, RtReflectTilesPipeline = VK_NULL_HANDLE, RtWaterTilesPipeline = VK_NULL_HANDLE,
-		RtDynLightInPlace = VK_NULL_HANDLE, RtCopyReflectTiles = VK_NULL_HANDLE, RtCopyWaterTiles = VK_NULL_HANDLE;
+		RtDynLightInPlace = VK_NULL_HANDLE, RtCopyReflectTiles = VK_NULL_HANDLE, RtCopyWaterTiles = VK_NULL_HANDLE, RtCopySmokeTiles = VK_NULL_HANDLE;
 	// rt_accumulate.comp per signal: the mask (its tile list), indirect light (its tile list), relighting (whole screen).
 	VkPipeline RtAccumMaskPipeline = VK_NULL_HANDLE, RtAccumGiPipeline = VK_NULL_HANDLE, RtAccumRelightPipeline = VK_NULL_HANDLE;
 	bool Create_Surface_Pipelines(void);

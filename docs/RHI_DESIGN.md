@@ -1426,6 +1426,17 @@ With the particles culled per workgroup the smoke pass's cost is the march (32 l
 - **Result** (`docs/BENCHMARK.md`, "Volumetric smoke: half-resolution march for smoke coverage"): native 3440x1440 one plume march 0.68 -> 0.49 ms (worst profile 2.43 -> 1.26 ms, frame p99 5.6 -> 4.5 ms), 64 plumes 1.07 -> 0.83 ms; DLSS / TAAU 67 % one plume 0.33 -> 0.25 ms; at 1920x1080 within 0.03 ms (the extra dispatch about equals the saved march there, the worst profile still drops).
 - **Image:** see the benchmark section. Not checked: AMD/Intel, the Khronos validation layer.
 
+## Volumetric smoke: copy back only the changed tiles (2026-12-27)
+
+The smoke march wrote every pixel of `RtOutput` (reading `SceneColor`) and `Rt_Smoke_Pass` then copied the whole image back with `Copy_Image` + `Barrier_All`, also where no particle and no heat haze was on the pixel.
+
+- **Not in place:** the heat shimmer reads the world image up to about 0.8 % of the picture height (11 px at 1440 lines) around the pixel, so the march cannot write `SceneColor` directly without racing neighbouring workgroups. Same pattern as reflections and water (`Rt_Dispatch_And_Copy`): into `RtOutput`, then back, for a tile list.
+- **Change:** a fifth tile list `RT_TILES_SMOKE` in `RtTiles` (`rt_tiles.glsl`, `TilesHeader` now 5 lists, its size checked against `vk_smoke_tiles.h`). The march (modes 0 and 2, marked by params.y + 4) ORs into a shared flag whether any pixel of its 8x8 workgroup changes (a ray meets a particle, or the shimmer runs: the same conditions as the writes), and thread 0 appends the tile; workgroups with no change return without writing. `rt_copy_tiles.comp` (`RtCopySmokeTiles`) then copies only the listed tiles into `SceneColor`, dispatched indirectly. `Rt_Smoke_Pass` resets the list's indirect arguments and the room per list itself (`vkCmdUpdateBuffer`), since the surface pass that writes the header does not run when smoke is the only RT feature. Mode 1 (the quarter-size march into `RtFogHalf`) is unchanged.
+- **When:** only with the RGBA16F storage world image (`Rt_In_Place`, i.e. HDR on, the default) and the tile buffer; else the old full copy.
+- **Switch:** `OPENW3D_SMOKE_TILE_COPY=0` gives the old full-image copy. The RT profile has a new row `smoke copy` (the copy back, either way).
+- **Result** (`docs/BENCHMARK.md`, "Volumetric smoke: copy back only the changed tiles"): native 3440x1440 RT time -0.18 ms (copy 0.08 -> 0.01 ms, march -0.09 ms), 1080p -0.07 ms. Image identical (fire, half-resolution path) or within noise.
+- Not checked: AMD/Intel, the Khronos validation layer.
+
 ## Lean FFP fragment shader for plain draws (2026-12-25)
 
 `ffp.frag` chose its special materials (sky clouds, waterfall sheet/mist/foam, crystal mesh, cracked soil, tiberium ground, sun behind clouds) and soft particles with uniform branches in one module. The NVIDIA driver allocates 64 registers per thread for it and spills 32 bytes; an ordinary textured wall paid for that occupancy. Measured in `docs/BENCHMARK.md` ("FFP fragment shader: register count and a lean variant").

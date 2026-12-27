@@ -2,6 +2,7 @@
 #extension GL_EXT_ray_query : require
 #extension GL_GOOGLE_include_directive : require
 
+#define RT_TILES_ACCESS		// the march lists the tiles it changes (RT_TILES_SMOKE)
 #include "rt_common.glsl"
 
 // Volumetric smoke (vk_smoke.cpp, --volumetric-smoke / OPENW3D_SMOKE). The alpha-blended particles of
@@ -21,7 +22,9 @@
 //     profiles eroded by a drifting world-space noise field (billowing, wispy edges); colour = their
 //     density-weighted vertex colour x ALBEDO, lit by their prepass light, the sun part attenuated by
 //     a second density sample towards the sun (self-shadowed detail). Result = scene x transmittance
-//     + in-scatter, written to the output (copied over the world image).
+//     + in-scatter, written to the output. With params.y + 4 (vk_smoke_tiles.h) the march lists the 8 x 8 tiles
+//     it changes (a ray meets smoke or heat haze) in RT_TILES_SMOKE and leaves the others unwritten; only those are
+//     copied back over the world image (rt_copy_tiles.comp), else the whole output is.
 //
 // The particle buffer (device address in params.zw): a header (info: time, density scale, albedo, sun
 // anisotropy; ambient rgb) and SmokeParticle per particle, written by the host each frame.
@@ -50,7 +53,8 @@ layout(push_constant) uniform Constants
 	vec4 render;		// width, height, jitter x, jitter y (render pixels)
 	vec4 sun;			// towards the sun (world, unit), w = 1 if valid
 	vec4 params;		// x = particle count (negative: prepass), y = 0 march every pixel, 1 one in four (into the half resolution
-						// image: in-scatter, transmittance), 2 spread those over the picture; z / w = particle buffer address (uint bits)
+						// image: in-scatter, transmittance), 2 spread those over the picture; + 4: list the changed tiles (modes 0, 2)
+						// and write only those; z / w = particle buffer address (uint bits)
 } pc;
 
 struct SmokeParticle
@@ -82,6 +86,7 @@ shared int s_index[CHUNK];		// the particle each chunk entry is
 shared uint s_mask[MAX_PARTICLES / 32];
 shared uint s_before[MAX_PARTICLES / 32 + 1];
 shared uint s_min_cos;			// the widest angle of a ray from the tile's axis (cosine, ordered bits)
+shared uint s_touched;			// a pixel of the workgroup changes (listing the tiles)
 shared uint s_far;				// the farthest scene distance of its pixels (float bits)
 
 // A float as a uint that sorts the same way (negative values included), and back.
@@ -371,7 +376,9 @@ void main()
 	ivec2 p = ivec2(gl_GlobalInvocationID.xy);
 	bool inside = p.x < int(pc.render.x) && p.y < int(pc.render.y);
 	ivec2 pc_p = min(p, ivec2(pc.render.xy) - 1);
-	int mode = int(pc.params.y + 0.5);
+	int mode_bits = int(pc.params.y + 0.5);
+	int mode = mode_bits & 3;
+	bool list_tiles = mode_bits >= 4 && mode != 1;
 	ivec2 half_size = ivec2(pc.render.xy) / 2;
 	ivec2 half_offset = ivec2(int(pc.eye.w) & 1, (int(pc.eye.w) >> 1) & 1);
 	if (mode == 1) {
@@ -405,6 +412,12 @@ void main()
 	int hits = 0;
 	float haze = 0.0, haze_at = 1e6, haze_size = 0.0;
 	uint local = gl_LocalInvocationIndex;
+	if (list_tiles) {
+		if (local == 0u) {
+			s_touched = 0u;
+		}
+		barrier();
+	}
 	int listed = count;
 	if (TILE_CULL != 0) {
 		// The workgroup's rays lie in a cone around the ray through its centre and end at the farthest scene
@@ -539,6 +552,20 @@ void main()
 			}
 			hit_key[at] = key;
 			hits = min(hits + 1, MAX_HITS);
+		}
+	}
+	if (list_tiles) {
+		// The tile is listed (and written) only if one of its pixels changes: smoke on the ray or heat shimmer (as below).
+		if (inside && (hits > 0 || (FIRE != 0 && haze > 0.01))) {
+			atomicOr(s_touched, 1u);
+		}
+		barrier();
+		if (s_touched == 0u) {
+			return;
+		}
+		if (local == 0u) {
+			rt_tiles[uint(RT_TILES_SMOKE) * rt_tile_args[0].w + atomicAdd(rt_tile_args[RT_TILES_SMOKE].x, 1u)] =
+				gl_WorkGroupID.x | (gl_WorkGroupID.y << 16);
 		}
 	}
 	if (!inside) {

@@ -144,6 +144,10 @@ w3d_add_test(ww3d2_rt_targets_tests
     SOURCES ww3d2/RtTargetsTests.cpp)
 target_include_directories(ww3d2_rt_targets_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan")
 
+w3d_add_test(ww3d2_smoke_tiles_tests
+    SOURCES ww3d2/SmokeTilesTests.cpp)
+target_include_directories(ww3d2_smoke_tiles_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan")
+
 w3d_add_test(ww3d2_wave_time_tests
     SOURCES ww3d2/WaveTimeTests.cpp)
 target_include_directories(ww3d2_wave_time_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan")

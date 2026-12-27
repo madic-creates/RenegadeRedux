@@ -24,12 +24,14 @@
 ** At the end of the world pass (before the volumetric fog) they are written to this frame slot's
 ** particle buffer and rendered as a participating medium: a prepass lights each particle (sun shadow
 ** rays, plume self-shadowing, sky, lamps, flashes), then the main pass marches every pixel's view ray
-** through the particles it meets and composites over the world image (RtOutput, copied to SceneColor).
+** through the particles it meets and composites over the world image: into RtOutput, then back to SceneColor, only the
+** 8 x 8 tiles it changed when the world image is a storage image (vk_smoke_tiles.h), else the whole image.
 */
 
 #include "vk_device.h"
 #include "rt_smoke_comp.h"
 #include "vk_smoke_half.h"
+#include "vk_smoke_tiles.h"
 #include "vk_smoke_time.h"
 
 #include <algorithm>
@@ -224,6 +226,17 @@ void Device::Rt_Smoke_Pass(VkCommandBuffer cmd)
 	}
 	RtSmokeParticles.clear();
 
+	// OPENW3D_SMOKE_TILE_COPY=0: the march writes every pixel and the whole image is copied back (comparison).
+	static const char *tile_copy_text = getenv("OPENW3D_SMOKE_TILE_COPY");
+	const bool tile_copy = Smoke_Tile_Copy(Rt_In_Place(), RtTiles.Buffer != VK_NULL_HANDLE && RtCopySmokeTiles != VK_NULL_HANDLE, tile_copy_text);
+	if (tile_copy) {
+		// The list's indirect dispatch (empty) and the room per list (rt_pixel reads it from the first list; the surface
+		// pass, which also writes it, does not run every frame).
+		const uint32_t args[4] = { 0, 1, 1, RtTilesRoom };
+		vkCmdUpdateBuffer(cmd, RtTiles.Buffer, 12, 4, &RtTilesRoom);
+		vkCmdUpdateBuffer(cmd, RtTiles.Buffer, VkDeviceSize(RT_TILES_SMOKE) * 16, sizeof(args), args);
+		Barrier_All(cmd);
+	}
 	Init_Layout(cmd, RtOutput);
 	constants.eye[3] = Temporal_Active() ? float(RtFrameCounter & 1023) : 0.0f;
 	constants.sun[3] = SunValid ? 1.0f : 0.0f;
@@ -238,14 +251,20 @@ void Device::Rt_Smoke_Pass(VkCommandBuffer cmd)
 		Init_Layout(cmd, RtFogHalf);
 		constants.params[1] = 1.0f;
 		Rt_Dispatch(cmd, RtSmokePipeline, &constants, RtFogHalf, SceneColor, SceneColor);
-		constants.params[1] = 2.0f;
+		constants.params[1] = Smoke_March_Mode(2, tile_copy);
 		Rt_Dispatch(cmd, RtSmokePipeline, &constants, RtOutput, SceneColor, RtFogHalf);
 	} else {
+		constants.params[1] = Smoke_March_Mode(0, tile_copy);
 		Rt_Dispatch(cmd, RtSmokePipeline, &constants, RtOutput, SceneColor, SceneColor);
 	}
 	Rt_Mark(cmd, "smoke march", true);
-	Copy_Image(cmd, RtOutput, SceneColor);
-	Barrier_All(cmd);
+	if (tile_copy) {
+		Rt_Dispatch(cmd, RtCopySmokeTiles, &constants, SceneColor, RtOutput, RtOutput, nullptr, RT_TILES_SMOKE);
+	} else {
+		Copy_Image(cmd, RtOutput, SceneColor);
+		Barrier_All(cmd);
+	}
+	Rt_Mark(cmd, "smoke copy", true);
 	++SmokeFrames;
 }
 
