@@ -148,6 +148,10 @@ w3d_add_test(ww3d2_smoke_tiles_tests
     SOURCES ww3d2/SmokeTilesTests.cpp)
 target_include_directories(ww3d2_smoke_tiles_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan")
 
+w3d_add_test(ww3d2_smoke_blue_noise_tests
+    SOURCES ww3d2/SmokeBlueNoiseTests.cpp)
+target_include_directories(ww3d2_smoke_blue_noise_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan")
+
 w3d_add_test(ww3d2_rt_residency_tests
     SOURCES ww3d2/RtResidencyTests.cpp)
 target_include_directories(ww3d2_rt_residency_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan")

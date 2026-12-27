@@ -463,6 +463,18 @@ What does the smoke pass's full-image copy back to the world image cost, and wha
 - Image check (`rrtest.py diff --noise`, native 3440x1440, HDR on, 8 views): 25 plumes within noise in all views (the same pixels differ as between two captures of the full copy); a fuel-barrel fire with heat shimmer (`OPENW3D_CAPTURE_EFFECTS=Explosion_Barrel_Fuel`) and 25 plumes with the half-resolution path forced (`OPENW3D_FIRE_HALF=1`) are pixel-identical to the full copy. Captures `td-f6518d_cap_1440_<n25|fire|n25_half>_copy<0|1>*`.
 - Not measured: AMD/Intel, DLSS/TAAU (the saving scales with the render resolution, like the 1080p row).
 
+## Volumetric smoke: blue noise march offset (2026-12-27)
+
+What does the blue noise march offset (`docs/RHI_DESIGN.md` "Volumetric smoke: blue noise march offset, no stripes") cost against the old interleaved gradient noise? The heavy fight of the `effects` set (`OPENW3D_CAPTURE_BLASTS` one blast every 5 steps, repeating, `OPENW3D_CAPTURE_EFFECTS_AT="45 -27"`, `--views tests/render/visual_set/effects.views`), cross build, own INI (DLSS 67 % of 3440x1440, RT shadows, AO, GI, relight, volumetric smoke on), `rrtest.py bench --seconds 30`. One build; "old" adds `OPENW3D_SMOKE_JITTER=0`. Two runs each, alternating. Run names `td-7fdc8f_fight_<blue|ign>_r<1|2>` under `build/rrtest/`, copies in `~/renegade-captures/td-7fdc8f/bench/`.
+
+| Run | `smoke march` | RT total | Frame | p99 |
+|---|---:|---:|---:|---:|
+| Old offset, run 1 / 2 | 4.82 / 4.95 ms | 10.07 / 10.12 ms | 11.70 / 11.59 ms | 24.6 / 13.0 ms |
+| Blue noise, run 1 / 2 | 5.09 / 5.00 ms | 10.37 / 10.29 ms | 11.67 / 11.64 ms | 14.0 / 14.9 ms |
+
+- `smoke march` +0.17 ms (4.88 -> 5.05 ms, 3.5 %), RT total +0.24 ms; the frame is the same within noise (11.65 / 11.66 ms). The one buffer read per marched pixel is cheap (the 4 KB tile stays in cache); the likely part is that neighbouring pixels now start at unrelated depths, so the early exit at transmittance 0.01 diverges more within a warp. `smoke prepass` unchanged (0.15 ms).
+- Not measured: AMD/Intel, native resolution, scenes with little smoke (the march only runs where a ray meets a particle).
+
 ## FFP fragment shader: register count and a lean variant (2026-12-25)
 
 Every world draw used one fragment module (`ffp.frag`) that holds all special materials (sky clouds, waterfalls, crystals, cracked soil, tiberium ground, soft particles) behind uniform branches, so ordinary draws paid for the worst path's register allocation. Measured with the new switches: `OPENW3D_RT_PROFILE` now also logs the `world raster` time (`vk_profile.cpp`), `OPENW3D_PIPELINE_STATS=1` logs the driver's statistics of the fragment stage of each new FFP pipeline (`VK_KHR_pipeline_executable_properties`, works under Proton). Cross build with the tool, C&C_Field spawn, own settings, `--upscaler dlss --render-scale 0.67` (2293x960) unless noted.

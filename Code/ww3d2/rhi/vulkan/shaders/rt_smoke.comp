@@ -35,6 +35,7 @@ layout(constant_id = 0) const int STEPS = 32;		// march samples per pixel
 layout(constant_id = 2) const int FIRE = 0;		// fire particles may come (fire.glsl), heat shimmer
 layout(constant_id = 1) const int DEBUG = 0;		// OPENW3D_SMOKE_DEBUG: 1 sun light, 2 sky + lamps, 3 noise
 layout(constant_id = 3) const int TILE_CULL = 1;	// OPENW3D_SMOKE_TILE_CULL: each workgroup first lists the particles its pixels can meet
+layout(constant_id = 4) const int BLUE_OFFSET = 1;	// OPENW3D_SMOKE_JITTER: 1 blue noise march offset, 0 the old interleaved gradient noise
 const int MAX_HITS = 16;
 const int CHUNK = 64;
 const int MAX_PARTICLES = 1024;	// vk_smoke.cpp SMOKE_MAX_PARTICLES
@@ -72,6 +73,7 @@ layout(buffer_reference, std430, buffer_reference_align = 16) buffer SmokeRef
 	vec4 ambient;		// rgb global ambient (sky)
 	vec4 shape;			// x = noise frequency (per metre), y = coverage scale, z = erosion, w = billow contrast
 	vec4 fire;			// x = game time (s), y = strength of the heat shimmer, z, w = address of the noise table (uint bits)
+	uint blue[1024];	// 64 x 64 blue noise tile, a byte per texel, four to a uint (vk_blue_noise.h)
 	SmokeParticle particles[];
 };
 
@@ -117,10 +119,19 @@ uint hash(uint x)
 	return x;
 }
 
-float march_offset(ivec2 p)
+// The per-pixel start of the march within a step. Interleaved gradient noise (the old offset) has a regular diagonal
+// structure, and where the steps undersample the billow noise the error took it: a fine hatch of stripes over smoke and
+// fireballs. A blue noise tile spreads the offsets as evenly without a pattern (fine grain); with a temporal upscaler
+// each pixel moves on by the golden ratio every frame (the frame seed in eye.w), so it covers the step evenly over time.
+float march_offset(SmokeRef smoke, ivec2 p)
 {
-	vec2 q = vec2(p) + 5.588238 * mod(pc.eye.w, 64.0);
-	return fract(52.9829189 * fract(dot(q, vec2(0.06711056, 0.00583715))));
+	if (BLUE_OFFSET == 0) {
+		vec2 q = vec2(p) + 5.588238 * mod(pc.eye.w, 64.0);
+		return fract(52.9829189 * fract(dot(q, vec2(0.06711056, 0.00583715))));
+	}
+	uint i = uint(p.y & 63) * 64u + uint(p.x & 63);
+	float blue = (float((smoke.blue[i >> 2] >> ((i & 3u) * 8u)) & 0xFFu) + 0.5) / 256.0;
+	return fract(blue + 0.61803399 * mod(pc.eye.w, 64.0));
 }
 
 float hash3(ivec3 c)
@@ -621,7 +632,7 @@ void main()
 	float sun_phase = sun_on ? mix(1.0, 4.0 * PI * phase_hg(dot(view_dir, pc.sun.xyz), smoke.info.w), 0.6) : 0.0;
 	int steps = clamp(mode == 1 ? STEPS + STEPS / 2 : STEPS, 4, 96);
 	float dt = (t_end - t_start) / float(steps);
-	float jitter = march_offset(p);
+	float jitter = march_offset(smoke, p);
 	float transmittance = 1.0;
 	vec3 inscatter = vec3(0.0);
 	float ground = clamp(luma(smoke.ambient.rgb + (sun_on ? rt_sun_color.rgb : vec3(0.0))), 0.05, 1.0);

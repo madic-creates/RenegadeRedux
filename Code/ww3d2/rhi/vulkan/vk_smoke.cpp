@@ -30,6 +30,7 @@
 
 #include "vk_device.h"
 #include "rt_smoke_comp.h"
+#include "vk_blue_noise.h"
 #include "vk_smoke_half.h"
 #include "vk_smoke_tiles.h"
 #include "vk_smoke_time.h"
@@ -47,7 +48,7 @@ VkPipeline Rt_Compute_Pipeline(VkDevice device, VkPipelineLayout layout, const u
 namespace {
 
 const uint32_t SMOKE_MAX_PARTICLES = 1024;	// rt_smoke.comp MAX_PARTICLES
-const size_t SMOKE_HEADER = 64;			// info, ambient, shape, fire
+const size_t SMOKE_HEADER = 64 + BLUE_NOISE_WORDS * 4;	// info, ambient, shape, fire, blue noise tile
 const size_t SMOKE_PARTICLE = 80;		// rt_smoke.comp SmokeParticle
 
 float Env_Float(const char *name, float value, float low, float high)
@@ -69,9 +70,12 @@ bool Device::Create_Smoke_Pipeline(void)
 	const char *debug_text = getenv("OPENW3D_SMOKE_DEBUG");
 	// OPENW3D_SMOKE_TILE_CULL=0: every pixel tests every particle again (the march's result is the same either way).
 	const char *cull_text = getenv("OPENW3D_SMOKE_TILE_CULL");
-	const int32_t data[4] = { steps, debug_text != nullptr ? atoi(debug_text) : 0, FireOn ? 1 : 0, cull_text != nullptr ? atoi(cull_text) : 1 };
-	const VkSpecializationMapEntry entries[4] = { { 0, 0, 4 }, { 1, 4, 4 }, { 2, 8, 4 }, { 3, 12, 4 } };
-	const VkSpecializationInfo spec = { 4, entries, sizeof(data), data };
+	// OPENW3D_SMOKE_JITTER=0: the old interleaved gradient noise march offset instead of the blue noise tile (comparison).
+	const char *jitter_text = getenv("OPENW3D_SMOKE_JITTER");
+	const int32_t data[5] = { steps, debug_text != nullptr ? atoi(debug_text) : 0, FireOn ? 1 : 0, cull_text != nullptr ? atoi(cull_text) : 1,
+		jitter_text != nullptr && atoi(jitter_text) == 0 ? 0 : 1 };
+	const VkSpecializationMapEntry entries[5] = { { 0, 0, 4 }, { 1, 4, 4 }, { 2, 8, 4 }, { 3, 12, 4 }, { 4, 16, 4 } };
+	const VkSpecializationInfo spec = { 5, entries, sizeof(data), data };
 	RtSmokePipeline = Rt_Compute_Pipeline(Dev, RtLayout, rt_smoke_comp_spv, sizeof(rt_smoke_comp_spv), &spec);
 	if (RtSmokePipeline == VK_NULL_HANDLE) {
 		Log("RT: volumetric smoke pipeline creation failed%c", 10);
@@ -167,6 +171,10 @@ void Device::Rt_Smoke_Pass(VkCommandBuffer cmd)
 	const size_t bytes = SMOKE_HEADER + SMOKE_MAX_PARTICLES * SMOKE_PARTICLE;
 	if (frame.Smoke.Buffer == VK_NULL_HANDLE) {
 		Rt_Create_Buffer(bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true, 16, frame.Smoke);
+		if (frame.Smoke.Mapped != nullptr) {
+			// The march offset's blue noise tile after the header's four vec4 (rt_smoke.comp SmokeRef blue[]); it never changes.
+			Blue_Noise_Pack(Blue_Noise_Tile(), reinterpret_cast<uint32_t *>(frame.Smoke.Mapped + 64));
+		}
 	}
 	RtPassConstants constants;
 	if (frame.Smoke.Mapped == nullptr || !Rt_Ensure_Image(RtOutput) || !Rt_Constants(constants)) {
