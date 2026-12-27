@@ -17,6 +17,7 @@
 */
 
 #include "sortingrenderer.h"
+#include "sortingrun.h"
 #include "dx8vertexbuffer.h"
 #include "dx8indexbuffer.h"
 #include "dx8wrapper.h"
@@ -25,6 +26,7 @@
 #include <d3d9.h>
 #include "statistics.h"
 #include <wwprofile.h>
+#include <cstdlib>
 
 // r = a * b for D3D (row-vector) matrices; replaces D3DXMATRIX::operator*.
 static void Multiply_D3D_Matrix(const D3DMATRIX& a,const D3DMATRIX& b,D3DMATRIX& r)
@@ -415,6 +417,10 @@ static unsigned overlapping_polygon_count;
 static unsigned overlapping_vertex_count;
 const unsigned MAX_OVERLAPPING_NODES=4096;
 static SortingNodeStruct* overlapping_nodes[MAX_OVERLAPPING_NODES];
+// Flush_Sorting_Pool: each node's first vertex and vertex count, and the runs drawn.
+static const VertexFormatXYZNDUV2* node_src_verts[MAX_OVERLAPPING_NODES];
+static unsigned node_vertex_counts[MAX_OVERLAPPING_NODES];
+static SortingRunBuilder run_builder;
 
 // ----------------------------------------------------------------------------
 
@@ -504,13 +510,9 @@ void SortingRendererClass::Flush_Sorting_Pool()
 	float* polygon_z_array_ptr=Get_Polygon_Z_Array(overlapping_polygon_count);
 	ShortVectorIStruct* polygon_idx_array=(ShortVectorIStruct*)Get_Polygon_Index_Array(overlapping_polygon_count);
 
-	DynamicVBAccessClass dyn_vb_access(BUFFER_TYPE_DYNAMIC_DX8,dynamic_fvf_type,static_cast<unsigned int>(overlapping_vertex_count));
+	// Depth of every triangle, with mesh-local vertex indices; the vertices are written after the sort, per run.
 	{
-		DynamicVBAccessClass::WriteLockClass lock(&dyn_vb_access);
-		VertexFormatXYZNDUV2* dest_verts=lock.Get_Formatted_Vertex_Array();
-
 		unsigned polygon_array_offset=0;
-		unsigned vertex_array_offset=0;
 		for (node_id=0;node_id<overlapping_node_count;++node_id) {
 			SortingNodeStruct* state=overlapping_nodes[node_id];
 			float* vertex_z_array_ptr=Get_Vertex_Z_Array(state->vertex_count);
@@ -523,6 +525,8 @@ void SortingRendererClass::Flush_Sorting_Pool()
 			src_verts+=state->sorting_state.vba_offset;
 			src_verts+=state->sorting_state.index_base_offset;
 			src_verts+=state->min_vertex_index;
+			node_src_verts[node_id]=src_verts;
+			node_vertex_counts[node_id]=state->vertex_count;
 
 			D3DMATRIX world_view,d3d_mtx;
 			Multiply_D3D_Matrix((const D3DMATRIX&)state->sorting_state.world,(const D3DMATRIX&)state->sorting_state.view,world_view);
@@ -531,13 +535,6 @@ void SortingRendererClass::Flush_Sorting_Pool()
 			unsigned i;
 			for (i=0;i<state->vertex_count;++i,++src_verts) {
 				vertex_z_array_ptr[i] = (mtx[2][0] * src_verts->x + mtx[2][1] * src_verts->y + mtx[2][2] * src_verts->z + mtx[2][3]);
-
-				//
-				// If you have a crash in here and "dest_verts" points to illegal memory area,
-				// it is because D3D is in illegal state, and the only known cure is rebooting.
-				// This illegal state is usually caused by Quake3-engine powered games such as MOHAA.
-
-				*dest_verts++=*src_verts;
 			}
 
 			unsigned int* indices=nullptr;
@@ -563,16 +560,10 @@ void SortingRendererClass::Flush_Sorting_Pool()
 				WWASSERT(array_index<overlapping_polygon_count);
 				polygon_z_array_ptr[array_index]=z;
 				node_id_array_ptr[array_index]=node_id;
-				polygon_idx_array[array_index]=ShortVectorIStruct(
-					static_cast<unsigned int>(idx1+vertex_array_offset),
-					static_cast<unsigned int>(idx2+vertex_array_offset),
-					static_cast<unsigned int>(idx3+vertex_array_offset));
+				polygon_idx_array[array_index]=ShortVectorIStruct(idx1,idx2,idx3);
 			}
 
-			state->min_vertex_index=static_cast<unsigned int>(vertex_array_offset);
-
 			polygon_array_offset+=state->polygon_count;
-			vertex_array_offset+=state->vertex_count;
 
 		}
 	}
@@ -583,6 +574,25 @@ void SortingRendererClass::Flush_Sorting_Pool()
 		tis[a]=TempIndexStruct(polygon_idx_array[a],static_cast<unsigned int>(node_id_array_ptr[a]));
 	}
 	Sort<TempIndexStruct,float>(tis,polygon_z_array_ptr,overlapping_polygon_count);
+
+	// Runs of one mesh's triangles, each with a block of just its vertices (sortingrun.h).
+	// OPENW3D_SORT_RUN_RANGE=0 lays out every mesh's whole range and draws each run with it (the behaviour before
+	// 2026-12-27, for comparisons).
+	static const bool compact_runs=getenv("OPENW3D_SORT_RUN_RANGE")==nullptr || atoi(getenv("OPENW3D_SORT_RUN_RANGE"))!=0;
+	run_builder.Build(tis,overlapping_polygon_count,node_vertex_counts,overlapping_node_count,compact_runs);
+
+	DynamicVBAccessClass dyn_vb_access(BUFFER_TYPE_DYNAMIC_DX8,dynamic_fvf_type,static_cast<unsigned int>(run_builder.Sources.size()));
+	{
+		DynamicVBAccessClass::WriteLockClass lock(&dyn_vb_access);
+		VertexFormatXYZNDUV2* dest_verts=lock.Get_Formatted_Vertex_Array();
+		//
+		// If you have a crash in here and "dest_verts" points to illegal memory area,
+		// it is because D3D is in illegal state, and the only known cure is rebooting.
+		// This illegal state is usually caused by Quake3-engine powered games such as MOHAA.
+		for (const SortingSource& source : run_builder.Sources) {
+			*dest_verts++=node_src_verts[source.Node][source.Vertex];
+		}
+	}
 
 	DynamicIBAccessClass dyn_ib_access(BUFFER_TYPE_DYNAMIC_DX8,static_cast<unsigned int>(overlapping_polygon_count*3));
 	{
@@ -604,39 +614,16 @@ void SortingRendererClass::Flush_Sorting_Pool()
 	bool enable_triangle_draw=DX8Wrapper::_Is_Triangle_Draw_Enabled();
 	DX8Wrapper::_Enable_Triangle_Draw(_Is_Triangle_Draw_Enabled());
 
-	unsigned count_to_render=1;
-	unsigned start_index=0;
-	node_id=tis[0].idx;
-	for (unsigned i=1;i<overlapping_polygon_count;++i) {
-		if (node_id!=tis[i].idx) {
-			SortingNodeStruct* state=overlapping_nodes[node_id];
-			Apply_Render_State(state->sorting_state);
-			DX8Wrapper::Set_Draw_Lighting(state->draw_lighting);
-
-			DX8Wrapper::Draw_Triangles(
-				static_cast<unsigned int>(start_index*3),
-				static_cast<unsigned int>(count_to_render),
-				state->min_vertex_index,
-				state->vertex_count);
-
-			count_to_render=0;
-			start_index=i;
-			node_id=tis[i].idx;
-		}
-		count_to_render++;
-	}
-
-	// Render any remaining polygons...
-	if (count_to_render) {
-		SortingNodeStruct* state=overlapping_nodes[node_id];
+	for (const SortingRun& run : run_builder.Runs) {
+		SortingNodeStruct* state=overlapping_nodes[run.Node];
 		Apply_Render_State(state->sorting_state);
 		DX8Wrapper::Set_Draw_Lighting(state->draw_lighting);
 
 		DX8Wrapper::Draw_Triangles(
-			static_cast<unsigned int>(start_index*3),
-			static_cast<unsigned int>(count_to_render),
-			state->min_vertex_index,
-			state->vertex_count);
+			static_cast<unsigned int>(run.StartTri*3),
+			static_cast<unsigned int>(run.TriCount),
+			run.FirstVertex,
+			run.VertexCount);
 	}
 	DX8Wrapper::Set_Draw_Lighting(RhiDrawLighting::UNKNOWN);
 
