@@ -60,8 +60,8 @@ const double SCATTER_PLANT_BUDGET_MS = 1.0;		// per frame (OPENW3D_GEO_SCATTER_P
 // Instances per square metre, relative to OPENW3D_GEO_SCATTER_DENSITY.
 const float DENSITY_ROCK_GROUND = 1.0f;
 const float DENSITY_SOIL = 0.12f;
-const float DENSITY_CLIFF_FOOT = 2.0f;
-const float DENSITY_WALL_FOOT = 2.5f;
+const float DENSITY_CLIFF_FOOT = 3.0f;
+const float DENSITY_WALL_FOOT = 5.0f;
 
 int64_t Cell_Of(float x, float y, float size)
 {
@@ -93,6 +93,8 @@ void Scatter_Cells_Around(const float *p, Visit visit)
 struct ScatterItem { Device::GrassTuft Tuft; int Kind; };
 struct ScatterPicture { unsigned W = 0, H = 0; std::vector<uint32_t> Argb; float Mean[3] = { 0.5f, 0.5f, 0.5f }; };
 struct ScatterGround { float P[9], N[3], Uv[6], Light[9]; const ScatterPicture *Pic; };	// a ground triangle, for bands
+// The band at the foot of walls that turned up after the ground there was planted: walls First.. of one draw.
+struct ScatterBand { uint32_t First = 0; std::vector<uint32_t> Grounds; size_t Next = 0; uint32_t Random = 1; double Ms = 0.0; std::string Name; std::vector<ScatterItem> Items; };
 struct ScatterSurface { bool Done = false; uint32_t Next = 0; uint32_t Random = 0; double Ms = 0.0; std::vector<ScatterItem> Items; };
 
 struct ScatterState
@@ -112,6 +114,7 @@ struct ScatterState
 	std::unordered_map<uint64_t, ScatterSurface> Surfaces;
 	using Picture = ScatterPicture;
 	std::vector<ScatterGround> Ground;
+	std::vector<ScatterBand> Bands;		// waiting, oldest first
 	std::unordered_map<int64_t, std::vector<uint32_t>> GroundCells;
 	std::unordered_map<const Texture *, Picture> Pictures;
 	double Spent = 0.0;				// planting time of this frame
@@ -202,6 +205,7 @@ void Device::Scatter_Clear(void)
 	Scatter->Walls.clear();
 	Scatter->WallCells.clear();
 	Scatter->Ground.clear();
+	Scatter->Bands.clear();
 	Scatter->GroundCells.clear();
 	Scatter->Surfaces.clear();
 	Scatter->Pictures.clear();
@@ -276,35 +280,24 @@ void Device::Scatter_Add_Walls(const GrassDraw &draw)
 			}
 		}
 	}
-	// Ground planted before these walls turned up gets their band now (unbudgeted, like the grass cover).
-	if (Scatter->Walls.size() > walls_before && !Scatter->Ground.empty() && Scatter->Used < SCATTER_MAX_INSTANCES) {
-		const auto start = std::chrono::steady_clock::now();
-		std::vector<uint32_t> grounds;
+	// Ground planted before these walls turned up gets their band later, within the planting budget (Scatter_Plant).
+	if (Scatter->Walls.size() > walls_before && !Scatter->Ground.empty()) {
+		ScatterBand band;
+		band.First = uint32_t(walls_before);
 		for (size_t id = walls_before; id < Scatter->Walls.size(); ++id) {
 			Scatter_Cells_Around(Scatter->Walls[id].P, [&](int64_t key) {
 				const auto cell = Scatter->GroundCells.find(key);
 				if (cell != Scatter->GroundCells.end()) {
-					grounds.insert(grounds.end(), cell->second.begin(), cell->second.end());
+					band.Grounds.insert(band.Grounds.end(), cell->second.begin(), cell->second.end());
 				}
 			});
 		}
-		std::sort(grounds.begin(), grounds.end());
-		grounds.erase(std::unique(grounds.begin(), grounds.end()), grounds.end());
-		uint32_t random = uint32_t(draw.Key ^ (draw.Key >> 32)) | 1u;
-		std::vector<ScatterItem> items;
-		std::vector<uint32_t> near_walls;
-		for (uint32_t id : grounds) {
-			const ScatterGround &g = Scatter->Ground[id];
-			Scatter_Near_Walls(g.P, uint32_t(walls_before), near_walls);
-			if (!near_walls.empty()) {
-				Scatter_Band(g, near_walls, random, items);
-			}
-		}
-		const size_t added = items.size();
-		Scatter_Store(items, random);
-		if (log_scatter) {
-			Log("Scatter: %zu instances at the foot of %s's new walls on %zu ground triangles, %.2f ms%c", added, draw.Ground->Name.c_str(), grounds.size(),
-				std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count(), 10);
+		std::sort(band.Grounds.begin(), band.Grounds.end());
+		band.Grounds.erase(std::unique(band.Grounds.begin(), band.Grounds.end()), band.Grounds.end());
+		band.Random = uint32_t(draw.Key ^ (draw.Key >> 32)) | 1u;
+		band.Name = draw.Ground->Name;
+		if (!band.Grounds.empty()) {
+			Scatter->Bands.push_back(std::move(band));
 		}
 	}
 	if (log_scatter) {
@@ -580,6 +573,42 @@ bool Device::Scatter_Plant(void)
 		s.Spent = 0.0;
 	}
 	const double budget = Grass_Plant_Budget(s.PlantBudget, s.PlantBudgetFromEnv, GrassPlantAtOnce);
+	static const bool log_bands = getenv("OPENW3D_GEO_SCATTER_LOG") != nullptr;
+	// Bands of late walls first (they are what the camera just came close to).
+	while (!s.Bands.empty() && Grass_Plant_May_Start(s.Spent, budget)) {
+		ScatterBand &band = s.Bands.front();
+		const auto start = std::chrono::steady_clock::now();
+		auto step_ms = [&start]() { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count(); };
+		std::vector<uint32_t> near_walls;
+		uint32_t work = 0;
+		bool paused = false;
+		for (; band.Next < band.Grounds.size() && s.Used + band.Items.size() < SCATTER_MAX_INSTANCES; ++band.Next) {
+			if (work >= GRASS_PLANT_STEP) {
+				if (Grass_Plant_Pause(work, s.Spent + step_ms(), budget)) {
+					paused = true;
+					break;
+				}
+				work = 0;
+			}
+			++work;
+			const ScatterGround &g = s.Ground[band.Grounds[band.Next]];
+			Scatter_Near_Walls(g.P, band.First, near_walls);
+			if (!near_walls.empty()) {
+				work += Scatter_Band(g, near_walls, band.Random, band.Items);
+			}
+		}
+		const double ms = step_ms();
+		s.Spent += ms;
+		band.Ms += ms;
+		if (paused) {
+			break;
+		}
+		if (log_bands) {
+			Log("Scatter: %zu instances at the foot of %s's walls on %zu ground triangles, %.2f ms%c", band.Items.size(), band.Name.c_str(), band.Grounds.size(), band.Ms, 10);
+		}
+		Scatter_Store(band.Items, band.Random);
+		s.Bands.erase(s.Bands.begin());
+	}
 	for (const GrassDraw &draw : GrassDraws) {
 		if (draw.Blend || draw.UvOffset == 0 || draw.Ground == nullptr || draw.Ground->Tiberium ||
 			!(draw.Ground->Detail > 0.0f || draw.Type >= 0) || s.Used >= SCATTER_MAX_INSTANCES) {
