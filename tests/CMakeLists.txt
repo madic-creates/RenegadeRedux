@@ -249,6 +249,8 @@ if(Python3_Interpreter_FOUND)
     endif()
     # setup/hd/build_detail.py (numpy, as the HD generator; skipped where numpy is missing).
     add_test(NAME build_detail_tests COMMAND Python3::Interpreter -I "${CMAKE_CURRENT_SOURCE_DIR}/linux/test_build_detail.py")
+    # tools/geometry/subdiv_probe.py (numpy; skipped where numpy is missing).
+    add_test(NAME subdiv_probe_tests COMMAND Python3::Interpreter -I "${CMAKE_CURRENT_SOURCE_DIR}/linux/test_subdiv_probe.py")
 endif()
 
 w3d_add_test(ww3d2_shadow_map_tests
