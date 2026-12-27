@@ -1495,7 +1495,26 @@ The 32-frame full rebuild of refitted skins cost about 0.055 ms of GPU "scene" a
 
 - "Scene" -0.05 ms per frame, close to the never-rebuild runs of the previous section (0.163-0.167 ms); CPU BLAS work -0.01 ms. The frame gains about 0.05-0.1 ms (within run-to-run noise beyond the scene saving).
 - Ray passes equal within 0.01 ms, as with never rebuilding.
-- At 60-150 fps a skin's tree is now at most 2-4 s old. Still open (td-eb9e1f): poses that do not come back; the rebuild interval is the bound for them.
+- At 60-150 fps a skin's tree is now at most 2-4 s old. Poses that do not come back: next section.
+
+## RT skin refit with poses that do not come back (2026-12-27)
+
+The earlier refit runs used looping animations and a 3 m slide, so every pose came back within seconds. Here the poses do not: soldiers that fall and lie for good, and soldiers that run round and round so their place and heading keep changing. Two new harness options (`rendercapture.cpp`): an animation name ending in `!` in `OPENW3D_CAPTURE_SOLDIERS_ANIM` plays once and holds its last frame (the soldier is put in the locked animation state, as the Mendoza boss does), and `OPENW3D_CAPTURE_SOLDIERS_MOVE="<metres> <seconds> circle"` makes each soldier run round a circle of that diameter about its place, facing along the path, one lap in that many seconds, each soldier a little out of phase. Same setup as "RT skin refit under big pose changes" (C&C_Field, view `crowd`, 64 soldiers, `--upscaler dlss --render-scale 0.67 --rt-shadows on`, `OPENW3D_RT_LOG=1`, `bench --seconds 40`). "Dead": `OPENW3D_CAPTURE_SOLDIERS_ANIM="H_A_622A!,H_A_632A!,H_A_612A!,H_A_FLMB!"` (the game's death falls, 1.8-3.9 s, then lying; the averaged last two thirds are all lying). "Run": `OPENW3D_CAPTURE_SOLDIERS_ANIM=H_A_A0A1` plus `OPENW3D_CAPTURE_SOLDIERS_MOVE="6 20 circle"` (running on a 6 m circle, the heading turns 18 degrees a second, about 45 degrees between two 256-frame rebuilds, a full turn in 20 s). Modes as before: refit (default, rebuild every 256 frames), `OPENW3D_RT_SKIN_REFIT=0` (fresh build every frame) and `OPENW3D_RT_SKIN_REBUILD=1000000` (never rebuilt: the dead soldiers' trees were built standing, the runners' facing another way). Runs `td-eb9e1f_<dead|run|runb>[_norefit|_norebuild]` under `build/rrtest/`, table and the by-eye frames of both scenes (`seq_dead_crop.png`: lying at about 3 and 13 s; `seq_run_crop.png`) in `~/renegade-captures/td-eb9e1f/`.
+
+| run | frame ms | scene | shadows rays | surface | lights | relight rays | indirect rays | refits | CPU BLAS ms |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| dead, refit | 6.57 | 0.169 | 0.020 | 0.341 | 0.121 | 0.623 | 0.020 | ~202 of 202 | 0.124 |
+| dead, fresh build | 6.92 | 0.392 | 0.029 | 0.340 | 0.112 | 0.628 | 0.020 | 0 of 201 | 0.789 |
+| dead, refit, no rebuild | 6.54 | 0.160 | 0.021 | 0.340 | 0.100 | 0.630 | 0.020 | 202 of 202 | 0.123 |
+| run, refit (2 runs) | 6.55 / 6.55 | 0.183 / 0.182 | 0.026 / 0.030 | 0.340 / 0.340 | 0.105 / 0.122 | 0.628 / 0.620 | 0.029 / 0.025 | ~202 of 202 | 0.125 / 0.124 |
+| run, fresh build (2 runs) | 6.80 / 6.81 | 0.400 / 0.401 | 0.030 / 0.029 | 0.340 / 0.340 | 0.121 / 0.099 | 0.622 / 0.631 | 0.022 / 0.026 | 0 of 201 | 0.632 / 0.648 |
+| run, refit, no rebuild | 6.51 | 0.172 | 0.021 | 0.340 | 0.096 | 0.622 | 0.025 | 202 of 202 | 0.123 |
+
+- No trace cost from refitted trees with poses that do not come back: every ray pass is within the run-to-run spread of the fresh-build runs, also when the trees are never rebuilt (lying soldiers refitted from the standing tree for about 6000 frames, runners from a tree built facing another way). `shadows rays`, the pass that sees the crowd most, is 0.020-0.030 ms in all runs, with the refit runs at or below the fresh ones, as in the idle and action runs.
+- `indirect rays` in the run scene is 0.025 / 0.029 ms with refit and 0.022 / 0.026 ms with fresh builds: the repeat runs overlap, so this is noise, not a loosened tree (never rebuilt: 0.025). `lights` drifts between 0.096 and 0.122 ms independent of the mode, as known.
+- Refit against fresh build here: "scene" -0.22 ms, CPU BLAS work -0.5 to -0.67 ms, frame -0.25 to -0.35 ms. The 256-frame rebuild costs about 0.01 ms of "scene" against never rebuilding.
+- So the 256-frame rebuild interval is kept; this measurement gives no reason for a shorter one. It stays as a bound on tree age.
+- Limits: one GPU (RTX 5060 Ti), one character model, AMD/Intel not measured. The runners stay on 6 m circles in view (the bench camera does not follow), so a run across the map is stood in for by place and heading that keep changing; a pure move without turning leaves a skin's vertices in the same relation to each other and cannot loosen a refitted tree more than this. The skins' share of the ray passes is small (a few hundredths of a ms), so only a loosening worth more than about 0.005 ms would show.
 
 ## M01 after the intro: dynamic draws as skins (2026-12-27)
 
