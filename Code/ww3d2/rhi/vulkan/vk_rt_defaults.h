@@ -138,6 +138,25 @@ inline float Ao_Overlay_Alpha(float alpha_under, float weight)
 	return alpha_under * (1.0f - weight);
 }
 
+// RT relighting, shadows and AO and blended things in front (glass, smoke, glows; rt_relight_finish.glsl, rt_composite.comp):
+// the reactive image's alpha holds
+// their coverage, each blended draw adding its alpha over what is there (ONE, ONE_MINUS_SRC_ALPHA, vk_draw.cpp), opaque draws
+// resetting it to 0. The upscalers' mask in r keeps the largest value (MAX), far below the coverage of many thin smoke
+// layers, and the 4x boost of soft smoke there (ffp.frag) saturates it over thin smoke, so a wall behind thin smoke was
+// spared entirely instead of by the smoke's share.
+inline float Blended_Coverage(float under, float alpha)
+{
+	return alpha + under * (1.0f - alpha);
+}
+
+// The colour of a pixel after a pass that changes the light of the surface behind: 'lit' is its colour x the pass's factor
+// (relighting ratio, rt_relight_finish.glsl; RT shadow x AO, rt_composite.comp); the covered share keeps 'color'.
+inline float Blended_Spare(float color, float lit, float coverage)
+{
+	const float c = std::min(std::max(coverage, 0.0f), 1.0f);
+	return lit + (color - lit) * c;
+}
+
 // Other additive effects (explosions, muzzle flashes, tracers: every other additive draw, marked only without a reactive
 // mask and with an AO pass on; particle_params.w = 2) write the weight negated, so the same blend raises the alpha by it.
 // Over a surface without emissive light (alpha 1) the folded share (Ao_Share_From_Alpha) is then exactly the weight, as with

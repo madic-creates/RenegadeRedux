@@ -151,6 +151,39 @@ int main()
 		const float via_alpha = Ao_Spare(factor, Ao_Share_From_Alpha(Ao_Overlay_Alpha(Ao_Share_Alpha(share), weight)));
 		Check(std::fabs(via_mask - via_alpha) < 1e-5f, "overlay weight in the alpha spares as the reactive mask does");
 	}
+	// RT relighting spares blended things in front by their coverage, accumulated in the reactive image's alpha
+	// (ONE, ONE_MINUS_SRC_ALPHA): thin smoke layers add up to what the eye sees, unlike the mask's MAX.
+	Check(Blended_Coverage(0.0f, 0.0f) == 0.0f, "nothing in front: no coverage");
+	Check(Blended_Coverage(0.3f, 1.0f) == 1.0f, "an opaque layer covers");
+	{
+		float coverage = 0.0f;
+		for (int layer = 0; layer < 8; ++layer) {
+			coverage = Blended_Coverage(coverage, 0.15f);
+		}
+		Check(std::fabs(coverage - (1.0f - std::pow(0.85f, 8.0f))) < 1e-5f, "8 thin layers: 1 - (1 - a)^8");
+		Check(coverage > 0.7f, "thin layers add up (MAX kept 0.15)");
+	}
+	// A wall behind smoke that the new light darkens (ratio < 1, the Hand of Nod tower at night): the smoke's own share
+	// stays, the wall's share is relit. Sparing the pixel fully (the old saturated mask) left the wall at its baked
+	// brightness behind the smoke.
+	{
+		const float smoke = 0.12f, wall = 0.4f, alpha = 0.7f, ratio = 0.25f;
+		const float seen = smoke * alpha + wall * (1.0f - alpha);
+		const float truth = smoke * alpha + wall * ratio * (1.0f - alpha);
+		const float kept = Blended_Spare(seen, seen * ratio, alpha);
+		Check(std::fabs(kept - truth) < std::fabs(seen - truth), "partly covered: closer to the truth than full sparing");
+		Check(kept < seen, "the darkened wall shows through darker");
+		Check(Blended_Spare(seen, seen * ratio, 1.0f) == seen, "fully covered: kept");
+		Check(Blended_Spare(seen, seen * ratio, 0.0f) == seen * ratio, "uncovered: relit");
+	}
+	// RT shadow x AO (rt_composite.comp) over a dynamic object behind smoke, the relit wall around it skipping the pass:
+	// spared by the coverage, smoke over the object stays close to smoke over the wall.
+	{
+		const float smoke = 0.2f, under = 0.25f, alpha = 0.9f, shadow = 0.69f;
+		const float seen = smoke * alpha + under * (1.0f - alpha);
+		Check(Blended_Spare(seen, seen * shadow, alpha) > 0.95f * seen, "dense smoke over a shadowed object: barely darkened");
+		Check(Blended_Spare(seen, seen * shadow, 0.0f) == seen * shadow, "nothing in front: shadowed as before");
+	}
 	// Other additive effects (explosions, muzzle flashes): the alpha is raised by the weight instead of lowered. Over a
 	// surface without emissive light (alpha 1) AO spares them exactly as the reactive mask does, a self-lit screen keeps its
 	// share, and the bloom's glow weight (1 - alpha, clamped) never rises.

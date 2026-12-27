@@ -13,6 +13,7 @@ layout(local_size_x = 8, local_size_y = 8) in;
 layout(set = 0, binding = 2, rgba16f) uniform writeonly image2D result;
 layout(set = 0, binding = 3) uniform sampler2D scene_color;
 layout(set = 0, binding = 4) uniform sampler2D mask;
+layout(set = 0, binding = 7) uniform sampler2D reactive;	// alpha: coverage of blended things in front (ffp.frag); 1x1: unknown
 
 layout(push_constant) uniform Constants
 {
@@ -42,7 +43,15 @@ void main()
 	if (m.a > 0.5) {
 		// (Ao_Share_From_Alpha; only the HDR world image, which is the in-place target, carries the share)
 		float share = IN_PLACE != 0 ? min(abs(1.0 - color.a), 1.0) : 0.0;		// (above 1: other additive effects)
-		color.rgb *= (1.0 - m.r) * (m.g + (1.0 - m.g) * share);
+		float factor = (1.0 - m.r) * (m.g + (1.0 - m.g) * share);
+		// Smoke, glass and glows in front are not in the shadow or the AO of the surface behind them: their share keeps its
+		// colour (vk_rt_defaults.h Blended_Spare). Without this, blast smoke over a shadowed wall took the wall's shadow and AO
+		// (C&C_Field, --rt-relight off: the Hand of Nod tower behind the smoke went from 51 to 28 of 255).
+		ivec2 covered = textureSize(reactive, 0);
+		if (covered.x > 1 && all(lessThan(p, covered))) {
+			factor = mix(factor, 1.0, clamp(texelFetch(reactive, p, 0).a, 0.0, 1.0));
+		}
+		color.rgb *= factor;
 	}
 	imageStore(result, p, color);
 }

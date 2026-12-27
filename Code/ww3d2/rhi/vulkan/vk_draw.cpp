@@ -1280,13 +1280,16 @@ VkResult Device::Build_Ffp_Pipeline(const vkrhi::FfpPipelineDesc &desc, VkPipeli
 	// Object motion attachment: no blending; written only by opaque, depth-writing draws.
 	VkPipelineColorBlendAttachmentState attachments[3] = { attachment, {}, {} };
 	attachments[1].colorWriteMask = writes_motion ? 0xF : 0;
-	// Reactive mask: opaque surfaces reset it to 0, blended effects raise it (MAX).
-	attachments[2].colorWriteMask = (writes_motion || reactive != 0) ? VK_COLOR_COMPONENT_R_BIT : 0;
+	// Reactive mask: opaque surfaces reset it to 0, blended effects raise it (MAX). Its alpha is their coverage for the RT
+	// relighting, shadows and AO (rt_relight_finish.glsl, rt_composite.comp): each layer adds its alpha over what is there (vk_rt_defaults.h Blended_Coverage).
+	attachments[2].colorWriteMask = (writes_motion || reactive != 0) ? (VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_A_BIT) : 0;
 	if (reactive != 0) {
 		attachments[2].blendEnable = VK_TRUE;
 		attachments[2].srcColorBlendFactor = attachments[2].dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
-		attachments[2].srcAlphaBlendFactor = attachments[2].dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-		attachments[2].colorBlendOp = attachments[2].alphaBlendOp = VK_BLEND_OP_MAX;
+		attachments[2].colorBlendOp = VK_BLEND_OP_MAX;
+		attachments[2].srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+		attachments[2].dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+		attachments[2].alphaBlendOp = VK_BLEND_OP_ADD;
 	}
 	VkPipelineColorBlendStateCreateInfo color_blend = { VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO };
 	color_blend.attachmentCount = object_motion ? 3 : 1;

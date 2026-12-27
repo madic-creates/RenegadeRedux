@@ -997,7 +997,9 @@ void main()
 	}
 #endif
 	float reactive = 0.0;
+	float coverage = -1.0;		// the reactive image's alpha (vk_rt_defaults.h Blended_Coverage); -1: the same as the mask
 	if (motion_misc.x == 1.0) {
+		coverage = color.a;
 		// Soft smoke is many thin layers and the mask keeps the largest (MAX blend), far below their coverage: the RT
 		// relighting (rt_relight_finish.glsl) then rescaled the smoke with the building behind it (a slab with the
 		// building's outline, C&C_Field blasts). Its thin layers count 4x.
@@ -1009,5 +1011,6 @@ void main()
 	} else if (crystal) {
 		reactive = crystal_color.a * 0.45;		// glints; and its own light does not follow the relit ground
 	}
-	out_reactive = vec4(clamp(reactive * motion_misc.y, 0.0, 1.0));
+	// r: the upscalers' mask (MAX blend). a: coverage for the RT relighting, blended ONE, ONE_MINUS_SRC_ALPHA (vk_draw.cpp).
+	out_reactive = vec4(vec3(clamp(reactive * motion_misc.y, 0.0, 1.0)), clamp(coverage < 0.0 ? reactive : coverage, 0.0, 1.0));
 }
