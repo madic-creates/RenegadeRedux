@@ -92,6 +92,49 @@ int main()
 	const size_t one = Scatter_All(flat_a, 4.0f, 31u).size() / 3 + Scatter_All(flat_b, 4.0f, 37u).size() / 3;
 	Check(one >= 360 && one <= 440, "one run: 4 per m^2 on 100 m^2 within 10 %");
 
+	// In steps (a large terrain triangle in the wall band can take milliseconds, so planting pauses inside it): the
+	// same points and the same random state after it as at once, for any step size, also when the emitter draws from
+	// the same sequence (as the band and Scatter_Emit do). A step does at most its limit, 0 counts as 1.
+	{
+		const float big[9] = { 0, 0, 0, 60, 0, 0, 60, 60, 3 };		// 1800 m^2
+		for (uint32_t step : { 0u, 1u, 7u, 512u, 100000u }) {
+			std::vector<float> at_once, stepped;
+			uint32_t r1 = 4242u, r2 = 4242u;
+			Scatter_Triangle(big, 2.0f, r1, [&](const float *p, const float *b) {
+				at_once.insert(at_once.end(), p, p + 3);
+				at_once.push_back(b[0]);
+				at_once.push_back(float(Scatter_Next(r1) & 0xFFFF));
+			});
+			ScatterCursor cursor;
+			bool limited = true;
+			int calls = 0;
+			while (!Scatter_Cursor_Done(cursor) && calls < 100000) {
+				const uint32_t done = Scatter_Triangle_Step(big, 2.0f, r2, cursor, step, [&](const float *p, const float *b) {
+					stepped.insert(stepped.end(), p, p + 3);
+					stepped.push_back(b[0]);
+					stepped.push_back(float(Scatter_Next(r2) & 0xFFFF));
+				});
+				limited = limited && done <= std::max(step, 1u);
+				++calls;
+			}
+			Check(!at_once.empty() && stepped == at_once, "in steps: same points as at once");
+			Check(r1 == r2, "in steps: same random state after the triangle");
+			Check(limited, "in steps: at most the limit per step");
+			Check(step == 0 || step >= at_once.size() / 5 || calls > 1, "in steps: a small limit takes several steps");
+		}
+		// Steep and degenerate triangles: done after one call, nothing emitted, the count's random draw as at once.
+		for (const float *t : { steep, degenerate }) {
+			uint32_t r1 = 99u, r2 = 99u;
+			int emitted = 0;
+			Scatter_Triangle(t, 3.0f, r1, [&](const float *, const float *) { ++emitted; });
+			ScatterCursor cursor;
+			Check(Scatter_Triangle_Step(t, 3.0f, r2, cursor, 5, [&](const float *, const float *) { ++emitted; }) == 0, "steep in steps: nothing");
+			Check(Scatter_Cursor_Done(cursor) && emitted == 0 && r1 == r2, "steep in steps: done at once");
+		}
+		Check(Scatter_Step_Candidates(512, 1) == 512 && Scatter_Step_Candidates(512, 8) == 64 && Scatter_Step_Candidates(512, 4000) == 1 &&
+			Scatter_Step_Candidates(512, 0) == 512, "candidates per step by their weight");
+	}
+
 	if (Failures == 0) {
 		std::cout << "scatter place tests passed\n";
 	}

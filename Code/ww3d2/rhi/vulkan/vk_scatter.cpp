@@ -25,10 +25,11 @@
 **     brick, metal: anything that is not soil, foliage, water, glow or tiberium) or cliffs (Texture::Rock), in a grid of
 **     SCATTER_WALL_CELL metres.
 **   - Scatter_Plant: ground draws (soil and rock pictures, Texture::Detail > 0, and grass) are scattered once, within
-**     a CPU budget per frame (vk_grass_budget.h, as grass): small rocks on rock ground, a few on soil, more in the band
-**     at the foot of a cliff; rubble in the band at the foot of a wall (vk_scatter_place.h), coloured from the wall's
-**     picture. Not under floors and roads (the grass cover). The colour is the picture under them (a small CPU copy,
-**     Scatter_Picture) times the ground's baked light, so the draw needs no texture.
+**     a CPU budget per frame (vk_grass_budget.h, as grass; a large triangle pauses inside, ScatterCursor): small rocks
+**     on rock ground, a few on soil, more in the band at the foot of a cliff; rubble in the band at the foot of a wall
+**     (vk_scatter_place.h), coloured from the wall's picture. Not under floors and roads (the grass cover). The colour
+**     is the picture under them (a small CPU copy, Scatter_Picture) times the ground's baked light, so the draw needs
+**     no texture.
 **   - Scatter_Draw: all instances live in one write-once buffer, in cells of SCATTER_CELL metres per kind; the cells
 **     in view go into one indirect draw per kind (two draws a frame), inside the grass pass (same attachments: the
 **     height above the ground lets the ray traced lighting light them like the ground below).
@@ -56,6 +57,9 @@ const float SCATTER_DISTANCE = 60.0f;			// metres: none beyond
 const float SCATTER_FULL = 18.0f;				// metres: all within, then thinning out
 const uint32_t SCATTER_VERTICES[2] = { 60, 36 };	// rock, rubble (scatter.vert)
 const double SCATTER_PLANT_BUDGET_MS = 1.0;		// per frame (OPENW3D_GEO_SCATTER_PLANT_MS)
+// Most candidates between looks at the clock inside one ground triangle: each also tests the floors and roads in its
+// cover cell (work counted after the step), which can be many.
+const uint32_t SCATTER_CANDIDATE_STEP = 64;
 
 // Instances per square metre, relative to OPENW3D_GEO_SCATTER_DENSITY.
 const float DENSITY_ROCK_GROUND = 1.0f;
@@ -94,8 +98,18 @@ struct ScatterItem { Device::GrassTuft Tuft; int Kind; };
 struct ScatterPicture { unsigned W = 0, H = 0; std::vector<uint32_t> Argb; float Mean[3] = { 0.5f, 0.5f, 0.5f }; };
 struct ScatterGround { float P[9], N[3], Uv[6], Light[9]; const ScatterPicture *Pic; };	// a ground triangle, for bands
 // The band at the foot of walls that turned up after the ground there was planted: walls First.. of one draw.
-struct ScatterBand { uint32_t First = 0; std::vector<uint32_t> Grounds; size_t Next = 0; uint32_t Random = 1; double Ms = 0.0; std::string Name; std::vector<ScatterItem> Items; };
-struct ScatterSurface { bool Done = false; uint32_t Next = 0; uint32_t Random = 0; double Ms = 0.0; std::vector<ScatterItem> Items; };
+// A large ground triangle can pause in the middle (Cursor, Walls: its band in steps, ScatterCursor).
+struct ScatterBand
+{
+	uint32_t First = 0; std::vector<uint32_t> Grounds; size_t Next = 0; uint32_t Random = 1; double Ms = 0.0; std::string Name; std::vector<ScatterItem> Items;
+	bool InGround = false; ScatterCursor Cursor; std::vector<uint32_t> Walls;
+};
+// The triangle planting paused in (InTriangle): its ground, how far its own scatter and its band are, its walls.
+struct ScatterSurface
+{
+	bool Done = false; uint32_t Next = 0; uint32_t Random = 0; double Ms = 0.0; std::vector<ScatterItem> Items;
+	bool InTriangle = false; ScatterGround Ground = {}; ScatterCursor Base, Band; std::vector<uint32_t> Walls;
+};
 
 struct ScatterState
 {
@@ -331,12 +345,15 @@ void Device::Scatter_Near_Walls(const float *p, uint32_t first, std::vector<uint
 }
 
 // The band at the foot of 'walls' on one ground triangle: the nearest wall decides, rubble at masonry, rocks at a
-// cliff; fewer further out. Returns the candidates tried (work).
-uint32_t Device::Scatter_Band(const ScatterGround &g, const std::vector<uint32_t> &walls, uint32_t &random, std::vector<ScatterItem> &out)
+// cliff; fewer further out. In steps of at most 'max_candidates'; returns the work done (candidates times walls tested,
+// plus the cover tests).
+uint32_t Device::Scatter_Band_Step(const ScatterGround &g, const std::vector<uint32_t> &walls, uint32_t &random, ScatterCursor &cursor,
+	uint32_t max_candidates, std::vector<ScatterItem> &out)
 {
 	ScatterState &s = *Scatter;
 	const float band_density = s.Density * std::max(DENSITY_CLIFF_FOOT, DENSITY_WALL_FOOT);
-	return Scatter_Triangle(g.P, band_density, random, [&](const float *point, const float *b) {
+	uint32_t cover_tests = 0;
+	const uint32_t candidates = Scatter_Triangle_Step(g.P, band_density, random, cursor, max_candidates, [&](const float *point, const float *b) {
 		const ScatterState::Wall *nearest = nullptr;
 		float best = SCATTER_WALL_BAND;
 		for (uint32_t id : walls) {
@@ -355,20 +372,24 @@ uint32_t Device::Scatter_Band(const ScatterGround &g, const std::vector<uint32_t
 		const float wanted = (nearest->Rock ? DENSITY_CLIFF_FOOT : DENSITY_WALL_FOOT) / std::max(DENSITY_CLIFF_FOOT, DENSITY_WALL_FOOT);
 		const float falloff = 1.0f - best / SCATTER_WALL_BAND;
 		if (Scatter_Unit(random) < wanted * falloff * falloff * 1.6f) {
-			Scatter_Emit(g, point, b, nearest->Rock ? 0 : 1, nearest->Rock ? nullptr : nearest->Color, random, out);
+			cover_tests += Scatter_Emit(g, point, b, nearest->Rock ? 0 : 1, nearest->Rock ? nullptr : nearest->Color, random, out);
 		}
 	});
+	return uint32_t(1 + walls.size()) * candidates + cover_tests;
 }
 
-// One instance at 'point' (barycentric 'b') on a ground triangle, unless it lies under a floor or road.
-void Device::Scatter_Emit(const ScatterGround &g, const float *point, const float *b, int kind, const uint8_t *wall_color, uint32_t &random,
+// One instance at 'point' (barycentric 'b') on a ground triangle, unless it lies under a floor or road. Returns the
+// floors and roads tested (work).
+uint32_t Device::Scatter_Emit(const ScatterGround &g, const float *point, const float *b, int kind, const uint8_t *wall_color, uint32_t &random,
 	std::vector<ScatterItem> &out)
 {
 	const auto cell = GrassCoverCells.find(Cell_Of(point[0], point[1], 4.0f));		// GRASS_COVER_CELL
+	uint32_t tests = 0;
 	if (cell != GrassCoverCells.end()) {
 		for (uint32_t id : cell->second) {
+			++tests;
 			if (Grass_Covered(GrassCover[id].P, point)) {
-				return;
+				return tests;
 			}
 		}
 	}
@@ -413,6 +434,7 @@ void Device::Scatter_Emit(const ScatterGround &g, const float *point, const floa
 	tuft.seed = uint16_t(Scatter_Next(random) >> 8);
 	item.Kind = kind;
 	out.push_back(item);
+	return tests;
 }
 
 // Scatters one ground draw, in steps within the frame's planting budget; true once complete.
@@ -436,44 +458,68 @@ bool Device::Scatter_Plant_Surface(ScatterSurface &surface, const GrassDraw &dra
 	uint32_t work = 0;
 	uint32_t t = surface.Next;
 	bool paused = false;
-	std::vector<uint32_t> near_walls;
-	for (; t < triangles && s.Used + surface.Items.size() < SCATTER_MAX_INSTANCES; ++t) {
-		if (work >= GRASS_PLANT_STEP) {
-			if (Grass_Plant_Pause(work, s.Spent + step_ms(), budget)) {
+	// Looks at the clock once GRASS_PLANT_STEP work is done; true: stop for this frame.
+	auto pause = [&]() {
+		if (work < GRASS_PLANT_STEP) {
+			return false;
+		}
+		if (Grass_Plant_Pause(work, s.Spent + step_ms(), budget)) {
+			return true;
+		}
+		work = 0;
+		return false;
+	};
+	while (t < triangles && (surface.InTriangle || s.Used + surface.Items.size() < SCATTER_MAX_INSTANCES)) {
+		if (!surface.InTriangle) {
+			if (pause()) {
 				paused = true;
 				break;
 			}
-			work = 0;
-		}
-		++work;
-		float p[9];
-		const uint8_t *vertex_of[3];
-		Grass_Triangle(vertices, indices, draw.Wide, draw.Stride, draw.NumVertices, draw.MinIndex, draw.World, t, p, vertex_of);
-		float n[3], area;
-		if (!Scatter_Normal(p, n, area) || !Scatter_Is_Ground(n)) {
-			continue;
-		}
-		if (n[2] < 0.0f) {
-			for (float &c : n) c = -c;
-		}
-		ScatterGround g;
-		memcpy(g.P, p, sizeof(p));
-		memcpy(g.N, n, sizeof(n));
-		for (int k = 0; k < 3; ++k) {
-			const float *corner_uv = reinterpret_cast<const float *>(vertex_of[k] + draw.UvOffset);
-			g.Uv[k * 2] = corner_uv[0];
-			g.Uv[k * 2 + 1] = corner_uv[1];
-			for (int c = 0; c < 3; ++c) {
-				g.Light[k * 3 + c] = draw.ColorOffset != 0 ? float(vertex_of[k][draw.ColorOffset + c]) / 255.0f : 1.0f;
+			++work;
+			float p[9];
+			const uint8_t *vertex_of[3];
+			Grass_Triangle(vertices, indices, draw.Wide, draw.Stride, draw.NumVertices, draw.MinIndex, draw.World, t, p, vertex_of);
+			float n[3], area;
+			if (!Scatter_Normal(p, n, area) || !Scatter_Is_Ground(n)) {
+				++t;
+				continue;
 			}
+			if (n[2] < 0.0f) {
+				for (float &c : n) c = -c;
+			}
+			ScatterGround &g = surface.Ground;
+			memcpy(g.P, p, sizeof(p));
+			memcpy(g.N, n, sizeof(n));
+			for (int k = 0; k < 3; ++k) {
+				const float *corner_uv = reinterpret_cast<const float *>(vertex_of[k] + draw.UvOffset);
+				g.Uv[k * 2] = corner_uv[0];
+				g.Uv[k * 2 + 1] = corner_uv[1];
+				for (int c = 0; c < 3; ++c) {
+					g.Light[k * 3 + c] = draw.ColorOffset != 0 ? float(vertex_of[k][draw.ColorOffset + c]) / 255.0f : 1.0f;
+				}
+			}
+			g.Pic = &picture;
+			Scatter_Add_Ground(g);		// for walls that turn up later
+			Scatter_Near_Walls(p, 0, surface.Walls);
+			surface.Base = ScatterCursor();
+			surface.Band = ScatterCursor();
+			surface.InTriangle = true;
 		}
-		g.Pic = &picture;
-		Scatter_Add_Ground(g);		// for walls that turn up later
-		work += Scatter_Triangle(p, base_density, random, [&](const float *point, const float *b) { Scatter_Emit(g, point, b, 0, nullptr, random, surface.Items); });
-		Scatter_Near_Walls(p, 0, near_walls);
-		if (!near_walls.empty()) {
-			work += Scatter_Band(g, near_walls, random, surface.Items) * uint32_t(1 + near_walls.size());		// wall tests
+		// Its own scatter, then its band, in steps: a large triangle can take milliseconds and pauses inside.
+		const ScatterGround &g = surface.Ground;
+		while (!Scatter_Cursor_Done(surface.Base) && !(paused = pause())) {
+			work += Scatter_Triangle_Step(g.P, base_density, random, surface.Base, SCATTER_CANDIDATE_STEP,
+				[&](const float *point, const float *b) { work += Scatter_Emit(g, point, b, 0, nullptr, random, surface.Items); });
 		}
+		const uint32_t band_step = std::min(Scatter_Step_Candidates(GRASS_PLANT_STEP, uint32_t(1 + surface.Walls.size())), SCATTER_CANDIDATE_STEP);
+		while (!paused && !surface.Walls.empty() && !Scatter_Cursor_Done(surface.Band) && !(paused = pause())) {
+			work += Scatter_Band_Step(g, surface.Walls, random, surface.Band, band_step, surface.Items);
+		}
+		if (paused) {
+			break;
+		}
+		surface.InTriangle = false;
+		++t;
 	}
 	surface.Next = t;
 	surface.Random = random;
@@ -579,23 +625,40 @@ bool Device::Scatter_Plant(void)
 		ScatterBand &band = s.Bands.front();
 		const auto start = std::chrono::steady_clock::now();
 		auto step_ms = [&start]() { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count(); };
-		std::vector<uint32_t> near_walls;
 		uint32_t work = 0;
 		bool paused = false;
-		for (; band.Next < band.Grounds.size() && s.Used + band.Items.size() < SCATTER_MAX_INSTANCES; ++band.Next) {
-			if (work >= GRASS_PLANT_STEP) {
-				if (Grass_Plant_Pause(work, s.Spent + step_ms(), budget)) {
+		auto pause = [&]() {
+			if (work < GRASS_PLANT_STEP) {
+				return false;
+			}
+			if (Grass_Plant_Pause(work, s.Spent + step_ms(), budget)) {
+				return true;
+			}
+			work = 0;
+			return false;
+		};
+		while (band.Next < band.Grounds.size() && (band.InGround || s.Used + band.Items.size() < SCATTER_MAX_INSTANCES)) {
+			const ScatterGround &g = s.Ground[band.Grounds[band.Next]];
+			if (!band.InGround) {
+				if (pause()) {
 					paused = true;
 					break;
 				}
-				work = 0;
+				++work;
+				Scatter_Near_Walls(g.P, band.First, band.Walls);
+				band.Cursor = ScatterCursor();
+				band.InGround = true;
 			}
-			++work;
-			const ScatterGround &g = s.Ground[band.Grounds[band.Next]];
-			Scatter_Near_Walls(g.P, band.First, near_walls);
-			if (!near_walls.empty()) {
-				work += Scatter_Band(g, near_walls, band.Random, band.Items) * uint32_t(1 + near_walls.size());		// wall tests
+			// A large ground triangle in the band pauses inside (candidates times walls tested can take milliseconds).
+			const uint32_t band_step = std::min(Scatter_Step_Candidates(GRASS_PLANT_STEP, uint32_t(1 + band.Walls.size())), SCATTER_CANDIDATE_STEP);
+			while (!band.Walls.empty() && !Scatter_Cursor_Done(band.Cursor) && !(paused = pause())) {
+				work += Scatter_Band_Step(g, band.Walls, band.Random, band.Cursor, band_step, band.Items);
 			}
+			if (paused) {
+				break;
+			}
+			band.InGround = false;
+			++band.Next;
 		}
 		const double ms = step_ms();
 		s.Spent += ms;

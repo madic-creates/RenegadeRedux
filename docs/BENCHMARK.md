@@ -1114,6 +1114,20 @@ Phase 3 candidate 3, procedural rocks and rubble (`OPENW3D_GEO_SCATTER=1`, `docs
 - RT: no floating or detached shadows (RT lights the instances like the ground below through `GrassHeight`), but also no self or contact shadow; the shader's darker foot stands in.
 - Copies: `~/renegade-captures/td-f9ded7/scatter/` (`rt/`, `nort/`, `rendiff/rt`, `rendiff/nort`, `bench/<run>/` with `summary.json` and the Vulkan log, `side_by_side/<rt|nort>_<view>.png`, baseline above, probe below).
 
+### Planting in steps inside a triangle (2026-12-27)
+
+Finding (4) above fixed: planting now pauses inside a ground triangle too (`ScatterCursor` in `vk_scatter_place.h`: the candidate count is drawn first, then at most 64 candidates per step; the clock is looked at every 512 work units, a band candidate counting 1 plus the walls tested and every candidate also the floors and roads tested for the cover). The random sequence carries over, so the same instances land in the same places: the per-surface and per-band counts in the Vulkan log are identical to the probe runs. Cross build of `td/td-e63bee`, same settings and views as the probe benches (`td-ad2a66_bench2_*_s1` against `td-e63bee_*_after2`, dense place `td-e63bee_dense_after3`, under `build/rrtest/`):
+
+| Run | Planting frames before / after | Median before / after | Max before / after | Frame avg / p99 after |
+|---|---:|---:|---:|---:|
+| Islands `islands_beach_n` | 96 / 164 | 1.26 / 1.00 ms | 6.40 / 1.02 ms | 4.50 / 4.7 ms |
+| Islands dense place | 64 / 93 | 1.19 / 1.00 ms | 3.06 / 1.02 ms | 6.44 / 7.0 ms |
+| Field spawn | 18 / 28 | 1.21 / 1.00 ms | 2.65 / 1.01 ms | 6.26 / 6.6 ms |
+
+- Same total planting time, spread over more frames at the 1 ms budget; the steady state is unchanged (planting ends within the first seconds).
+- A first attempt counted only candidates and walls and stepped 512 candidates at a time: the dense place still had one 2.03 ms frame, the base scatter of a large `snd.tga` surface (19 338 rocks, 8.8 ms in all) under many floors and roads. Counting the cover tests and the 64-candidate step fixed it.
+- One dense run had a frame p99 of 9.7 ms with slow frames spread over the whole minute, long after planting ended; the rerun had 7.0 ms (probe: 6.6 ms). Machine noise from other jobs, not planting.
+
 ## Geometry probe 1: displaced rock (2026-12-27)
 
 Phase 3 candidate 1, tessellation with displacement (`OPENW3D_GEO_DISPLACE=1`, `docs/RHI_DESIGN.md` "Geometry probe: displaced rock"). Cross build of branch `td/td-cc54b1`, same machine as the geometry baseline above. **Reference settings plus `--bump-maps on`:** the rock relief the displacement reads is part of Bump maps, off at code defaults, so `--visual-defaults` alone has no rock draws and the `geo_base_*` sets have no rock relief. Before and after are therefore this branch's own sets, the same exe without and with the env variable: `td-cc54b1_bump_rt` (and `_rt_noise`, `_nort`) against `td-cc54b1_disp_rt` / `_disp_nort`, entries `geo_islands`, `geo_field`, `geo_snow`, `islands`, `field`, `snow`, height 70 cm (`OPENW3D_GEO_DISPLACE_CM=70`, now the default), 6 px per segment.

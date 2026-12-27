@@ -129,21 +129,57 @@ inline bool Scatter_Near_Wall(const float *point, const float *wall, float band 
 	return Scatter_Point_Triangle_Distance(point, wall) <= band;
 }
 
-// Scatters one triangle: calls emit(point, barycentric) for each instance. Nothing on steep triangles.
-template <typename Emit>
-inline uint32_t Scatter_Triangle(const float *t, float density, uint32_t &random, Emit emit, float min_up = SCATTER_MIN_UP)
+// Where one triangle's scatter stands when it is done in steps: how many candidates it gets (drawn first, as at once)
+// and how many are done. A large terrain triangle in the band at a wall's foot can take milliseconds (candidates times
+// walls tested), so planting pauses inside it and carries on in the next frame.
+struct ScatterCursor
 {
-	float n[3], area;
-	if (!Scatter_Normal(t, n, area) || !Scatter_Is_Ground(n, min_up)) {
-		return 0;
+	bool Started = false;
+	uint32_t Count = 0;
+	uint32_t Next = 0;
+};
+
+inline bool Scatter_Cursor_Done(const ScatterCursor &cursor)
+{
+	return cursor.Started && cursor.Next >= cursor.Count;
+}
+
+// Candidates per step when each costs 'weight' work units (1 plus the walls tested), so a step stays near 'step' units;
+// at least one.
+inline uint32_t Scatter_Step_Candidates(uint32_t step, uint32_t weight)
+{
+	return std::max(step / std::max(weight, 1u), 1u);
+}
+
+// Scatter_Triangle in steps: calls emit(point, barycentric) for at most 'max_candidates' (0 counts as 1) more instances
+// and returns how many it did. The same points and random sequence as at once, as long as 'random' carries over between
+// the calls. Nothing on steep triangles (done after the first call).
+template <typename Emit>
+inline uint32_t Scatter_Triangle_Step(const float *t, float density, uint32_t &random, ScatterCursor &cursor, uint32_t max_candidates, Emit emit,
+	float min_up = SCATTER_MIN_UP)
+{
+	if (!cursor.Started) {
+		cursor.Started = true;
+		cursor.Next = 0;
+		float n[3], area;
+		cursor.Count = Scatter_Normal(t, n, area) && Scatter_Is_Ground(n, min_up) ? Scatter_Count(area, density, random) : 0;
 	}
-	const uint32_t count = Scatter_Count(area, density, random);
-	for (uint32_t i = 0; i < count; ++i) {
+	const uint32_t todo = std::min(std::max(max_candidates, 1u), cursor.Count - cursor.Next);
+	for (uint32_t i = 0; i < todo; ++i) {
 		float p[3], b[3];
 		Scatter_Point(t, random, p, b);
 		emit(p, b);
 	}
-	return count;
+	cursor.Next += todo;
+	return todo;
+}
+
+// Scatters one triangle at once: calls emit(point, barycentric) for each instance. Nothing on steep triangles.
+template <typename Emit>
+inline uint32_t Scatter_Triangle(const float *t, float density, uint32_t &random, Emit emit, float min_up = SCATTER_MIN_UP)
+{
+	ScatterCursor cursor;
+	return Scatter_Triangle_Step(t, density, random, cursor, UINT32_MAX, emit, min_up);
 }
 
 } // namespace vkrhi
