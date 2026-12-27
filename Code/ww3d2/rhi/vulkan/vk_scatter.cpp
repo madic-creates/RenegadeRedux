@@ -472,7 +472,7 @@ bool Device::Scatter_Plant_Surface(ScatterSurface &surface, const GrassDraw &dra
 		work += Scatter_Triangle(p, base_density, random, [&](const float *point, const float *b) { Scatter_Emit(g, point, b, 0, nullptr, random, surface.Items); });
 		Scatter_Near_Walls(p, 0, near_walls);
 		if (!near_walls.empty()) {
-			work += Scatter_Band(g, near_walls, random, surface.Items);
+			work += Scatter_Band(g, near_walls, random, surface.Items) * uint32_t(1 + near_walls.size());		// wall tests
 		}
 	}
 	surface.Next = t;
@@ -594,7 +594,7 @@ bool Device::Scatter_Plant(void)
 			const ScatterGround &g = s.Ground[band.Grounds[band.Next]];
 			Scatter_Near_Walls(g.P, band.First, near_walls);
 			if (!near_walls.empty()) {
-				work += Scatter_Band(g, near_walls, band.Random, band.Items);
+				work += Scatter_Band(g, near_walls, band.Random, band.Items) * uint32_t(1 + near_walls.size());		// wall tests
 			}
 		}
 		const double ms = step_ms();
