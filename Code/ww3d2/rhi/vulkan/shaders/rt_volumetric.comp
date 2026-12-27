@@ -28,7 +28,7 @@
 // The march stops once the transmittance is low. The scene's FFP fog is already in the colour, so the
 // composite stays subtle: result = scene x transmittance + in-scatter.
 // Runs (pc.sun.w = sun valid + 2 x run):
-//   0 march    one sample per 2 x 2 pixels -> result's top left quarter (rgb in-scatter, a transmittance)
+//   0 march    one sample per 2 x 2 pixels -> result, half res each way (rgb in-scatter, a transmittance)
 //   2, 3       resolve with / without a history (resolve_fog): the march blended into last frame's fog, reprojected
 //   1 apply    upsample (half_fog: the march or the resolved history) and composite -> result (may be scene_color itself:
 //              only the pixel written is read), a = 1
@@ -379,7 +379,7 @@ void main()
 		apply_fog(p);
 		return;
 	}
-	// First run: one pixel of every 2 x 2 (the top left one), written to the image's top left quarter.
+	// First run: one pixel of every 2 x 2 (the top left one), one texel per cell of the half resolution image.
 	if (p.x * 2 >= int(pc.render.x) || p.y * 2 >= int(pc.render.y)) {
 		return;
 	}

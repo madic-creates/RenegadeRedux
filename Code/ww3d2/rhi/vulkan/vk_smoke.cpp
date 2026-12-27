@@ -234,7 +234,7 @@ void Device::Rt_Smoke_Pass(VkCommandBuffer cmd)
 	Rt_Dispatch(cmd, RtSmokePipeline, &constants, RtOutput, SceneColor, SceneColor);
 	Rt_Mark(cmd, "smoke prepass", true);		// profile level 2 steps; the rest of "smoke+fire" is the copy and the sparks
 	constants.params[0] = float(count);
-	if (half && Rt_Ensure_Image(RtFogHalf)) {
+	if (half && Rt_Ensure_Half_Image(RtFogHalf)) {
 		Init_Layout(cmd, RtFogHalf);
 		constants.params[1] = 1.0f;
 		Rt_Dispatch(cmd, RtSmokePipeline, &constants, RtFogHalf, SceneColor, SceneColor);

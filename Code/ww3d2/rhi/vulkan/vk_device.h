@@ -880,7 +880,7 @@ private:
 	uint32_t SmokeFrames = 0;
 bool SmokeHalf = false;			// last frame marched at half resolution (vk_smoke_half.h hysteresis)
 	std::vector<RhiVolumeParticle> RtSmokeParticles;	// this frame's, from AddVolumeParticles
-	GpuImage RtFogHalf;				// volumetric fog: in-scatter, transmittance (a) in the top left quarter
+	GpuImage RtFogHalf;				// half res each way (Rt_Ensure_Half_Image): volumetric fog / smoke march, in-scatter, transmittance (a)
 	bool Create_Smoke_Pipeline(void);
 	void Destroy_Smoke_Pipeline(void);
 	void Rt_Smoke_Pass(VkCommandBuffer cmd);
@@ -1377,6 +1377,11 @@ private:
 	void Rt_Relight_Passes(VkCommandBuffer cmd);
 	void Rt_Forget_Dead_Views(void);
 	bool Rt_Ensure_Image(GpuImage &image);
+	bool Rt_Ensure_Image_Size(GpuImage &image, unsigned width, unsigned height);
+	bool Rt_Ensure_Half_Image(GpuImage &image);		// vk_rt_targets.h Rt_Half_Extent each way
+	void Rt_Free_Unused_Targets(void);
+	void Rt_Log_Target_Bytes(void);
+	uint64_t RtTargetBytesLogged = 0;		// the RT targets' VRAM last logged (Rt_Log_Target_Bytes)
 	void Rt_Dispatch(VkCommandBuffer cmd, VkPipeline pipeline, const void *constants, GpuImage &output, GpuImage &input_a, GpuImage &input_b, GpuImage *extra = nullptr, int tiles = -1);
 	bool Rt_Constants(RtPassConstants &constants);
 	void Rt_Write_Materials(std::vector<RtInstanceRecord> &records, std::vector<uint32_t> &material_of_record);

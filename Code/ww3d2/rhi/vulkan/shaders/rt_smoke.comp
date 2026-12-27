@@ -49,8 +49,8 @@ layout(push_constant) uniform Constants
 	vec4 eye;			// camera position (world), w = noise seed
 	vec4 render;		// width, height, jitter x, jitter y (render pixels)
 	vec4 sun;			// towards the sun (world, unit), w = 1 if valid
-	vec4 params;		// x = particle count (negative: prepass), y = 0 march every pixel, 1 one in four (written to the top left
-						// quarter: in-scatter, transmittance), 2 spread those over the picture; z / w = particle buffer address (uint bits)
+	vec4 params;		// x = particle count (negative: prepass), y = 0 march every pixel, 1 one in four (into the half resolution
+						// image: in-scatter, transmittance), 2 spread those over the picture; z / w = particle buffer address (uint bits)
 } pc;
 
 struct SmokeParticle

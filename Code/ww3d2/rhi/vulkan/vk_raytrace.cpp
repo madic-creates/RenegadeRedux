@@ -49,6 +49,7 @@
 #include "vk_rt_skin_refit.h"
 #include "vk_rt_instance.h"
 #include "vk_rt_exposure.h"
+#include "vk_rt_targets.h"
 #include "vk_water_raster.h"
 #include "../../hdtexture.h"
 #include "rt_debug_comp.h"
@@ -1802,6 +1803,7 @@ void Device::Rt_End_World(VkCommandBuffer cmd)
 	}
 
 	// 5. Passes that trace rays.
+	Rt_Free_Unused_Targets();
 	if (RtTlasValid && HaveWorldCamera && SceneDepth.Image != VK_NULL_HANDLE) {
 		Rt_Mark(cmd, "scene");
 		if (!Rt_Surface_Pass(cmd)) {
@@ -1847,6 +1849,7 @@ void Device::Rt_End_World(VkCommandBuffer cmd)
 		if (RtDebugView != 0) {
 			Rt_Debug_Pass(cmd);
 		}
+		Rt_Log_Target_Bytes();
 	} else if (!trace) {
 		Fire_Sparks_Pass(cmd);		// nothing alive: only clears this frame's fire bookkeeping
 	}
@@ -2551,14 +2554,115 @@ void Device::Rt_Forget_Dead_Views(void)
 	}
 }
 
+// OPENW3D_RT_TARGETS_KEEP=1: the RT targets as before (comparison): the fog / smoke march image at full size, the images
+// of switched-off passes kept until the RT shutdown or a resize, relighting's light images also for the surface detail.
+static bool Rt_Targets_Keep(void)
+{
+	static const bool keep = getenv("OPENW3D_RT_TARGETS_KEEP") != nullptr && atoi(getenv("OPENW3D_RT_TARGETS_KEEP")) != 0;
+	return keep;
+}
+
 bool Device::Rt_Ensure_Image(GpuImage &image)
 {
-	if (image.Image != VK_NULL_HANDLE && image.Width == SceneColor.Width && image.Height == SceneColor.Height) {
+	return Rt_Ensure_Image_Size(image, SceneColor.Width, SceneColor.Height);
+}
+
+bool Device::Rt_Ensure_Half_Image(GpuImage &image)
+{
+	if (Rt_Targets_Keep()) {
+		return Rt_Ensure_Image(image);
+	}
+	return Rt_Ensure_Image_Size(image, Rt_Half_Extent(SceneColor.Width), Rt_Half_Extent(SceneColor.Height));
+}
+
+bool Device::Rt_Ensure_Image_Size(GpuImage &image, unsigned width, unsigned height)
+{
+	if (image.Image != VK_NULL_HANDLE && image.Width == width && image.Height == height) {
 		return true;
 	}
 	Destroy_Image_Deferred(image);
-	return Create_Image(image, VK_FORMAT_R16G16B16A16_SFLOAT, SceneColor.Width, SceneColor.Height, 1,
+	return Create_Image(image, VK_FORMAT_R16G16B16A16_SFLOAT, width, height, 1,
 		VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+}
+
+/*
+** The images of passes that are switched off (options menu, live): freed right away instead of at the RT shutdown, so a
+** player who turns indirect light or relighting off gets the memory back. Made again by their Ensure checks when the
+** pass is turned on (a one-frame hitch, an options change). Content that only skips a pass for a while (no indirect-lit
+** objects in view, no fire) keeps its images: that would allocate and free while playing.
+*/
+void Device::Rt_Free_Unused_Targets(void)
+{
+	if (Rt_Targets_Keep()) {
+		return;
+	}
+	auto free_history = [this](RtAccumHistory &history) {
+		Destroy_Image_Deferred(history.Image);
+		history.Valid = false;
+	};
+	if (!Rt_Lighting_On()) {
+		Destroy_Image_Deferred(RtMask[0]);
+		Destroy_Image_Deferred(RtMask[1]);
+		Destroy_Image_Deferred(RtReservoir[0]);
+		Destroy_Image_Deferred(RtReservoir[1]);
+		RtReservoirValid = false;
+		free_history(RtMaskHistory);
+	}
+	if (!Rt_Gi_On()) {
+		Destroy_Image_Deferred(RtGi[0]);
+		Destroy_Image_Deferred(RtGi[1]);
+		Destroy_Image_Deferred(RtGiTexture);
+		free_history(RtGiHistory);
+	}
+	if (!Rt_Relight_Light_Images(RtRelightStrength, RtRelightBump, RtRelightDetailOnly, RtRelightDebug, Rt_In_Place())) {
+		Destroy_Image_Deferred(RtRelight[0]);
+		Destroy_Image_Deferred(RtRelight[1]);
+		Destroy_Image_Deferred(RtRelightBaked);
+		free_history(RtRelightHistory);
+	}
+	if (!Temporal_Active()) {		// the histories only blend with a temporal upscaler (Rt_Accumulate)
+		free_history(RtMaskHistory);
+		free_history(RtGiHistory);
+		free_history(RtRelightHistory);
+	}
+	if (!VolumetricOn || !VolumetricTemporal) {
+		Destroy_Image_Deferred(RtFogHistory[0]);
+		Destroy_Image_Deferred(RtFogHistory[1]);
+		RtFogHistoryValid = false;
+	}
+	if (!VolumetricOn && !SmokeOn) {
+		Destroy_Image_Deferred(RtFogHalf);
+	}
+}
+
+// The RT targets' VRAM (their allocations), logged when it changes: a resize, a pass turned on or off.
+void Device::Rt_Log_Target_Bytes(void)
+{
+	auto bytes = [this](std::initializer_list<const GpuImage *> images) {
+		uint64_t sum = 0;
+		for (const GpuImage *image : images) {
+			if (image->Image != VK_NULL_HANDLE && image->Allocation != VK_NULL_HANDLE) {
+				VmaAllocationInfo info = {};
+				vmaGetAllocationInfo(Allocator, image->Allocation, &info);
+				sum += info.size;
+			}
+		}
+		return sum;
+	};
+	const uint64_t output = bytes({ &RtOutput, &RtSurface });
+	const uint64_t lighting = bytes({ &RtMask[0], &RtMask[1], &RtReservoir[0], &RtReservoir[1] });
+	const uint64_t gi = bytes({ &RtGi[0], &RtGi[1], &RtGiTexture });
+	const uint64_t relight = bytes({ &RtRelight[0], &RtRelight[1], &RtRelightBaked });
+	const uint64_t histories = bytes({ &RtMaskHistory.Image, &RtGiHistory.Image, &RtRelightHistory.Image });
+	const uint64_t fog = bytes({ &RtFogHalf, &RtFogHistory[0], &RtFogHistory[1] });
+	const uint64_t total = output + lighting + gi + relight + histories + fog;
+	if (total == RtTargetBytesLogged) {
+		return;
+	}
+	RtTargetBytesLogged = total;
+	const double mb = 1048576.0;
+	Log("RT targets %ux%u: %.1f MB (output+surface %.1f, shadows/AO %.1f, indirect %.1f, relight %.1f, histories %.1f, fog %.1f)%c",
+		SceneColor.Width, SceneColor.Height, total / mb, output / mb, lighting / mb, gi / mb, relight / mb, histories / mb, fog / mb, 10);
 }
 
 bool Device::Rt_Constants(RtPassConstants &constants)
@@ -2815,14 +2919,22 @@ void Device::Rt_Gi_Passes(VkCommandBuffer cmd)
 void Device::Rt_Relight_Passes(VkCommandBuffer cmd)
 {
 	RtPassConstants constants;
-	if (!Rt_Ensure_Image(RtOutput) || !Rt_Ensure_Image(RtRelight[0]) || !Rt_Ensure_Image(RtRelight[1]) ||
-		!Rt_Ensure_Image(RtRelightBaked) || !Rt_Constants(constants)) {
+	if (!Rt_Ensure_Image(RtOutput) || !Rt_Constants(constants)) {
 		return;
 	}
 	Init_Layout(cmd, RtOutput);
-	Init_Layout(cmd, RtRelight[0]);
-	Init_Layout(cmd, RtRelight[1]);
-	Init_Layout(cmd, RtRelightBaked);
+	auto light_images = [this, cmd]() {
+		if (!Rt_Ensure_Image(RtRelight[0]) || !Rt_Ensure_Image(RtRelight[1]) || !Rt_Ensure_Image(RtRelightBaked)) {
+			return false;
+		}
+		Init_Layout(cmd, RtRelight[0]);
+		Init_Layout(cmd, RtRelight[1]);
+		Init_Layout(cmd, RtRelightBaked);
+		return true;
+	};
+	if (Rt_Targets_Keep() && !light_images()) {
+		return;		// (as before: made also for the surface detail alone)
+	}
 	constants.eye[3] = Temporal_Active() ? float(RtFrameCounter & 1023) : 0.0f;
 	constants.sun[3] = SunValid ? 1.0f : 0.0f;
 	GpuImage &relief = Rocks != nullptr && Object_Motion_Attached() ? ObjectMotion : DummyTexture;		// normals of rock (vk_rocks.cpp)
@@ -2831,6 +2943,10 @@ void Device::Rt_Relight_Passes(VkCommandBuffer cmd)
 		memcpy(&constants.params[2], &RtGlobalAmbient, 4);
 		Rt_Dispatch(cmd, RtRelightDetailInPlace, &constants, SceneColor, SceneColor, relief);
 		Rt_Mark(cmd, "relight rays", true);
+		return;
+	}
+	// The light images only from here (Rt_Relight_Light_Images: the same test; the detail pass above needs none).
+	if (!light_images()) {
 		return;
 	}
 	constants.params[0] = RtRelightStrength;

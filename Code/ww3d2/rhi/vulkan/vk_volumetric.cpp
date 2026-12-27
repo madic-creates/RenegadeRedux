@@ -163,7 +163,7 @@ void Device::Rt_Volumetric_Pass(VkCommandBuffer cmd)
 		return;
 	}
 	RtPassConstants constants;
-	if (!Rt_Ensure_Image(RtOutput) || !Rt_Ensure_Image(RtFogHalf) || !Rt_Constants(constants)) {
+	if (!Rt_Ensure_Image(RtOutput) || !Rt_Ensure_Half_Image(RtFogHalf) || !Rt_Constants(constants)) {
 		return;
 	}
 	Init_Layout(cmd, RtOutput);
