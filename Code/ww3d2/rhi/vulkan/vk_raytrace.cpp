@@ -357,8 +357,8 @@ bool Device::Create_Rt_Resources(void)
 
 	// 0 depth, 1 TLAS, 2 output (storage), 3 input A, 4 input B, 5 second storage image (or the output again)
 	// 6 grass height above the ground (1x1: no grass this frame), 7 reactive mask (1x1: none): how much
-	// transparent things cover a pixel
-	VkDescriptorSetLayoutBinding bindings[8] = {
+	// transparent things cover a pixel, 8 object motion (1x1: none; rt_accumulate.comp follows moving objects with it)
+	VkDescriptorSetLayoutBinding bindings[9] = {
 		{ 0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr },
 		{ 1, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr },
 		{ 2, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr },
@@ -367,10 +367,11 @@ bool Device::Create_Rt_Resources(void)
 		{ 5, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr },
 		{ 6, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr },
 		{ 7, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr },
+		{ 8, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr },
 	};
 	VkDescriptorSetLayoutCreateInfo set_info = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
 	set_info.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR;
-	set_info.bindingCount = 8;
+	set_info.bindingCount = 9;
 	set_info.pBindings = bindings;
 	if (vkCreateDescriptorSetLayout(Dev, &set_info, nullptr, &RtSetLayout) != VK_SUCCESS) {
 		return false;
@@ -2385,7 +2386,12 @@ void Device::Rt_Dispatch(VkCommandBuffer cmd, VkPipeline pipeline, const void *c
 	as_info.pAccelerationStructures = &frame.Tlas;
 	const VkDescriptorImageInfo grass_info = { PointClamp, (GrassHeightFrame == FrameNumber && GrassHeight.View != VK_NULL_HANDLE ? GrassHeight : DummyTexture).View, VK_IMAGE_LAYOUT_GENERAL };
 	const VkDescriptorImageInfo reactive_info = { PointClamp, (Temporal_Active() && Reactive.View != VK_NULL_HANDLE && Reactive.WrittenByGpu ? Reactive : DummyTexture).View, VK_IMAGE_LAYOUT_GENERAL };
-	VkWriteDescriptorSet writes[8] = {};
+	// OPENW3D_RT_ACCUMULATE_MOTION=0: rt_accumulate reprojects with the camera only (comparison).
+	static const bool motion_off = getenv("OPENW3D_RT_ACCUMULATE_MOTION") != nullptr && atoi(getenv("OPENW3D_RT_ACCUMULATE_MOTION")) == 0;
+	const bool motion = !motion_off && Object_Motion_Attached() && ObjectMotion.WrittenByGpu;
+	const VkDescriptorImageInfo motion_info = { PointClamp, (motion ? ObjectMotion : DummyTexture).View, VK_IMAGE_LAYOUT_GENERAL };
+	VkWriteDescriptorSet writes[9] = {};
+	writes[8] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 8, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &motion_info, nullptr, nullptr };
 	writes[7] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 7, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &reactive_info, nullptr, nullptr };
 	writes[6] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 6, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &grass_info, nullptr, nullptr };
 	writes[0] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 0, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &depth_info, nullptr, nullptr };
@@ -2395,7 +2401,7 @@ void Device::Rt_Dispatch(VkCommandBuffer cmd, VkPipeline pipeline, const void *c
 	writes[4] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 4, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &b_info, nullptr, nullptr };
 	writes[5] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 5, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &extra_info, nullptr, nullptr };
 	vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
-	vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, RtLayout, 0, 8, writes);
+	vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, RtLayout, 0, 9, writes);
 	vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, RtLayout, 1, 1, &frame.MaterialSet, 0, nullptr);
 	vkCmdPushConstants(cmd, RtLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(RtPassConstants), constants);
 	if (tiles >= 0) {
@@ -2423,7 +2429,7 @@ void Device::Rt_Debug_Pass(VkCommandBuffer cmd)
 /*
 ** Temporal accumulation of a ray traced signal before its a-trous filter (rt_accumulate.comp, vk_rt_accumulate.h), only with
 ** a temporal upscaler (without one the rays' pattern is fixed and nothing flickers): 'signal' (this frame's rays) blended into
-** the history, reprojected with the camera -> 'output', which is then copied into the history for the next frame. The history
+** the history, reprojected with the camera and each pixel's object motion (Rt_Dispatch binding 8) -> 'output', which is then copied into the history for the next frame. The history
 ** is used only if the pass ran last frame on images of this size, with a previous camera and no camera cut since.
 ** Returns false (nothing written) without a temporal upscaler or with OPENW3D_RT_ACCUMULATE=0 (comparison): the filter then
 ** reads 'signal' as before.

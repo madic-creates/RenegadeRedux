@@ -4,7 +4,7 @@
 // shadow mask (rt_lighting), the indirect light of dynamically lit surfaces (rt_gi) and the level relighting (rt_relight) trace
 // one ray per pixel and frame with a temporal upscaler. The a-trous filter alone leaves blotches that change every frame, which
 // DLSS, FSR and TAAU let through as flicker (sharpening makes it worse). So before the filter, each frame's rays are blended into
-// a history of that signal, reprojected with the camera. The same numbers are in rt_accumulate.comp.
+// a history of that signal, reprojected with the camera and, for moving objects, their object motion. The same numbers are in rt_accumulate.comp.
 // Portable (no Vulkan), for the tests.
 
 namespace vkrhi {
@@ -39,6 +39,26 @@ inline int Rt_Accum_Texel(float screen, float previous_jitter)
 	const float at = screen + previous_jitter + 0.5f;
 	const int truncated = int(at);
 	return float(truncated) > at ? truncated - 1 : truncated;	// floor
+}
+
+// Moving objects (vehicles, characters, doors): the world pass writes each opaque pixel's object motion to ObjectMotion (rgb =
+// last frame's world position - this frame's, a = 1, or 0.75 for things without traces; static geometry writes 0 motion).
+// Rocks put their relief's normal there instead (a = 2 + sun), and pixels nothing wrote (sky, water) keep a = 0. Same test as
+// motion.comp.
+inline bool Rt_Accum_Object_Motion(float written)
+{
+	return written > 0.5f && written < 1.5f;
+}
+
+// Where this pixel's surface point was last frame: moved back by its object motion before it goes into last frame's view, so
+// the history of a moving object is found where it was and its stored distance (from last frame's eye) matches. Grass pixels
+// carry the ground under them (rt_grass_to_ground), which stands still: the blades' sway is not applied.
+inline void Rt_Accum_Previous_Point(const float world[3], const float motion[4], bool grass, float previous[3])
+{
+	const bool moves = !grass && Rt_Accum_Object_Motion(motion[3]);
+	for (int i = 0; i < 3; ++i) {
+		previous[i] = world[i] + (moves ? motion[i] : 0.0f);
+	}
 }
 
 // One channel: the history clipped to the neighbourhood, then this frame's value blended in.

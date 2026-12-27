@@ -84,6 +84,33 @@ int main()
 		Check(std::fabs(noisy - (0.2f + 0.8f * vkrhi::RT_ACCUM_ALPHA)) < 1e-5f, "inside a noisy box the history is kept, blended by RT_ACCUM_ALPHA");
 	}
 
+	// Moving objects: the pixel's surface point goes back by its object motion (ObjectMotion rgb = last frame's position - this
+	// frame's, world space) before it is put into last frame's view. Only texels a moving or static draw wrote (a 1, or 0.75 for
+	// things without traces) carry a motion; rock normals (a 2 .. 3) and nothing written (a 0) do not.
+	Check(vkrhi::Rt_Accum_Object_Motion(1.0f), "a = 1: an opaque draw's motion");
+	Check(vkrhi::Rt_Accum_Object_Motion(0.75f), "a = 0.75: a moving thing without traces");
+	Check(!vkrhi::Rt_Accum_Object_Motion(0.0f), "a = 0: nothing written (sky, water)");
+	Check(!vkrhi::Rt_Accum_Object_Motion(2.0f) && !vkrhi::Rt_Accum_Object_Motion(3.0f), "a = 2 .. 3: rock normals, not a motion");
+	{
+		// A vehicle drove 0.4 m along +x since last frame: last frame its surface point was 0.4 m further back.
+		const float world[3] = { 10.0f, 5.0f, 1.0f };
+		const float motion[4] = { -0.4f, 0.0f, 0.05f, 1.0f };
+		float previous[3];
+		vkrhi::Rt_Accum_Previous_Point(world, motion, false, previous);
+		Check(std::fabs(previous[0] - 9.6f) < 1e-5f && std::fabs(previous[1] - 5.0f) < 1e-5f && std::fabs(previous[2] - 1.05f) < 1e-5f,
+			"a moving surface point goes back by its object motion");
+		// Its history then matches: the distance from last frame's eye to where the point was, not to where it is.
+		const float eye[3] = { 0.0f, 5.0f, 1.0f };
+		Check(vkrhi::Rt_Accum_Match(9.6f, previous[0] - eye[0]), "moved point: last frame's distance matches");
+		// Grass: the signal is the ground's under it (rt_grass_to_ground), which stands still; the blades' sway is not its motion.
+		vkrhi::Rt_Accum_Previous_Point(world, motion, true, previous);
+		Check(previous[0] == world[0] && previous[1] == world[1] && previous[2] == world[2], "grass pixels: the ground does not move");
+		// Rock normals in the motion target: no motion.
+		const float rock[4] = { 0.3f, -0.2f, 0.93f, 2.6f };
+		vkrhi::Rt_Accum_Previous_Point(world, rock, false, previous);
+		Check(previous[0] == world[0] && previous[1] == world[1] && previous[2] == world[2], "rock normals are not moved by");
+	}
+
 	Noise_Settles();
 	return Failures == 0 ? 0 : 1;
 }
