@@ -89,6 +89,10 @@ void main()
 		return;
 	}
 	vec3 world = world_at(vec2(p), depth);
+	// Grass: the ground under it, as rt_surface found it (straight down) and rt_accumulate reprojects it. Its distance is
+	// the one stored in .a: the blade's distance failed rt_accumulate's same-surface test, and the downward ray's length
+	// along the view put the gather origin next to the eye.
+	bool grass = rt_grass_to_ground(p, world);
 	float distance = length(world - pc.eye.xyz);
 	vec3 view_dir = (world - pc.eye.xyz) / max(distance, 1e-4);
 
@@ -99,7 +103,7 @@ void main()
 		none(p);
 		return;
 	}
-	float t_primary = here.t;
+	float t_primary = grass ? distance : here.t;
 	RtMaterial m = rt_materials[material_index];
 	if ((m.flags & RT_MATERIAL_GI) == 0u || ((m.flags & RT_MATERIAL_CONTAINS_EYE) != 0u && (m.flags & RT_MATERIAL_VIEW_MODEL) == 0u)) {
 		none(p);
