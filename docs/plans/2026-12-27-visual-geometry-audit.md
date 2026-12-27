@@ -22,7 +22,7 @@
 - Visible by eye (user decision 2026-12-25, `.claude/orchestrator.md`): a probe that only shows in the diff numbers but not in the side-by-sides counts as "no visible gain" in the audit.
 - Captures and rendiff reports of every task go to `~/renegade-captures/td-f9ded7/<step>/` (the epic's folder; each task logs its subfolder with `td log -i <task-id> "captures: ..."`).
 - Non-RT stand-in: `--rt-shadows off --rt-ao off --rt-reflections off --rt-gi off --rt-relight off`. Reference settings for all captures and benches: `--upscaler dlss --render-scale 0.67 --visual-defaults`.
-- Python test runs use `python -I`. Probe env variables are read once (`vk_env_once.h` style), documented in `docs/RHI_DESIGN.md` under an "experimental, phase 3 probe" note.
+- Python test runs use `python -I`. Probe env variables are read once (function-local `static const ... = getenv(...)`, as in `vk_sharpen.cpp:55` and `vk_grass.cpp:672`), documented in `docs/RHI_DESIGN.md` under an "experimental, phase 3 probe" note.
 
 ## Review Focus
 
@@ -68,7 +68,7 @@ Expected: all PASS.
 
 - [ ] **Step 5: Capture the new entries and look at every view**
 
-Run: `python -I tools/linux/rrtest.py build && python -I tools/linux/rrtest.py deploy && python -I tools/linux/rrtest.py capture-set td-f9ded7_geocheck --only geo_islands --only geo_field --only geo_snow --only geo_vehicles -- --upscaler dlss --render-scale 0.67 --visual-defaults`
+Run: `python -I tools/linux/rrtest.py build && python -I tools/linux/rrtest.py deploy && python -I tools/linux/rrtest.py capture-set td-f9ded7_geocheck --only geo_islands geo_field geo_snow geo_vehicles -- --upscaler dlss --render-scale 0.67 --visual-defaults`
 Expected: exit 0, `set.json` all OK. Every view shows what its name says, filled with the subject (rock fills most of a rock close-up, a corner is in the middle of a corner view, vehicles are whole and lit). Fix coordinates until true.
 
 - [ ] **Step 6: Document and commit.** Four rows in the test-set table of `docs/BENCHMARK.md`.
@@ -127,7 +127,7 @@ git commit -m "Benchmark: geometry baseline with triangles per frame"
 - [ ] **Step 2: Run them to verify they fail**: `cmake --build build --config Release --target w3d_tests && ctest --test-dir build -C Release -R Tessellation --output-on-failure`; expected: build error / FAIL.
 - [ ] **Step 3: Implement** the helper, query `VkPhysicalDeviceFeatures::tessellationShader`, request it only when usable, mark the enhancement failed otherwise, and guard every PN pipeline path. The menu shows Smooth silhouettes as unavailable the way other failed enhancements are shown.
 - [ ] **Step 4: Run the tests to verify they pass** (same command); expected: PASS.
-- [ ] **Step 5: Real run without tessellation**: `capture-set td-f9ded7_notess --env OPENW3D_NO_TESSELLATION=1 -- --upscaler dlss --render-scale 0.67 --visual-defaults --smooth-silhouettes on` with `OPENW3D_VALIDATION=1` (or the project's validation switch, see `docs/BENCHMARK.md`); expected: exit 0, no validation errors, `diff-set geo_base_rt td-f9ded7_notess` shows only the missing PN rounding on vehicles and soldiers (Smooth silhouettes is off by default, so with it off the sets match). Copy to `~/renegade-captures/td-f9ded7/notess/` and log.
+- [ ] **Step 5: Real run without tessellation**: `capture-set td-f9ded7_notess --env OPENW3D_NO_TESSELLATION=1 -- --upscaler dlss --render-scale 0.67 --visual-defaults --smooth-silhouettes on` with `--env OPENW3D_VK_VALIDATION=1` (validation layer switch, `docs/BENCHMARK.md`); expected: exit 0, no validation errors, `diff-set geo_base_rt td-f9ded7_notess` shows only the missing PN rounding on vehicles and soldiers (Smooth silhouettes is off by default, so with it off the sets match). Copy to `~/renegade-captures/td-f9ded7/notess/` and log.
 - [ ] **Step 6: Commit**
 
 ```bash
@@ -151,7 +151,7 @@ git commit -m "Vulkan: GPU tessellation optional, Smooth silhouettes unavailable
 - [ ] **Step 1: Write the failing test** for any pure helper (edge factor from on-screen length and distance cut-off, displacement fade-out with distance) in a new `tests/ww3d2/DisplaceTests.cpp` (registered in `tests/CMakeLists.txt`); run it (FAIL).
 - [ ] **Step 2: Implement** the helper, run the test (PASS).
 - [ ] **Step 3: Implement the rock probe** (mode 1). Crack check first: position-only welding (`Device::Get_Welded_Normals`) and world-place sampling mean both sides of an edge displace alike; displacement fades to 0 at the soil edge of `Rock_Draw`.
-- [ ] **Step 4: Captures, rock**: `capture-set td-f9ded7_disp1 --only geo_islands --only geo_field --only geo_snow --only islands --only field --only snow --env OPENW3D_GEO_DISPLACE=1 -- <reference settings>`, the same with the non-RT flags; `diff-set` against `geo_base_rt` / `geo_base_nort` with the noise pair. Look at the side-by-sides: is the relief clearly visible on rock close-ups and silhouettes? Cracks, swimming (relief moving with the camera), popping where tessellation starts? Try 2 to 3 heights (`OPENW3D_GEO_DISPLACE_CM`) and keep the best for the audit.
+- [ ] **Step 4: Captures, rock**: `capture-set td-f9ded7_disp1 --only geo_islands geo_field geo_snow islands field snow --env OPENW3D_GEO_DISPLACE=1 -- <reference settings>`, the same with the non-RT flags; `diff-set` against `geo_base_rt` / `geo_base_nort` with the noise pair. Look at the side-by-sides: is the relief clearly visible on rock close-ups and silhouettes? Cracks, swimming (relief moving with the camera), popping where tessellation starts? Try 2 to 3 heights (`OPENW3D_GEO_DISPLACE_CM`) and keep the best for the audit.
 - [ ] **Step 5: RT check**: with RT shadows and AO on, look at displaced rock for light leaking, detached shadows and acne (spec, decision 3). Document each error with a crop and the likely fix.
 - [ ] **Step 6: Terrain and walls** (mode 2): try the same on terrain (height from the detail tiles or the ground texture luminance) and on concrete walls. Record where it fails: hard edges and box corners (displacement pulls corners apart unless it fades at creases), UV seams, low-tessellated large quads. Captures of the failures are findings too.
 - [ ] **Step 7: Bench**: Islands and Field, mode 1 (and 2 if usable), reference settings, RT on: GPU pass times (world raster), `triangles/frame`, `CPU in draws`. Write rows into `docs/BENCHMARK.md` and a dated `docs/RHI_DESIGN.md` section (what was built, env variables, what works, what fails, cost).
@@ -188,7 +188,7 @@ git commit -m "Geometry probe: tessellated rock displaced by its relief (off by 
 - [ ] **Step 2: Run them to verify they fail**: `python -I tests/linux/test_subdiv_probe.py -v`, `python -I tests/linux/test_rrtest.py -v`; expected: FAIL / ERROR.
 - [ ] **Step 3: Implement** the script and `--stage-dir`; run the tests (PASS).
 - [ ] **Step 4: Run on real meshes**: the vehicles of `geo_vehicles` (rigid parts only), a few round rocks and pipes (names found with `OPENW3D_CAPTURE_FIND` or by listing the mix files), and two hard-edged buildings on purpose. Record time, triangle counts and bytes; extrapolate time and disk for all vehicles, rocks and props of the shipped maps (the estimate is checked against the 1 GB / few minutes limit).
-- [ ] **Step 5: Captures**: `capture-set td-f9ded7_subdiv --only geo_vehicles --only geo_field --stage-dir build/subdiv_probe -- <reference settings>` (and with Smooth silhouettes on, to compare the two ways of rounding), `diff-set` against `geo_base_rt`. Look for: visible rounding at close range, texture swimming or stretching, creases that collapsed, buildings where it fails (bevelled boxes, melted corners), LOD switches that now pop more. Check in a short play run (`rrtest bench` with the staged files) that the vehicles still drive and collide as before (no collision mesh replaced: `report.json` lists every skipped collision mesh).
+- [ ] **Step 5: Captures**: `capture-set td-f9ded7_subdiv --only geo_vehicles geo_field --stage-dir build/subdiv_probe -- <reference settings>` (and with Smooth silhouettes on, to compare the two ways of rounding), `diff-set` against `geo_base_rt`. Look for: visible rounding at close range, texture swimming or stretching, creases that collapsed, buildings where it fails (bevelled boxes, melted corners), LOD switches that now pop more. Check in a short play run (`rrtest bench` with the staged files) that the vehicles still drive and collide as before (no collision mesh replaced: `report.json` lists every skipped collision mesh).
 - [ ] **Step 6: Bench**: Field with the staged meshes on the `geo_vehicles` setup: `triangles/frame`, GPU world raster time, `CPU in draws` (expected unchanged: same draw count).
 - [ ] **Step 7: Document** results in `docs/BENCHMARK.md`, copy captures to `~/renegade-captures/td-f9ded7/subdiv/`, log the path, commit
 
@@ -213,7 +213,7 @@ git commit -m "Geometry probe: offline subdivision of round meshes with collisio
 - [ ] **Step 1: Write the failing tests** in `ScatterPlaceTests`: placement is deterministic for one seed; no instance lands on a triangle steeper than the limit; the wall-foot band test selects a ground point 1 m from a vertical triangle and rejects one 3 m away; density per m² is met within 10 % on a flat test quad.
 - [ ] **Step 2: Run them to verify they fail** (`w3d_tests`, `ctest -R ScatterPlace`).
 - [ ] **Step 3: Implement** placement helpers (PASS), then the probe pass with the planting budget.
-- [ ] **Step 4: Captures**: `capture-set td-f9ded7_scatter --only geo_islands --only geo_field --only islands --only field --only snow --env OPENW3D_GEO_SCATTER=1 -- <reference settings>`, also non-RT; `diff-set` against the baseline. Look at: wall feet, rocky slopes, readability (clutter must not hide soldiers or mines, spec target "readability survives"), floating objects, RT shadow mismatch.
+- [ ] **Step 4: Captures**: `capture-set td-f9ded7_scatter --only geo_islands geo_field islands field snow --env OPENW3D_GEO_SCATTER=1 -- <reference settings>`, also non-RT; `diff-set` against the baseline. Look at: wall feet, rocky slopes, readability (clutter must not hide soldiers or mines, spec target "readability survives"), floating objects, RT shadow mismatch.
 - [ ] **Step 5: Bench**: Islands (`islands_beach_n`) and Field spawn, plus the densest place found: GPU pass time, instances drawn, planting CPU per frame (first frames) and `CPU in draws` steady state against the 0.2 ms limit.
 - [ ] **Step 6: Document, copy captures to `~/renegade-captures/td-f9ded7/scatter/`, log, commit**
 
@@ -234,7 +234,7 @@ git commit -m "Geometry probe: procedural scatter at wall feet and on rocky grou
 - Produces: measured `CPU in draws`, `draws/frame`, `triangles/frame` and GPU world raster on Islands and Field at the current budget, 2x, 4x and unlimited, plus captures of the far views (`islands_distance_haze`, Field sky and distance, the `geo_vehicles` row seen from 40 to 80 m) showing what changes. If budgets are not what limits detail at range (e.g. hard distance switches in HLODs), say so and measure that switch instead.
 
 - [ ] **Step 1: Find how LOD is chosen today** (budgets, HLOD switch distances, what `Static_LOD_Budget 100` in the console means) and how to change it for a run (console command via an env variable, INI, or a small env override added in code). Write down the current values.
-- [ ] **Step 2: Captures** at each setting: `capture-set td-f9ded7_lod<N> --only islands --only field --only geo_vehicles ...`, `diff-set` against `geo_base_rt`. Is the gain visible by eye at the test views (popping distance, silhouettes of far buildings and vehicles)?
+- [ ] **Step 2: Captures** at each setting: `capture-set td-f9ded7_lod<N> --only islands field geo_vehicles ...`, `diff-set` against `geo_base_rt`. Is the gain visible by eye at the test views (popping distance, silhouettes of far buildings and vehicles)?
 - [ ] **Step 3: Bench** each setting on Islands and Field (60 s, reference settings, RT on). Report the `CPU in draws` delta against the 0.2 ms limit; if it exceeds it, estimate what GPU-side culling or instancing would have to take over and note it as a proposal with its own cost.
 - [ ] **Step 4: Document, copy captures to `~/renegade-captures/td-f9ded7/lod/`, log, commit**
 
