@@ -491,6 +491,39 @@ static bool Pipeline_Prebuild_Wait_Enabled(void)
 	return value == nullptr || atoi(value) != 0;
 }
 
+static bool Pipeline_Prebuild_Trace_Enabled(void)
+{
+	const char *value = getenv("OPENW3D_PIPELINE_PREBUILD_TRACE");
+	return value != nullptr && atoi(value) != 0;
+}
+
+// Prebuild workers: vkrhi::Prebuild_Thread_Count. OPENW3D_PIPELINE_PREBUILD_THREADS=<n> (test switch) sets the count, 1-16.
+static unsigned Pipeline_Prebuild_Threads(void)
+{
+	const char *value = getenv("OPENW3D_PIPELINE_PREBUILD_THREADS");
+	if (value != nullptr && atoi(value) > 0) return std::min(unsigned(atoi(value)), 16u);
+	return vkrhi::Prebuild_Thread_Count(std::thread::hardware_concurrency());
+}
+
+// CPU time of the calling thread in ms (user + kernel; the OS counts it in ticks, ~1-16 ms).
+static double Thread_Cpu_Ms(void)
+{
+	FILETIME created, exited, kernel, user;
+	if (!GetThreadTimes(GetCurrentThread(), &created, &exited, &kernel, &user)) return 0.0;
+	const uint64_t k = (uint64_t(kernel.dwHighDateTime) << 32) | kernel.dwLowDateTime;
+	const uint64_t u = (uint64_t(user.dwHighDateTime) << 32) | user.dwLowDateTime;
+	return double(k + u) / 10000.0;
+}
+
+// What the trace calls an entry: the FFP kinds split by fragment shader, as Create_Graphics_Pipeline logs them.
+static const char *Prebuild_Trace_Kind(const vkrhi::PipelineManifestEntry &entry)
+{
+	vkrhi::FfpPipelineDesc desc = {};
+	if (!vkrhi::Ffp_From_Manifest_Entry(entry, desc)) return entry.Kind.c_str();
+	if (desc.Flags & vkrhi::FFP_ROCK) return "rock";
+	return (desc.Flags & vkrhi::FFP_LEAN) ? "ffp lean" : "ffp";
+}
+
 // The default manifest shipped in the game folder (setup/installer/files): what capture runs of every map with the
 // default settings built, so the first session after install prebuilds too. OPENW3D_PIPELINE_MANIFEST_SHIPPED=<file>
 // (test switch) reads another file instead.
@@ -627,10 +660,8 @@ void Device::Start_Pipeline_Prebuild(void)
 	PrebuildClaimed.Reset(PrebuildList);
 	PrebuildDrawWaits = PrebuildDrawTaken = 0;
 	PrebuildDrawWaitMs = 0.0;
-	const unsigned hc = std::thread::hardware_concurrency();
-	unsigned count = hc > 2 ? hc - 2 : 1;		// leave the loader and the main thread a core each
-	count = std::min(count, 4u);
-	count = std::min<unsigned>(count, unsigned(PrebuildList.size()));
+	PrebuildTrace = Pipeline_Prebuild_Trace_Enabled();
+	const unsigned count = std::min<unsigned>(Pipeline_Prebuild_Threads(), unsigned(PrebuildList.size()));
 	PrebuildNext = PrebuildBuilt = PrebuildFailed = 0;
 	PrebuildCpuUs = 0;
 	PrebuildCancel = false;
@@ -654,6 +685,7 @@ void Device::Prebuild_Worker(void)
 			continue;		// the draw path got to it first and builds it itself
 		}
 		const auto start = std::chrono::steady_clock::now();
+		const double cpu_start = PrebuildTrace ? Thread_Cpu_Ms() : 0.0;
 		VkPipeline pipeline = VK_NULL_HANDLE;
 		if (Build_Manifest_Pipeline(PrebuildList[index], &pipeline) == VK_SUCCESS && pipeline != VK_NULL_HANDLE) {
 			vkDestroyPipeline(Dev, pipeline, nullptr);
@@ -662,7 +694,13 @@ void Device::Prebuild_Worker(void)
 			++PrebuildFailed;		// unknown kind, or its shader or layout is off this session
 		}
 		PrebuildClaimed.Finish(index);		// (after the destroy: the pipeline is in PipelineCache by now)
-		PrebuildCpuUs += uint64_t(std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count());
+		const auto end = std::chrono::steady_clock::now();
+		PrebuildCpuUs += uint64_t(std::chrono::duration<double, std::micro>(end - start).count());
+		if (PrebuildTrace) {
+			Log("Pipeline prebuild trace: entry %u %s start %.1f end %.1f ms, thread CPU %.0f ms%c", index,
+				Prebuild_Trace_Kind(PrebuildList[index]), std::chrono::duration<double, std::milli>(start - PrebuildStart).count(),
+				std::chrono::duration<double, std::milli>(end - PrebuildStart).count(), Thread_Cpu_Ms() - cpu_start, 10);
+		}
 	}
 	--PrebuildRunning;
 }
@@ -682,6 +720,9 @@ void Device::Await_Prebuild(const vkrhi::PipelineManifestEntry &entry)
 		PrebuildDrawWaitMs += ms;
 		Log("Pipeline prebuild: draw waited %.1f ms for a worker's %s pipeline (frame %llu)%c", ms, entry.Kind.c_str(),
 			(unsigned long long)FrameNumber, 10);
+		if (PrebuildTrace) {
+			Log("Pipeline prebuild trace: the wait started at %.1f ms%c", std::chrono::duration<double, std::milli>(start - PrebuildStart).count(), 10);
+		}
 	} else if (outcome == vkrhi::PrebuildClaims::TAKEN) {
 		++PrebuildDrawTaken;
 	}
@@ -988,7 +1029,10 @@ VkResult Device::Create_Graphics_Pipeline(const char *kind, const VkGraphicsPipe
 	PipelineBuildMs += ms;
 	PipelineBuilds++;
 	// One line per build (a session builds 1 to ~50): cold-cache stalls show up with the frame they hit.
-	if (PipelineBuilds <= 300) {
+	if (PipelineBuilds <= 300 && PrebuildTrace && !PrebuildThreads.empty()) {
+		Log("Pipeline built: %s %.1f ms (frame %llu, #%u, started at %.1f ms of the prebuild)%c", kind, ms, (unsigned long long)FrameNumber,
+			PipelineBuilds, std::chrono::duration<double, std::milli>(start - PrebuildStart).count(), 10);
+	} else if (PipelineBuilds <= 300) {
 		Log("Pipeline built: %s %.1f ms (frame %llu, #%u)%c", kind, ms, (unsigned long long)FrameNumber, PipelineBuilds, 10);
 	}
 	return result;

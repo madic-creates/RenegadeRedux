@@ -311,6 +311,20 @@ inline std::vector<PipelineManifestEntry> Prebuild_Entries(const PipelineManifes
 }
 
 /*
+** How many prebuild workers for 'logical_cores' (std::thread::hardware_concurrency, 0 if unknown): two logical cores
+** stay free for the loader and the main thread; at most one worker per physical core (half the logical ones with SMT),
+** but never fewer than 4 where cores allow; at most 8. A cold compile costs the same on a worker as on the render
+** thread (rock ~440 ms, 1 or 4 workers alike, td-1d70eb), so more workers only start the level's long compiles sooner:
+** on Canyon 4 workers left the first in-game frame waiting ~216 ms for two rock pipelines, 8 left nothing.
+*/
+inline unsigned Prebuild_Thread_Count(unsigned logical_cores)
+{
+	const unsigned free_cores = logical_cores > 2 ? logical_cores - 2 : 1;
+	const unsigned physical = std::max(4u, logical_cores / 2);
+	return std::min(std::min(free_cores, physical), 8u);
+}
+
+/*
 ** What Device::Get_Pipeline (vk_draw.cpp) builds an FFP pipeline from: the state Vulkan cannot change dynamically.
 ** The draw path and the prebuild both build from this, so a prebuilt pipeline matches the live one in the cache.
 */

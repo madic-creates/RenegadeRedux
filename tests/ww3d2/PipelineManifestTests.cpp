@@ -212,6 +212,17 @@ int main()
 	Expect(!vkrhi::Ffp_From_Manifest_Entry(Entry("ffp", { 1u, 2u }), back), "short ffp entry rejected");
 	Expect(!vkrhi::Ffp_From_Manifest_Entry(Entry("fire", ffp_entry.Params), back), "other kind rejected");
 
+	// Prebuild workers from the logical core count: two left for the loader and the main thread, one per physical
+	// core (half the logical ones) but never fewer than 4 where the old rule gave 4, at most 8.
+	Expect(vkrhi::Prebuild_Thread_Count(0) == 1, "unknown core count: one worker");
+	Expect(vkrhi::Prebuild_Thread_Count(2) == 1, "2 threads: one worker");
+	Expect(vkrhi::Prebuild_Thread_Count(4) == 2, "4 threads: two workers");
+	Expect(vkrhi::Prebuild_Thread_Count(6) == 4, "6 threads: four workers");
+	Expect(vkrhi::Prebuild_Thread_Count(8) == 4, "8 threads: four workers, as before");
+	Expect(vkrhi::Prebuild_Thread_Count(12) == 6, "12 threads: one per physical core");
+	Expect(vkrhi::Prebuild_Thread_Count(16) == 8, "16 threads: eight workers");
+	Expect(vkrhi::Prebuild_Thread_Count(32) == 8, "32 threads: capped at eight");
+
 	if (Failures != 0) {
 		std::cerr << Failures << " failure(s)\n";
 		return 1;

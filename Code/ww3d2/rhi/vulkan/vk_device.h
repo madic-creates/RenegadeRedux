@@ -1467,6 +1467,7 @@ private:
 	std::atomic<unsigned> PrebuildNext{ 0 }, PrebuildBuilt{ 0 }, PrebuildFailed{ 0 }, PrebuildRunning{ 0 };
 	vkrhi::PrebuildClaims PrebuildClaimed;		// per entry of PrebuildList: pending, a worker's, done or the draw path's
 	unsigned PrebuildDrawWaits = 0, PrebuildDrawTaken = 0;	// render thread only
+	bool PrebuildTrace = false;		// OPENW3D_PIPELINE_PREBUILD_TRACE=1: one log line per entry (start, end, thread CPU)
 	bool PrebuildDrawWait = true;		// OPENW3D_PIPELINE_PREBUILD_WAIT=0: draws compile on their own, as before
 	double PrebuildDrawWaitMs = 0.0;
 	void Await_Prebuild(const vkrhi::PipelineManifestEntry &entry);	// before a draw path build: see vk_prebuild_claims.h
