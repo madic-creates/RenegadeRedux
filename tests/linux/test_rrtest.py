@@ -159,6 +159,32 @@ class VulkanLogTests(unittest.TestCase):
         self.assertAlmostEqual(s["weld_vertices_per_frame"], 10000.0)
         self.assertAlmostEqual(s["weld_ms"], 0.3)
 
+    def test_triangle_columns_average_like_the_frame_time(self):
+        # vk_device.cpp appends world-pass triangles per frame and PN-tessellated draws per frame after the copy time.
+        line = ("perf: frame 6.00 ms, waits: fence 3.00, ring peak 1.0 MB flushes 0, staging peak 0.1 MB flushes 0, "
+                "draws 250 copied 0.80 MB cpu 2.000 ms copy 0.100 ms tris {t} pn {p}\n")
+        s = rr.parse_vulkan_log(line.format(t=9000000, p=99) + line.format(t=400000, p=10) + line.format(t=600000, p=20))
+        self.assertAlmostEqual(s["triangles_per_frame"], 500000.0)
+        self.assertAlmostEqual(s["tess_draws_per_frame"], 15.0)
+        self.assertAlmostEqual(s["draw_copy_ms"], 0.1)
+
+    def test_triangle_and_weld_columns_in_one_line(self):
+        # The order vk_device.cpp writes them: copy time, then tris / pn, then the weld columns.
+        line = ("perf: frame 6.00 ms, waits: fence 3.00, ring peak 1.0 MB flushes 0, staging peak 0.1 MB flushes 0, "
+                "draws 250 copied 0.80 MB cpu 2.000 ms copy 0.100 ms tris 4281 pn 3, welds 1.5 verts 200 weld 0.020 ms\n")
+        s = rr.parse_vulkan_log(line * 3)
+        self.assertAlmostEqual(s["triangles_per_frame"], 4281.0)
+        self.assertAlmostEqual(s["tess_draws_per_frame"], 3.0)
+        self.assertAlmostEqual(s["welds_per_frame"], 1.5)
+        self.assertAlmostEqual(s["weld_ms"], 0.02)
+
+    def test_triangles_in_the_bench_comparison(self):
+        def summary(name, tris):
+            return {"name": name, "play": {"frames": 100}, "vulkan": {"render_resolution": "1x1", "draws_per_frame": 10.0,
+                                                                       "triangles_per_frame": tris}}
+        text = rr.format_compare(summary("a", 1000.0), summary("b", 1500.0))
+        self.assertIn("| triangles/frame | 1000", text)
+
     def test_perf_lines_without_draw_columns_leave_them_empty(self):
         s = rr.parse_vulkan_log("perf: frame 3.00 ms, waits: fence 1.00\n" * 3)
         self.assertIsNone(s["draws_per_frame"])
@@ -167,6 +193,8 @@ class VulkanLogTests(unittest.TestCase):
         self.assertIsNone(s["draw_copy_ms"])
         self.assertIsNone(s["welds_per_frame"])
         self.assertIsNone(s["weld_ms"])
+        self.assertIsNone(s["triangles_per_frame"])
+        self.assertIsNone(s["tess_draws_per_frame"])
 
     def test_perf_lines_without_world_line_are_all_used(self):
         log = "perf: frame 3.00 ms, waits: fence 1.00\n" * 3

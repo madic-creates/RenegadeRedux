@@ -1814,6 +1814,9 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 		PerfDraw.Add_Copy_Time(Perf_Now() - copy_start);
 		PerfDraw.Add_Draw(uint64_t(vertex_bytes) + index_bytes + sizeof(DrawConstants) + (motion_ptr ? size_t(num_vertices) * 12 : 0) +
 			(welded_ptr ? size_t(num_vertices) * 16 : 0));
+		if (World_Redirect()) {
+			PerfDraw.Add_Triangles(Draw_Triangles(unsigned(type), prim_count), welded != nullptr);
+		}
 	}
 
 	/*

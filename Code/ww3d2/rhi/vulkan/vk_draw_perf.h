@@ -18,7 +18,7 @@
 
 /*
 ** Draw-path counters for the OPENW3D_PERF_LOG line (draws that copy into the frame ring, bytes copied, CPU time
-** in DrawIndexedPrimitive, the part of it spent in the copies, and the smooth silhouette weld rebuilds) and the description of where the frame rings and
+** in DrawIndexedPrimitive, the part of it spent in the copies, world-pass triangles, PN-tessellated draws and the smooth silhouette weld rebuilds) and the description of where the frame rings and
 ** staging buffers were placed. Header-only and free of Vulkan headers (the flag bits are the VkMemoryPropertyFlagBits /
 ** VkMemoryHeapFlagBits values), so it is testable without the renderer (tests/ww3d2/DrawPerfTests.cpp).
 */
@@ -39,7 +39,15 @@ struct DrawPerfAverages
 	double Welds;		// per frame, smooth silhouette welded-normal rebuilds (Get_Welded_Normals)
 	double WeldVertices;	// per frame, vertices those rebuilds welded
 	double WeldMs;		// per frame, CPU time of those rebuilds (part of Ms)
+	double Triangles;	// per frame, world-pass triangles (tessellated draws by their input triangles)
+	double TessDraws;	// per frame, world-pass draws with the PN tessellation pipeline (smooth silhouettes)
 };
+
+// Triangles of one draw of D3DPRIMITIVETYPE `type` (4 list, 5 strip, 6 fan; points and lines have none).
+inline unsigned Draw_Triangles(unsigned type, unsigned prim_count)
+{
+	return type >= 4 && type <= 6 ? prim_count : 0;
+}
 
 struct DrawPerf
 {
@@ -50,15 +58,18 @@ struct DrawPerf
 	unsigned Welds = 0;
 	uint64_t WeldVertices = 0;
 	double WeldMs = 0.0;
+	uint64_t Triangles = 0;
+	unsigned TessDraws = 0;
 
 	void Add_Draw(uint64_t bytes) { ++Draws; Bytes += bytes; }
+	void Add_Triangles(unsigned triangles, bool tessellated) { Triangles += triangles; TessDraws += tessellated ? 1 : 0; }
 	void Add_Time(double ms) { Ms += ms; }
 	void Add_Copy_Time(double ms) { CopyMs += ms; }
 	void Add_Weld(uint64_t vertices, double ms) { ++Welds; WeldVertices += vertices; WeldMs += ms; }
-	void Reset(void) { Draws = 0; Bytes = 0; Ms = 0.0; CopyMs = 0.0; Welds = 0; WeldVertices = 0; WeldMs = 0.0; }
+	void Reset(void) { Draws = 0; Bytes = 0; Ms = 0.0; CopyMs = 0.0; Welds = 0; WeldVertices = 0; WeldMs = 0.0; Triangles = 0; TessDraws = 0; }
 	DrawPerfAverages Averages(unsigned frames) const
 	{
-		DrawPerfAverages avg = { 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 };
+		DrawPerfAverages avg = { 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 };
 		if (frames != 0) {
 			avg.Draws = double(Draws) / frames;
 			avg.MegaBytes = double(Bytes) / (1024.0 * 1024.0) / frames;
@@ -67,6 +78,8 @@ struct DrawPerf
 			avg.Welds = double(Welds) / frames;
 			avg.WeldVertices = double(WeldVertices) / frames;
 			avg.WeldMs = WeldMs / frames;
+			avg.Triangles = double(Triangles) / frames;
+			avg.TessDraws = double(TessDraws) / frames;
 		}
 		return avg;
 	}

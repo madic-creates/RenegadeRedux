@@ -1408,10 +1408,10 @@ HRESULT Device::Present(const RECT *, const RECT *, HWND, const RGNDATA *)
 			const double mb = 1.0 / (1024.0 * 1024.0);
 			const DrawPerfAverages draws = PerfDraw.Averages(PerfFrames);
 			Log("perf: frame %.2f ms, waits: fence %.2f acquire %.2f submit %.2f present %.2f, ring peak %.1f MB flushes %u, "
-				"staging peak %.1f MB flushes %u, draws %.0f copied %.2f MB cpu %.3f ms copy %.3f ms, welds %.1f verts %.0f weld %.3f ms%c",
+				"staging peak %.1f MB flushes %u, draws %.0f copied %.2f MB cpu %.3f ms copy %.3f ms tris %.0f pn %.0f, welds %.1f verts %.0f weld %.3f ms%c",
 				PerfInterval / PerfFrames, PerfFence / PerfFrames, PerfAcquire / PerfFrames, PerfSubmit / PerfFrames, PerfPresent / PerfFrames,
 				double(PerfRingPeak) * mb, PerfRingFlushes, double(PerfStagingPeak) * mb, PerfStagingFlushes, draws.Draws, draws.MegaBytes, draws.Ms,
-				draws.CopyMs, draws.Welds, draws.WeldVertices, draws.WeldMs, 10);
+				draws.CopyMs, draws.Triangles, draws.TessDraws, draws.Welds, draws.WeldVertices, draws.WeldMs, 10);
 			PerfDraw.Reset();
 			PerfInterval = PerfFence = PerfAcquire = PerfPresent = PerfSubmit = 0.0;
 			PerfFrames = 0;

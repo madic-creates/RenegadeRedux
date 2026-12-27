@@ -51,12 +51,30 @@ int main()
 	Expect(std::fabs(avg.Welds - 1.5) < 1e-9, "welds per frame");
 	Expect(std::fabs(avg.WeldVertices - 5000.0) < 1e-9, "welded vertices per frame");
 	Expect(std::fabs(avg.WeldMs - 0.3) < 1e-9, "weld ms per frame");
+	// World-pass triangles (input triangles of tessellated draws) and the number of PN-tessellated draws.
+	perf.Add_Triangles(900, false);
+	perf.Add_Triangles(300, true);
+	perf.Add_Triangles(100, true);
+	avg = perf.Averages(2);
+	Expect(std::fabs(avg.Triangles - 650.0) < 1e-9, "triangles per frame");
+	Expect(std::fabs(avg.TessDraws - 1.0) < 1e-9, "tessellated draws per frame");
+	Expect(std::fabs(avg.Draws - 1.5) < 1e-9, "triangles do not count as draws");
 	perf.Reset();
 	avg = perf.Averages(2);
-	Expect(avg.Draws == 0.0 && avg.MegaBytes == 0.0 && avg.Ms == 0.0 && avg.CopyMs == 0.0, "reset");
+	Expect(avg.Draws == 0.0 && avg.MegaBytes == 0.0 && avg.Ms == 0.0 && avg.CopyMs == 0.0 && avg.Triangles == 0.0 && avg.TessDraws == 0.0,
+		"reset");
 	Expect(avg.Welds == 0.0 && avg.WeldVertices == 0.0 && avg.WeldMs == 0.0, "reset welds");
 	avg = perf.Averages(0);
-	Expect(avg.Draws == 0.0 && avg.MegaBytes == 0.0 && avg.Ms == 0.0 && avg.CopyMs == 0.0, "no frames");
+	Expect(avg.Draws == 0.0 && avg.MegaBytes == 0.0 && avg.Ms == 0.0 && avg.CopyMs == 0.0 && avg.Triangles == 0.0 && avg.TessDraws == 0.0,
+		"no frames");
+
+	// Triangles of a draw: lists, strips and fans count their primitives, points and lines none (D3DPRIMITIVETYPE values).
+	Expect(vkrhi::Draw_Triangles(4, 10) == 10, "triangle list");
+	Expect(vkrhi::Draw_Triangles(5, 10) == 10, "triangle strip");
+	Expect(vkrhi::Draw_Triangles(6, 10) == 10, "triangle fan");
+	Expect(vkrhi::Draw_Triangles(1, 10) == 0, "points");
+	Expect(vkrhi::Draw_Triangles(2, 10) == 0, "lines");
+	Expect(vkrhi::Draw_Triangles(3, 10) == 0, "line strip");
 
 	// Memory placement (VkMemoryPropertyFlags / VkMemoryHeapFlags bits).
 	Expect_Text(vkrhi::Memory_Placement(0x1 | 0x2 | 0x4, 0x1), "device-local, host-visible (ReBAR/BAR)");
