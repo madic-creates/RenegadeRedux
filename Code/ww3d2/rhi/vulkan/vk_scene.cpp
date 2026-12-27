@@ -116,7 +116,8 @@ bool Device::Ensure_Scene_Targets(void)
 		SceneColor.Format == color_format;
 	const bool depth_ok = depth == nullptr ||
 		(SceneDepth.Image != VK_NULL_HANDLE && SceneDepth.Width == width && SceneDepth.Height == height && SceneDepth.Format == depth->Format);
-	const bool motion_ok = Rhi_Get_Upscaler() == RhiUpscaler::NONE ||
+	const bool masks = vkrhi::World_Masks_Wanted(Rhi_Get_Upscaler() != RhiUpscaler::NONE, RtEnabled);
+	const bool motion_ok = !masks ||
 		(ObjectMotion.Image != VK_NULL_HANDLE && ObjectMotion.Width == width && ObjectMotion.Height == height);
 	if (color_ok && depth_ok && motion_ok) {
 		return true;
@@ -136,7 +137,7 @@ bool Device::Ensure_Scene_Targets(void)
 		Destroy_Image_Deferred(SceneColor);
 		return false;
 	}
-	if (Rhi_Get_Upscaler() != RhiUpscaler::NONE &&
+	if (masks &&
 		!Create_Image(ObjectMotion, VK_FORMAT_R16G16B16A16_SFLOAT, width, height, 1,
 			VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT)) {
 		Log("Object motion target could not be created%c", 10);

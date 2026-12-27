@@ -1105,10 +1105,12 @@ VkPipeline Device::Get_Pipeline(D3DPRIMITIVETYPE type)
 	desc.ColorFormat = uint32_t(color->Format);
 	desc.DepthFormat = uint32_t(depth ? depth->Format : VK_FORMAT_UNDEFINED);
 	desc.DepthStencil = depth && (depth->Aspect & VK_IMAGE_ASPECT_STENCIL_BIT) ? 1 : 0;
-	const bool object_motion = Object_Motion_Attached();
+	// Without a temporal upscaler (ray tracing on) the motion is not read, but opaque draws still write it: their pipeline
+	// is the one that resets the reactive coverage to 0.
+	const bool object_motion = World_Masks_Attached();
 	const bool writes_motion = object_motion && Writes_Object_Motion();
 	const int reactive = object_motion ? Reactive_Mode() : 0;
-	const bool vertex_motion = object_motion && VertexMotionDraw;
+	const bool vertex_motion = Object_Motion_Attached() && VertexMotionDraw;
 	desc.Flags = (object_motion ? vkrhi::FFP_OBJECT_MOTION : 0) | (writes_motion ? vkrhi::FFP_WRITES_MOTION : 0)
 		| (uint32_t(reactive) << vkrhi::FFP_REACTIVE_SHIFT) | (vertex_motion ? vkrhi::FFP_VERTEX_MOTION : 0)
 		| (PnDraw ? vkrhi::FFP_PN : 0) | (ParticleLitDraw ? vkrhi::FFP_PARTICLE_LIT : 0) | (RockDrawOn ? vkrhi::FFP_ROCK : 0)
@@ -1893,7 +1895,7 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 	if (MotionMoving) {
 		c.motion_delta = Multiply(world, MotionDelta);	// world position * (inverse(T) * T_prev - I)
 	}
-	if (World_Redirect() && Temporal_Active()) {
+	if (World_Masks_Attached() || (World_Redirect() && Temporal_Active())) {
 		static const float reactive_scale = getenv("OPENW3D_REACTIVE_SCALE") ? float(atof(getenv("OPENW3D_REACTIVE_SCALE"))) : 0.9f;
 		c.motion_misc = { float(Reactive_Mode()), reactive_scale, 0.0f, 0.0f };
 	}

@@ -196,6 +196,14 @@ int main()
 		Check(Rt_Gi_Applied(0.1f, -1.0f, 0.1f, 0.0f) == 0.1f * 0.1f, "the bounce dims to the floor, not to black");
 		Check(Rt_Gi_Applied(0.2f, 0.3f, 0.65f, 0.5f) > 0.2f && Rt_Gi_Applied(0.2f, 0.3f, 0.65f, 0.5f) < 0.5f, "a brightening bounce: half of it under half cover");
 	}
+	// The world pass carries the motion and reactive images with a temporal upscaler and, without one, whenever ray tracing
+	// runs: the relight, RT shadows/AO and RT indirect light spare blended smoke by the reactive alpha. With --upscaler none
+	// they had no coverage and the relight brightened blast smoke over a prelit wall into a bright slab (C&C_Field: 130 of 255
+	// against 50 with DLSS). Without an upscaler and without ray tracing nobody reads them.
+	Check(World_Masks_Wanted(true, false), "temporal upscaler: masks");
+	Check(World_Masks_Wanted(true, true), "temporal upscaler and RT: masks");
+	Check(World_Masks_Wanted(false, true), "no upscaler, RT on: masks for the blended coverage");
+	Check(!World_Masks_Wanted(false, false), "no upscaler, no RT: no masks");
 	// Other additive effects (explosions, muzzle flashes): the alpha is raised by the weight instead of lowered. Over a
 	// surface without emissive light (alpha 1) AO spares them exactly as the reactive mask does, a self-lit screen keeps its
 	// share, and the bloom's glow weight (1 - alpha, clamped) never rises.

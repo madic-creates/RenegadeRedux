@@ -313,9 +313,17 @@ void Device::SetWorldCamera(const D3DMATRIX &view, const D3DMATRIX &projection)
 	HaveWorldCamera = true;
 }
 
+// The world pass draws into the motion and reactive images: with a temporal upscaler, and without one while ray tracing runs
+// (its passes read the reactive alpha, the blended coverage; vk_rt_defaults.h World_Masks_Wanted).
+bool Device::World_Masks_Attached(void) const
+{
+	return ObjectMotion.Image != VK_NULL_HANDLE && World_Redirect() && vkrhi::World_Masks_Wanted(Temporal_Active(), RtEnabled);
+}
+
+// ... and the motion in them is read (by the upscaler, the RT accumulation, rock relief): only with a temporal upscaler.
 bool Device::Object_Motion_Attached(void) const
 {
-	return ObjectMotion.Image != VK_NULL_HANDLE && World_Redirect() && Temporal_Active();
+	return World_Masks_Attached() && Temporal_Active();
 }
 
 // Opaque, depth-writing world draws define the visible surface and write its object motion.

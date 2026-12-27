@@ -138,6 +138,14 @@ inline float Ao_Overlay_Alpha(float alpha_under, float weight)
 	return alpha_under * (1.0f - weight);
 }
 
+// The world pass's motion and reactive images (vk_scene.cpp, Device::World_Masks_Attached): the upscalers need both; ray
+// tracing needs the reactive alpha (the coverage below) also without an upscaler, or the relight, RT shadows/AO and RT
+// indirect light take blended smoke for the wall behind it (--upscaler none: a bright slab over a prelit building).
+inline bool World_Masks_Wanted(bool upscaler, bool rt_enabled)
+{
+	return upscaler || rt_enabled;
+}
+
 // RT relighting, shadows and AO and blended things in front (glass, smoke, glows; rt_relight_finish.glsl, rt_composite.comp):
 // the reactive image's alpha holds
 // their coverage, each blended draw adding its alpha over what is there (ONE, ONE_MINUS_SRC_ALPHA, vk_draw.cpp), opaque draws

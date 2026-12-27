@@ -2790,7 +2790,8 @@ void Device::Rt_Dispatch(VkCommandBuffer cmd, VkPipeline pipeline, const void *c
 	as_info.accelerationStructureCount = 1;
 	as_info.pAccelerationStructures = &frame.Tlas;
 	const VkDescriptorImageInfo grass_info = { PointClamp, (GrassHeightFrame == FrameNumber && GrassHeight.View != VK_NULL_HANDLE ? GrassHeight : DummyTexture).View, VK_IMAGE_LAYOUT_GENERAL };
-	const VkDescriptorImageInfo reactive_info = { PointClamp, (Temporal_Active() && Reactive.View != VK_NULL_HANDLE && Reactive.WrittenByGpu ? Reactive : DummyTexture).View, VK_IMAGE_LAYOUT_GENERAL };
+	// The reactive image is there with a temporal upscaler and, for this coverage, with ray tracing on (World_Masks_Wanted).
+	const VkDescriptorImageInfo reactive_info = { PointClamp, (vkrhi::World_Masks_Wanted(Temporal_Active(), RtEnabled) && Reactive.View != VK_NULL_HANDLE && Reactive.WrittenByGpu ? Reactive : DummyTexture).View, VK_IMAGE_LAYOUT_GENERAL };
 	// OPENW3D_RT_ACCUMULATE_MOTION=0: rt_accumulate reprojects with the camera only (comparison).
 	static const bool motion_off = getenv("OPENW3D_RT_ACCUMULATE_MOTION") != nullptr && atoi(getenv("OPENW3D_RT_ACCUMULATE_MOTION")) == 0;
 	const bool motion = !motion_off && Object_Motion_Attached() && ObjectMotion.WrittenByGpu;

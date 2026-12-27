@@ -1169,7 +1169,7 @@ void Device::Begin_Rendering(void)
 	// World pass with a temporal upscaler: second attachment for per-object motion.
 	VkRenderingAttachmentInfo attachments[3] = { color_attachment, { VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO },
 		{ VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO } };
-	const bool object_motion = Object_Motion_Attached();
+	const bool object_motion = World_Masks_Attached();		// (motion and reactive images)
 	if (object_motion) {
 		Init_Layout(cmd, ObjectMotion);
 		attachments[1].imageView = ObjectMotion.AttachmentView;
