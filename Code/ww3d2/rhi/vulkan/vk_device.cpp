@@ -481,6 +481,10 @@ bool Device::Create_Device_Objects(void)
 	features.features.tessellationShader = TessellationOn ? VK_TRUE : VK_FALSE;
 	Log("Tessellation shaders: %s%c", TessellationOn ? "on" : (supported.tessellationShader ? "off (OPENW3D_NO_TESSELLATION)" : "off (not supported by the GPU)"), 10);
 	features.features.shaderInt16 = supported.shaderInt16;	// used by FSR's shaders
+	// Indirect draws of many cells in one call (procedural scatter, vk_scatter.cpp); without them it draws cell by cell.
+	MultiDrawIndirect = supported.multiDrawIndirect && supported.drawIndirectFirstInstance;
+	features.features.multiDrawIndirect = MultiDrawIndirect ? VK_TRUE : VK_FALSE;
+	features.features.drawIndirectFirstInstance = MultiDrawIndirect ? VK_TRUE : VK_FALSE;
 
 	std::vector<const char *> extensions = { VK_KHR_SWAPCHAIN_EXTENSION_NAME, VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME };
 

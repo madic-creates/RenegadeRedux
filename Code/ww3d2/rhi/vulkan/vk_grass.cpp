@@ -50,6 +50,8 @@
 #include "tiberium_frag.h"
 #include "tibmist_vert.h"
 #include "tibmist_frag.h"
+#include "scatter_vert.h"
+#include "scatter_frag.h"
 
 #include <algorithm>
 #include <array>
@@ -229,6 +231,17 @@ void Draw_Triangle(const uint8_t *vertices, const uint8_t *indices, bool wide, u
 
 }
 
+void Grass_Triangle(const uint8_t *vertices, const uint8_t *indices, bool wide, uint32_t stride, uint32_t count, uint32_t min_index,
+	const D3DMATRIX &w, uint32_t triangle, float out[9], const uint8_t *vertex_of[3])
+{
+	Draw_Triangle(vertices, indices, wide, stride, count, min_index, w, triangle, out, vertex_of);
+}
+
+bool Grass_Covered(const float *t, const float *point)
+{
+	return Covered(t, point);
+}
+
 bool Device::Create_Grass_Resources(void)
 {
 	GrassOn = Rhi_Get_Enhancement(RhiEnhancement::GRASS);
@@ -303,6 +316,7 @@ bool Device::Create_Grass_Resources(void)
 	memcpy(mapped, indices.data(), indices.size() * sizeof(uint16_t));
 	vmaFlushAllocation(Allocator, GrassIndicesAllocation, 0, VK_WHOLE_SIZE);
 	Log("Grass: on (%.1f tufts per square metre, up to %.0f m)%c", GrassDensity, GrassDistance, 10);
+	Create_Scatter();
 	return true;
 }
 
@@ -339,6 +353,7 @@ void Device::Grass_Clear(void)
 	GrassTufts = 0;
 	GrassPartialTufts = 0;
 	Tib_Clear();
+	Scatter_Clear();
 }
 
 void Device::LevelChanged(void)
@@ -365,6 +380,7 @@ void Device::Destroy_Grass_Resources(void)
 		}
 	}
 	GrassPatches.clear();
+	Destroy_Scatter();
 	Grass_Clear();
 	if (GrassHeight.Image) {
 		if (GrassHeight.View) vkDestroyImageView(Dev, GrassHeight.View, nullptr);
@@ -1233,11 +1249,11 @@ VkResult Device::Build_Grass_Pipeline(const std::vector<uint32_t> &params, VkPip
 	const bool motion = params[7] != 0;
 	VkShaderModule modules[2] = {};
 	VkShaderModuleCreateInfo module_info = { VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO };
-	module_info.codeSize = kind == 2 ? sizeof(tibmist_vert_spv) : kind == 1 ? sizeof(tiberium_vert_spv) : sizeof(grass_vert_spv);
-	module_info.pCode = kind == 2 ? tibmist_vert_spv : kind == 1 ? tiberium_vert_spv : grass_vert_spv;
+	module_info.codeSize = kind == 3 ? sizeof(scatter_vert_spv) : kind == 2 ? sizeof(tibmist_vert_spv) : kind == 1 ? sizeof(tiberium_vert_spv) : sizeof(grass_vert_spv);
+	module_info.pCode = kind == 3 ? scatter_vert_spv : kind == 2 ? tibmist_vert_spv : kind == 1 ? tiberium_vert_spv : grass_vert_spv;
 	vkCreateShaderModule(Dev, &module_info, nullptr, &modules[0]);
-	module_info.codeSize = kind == 2 ? sizeof(tibmist_frag_spv) : kind == 1 ? sizeof(tiberium_frag_spv) : sizeof(grass_frag_spv);
-	module_info.pCode = kind == 2 ? tibmist_frag_spv : kind == 1 ? tiberium_frag_spv : grass_frag_spv;
+	module_info.codeSize = kind == 3 ? sizeof(scatter_frag_spv) : kind == 2 ? sizeof(tibmist_frag_spv) : kind == 1 ? sizeof(tiberium_frag_spv) : sizeof(grass_frag_spv);
+	module_info.pCode = kind == 3 ? scatter_frag_spv : kind == 2 ? tibmist_frag_spv : kind == 1 ? tiberium_frag_spv : grass_frag_spv;
 	vkCreateShaderModule(Dev, &module_info, nullptr, &modules[1]);
 	VkPipelineShaderStageCreateInfo stages[2] = {};
 	stages[0] = { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, modules[0], "main", nullptr };
@@ -1362,6 +1378,7 @@ void Device::Grass_Draw(void)
 			surface->second.push_back(i);
 		} else if (!draw.Blend && GrassSeen.insert(draw.Key).second && ++GrassPlaces[draw.Shape] <= 64) {
 			Grass_Add_Cover(draw);		// (something seen at ever new places moves: a lift, a door)
+			Scatter_Add_Walls(draw);
 		}
 	}
 	struct Visible { GrassPatch *Patch; const GrassDraw *Draw; };
@@ -1430,7 +1447,8 @@ void Device::Grass_Draw(void)
 			visible.push_back({ &clusters->second, nullptr });
 		}
 	}
-	if (visible.empty()) {
+	const bool scatter = Scatter_Plant();
+	if (visible.empty() && !scatter) {
 		GrassDraws.clear();
 		return;
 	}
@@ -1452,11 +1470,15 @@ void Device::Grass_Draw(void)
 			mist_pipeline = Grass_Pipeline(2);
 		}
 	}
+	const VkPipeline scatter_pipeline = scatter && GrassHeight.Image != VK_NULL_HANDLE ? Grass_Pipeline(3) : VK_NULL_HANDLE;
 	VkDeviceSize frame_offset = 0;
-	uint8_t *frame_ptr = pipelines[0] != VK_NULL_HANDLE || pipelines[1] != VK_NULL_HANDLE ?
+	uint8_t *frame_ptr = pipelines[0] != VK_NULL_HANDLE || pipelines[1] != VK_NULL_HANDLE || scatter_pipeline != VK_NULL_HANDLE ?
 		Allocate_Ring(sizeof(GrassFrame), UniformAlignment, frame_offset) : nullptr;
 	VkDeviceSize shard_frame_offset = 0;
 	uint8_t *shard_frame_ptr = frame_ptr != nullptr ? Allocate_Ring(sizeof(GrassFrame), UniformAlignment, shard_frame_offset) : nullptr;
+	VkDeviceSize scatter_frame_offset = 0;
+	uint8_t *scatter_frame_ptr = shard_frame_ptr != nullptr && scatter_pipeline != VK_NULL_HANDLE ?
+		Allocate_Ring(sizeof(GrassFrame), UniformAlignment, scatter_frame_offset) : nullptr;
 	if (shard_frame_ptr == nullptr) {
 		GrassDraws.clear();
 		return;
@@ -1493,6 +1515,11 @@ void Device::Grass_Draw(void)
 	memcpy(frame_ptr, &frame, sizeof(frame));
 	frame.previous[3] = ShardDistance;
 	memcpy(shard_frame_ptr, &frame, sizeof(frame));
+	if (scatter_frame_ptr != nullptr) {
+		frame.previous[2] = 60.0f;		// vk_scatter.cpp SCATTER_DISTANCE, SCATTER_FULL
+		frame.previous[3] = 18.0f;
+		memcpy(scatter_frame_ptr, &frame, sizeof(frame));
+	}
 	Tib_Add_Lights(eye);
 
 	static const bool log_grass = getenv("OPENW3D_GRASS_LOG") != nullptr;
@@ -1519,6 +1546,7 @@ void Device::Grass_Draw(void)
 		vkCmdResetQueryPool(cmd, GrassQueries, 2 * FrameIndex, 2);
 		vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, GrassQueries, 2 * FrameIndex);
 	}
+	Scatter_Before_Pass(cmd);
 	Init_Layout(cmd, GrassHeight);
 	VkRenderingAttachmentInfo attachments[4] = {};
 	const VkImageView views[4] = { SceneColor.AttachmentView, GrassHeight.AttachmentView, ObjectMotion.AttachmentView, Reactive.AttachmentView };
@@ -1616,6 +1644,9 @@ void Device::Grass_Draw(void)
 			drawn += count;
 			triangles += cell_triangles;
 		}
+	}
+	if (scatter_frame_ptr != nullptr) {
+		Scatter_Draw(cmd, scatter_pipeline, scatter_frame_offset, sizeof(GrassFrame), eye, v, proj);
 	}
 	// Mist and sparkles over the tiberium, in front of everything opaque.
 	if (mist_pipeline != VK_NULL_HANDLE) {

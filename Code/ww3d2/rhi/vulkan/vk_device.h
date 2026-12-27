@@ -57,8 +57,15 @@ static_assert(sizeof(RtPassConstants) == 128, "push constant budget");
 
 class Texture;
 struct RockState;		// vk_rocks.cpp
+struct ScatterState;	// vk_scatter.cpp
+struct ScatterSurface;
+struct ScatterItem;
 struct RockKind { bool Rock = false; float Bedded = 0.0f, Depth = 0.0f, Snow = 0.0f; };	// what a picture of rock shows (by its name)
 bool Rock_Kind(const std::string &name, RockKind &kind);
+// A static level draw's triangle in world space, and whether a point lies just below a triangle (vk_grass.cpp).
+void Grass_Triangle(const uint8_t *vertices, const uint8_t *indices, bool wide, uint32_t stride, uint32_t count, uint32_t min_index,
+	const D3DMATRIX &w, uint32_t triangle, float out[9], const uint8_t *vertex_of[3]);
+bool Grass_Covered(const float *t, const float *point);
 struct RockDrawData { float Params[2][4] = {}; };		// rock.glsl fall[0], fall[1]
 
 // Moves a new image from UNDEFINED to GENERAL (once).
@@ -1129,6 +1136,19 @@ private:
 	bool Grass_Plant(GrassPatch &patch, const GrassDraw &draw, const std::vector<const GrassDraw *> &later);
 	void Grass_Cover_Patch(GrassPatch &patch, const float *p);
 	void Grass_Draw(void);
+	// Procedural scatter (vk_scatter.cpp; geometry probe, OPENW3D_GEO_SCATTER=1, off by default; needs grass on).
+	ScatterState *Scatter = nullptr;
+	static_assert(FRAME_COUNT == 2, "ScatterState::QueryWritten");
+	bool MultiDrawIndirect = false;		// multiDrawIndirect and drawIndirectFirstInstance enabled
+	void Create_Scatter(void);
+	void Destroy_Scatter(void);
+	void Scatter_Clear(void);
+	void Scatter_Add_Walls(const GrassDraw &draw);
+	bool Scatter_Plant_Surface(ScatterSurface &surface, const GrassDraw &draw);
+	void Scatter_Store(std::vector<ScatterItem> &items, uint32_t random);
+	bool Scatter_Plant(void);
+	void Scatter_Before_Pass(VkCommandBuffer cmd);
+	void Scatter_Draw(VkCommandBuffer cmd, VkPipeline pipeline, VkDeviceSize frame_offset, VkDeviceSize frame_size, const float eye[3], const D3DMATRIX &v, const D3DMATRIX &proj);
 
 	// Traces: tracks, footprints, scorch marks, bullet holes (vk_traces.cpp; the "Bump maps" option, OPENW3D_TRACES).
 	bool HasTraces(void) const override { return TracesOn; }
@@ -1144,7 +1164,7 @@ private:
 	GpuImage *Traces_Trample(void);		// grass pressed flat by tracks and feet (grass.vert); nullptr: none
 	VkPipeline Trace_Pipeline(bool embers);
 
-	VkPipeline Grass_Pipeline(int kind);		// 0 grass, 1 tiberium, 2 its mist
+	VkPipeline Grass_Pipeline(int kind);		// 0 grass, 1 tiberium, 2 its mist, 3 scatter (vk_scatter.cpp)
 	// Dynamic lights (vk_dynlight.cpp, --dynamic-lights / OPENW3D_DYNAMIC_LIGHTS): muzzle flashes, explosions.
 	VkPipeline RtDynLightPipeline = VK_NULL_HANDLE;
 	bool DynamicLightsOn = false;
