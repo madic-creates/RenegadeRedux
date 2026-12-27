@@ -29,7 +29,8 @@ Skipped meshes (reason in report.json, bytes left unchanged): any collision flag
 hit tests stay as they are; with --split-collision such a mesh is kept hidden and gets a render-only copy instead),
 meshes the engine sorts with --skip-blended (first pass blends without alpha test, or a static sort level: reason
 "blended"; make() always uses it, docs/BENCHMARK.md "Where the 48 ms went") unless at most half of their triangles
-blend (blended_share: tyres with a blended hub decal are subdivided),
+blend (blended_share: tyres with a blended hub decal are subdivided; their blended triangles are split only along
+edges they share with opaque ones, so a separate hub decal keeps its few triangles and the depth sort stays short),
 skins whose hierarchy is not found or that use weighted influences (skins are subdivided in the bind pose; only
 edges whose ends follow the same bone are split, since a new vertex can follow one bone only and would stretch an
 edge between two bones in motion: docs/BENCHMARK.md "Subdivided skins"; --no-skins leaves every skin as it is,
@@ -274,7 +275,8 @@ def lone_folds(pos, nrm, tris, crease_deg, ratio=0.5, flat_deg=1.0):
     return np.array(out, np.int64).reshape(-1, 2)
 
 
-def subdivide(pos, nrm, tris, crease_deg, vert_avg=(), vert_first=(), normal_only=True, hard=None, split_ids=None):
+def subdivide(pos, nrm, tris, crease_deg, vert_avg=(), vert_first=(), normal_only=True, hard=None, split_ids=None,
+              keep=None):
     """One Loop level. normal_only: a vertex only moves along its surface normal (the welded vertex's area-weighted
     face normal; an edge point along the mean of its ends'), so flat regions keep their vertices exactly where the
     texture maps them and only curved parts round; full Loop also slides vertices along the surface while UVs are
@@ -282,7 +284,10 @@ def subdivide(pos, nrm, tris, crease_deg, vert_avg=(), vert_first=(), normal_onl
     averaged / take an endpoint's value at new edge vertices; hard: (k,2) vertex pairs of edges that are creases
     in any case (lone_folds). split_ids: per-vertex ids (a skin's bones); when given, only edges whose ends have
     the same id (on every copy of the welded edge) get a new vertex, and triangles with one or two split edges
-    become two or three (no T-junctions). Returns pos, nrm, tris, vert_avg, vert_first, hard of the result (hard:
+    become two or three (no T-junctions). keep: per-triangle bools (a sorted mesh's blended triangles); an edge
+    whose every copy belongs to a kept triangle gets no new vertex, so kept triangles are only split along edges they
+    share with other triangles (both conditions apply when split_ids is given too). Returns pos, nrm, tris,
+    vert_avg, vert_first, hard of the result (hard:
     the halves of the input's split hard edges, the unsplit ones as they are) and parent, the input triangle of
     each child triangle (children of one triangle are consecutive; with every edge split 4i..4i+3)."""
     n, t = len(pos), len(tris)
@@ -329,11 +334,16 @@ def subdivide(pos, nrm, tris, crease_deg, vert_avg=(), vert_first=(), normal_onl
         en /= np.maximum(np.linalg.norm(en, axis=1, keepdims=True), 1e-30)
         mid = ends / 2
         edge_pt = mid + ((edge_pt - mid) * en).sum(1, keepdims=True) * en
-    # Edges that get a new vertex: all, or with split_ids only welded edges whose every copy joins equal ids.
+    # Edges that get a new vertex: all, or with split_ids only welded edges whose every copy joins equal ids, and
+    # with keep only those that touch a triangle that is not kept.
     split_w = np.ones(ne, bool)
     if split_ids is not None:
         split_ids = np.asarray(split_ids)
         np.logical_and.at(split_w, wid, split_ids[a] == split_ids[b])
+    if keep is not None:
+        touch = np.zeros(ne, bool)
+        np.logical_or.at(touch, wid, ~np.asarray(keep, bool)[e["face"]])
+        split_w &= touch
     # New vertices: one per split unwelded edge (UV seams and smoothing groups keep their own copies).
     ukey = np.stack([np.minimum(a, b), np.maximum(a, b)], 1)
     uedges, ufirst, uid = np.unique(ukey, axis=0, return_index=True, return_inverse=True)
@@ -460,23 +470,32 @@ def _check_supported(root, nv, nt, skin=False):
 MAX_BLENDED_SHARE = 0.5
 
 
-def blended_share(root):
-    """Share of the triangles the engine draws sorted (MeshModelClass::read_shader_ids: a shader of the first pass
-    blends, i.e. its destination blend is not ZERO, without alpha test). 0 when the mesh is not sorted at all; 1 with a
-    static sort level in the header, which sorts the whole mesh. Sorted meshes go through SortingRendererClass."""
-    hdr = next((n for n in root.kids if n.typ == HEADER3), None)
-    if hdr is not None and len(hdr.data) >= HEADER_SORT_LEVEL + 4 and struct.unpack_from('<i', hdr.data, HEADER_SORT_LEVEL)[0] != 0:
-        return 1.0
+def blended_tris(root):
+    """Per-triangle bools: the triangles the engine draws sorted (MeshModelClass::read_shader_ids: a shader of the
+    first pass blends, i.e. its destination blend is not ZERO, without alpha test). All True with a static sort level
+    in the header, which sorts the whole mesh. Sorted triangles go through SortingRendererClass."""
+    hdr = next(n for n in root.kids if n.typ == HEADER3).data
+    nt, = struct.unpack_from('<I', hdr, 40)
+    if len(hdr) >= HEADER_SORT_LEVEL + 4 and struct.unpack_from('<i', hdr, HEADER_SORT_LEVEL)[0] != 0:
+        return np.ones(nt, bool)
     sh = next((n for n in root.kids if n.typ == SHADERS), None)
     first = next(_passes(root.kids), None)
     if sh is None or first is None:
-        return 0.0
+        return np.zeros(nt, bool)
     ids = next((n for n in first.kids if n.typ == SHADER_IDS), None)
     ids = np.frombuffer(ids.data, '<u4') if ids is not None else np.zeros(1, np.uint32)
     count = len(sh.data) // SHADER_SIZE
     blends = np.array([sh.data[i * SHADER_SIZE + SHADER_DEST_BLEND] != 0 and sh.data[i * SHADER_SIZE + SHADER_ALPHA_TEST] == 0
                        for i in range(count)] + [False], bool)
-    return float(blends[np.minimum(ids, count)].mean()) if len(ids) else 0.0
+    b = blends[np.minimum(ids, count)]
+    return np.resize(b, nt) if len(b) == 1 else b
+
+
+def blended_share(root):
+    """Share of the triangles the engine draws sorted (blended_tris): 0 when the mesh is not sorted at all, 1 with a
+    static sort level."""
+    b = blended_tris(root)
+    return float(b.mean()) if len(b) else 0.0
 
 
 def subdivide_mesh(raw, levels, crease_deg, max_tris, normal_only=True, fold_ratio=0.5, bones=None, skins=True,
@@ -502,8 +521,13 @@ def subdivide_mesh(raw, levels, crease_deg, max_tris, normal_only=True, fold_rat
         return skip("levels 0")
     if m["attr"] & FLAG_COLLISION_MASK:
         return skip(f"collision flags 0x{m['attr'] & FLAG_COLLISION_MASK:X}")
-    if skip_blended and blended_share(root) > MAX_BLENDED_SHARE:
-        return skip("blended")
+    keep = None
+    if skip_blended:
+        keep = blended_tris(root)
+        if len(keep) and keep.mean() > MAX_BLENDED_SHARE:
+            return skip("blended")
+        if len(keep) != nt or not keep.any():
+            keep = None
     geo = m["attr"] & FLAG_GEOMETRY_MASK
     skin = geo == GEOMETRY_SKIN
     if geo != 0 and not skin:
@@ -568,7 +592,7 @@ def subdivide_mesh(raw, levels, crease_deg, max_tris, normal_only=True, fold_rat
     for _ in range(levels):
         ids = np.ascontiguousarray(first[-1]).view('<u2')[:, 0] if skin else None
         pos, nrm, tris, avg, first, hard, parent = subdivide(pos, nrm, tris, crease_deg, avg, first, normal_only,
-                                                             hard, ids)
+                                                             hard, ids, None if keep is None else keep[orig])
         orig = orig[parent]
     nrm = smooth_normals(pos, nrm, tris)
     model = pos.astype(np.float32)      # the header's box and sphere: model space (the bind pose for a skin)

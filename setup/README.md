@@ -19,7 +19,7 @@ a Renegade installation or of its archives.
   the game loads (game option Smooth vehicles, on by default, does nothing without the files). No GPU needed; on the
   reference PC level 1 takes about 3 s and 44 MB (401 files), level 2 about 6 s and 118 MB. Collision and hit meshes stay
   byte for byte (kept hidden, with a render-only copy); meshes the engine sorts (blended) whose blended part is more than half
-  of the mesh (decals, glass) and the skins of `dsp_*` files are left as they are; tyres with a blended hub decal are subdivided. Each file is written under a temporary name and renamed; files in `meshes/` that no `meshes.json` of the
+  of the mesh (decals, glass) and the skins of `dsp_*` files are left as they are; tyres with a blended hub decal are subdivided (the decal's own triangles are split only where they meet the tread). Each file is written under a temporary name and renamed; files in `meshes/` that no `meshes.json` of the
   generator listed are never touched, and the uninstaller removes only the listed ones. Without the HD textures the setup runs
   `make_hd.py --game <folder> --no-textures --meshes n`.
 

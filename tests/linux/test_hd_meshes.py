@@ -459,6 +459,18 @@ class SubdivProbeTests(unittest.TestCase):
         self.assertIn(frozenset((0, 2)), hs)
         self.assertEqual(len(hs), 3)
         self.assertNotIn(frozenset((2, 4)), hs)
+        # keep: triangles whose own edges are not split; an edge shared with a triangle that is not kept still is.
+        keep = np.zeros(len(tris), bool)
+        keep[:3] = True                              # (0,2,4), (0,2,5), (0,3,4): only 0-2 and 0-4 join kept ones
+        p3, _, t3, _, _, _, parent3 = self.sp.subdivide(pos, nrm, tris, 80, keep=keep)
+        self.assertEqual(np.bincount(parent3, minlength=len(tris)).tolist(), [2, 3, 3, 4, 4, 4, 4, 4])
+        pid = self.sp._weld(p3)
+        e = np.sort(np.stack([pid[t3].reshape(-1), pid[t3[:, [1, 2, 0]]].reshape(-1)], 1), 1)
+        _, count = np.unique(e, axis=0, return_counts=True)
+        self.assertTrue((count == 2).all())
+        # With split_ids too, an edge needs both: ids 2 on x > 0 keep every edge to vertex 0 unsplit.
+        _, _, t5, _, _, _, parent5 = self.sp.subdivide(pos, nrm, tris, 80, split_ids=ids, keep=keep)
+        self.assertEqual(np.bincount(parent5, minlength=len(tris))[:3].tolist(), [2, 2, 2])
         # All split (no ids): children 4i..4i+3 as before.
         _, _, t4, _, _, _, parent4 = self.sp.subdivide(pos, nrm, tris, 80)
         self.assertEqual(parent4.tolist(), np.repeat(np.arange(len(tris)), 4).tolist())
@@ -693,10 +705,24 @@ class HDMeshesTests(unittest.TestCase):
         raw = mesh_bytes("TYRE", pos, nrm, tris, shaders=[bytes(16), ALPHA_BLEND], shader_ids=ids)
         out, info = self.hm.process_w3d(raw, levels=1, crease_deg=35, skip_blended=True)
         self.assertIsNone(info["TYRE"]["skipped"])
-        self.assertEqual(info["TYRE"]["tris_out"], 32)
+        # Its blended triangles are not split among themselves (td-9497d7): edges 0-2 and 0-4 join only blended
+        # triangles and stay; the blended triangles along the opaque ones become two or three (no T-junctions).
+        self.assertEqual(info["TYRE"]["tris_out"], 5 * 4 + 2 + 3 + 3)
         m = self.hm.read_mesh(out)
         sid = next(n for n in next(self.hm._passes(m["node"].kids)).kids if n.typ == 0x3A)
-        self.assertEqual(int((np.frombuffer(sid.data, '<u4') == 1).sum()), 12)
+        self.assertEqual(int((np.frombuffer(sid.data, '<u4') == 1).sum()), 8)
+        # A hub decal that is its own piece of geometry (the buggy's and Nod truck's tyres) stays as it is at every
+        # level: the mask follows the triangles from level to level.
+        dpos = np.vstack([pos, [[1.1, -0.2, -0.2], [1.1, 0.2, -0.2], [1.1, 0.2, 0.2], [1.1, -0.2, 0.2]]])
+        dtris = np.vstack([tris, [[6, 7, 8], [6, 8, 9]]])
+        dnrm = np.vstack([nrm, np.tile([1.0, 0, 0], (4, 1))])
+        raw = mesh_bytes("TYRE", dpos, dnrm, dtris, shaders=[bytes(16), ALPHA_BLEND], shader_ids=[0] * 8 + [1, 1])
+        out, info = self.hm.process_w3d(raw, levels=2, crease_deg=35, skip_blended=True)
+        self.assertEqual(info["TYRE"]["tris_out"], 8 * 16 + 2)
+        m = self.hm.read_mesh(out)
+        sid = np.frombuffer(next(n for n in next(self.hm._passes(m["node"].kids)).kids if n.typ == 0x3A).data, '<u4')
+        self.assertEqual(int((sid == 1).sum()), 2)
+        np.testing.assert_allclose(m["pos"][m["tris"][sid == 1]].reshape(-1, 3)[:, 0], 1.1, atol=1e-6)
         # Mostly blended (more than half of the triangles): left as it is, like a fully blended decal or glass.
         raw = mesh_bytes("GUN", pos, nrm, tris, shaders=[bytes(16), ALPHA_BLEND], shader_ids=[1, 1, 1, 1, 1, 0, 0, 0])
         out, info = self.hm.process_w3d(raw, levels=1, crease_deg=35, skip_blended=True)
