@@ -25,7 +25,8 @@ Per level each triangle becomes four (Loop subdivision):
 Skipped meshes (reason in report.json, bytes left unchanged): any collision flag in the mesh header (collision and
 hit tests stay as they are; with --split-collision such a mesh is kept hidden and gets a render-only copy instead),
 skins whose hierarchy is not found or that use weighted influences (skins are subdivided in the bind pose; each
-new vertex follows the bone of one end of its edge), non-normal geometry types (camera aligned, boxes), chunks this probe does not understand, and meshes whose
+new vertex follows the bone of one end of its edge, so two-bone edges stretch in motion: docs/BENCHMARK.md
+"Subdivided skins"; --no-skins leaves every skin as it is), non-normal geometry types (camera aligned, boxes), chunks this probe does not understand, and meshes whose
 triangle count would exceed --max-tris. A file in which no mesh changed is not written.
 """
 import argparse
