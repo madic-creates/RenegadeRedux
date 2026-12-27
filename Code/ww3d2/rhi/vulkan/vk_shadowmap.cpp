@@ -386,6 +386,7 @@ VkPipeline Device::Shadow_Pipeline(uint32_t stride, uint32_t uv_offset)
 		return found->second;
 	}
 	VkPipeline pipeline = VK_NULL_HANDLE;
+	Await_Prebuild({ "shadow", params });
 	if (Build_Shadow_Pipeline(params, PipelineCache, true, &pipeline) != VK_SUCCESS) {
 		Log("Sun shadow maps: caster pipeline failed (stride %u, uv %u)%c", stride, uv_offset, 10);
 		pipeline = VK_NULL_HANDLE;

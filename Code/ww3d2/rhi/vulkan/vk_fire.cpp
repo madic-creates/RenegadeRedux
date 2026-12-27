@@ -276,6 +276,7 @@ VkPipeline Device::Fire_Spark_Pipeline(void)
 		return found->second;
 	}
 	VkPipeline pipeline = VK_NULL_HANDLE;
+	Await_Prebuild({ "fire", params });
 	if (Build_Fire_Spark_Pipeline(params, PipelineCache, true, &pipeline) != VK_SUCCESS) {
 		Log("Fire: spark pipeline creation failed%c", 10);
 		pipeline = VK_NULL_HANDLE;

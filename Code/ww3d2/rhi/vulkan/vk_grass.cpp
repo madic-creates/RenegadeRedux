@@ -1207,6 +1207,7 @@ VkPipeline Device::Grass_Pipeline(int kind)
 		return found->second;
 	}
 	VkPipeline pipeline = VK_NULL_HANDLE;
+	Await_Prebuild({ "grass", params });
 	if (Build_Grass_Pipeline(params, PipelineCache, true, &pipeline) != VK_SUCCESS) {
 		Log("Grass: pipeline creation failed%c", 10);
 		pipeline = VK_NULL_HANDLE;

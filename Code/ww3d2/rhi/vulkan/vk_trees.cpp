@@ -1053,6 +1053,7 @@ VkPipeline Device::Tree_Pipeline(bool motion)
 		return found->second;
 	}
 	VkPipeline pipeline = VK_NULL_HANDLE;
+	Await_Prebuild({ "trees", params });
 	if (Build_Tree_Pipeline(params, PipelineCache, true, &pipeline) != VK_SUCCESS) {
 		Log("Trees: pipeline creation failed%c", 10);
 		pipeline = VK_NULL_HANDLE;

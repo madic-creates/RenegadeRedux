@@ -326,6 +326,7 @@ VkPipeline Device::Trace_Pipeline(bool embers)
 		return found->second;
 	}
 	VkPipeline pipeline = VK_NULL_HANDLE;
+	Await_Prebuild({ "traces", params });
 	if (Build_Trace_Pipeline(params, PipelineCache, true, &pipeline) != VK_SUCCESS) {
 		Log("Traces: pipeline creation failed%c", 10);
 		pipeline = VK_NULL_HANDLE;

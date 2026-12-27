@@ -26,6 +26,7 @@
 #include "vk_detail.h"
 #include "vk_water_raster.h"
 #include "vk_pipeline_manifest.h"
+#include "vk_prebuild_claims.h"
 #include "vk_background_job.h"
 #include "vk_rt_defaults.h"
 #include "vk_filmic.h"
@@ -1464,6 +1465,11 @@ private:
 	std::vector<std::thread> PrebuildThreads;
 	std::vector<vkrhi::PipelineManifestEntry> PrebuildList;
 	std::atomic<unsigned> PrebuildNext{ 0 }, PrebuildBuilt{ 0 }, PrebuildFailed{ 0 }, PrebuildRunning{ 0 };
+	vkrhi::PrebuildClaims PrebuildClaimed;		// per entry of PrebuildList: pending, a worker's, done or the draw path's
+	unsigned PrebuildDrawWaits = 0, PrebuildDrawTaken = 0;	// render thread only
+	bool PrebuildDrawWait = true;		// OPENW3D_PIPELINE_PREBUILD_WAIT=0: draws compile on their own, as before
+	double PrebuildDrawWaitMs = 0.0;
+	void Await_Prebuild(const vkrhi::PipelineManifestEntry &entry);	// before a draw path build: see vk_prebuild_claims.h
 	std::atomic<bool> PrebuildCancel{ false };
 	std::atomic<uint64_t> PrebuildCpuUs{ 0 };
 	std::chrono::steady_clock::time_point PrebuildStart;

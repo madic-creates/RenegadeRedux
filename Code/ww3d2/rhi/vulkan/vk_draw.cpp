@@ -485,6 +485,12 @@ static bool Pipeline_Prebuild_Enabled(void)
 	return value == nullptr || atoi(value) != 0;
 }
 
+static bool Pipeline_Prebuild_Wait_Enabled(void)
+{
+	const char *value = getenv("OPENW3D_PIPELINE_PREBUILD_WAIT");
+	return value == nullptr || atoi(value) != 0;
+}
+
 // The default manifest shipped in the game folder (setup/installer/files): what capture runs of every map with the
 // default settings built, so the first session after install prebuilds too. OPENW3D_PIPELINE_MANIFEST_SHIPPED=<file>
 // (test switch) reads another file instead.
@@ -607,14 +613,20 @@ void Device::Wait_Pipeline_Save(void)
 void Device::Start_Pipeline_Prebuild(void)
 {
 	PrebuildList.clear();
+	PrebuildClaimed.Reset(PrebuildList);
+	PrebuildDrawWait = Pipeline_Prebuild_Wait_Enabled();
 	if (!Pipeline_Prebuild_Enabled()) {
 		return;
 	}
 	size_t level_entries = 0;
 	PrebuildList = vkrhi::Prebuild_Entries(Manifest, ShippedManifest, PrebuildLevel.c_str(), &level_entries);
 	if (PrebuildList.empty() || PipelineCache == VK_NULL_HANDLE) {
+		PrebuildList.clear();
 		return;
 	}
+	PrebuildClaimed.Reset(PrebuildList);
+	PrebuildDrawWaits = PrebuildDrawTaken = 0;
+	PrebuildDrawWaitMs = 0.0;
 	const unsigned hc = std::thread::hardware_concurrency();
 	unsigned count = hc > 2 ? hc - 2 : 1;		// leave the loader and the main thread a core each
 	count = std::min(count, 4u);
@@ -638,6 +650,9 @@ void Device::Prebuild_Worker(void)
 		if (index >= PrebuildList.size() || PrebuildCancel) {
 			break;
 		}
+		if (!PrebuildClaimed.Claim_For_Worker(index)) {
+			continue;		// the draw path got to it first and builds it itself
+		}
 		const auto start = std::chrono::steady_clock::now();
 		VkPipeline pipeline = VK_NULL_HANDLE;
 		if (Build_Manifest_Pipeline(PrebuildList[index], &pipeline) == VK_SUCCESS && pipeline != VK_NULL_HANDLE) {
@@ -646,9 +661,30 @@ void Device::Prebuild_Worker(void)
 		} else {
 			++PrebuildFailed;		// unknown kind, or its shader or layout is off this session
 		}
+		PrebuildClaimed.Finish(index);		// (after the destroy: the pipeline is in PipelineCache by now)
 		PrebuildCpuUs += uint64_t(std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count());
 	}
 	--PrebuildRunning;
+}
+
+// A draw is about to build the pipeline 'entry' describes. If a prebuild worker is compiling it right now, waiting for
+// it costs the rest of that compile instead of a second full one on the render thread; the build then hits the cache.
+void Device::Await_Prebuild(const vkrhi::PipelineManifestEntry &entry)
+{
+	if (!PrebuildDrawWait) {
+		return;
+	}
+	const auto start = std::chrono::steady_clock::now();
+	const vkrhi::PrebuildClaims::Outcome outcome = PrebuildClaimed.Await(entry);
+	if (outcome == vkrhi::PrebuildClaims::WAITED) {
+		const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+		++PrebuildDrawWaits;
+		PrebuildDrawWaitMs += ms;
+		Log("Pipeline prebuild: draw waited %.1f ms for a worker's %s pipeline (frame %llu)%c", ms, entry.Kind.c_str(),
+			(unsigned long long)FrameNumber, 10);
+	} else if (outcome == vkrhi::PrebuildClaims::TAKEN) {
+		++PrebuildDrawTaken;
+	}
 }
 
 void Device::Finish_Pipeline_Prebuild(bool wait)
@@ -663,10 +699,11 @@ void Device::Finish_Pipeline_Prebuild(bool wait)
 		thread.join();
 	}
 	PrebuildThreads.clear();
-	Log("Pipeline prebuild: %u built, %u skipped in %.1f ms (%.1f ms on the workers, frame %llu)%s%c",
+	Log("Pipeline prebuild: %u built, %u skipped in %.1f ms (%.1f ms on the workers, frame %llu)%s; draws waited for %u (%.1f ms), built %u the workers had not reached%c",
 		PrebuildBuilt.load(), PrebuildFailed.load(),
 		std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - PrebuildStart).count(),
-		PrebuildCpuUs.load() / 1000.0, (unsigned long long)FrameNumber, PrebuildCancel ? ", cancelled" : "", 10);
+		PrebuildCpuUs.load() / 1000.0, (unsigned long long)FrameNumber, PrebuildCancel ? ", cancelled" : "",
+		PrebuildDrawWaits, PrebuildDrawWaitMs, PrebuildDrawTaken, 10);
 	// Save if the workers compiled anything new, so the next session starts warm even if it never draws these.
 	size_t size = 0;
 	if (!PrebuildCancel && PrebuildBuilt != 0 && vkGetPipelineCacheData(Dev, PipelineCache, &size, nullptr) == VK_SUCCESS
@@ -995,6 +1032,8 @@ VkPipeline Device::Get_Pipeline(D3DPRIMITIVETYPE type)
 		return found->second;
 	}
 
+	const vkrhi::PipelineManifestEntry entry = vkrhi::Ffp_Manifest_Entry(desc);
+	Await_Prebuild(entry);
 	VkPipeline pipeline = VK_NULL_HANDLE;
 	// (No pipeline cache with statistics: a cached pipeline need not carry them.)
 	VkResult build_result = Build_Ffp_Pipeline(desc, PipelineStats ? VK_NULL_HANDLE : PipelineCache,
@@ -1005,7 +1044,7 @@ VkPipeline Device::Get_Pipeline(D3DPRIMITIVETYPE type)
 		if (PipelineStats) {
 			Log_Fragment_Statistics(pipeline, RockDrawOn ? "rock" : (lean ? "ffp lean" : "ffp"), object_motion, blend);
 		}
-		Note_Manifest_Entry(vkrhi::Ffp_Manifest_Entry(desc));
+		Note_Manifest_Entry(entry);
 	}
 	Pipelines.emplace(key, pipeline);
 	if (ParticleLitDraw) {
