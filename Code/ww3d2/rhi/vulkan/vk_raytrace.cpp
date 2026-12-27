@@ -41,6 +41,7 @@
 */
 
 #include "vk_device.h"
+#include "vk_clouds.h"
 #include "vk_rt_blas_batch.h"
 #include "vk_rt_instance.h"
 #include "vk_rt_exposure.h"
@@ -1159,6 +1160,12 @@ bool Device::Rt_Scene_Wanted(void) const
 		return true;
 	}
 	if (!RtSmokeParticles.empty()) {
+		return true;
+	}
+	// Cloud shadows and wet ground trace too (rt_weather.comp): without this they vanish on frames with nothing else.
+	float shadow = 0.0f, wetness = 0.0f;
+	Weather_Strengths(shadow, wetness);
+	if (Weather_Pass_Draws(shadow, wetness)) {
 		return true;
 	}
 	// Fire sparks keep simulating (and mask the upscaler) for a while after a blast.

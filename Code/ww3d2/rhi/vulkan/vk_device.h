@@ -1181,6 +1181,7 @@ private:
 	int Weather_Sky_Draw(const Texture *texture);
 	bool Sun_Disc_Hdr(void) const;
 	void Weather_Sky_Constants(int kind, const float eye[3], float fall[12], float toward[4], float away[4], float clear[8]) const;
+	void Weather_Strengths(float &shadow, float &wetness) const;
 	void Rt_Weather_Pass(VkCommandBuffer cmd);
 	// Waterfalls (vk_water.cpp): what the sheet's shading, its mist and its foam need to know of a mesh.
 	static const unsigned FALL_LINES = 5;

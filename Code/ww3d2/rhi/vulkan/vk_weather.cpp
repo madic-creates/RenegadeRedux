@@ -385,29 +385,33 @@ void Device::Weather_Sky_Constants(int kind, const float eye[3], float fall[12],
 }
 
 /*
+** How strong this frame's cloud shadows and wet ground are (vk_clouds.h); both 0 when the weather pass can't draw.
+** The pass and the RT idle skip (Rt_Scene_Wanted) ask the same question.
+*/
+void Device::Weather_Strengths(float &shadow, float &wetness) const
+{
+	shadow = 0.0f;
+	wetness = 0.0f;
+	if (WeatherPipeline == VK_NULL_HANDLE || !WeatherValid) {
+		return;
+	}
+	static const float strength = getenv("OPENW3D_CLOUD_SHADOWS") ? std::min(std::max(float(atof(getenv("OPENW3D_CLOUD_SHADOWS"))), 0.0f), 1.0f) : 0.62f;
+	const float sun_luma = 0.299f * SunColor[0] + 0.587f * SunColor[1] + 0.114f * SunColor[2];
+	shadow = Cloud_Shadow_Strength(CloudsOn, SunValid, CloudNoise.View != VK_NULL_HANDLE, strength, Weather.cloud_cover, Weather.night, sun_luma);
+	wetness = Ground_Wetness(WetOn, Weather.wetness);
+}
+
+/*
 ** Cloud shadows and wet ground, on the world image after its lighting.
 */
 void Device::Rt_Weather_Pass(VkCommandBuffer cmd)
 {
-	if (WeatherPipeline == VK_NULL_HANDLE || !WeatherValid) {
-		return;
-	}
 	static const int debug = getenv("OPENW3D_WEATHER_DEBUG") ? atoi(getenv("OPENW3D_WEATHER_DEBUG")) : 0;
 	auto luma = [](const float c[3]) { return 0.299f * c[0] + 0.587f * c[1] + 0.114f * c[2]; };
-	auto ramp = [](float low, float high, float x) {
-		const float t = std::min(std::max((x - low) / (high - low), 0.0f), 1.0f);
-		return t * t * (3.0f - 2.0f * t);
-	};
-	// Few clouds: clear shadows. A closed cover lets only diffuse light through, and by night there is little to take away.
-	static const float strength = getenv("OPENW3D_CLOUD_SHADOWS") ? std::min(std::max(float(atof(getenv("OPENW3D_CLOUD_SHADOWS"))), 0.0f), 1.0f) : 0.62f;
-	float shadow = 0.0f;
-	if (CloudsOn && SunValid && CloudNoise.View != VK_NULL_HANDLE) {
-		shadow = strength * ramp(0.0f, 0.12f, Weather.cloud_cover) * (1.0f - 0.72f * ramp(0.45f, 0.95f, Weather.cloud_cover)) * (Weather.night ? 0.35f : 1.0f) *
-			ramp(0.05f, 0.25f, luma(SunColor));
-	}
-	const float wetness = WetOn ? std::min(std::max(Weather.wetness, 0.0f), 1.0f) : 0.0f;
+	float shadow = 0.0f, wetness = 0.0f;
+	Weather_Strengths(shadow, wetness);
 	RtPassConstants constants;
-	if ((shadow <= 0.0f && wetness <= 0.0f) || !Rt_Ensure_Image(RtOutput) || !Rt_Constants(constants)) {
+	if (!Weather_Pass_Draws(shadow, wetness) || !Rt_Ensure_Image(RtOutput) || !Rt_Constants(constants)) {
 		return;
 	}
 	constants.eye[3] = Temporal_Active() ? float(RtFrameCounter & 1023) : 0.0f;

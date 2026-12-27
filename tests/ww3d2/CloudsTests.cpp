@@ -95,6 +95,28 @@ int main()
 	Check(Cloud_Cover(0.6f, true) < 0.6f, "night: sparser");
 	Check(Cloud_Cover(0.0f, true) == 0.0f, "night: no cloud stays no cloud");
 
+	// Strength of the RT weather pass (rt_weather.comp): cloud shadows on the ground and wet ground. With the RT idle skip,
+	// a frame keeps its RT scene exactly when this pass draws something (Rt_Scene_Wanted), else they would vanish on frames
+	// without other ray traced work.
+	const float shadow_day = Cloud_Shadow_Strength(true, true, true, 0.62f, 0.4f, false, 0.8f);
+	Check(shadow_day > 0.0f, "cloudy day: cloud shadows");
+	Check(Cloud_Shadow_Strength(false, true, true, 0.62f, 0.4f, false, 0.8f) == 0.0f, "clouds off: no shadows");
+	Check(Cloud_Shadow_Strength(true, false, true, 0.62f, 0.4f, false, 0.8f) == 0.0f, "no sun: no shadows");
+	Check(Cloud_Shadow_Strength(true, true, false, 0.62f, 0.4f, false, 0.8f) == 0.0f, "no noise picture: no shadows");
+	Check(Cloud_Shadow_Strength(true, true, true, 0.62f, 0.0f, false, 0.8f) == 0.0f, "clear sky: no shadows");
+	Check(Cloud_Shadow_Strength(true, true, true, 0.0f, 0.4f, false, 0.8f) == 0.0f, "strength 0: no shadows");
+	Check(Cloud_Shadow_Strength(true, true, true, 0.62f, 0.4f, false, 0.0f) == 0.0f, "black sun: no shadows");
+	const float shadow_night = Cloud_Shadow_Strength(true, true, true, 0.62f, 0.4f, true, 0.8f);
+	Check(shadow_night > 0.0f && shadow_night < shadow_day, "night: weaker shadows");
+	Check(Cloud_Shadow_Strength(true, true, true, 0.62f, 1.0f, false, 0.8f) < shadow_day, "closed cover: weaker shadows");
+	Check(Ground_Wetness(true, 0.5f) == 0.5f, "wet ground: the level's wetness");
+	Check(Ground_Wetness(true, 3.0f) == 1.0f, "wetness clamped to 1");
+	Check(Ground_Wetness(true, -1.0f) == 0.0f, "wetness clamped to 0");
+	Check(Ground_Wetness(false, 0.5f) == 0.0f, "wet ground off: dry");
+	Check(Weather_Pass_Draws(shadow_day, 0.0f), "shadows alone: the weather pass draws");
+	Check(Weather_Pass_Draws(0.0f, 0.5f), "wet ground alone: the weather pass draws");
+	Check(!Weather_Pass_Draws(0.0f, 0.0f), "neither: the weather pass draws nothing");
+
 	if (Failures == 0) {
 		std::cout << "All clouds tests passed\n";
 	}

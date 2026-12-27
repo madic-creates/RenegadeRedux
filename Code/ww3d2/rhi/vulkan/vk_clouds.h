@@ -102,4 +102,28 @@ constexpr float Cloud_Cover(float cover, bool night)
 	return night ? cover * CLOUD_NIGHT_COVER : cover;
 }
 
+// Darkening of the cloud shadows on the ground (rt_weather.comp). clouds_on: the clouds option; sun: the level has a sun;
+// noise: the cloud noise picture exists; strength: OPENW3D_CLOUD_SHADOWS (0.62 by default); cover: the weather's cloud
+// cover; sun_luma: brightness of the sun's colour. Few clouds: clear shadows. A closed cover lets only diffuse light
+// through, and by night there is little to take away.
+constexpr float Cloud_Shadow_Strength(bool clouds_on, bool sun, bool noise, float strength, float cover, bool night, float sun_luma)
+{
+	return clouds_on && sun && noise
+		? strength * Cloud_Smoothstep(0.0f, 0.12f, cover) * (1.0f - 0.72f * Cloud_Smoothstep(0.45f, 0.95f, cover)) * (night ? 0.35f : 1.0f) *
+			Cloud_Smoothstep(0.05f, 0.25f, sun_luma)
+		: 0.0f;
+}
+
+// Wet ground (rt_weather.comp): the weather's wetness, 0..1, with the option on.
+constexpr float Ground_Wetness(bool wet_on, float wetness)
+{
+	return wet_on ? std::min(std::max(wetness, 0.0f), 1.0f) : 0.0f;
+}
+
+// The weather pass draws something. With the RT idle skip (Rt_Scene_Wanted) the frame then needs its RT scene.
+constexpr bool Weather_Pass_Draws(float shadow, float wetness)
+{
+	return shadow > 0.0f || wetness > 0.0f;
+}
+
 } // namespace vkrhi
