@@ -263,7 +263,7 @@ Visual (UI). Screenshots of the tabs and the messages into `~/renegade-captures/
 - [ ] **Step 2: Test gate.** Expected: pass.
 - [ ] **Step 3: By-hand check in the main menu** (driven through `OPENW3D_OPTIONS_TAB` and `OPENW3D_CAPTURE_MENU_KEY` or a manual run): change HDR and Grass, press Back: one "Applying graphics settings..." frame, no restart box, the new look in the next frames, INI updated. Change Reflex: restart box appears.
 - [ ] **Step 4: Mid-match**: in a skirmish/single-player level open the options from the pause menu, toggle `Volumetric smoke` and `RT GI`, close: applied, no restart box.
-- [ ] **Step 5: Multiplayer**: local LAN game with two clients (or a client against the dedicated server under Proton if that is how the repo tests MP; see `docs/BENCHMARK.md` / `nettest.cpp`): toggle HDR on one client mid-match; the other client and the server see nothing, the connection survives the hitch, the toggled client renders the new setting.
+- [x] **Step 5: Multiplayer**: local LAN game with two clients (or a client against the dedicated server under Proton if that is how the repo tests MP; see `docs/BENCHMARK.md` / `nettest.cpp`): toggle HDR on one client mid-match; the other client and the server see nothing, the connection survives the hitch, the toggled client renders the new setting.
 - [ ] **Step 6: Failure message**: `OPENW3D_TEST_FAIL_GROUP=volumetric` (Task 4), turn on volumetric fog, close: message "Could not turn on: Volumetric fog. It stays off.", fog off, INI says on.
 - [ ] **Step 7: Commit** `git commit -m "Options: graphics settings apply on closing the options, restart note only where needed"`
 
