@@ -51,6 +51,33 @@ What the game looks like today against the visual target of `docs/specs/visual-u
 - `islands/islands_beach_n.tga` and `field/field_distance_haze.tga` look down from 25 m, above the playable height, so they show flat, untextured sand and a flat dark plane that players never see that way. Kept (they are the bench views), but not used as evidence for material findings.
 - `effects` frames are not repeatable (BENCHMARK.md); effects findings are by eye.
 
+### Status after phase 2 (2026-12-27)
+
+Judged by eye on the side-by-sides of `vu_base_rt` against `td-839446_vu_final` (code defaults, `--visual-defaults`, build `b25ad93d`) and `vu_base_nort` against `td-839446_vu_final_nort` (`OPENW3D_RT=0`), in `~/renegade-captures/td-839446/final/{rt,nort}/`; numbers in `docs/BENCHMARK.md`, "Visual upgrade result (2026-12-27)". Every one of the 45 baseline views changed over noise.
+
+1. Fixed by VU-02 (RT) and VU-07 (non-RT): long sunset shadows of the refinery, the weapons factory and the rocks across the grass (`islands_nod_ref`, `islands_wf_exterior`), on both paths.
+2. Fixed by VU-01/VU-01b (RT) and VU-08 (non-RT): wall bases, corners and ceilings darken (`int_barracks_e`, `islands_shadow_wall`, `field_shadow_wall`).
+3. Partly, by VU-06: the barracks floor is lit from the doorway and the hall reads less flat (`int_barracks_e`, `int_barracks_door_in`); the ceiling lights and screens still light little around them.
+4. Fixed by VU-05: far rocks and the sea horizon fade into haze (`islands_distance_haze`, `islands_beach_n`), on both paths.
+5. Fixed by VU-03: sunlit clouds with structure on Islands, faint clouds on the Field night sky (`islands_sky_sun`, `field_sky`), on both paths.
+6. Open: no light shafts in the snow cave or at Field's lamps (`snow_overhang_light`). Only VU-04 (volumetric fog) gives them, and it stays an option, off by default.
+7. Partly, by VU-06 and VU-18: the night is darker and cooler with deeper blacks, but the street lamps still throw no pool of light on the ground (`field_sky`, `field_gdi_ref_sun`).
+8. Fixed by VU-09 (RT) and VU-12 (non-RT): reflections of rocks and sky, a foam line along the beach, a less saturated sea (`islands_shore_water`).
+9. Partly, by VU-10: the material response is on, but in the test views the metal hardly catches the low sun (`islands_wf_exterior`, `islands_gdi_ref`); the difference between concrete and painted panels is small.
+10. Fixed by VU-11: gravel, rock, sand and ice have crisp detail up close (`field_ground_closeup`, `snow_ground_closeup`, `islands_cliff_rock`).
+11. Partly, by VU-11 and VU-18: ice shows cracks and a cooler blue in the shade (`snow_ground_closeup`); no sparkle, packed snow and ice walls still look alike.
+12. Fixed by VU-02 and VU-01 (shadows and AO on the grass); without RT by VU-07 and VU-08.
+13. Not judged in this pass (the `rain` entry is newer than the baseline set, so there is no baseline to compare with).
+14. Fixed by VU-14 and VU-19: the first frames show an orange core with structure instead of a white disc (`effects/seq_000` to `seq_005`).
+15. Partly, by VU-13: blasts brighten the gravel around them, but the scene around them is darker overall in the new grade; effects frames are not repeatable, so this is by eye only.
+16. Partly, by VU-15 and VU-16: debris chunks fly out of the blasts (`effects/seq_007`); the smoke column is hard to judge in the eight frames of the set.
+17. Partly, by VU-17: smoke sprites are lit by the sun without RT (judged in VU-17's own captures, `~/renegade-captures/td-aac485/`); there are still no volumes or dynamic lights without RT.
+18. Not judged in this pass (the `firing` entry is newer than the baseline set).
+19. Fixed by VU-18/VU-18b: less saturated grass and interiors, filmic contrast, deeper night blacks on every map.
+20. Fixed by VU-19: no white-out of the fire core (finding 14); lamps glow about as before.
+21. Open by default, by design: VU-20 (vignette, grain) is built but off by default (user decision); no lens response to the sun.
+22. Unchanged (already fine as options).
+
 ## Existing features
 
 State in the player's INI, which the baseline uses. "Default" is the code default when nothing is set (RHI_DESIGN), in brackets where the INI differs.
