@@ -128,6 +128,47 @@ int main()
 		Check("whole corners", tris[0].tri.i == 7 && tris[0].tri.k == 9 && tris[1].tri.j == 1);
 	}
 
+	// Which meshes skip the depth sort: no blending (or one that replaces the colour), depth written, a less(-or-equal)
+	// depth test. Their pixels do not depend on the drawing order.
+	{
+		Check("opaque skips the sort", Sorting_Order_Independent(true, true, true));
+		Check("blended is sorted", !Sorting_Order_Independent(false, true, true));
+		Check("no depth write is sorted", !Sorting_Order_Independent(true, false, true));
+		Check("other depth test is sorted", !Sorting_Order_Independent(true, true, false));
+	}
+
+	// Order of the pool's triangles: those of order-independent meshes first, by mesh and in their own order (one draw
+	// each), then the rest, which are depth sorted. Triangles arrive grouped by mesh in mesh order.
+	{
+		const unsigned int node_of[7] = { 0, 0, 1, 1, 1, 2, 3 };
+		const bool independent[4] = { false, true, false, true };
+		std::vector<unsigned int> order;
+		const unsigned int hoisted = Sorting_Hoist_Order(node_of, 7, independent, order);
+		const std::vector<unsigned int> want = { 2, 3, 4, 6, 0, 1, 5 };
+		Check("hoisted count", hoisted == 4);
+		Check("hoisted order", order == want);
+
+		// The builder then gives each hoisted mesh one run with its vertices, ahead of the sorted runs.
+		std::vector<Entry> tris = {
+			{ { 0, 1, 2 }, 1 }, { { 2, 1, 3 }, 1 }, { { 3, 4, 0 }, 1 },
+			{ { 0, 1, 2 }, 3 },
+			{ { 5, 6, 7 }, 0 }, { { 0, 1, 2 }, 2 }, { { 7, 6, 8 }, 0 },
+		};
+		const unsigned int counts[4] = { 9, 5, 3, 3 };
+		SortingRunBuilder b;
+		b.Build(tris.data(), unsigned(tris.size()), counts, 4, true);
+		Check("hoisted runs", b.Runs.size() == 5 && b.Runs[0].Node == 1 && b.Runs[0].TriCount == 3 && b.Runs[0].VertexCount == 5 &&
+			b.Runs[1].Node == 3 && b.Runs[1].StartTri == 3 && b.Runs[1].TriCount == 1);
+	}
+
+	// Nothing order-independent: the order is unchanged.
+	{
+		const unsigned int node_of[3] = { 0, 1, 1 };
+		const bool independent[2] = { false, false };
+		std::vector<unsigned int> order;
+		Check("none hoisted", Sorting_Hoist_Order(node_of, 3, independent, order) == 0 && order == std::vector<unsigned int>({ 0, 1, 2 }));
+	}
+
 	if (Failures == 0) {
 		std::cout << "sorting run tests passed\n";
 	}

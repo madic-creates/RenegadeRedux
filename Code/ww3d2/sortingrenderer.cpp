@@ -421,6 +421,10 @@ static SortingNodeStruct* overlapping_nodes[MAX_OVERLAPPING_NODES];
 static const VertexFormatXYZNDUV2* node_src_verts[MAX_OVERLAPPING_NODES];
 static unsigned node_vertex_counts[MAX_OVERLAPPING_NODES];
 static SortingRunBuilder run_builder;
+// Meshes drawn ahead of the depth sort (sortingrun.h), and the drawing order with their depths.
+static bool node_order_independent[MAX_OVERLAPPING_NODES];
+static std::vector<unsigned int> hoist_order;
+static std::vector<float> hoist_z;
 
 // ----------------------------------------------------------------------------
 
@@ -568,12 +572,29 @@ void SortingRendererClass::Flush_Sorting_Pool()
 		}
 	}
 
+	// Meshes whose pixels do not depend on the drawing order (opaque polygons or passes of a sorted mesh) are drawn first,
+	// one draw each; only the rest is depth sorted (sortingrun.h). OPENW3D_SORT_HOIST=0 sorts them all (the behaviour
+	// before 2026-12-27, for comparisons).
+	static const bool hoist=getenv("OPENW3D_SORT_HOIST")==nullptr || atoi(getenv("OPENW3D_SORT_HOIST"))!=0;
+	for (node_id=0;node_id<overlapping_node_count;++node_id) {
+		const ShaderClass& shader=overlapping_nodes[node_id]->sorting_state.shader;
+		const ShaderClass::DepthCompareType compare=shader.Get_Depth_Compare();
+		node_order_independent[node_id]=hoist && Sorting_Order_Independent(
+			shader.Get_Src_Blend_Func()==ShaderClass::SRCBLEND_ONE && shader.Get_Dst_Blend_Func()==ShaderClass::DSTBLEND_ZERO,
+			shader.Get_Depth_Mask()==ShaderClass::DEPTH_WRITE_ENABLE,
+			compare==ShaderClass::PASS_LESS || compare==ShaderClass::PASS_LEQUAL);
+	}
+	const unsigned hoisted=Sorting_Hoist_Order(node_id_array_ptr,overlapping_polygon_count,node_order_independent,hoist_order);
+
 	TempIndexStruct* tis=Get_Temp_Index_Array(overlapping_polygon_count);
+	hoist_z.resize(overlapping_polygon_count);
 	unsigned a;
 	for (a=0;a<overlapping_polygon_count;++a) {
-		tis[a]=TempIndexStruct(polygon_idx_array[a],static_cast<unsigned int>(node_id_array_ptr[a]));
+		const unsigned int t=hoist_order[a];
+		tis[a]=TempIndexStruct(polygon_idx_array[t],static_cast<unsigned int>(node_id_array_ptr[t]));
+		hoist_z[a]=polygon_z_array_ptr[t];
 	}
-	Sort<TempIndexStruct,float>(tis,polygon_z_array_ptr,overlapping_polygon_count);
+	Sort<TempIndexStruct,float>(tis+hoisted,hoist_z.data()+hoisted,static_cast<int>(overlapping_polygon_count-hoisted));
 
 	// Runs of one mesh's triangles, each with a block of just its vertices (sortingrun.h).
 	// OPENW3D_SORT_RUN_RANGE=0 lays out every mesh's whole range and draws each run with it (the behaviour before

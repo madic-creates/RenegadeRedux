@@ -26,11 +26,42 @@
 ** which the backend copies per draw (35 MB a frame with the level 2 subdivided vehicles), and the smallest to largest
 ** index of a run is not much better: a subdivided mesh appends its new vertices at the end. So the dynamic vertex
 ** buffer is laid out per run instead: each run gets a block of just the vertices it uses, each once.
+**
+** Not every mesh of the pool needs the sort: a sorted mesh can have opaque polygons (the buggy's tyre beside its blended
+** hub decal) or opaque passes, and those runs were still split at every switch. Drawn without blending, writing depth
+** with a less(-or-equal) test, a triangle's pixels do not depend on when it is drawn, so those meshes are drawn first,
+** one draw each, and only the rest is depth sorted. That also spares the ray tracing scene, which builds a BLAS for every
+** opaque draw of the dynamic vertex buffer.
 */
 
 #pragma once
 
 #include <vector>
+
+// Whether a mesh of the pool may skip the depth sort: its colour replaces what is there (no blending), it writes depth and
+// its depth test is less or less-or-equal.
+inline bool Sorting_Order_Independent(bool replaces_color, bool writes_depth, bool depth_less)
+{
+	return replaces_color && writes_depth && depth_less;
+}
+
+// The pool's triangles (node_of[t]: mesh of triangle t, grouped by mesh in mesh order) in drawing order: order[] lists
+// first the triangles of order-independent meshes, in their own order, then the rest, which are to be depth sorted.
+// Returns the count of the first part.
+inline unsigned int Sorting_Hoist_Order(const unsigned int *node_of, unsigned int count, const bool *order_independent,
+	std::vector<unsigned int> &order)
+{
+	order.resize(count);
+	unsigned int hoisted = 0;
+	for (unsigned int t = 0; t < count; ++t) {
+		hoisted += order_independent[node_of[t]] ? 1u : 0u;
+	}
+	unsigned int front = 0, back = hoisted;
+	for (unsigned int t = 0; t < count; ++t) {
+		order[order_independent[node_of[t]] ? front++ : back++] = t;
+	}
+	return hoisted;
+}
 
 struct SortingRun
 {
