@@ -174,6 +174,7 @@ def play_stats(rows, skip: int = 60) -> dict:
 _PERF_RE = re.compile(r"^perf: frame ([\d.]+) ms, waits: fence ([\d.]+)")
 _RING_RE = re.compile(r", ring peak ([\d.]+) MB flushes (\d+), staging peak ([\d.]+) MB flushes (\d+)")
 _DRAWS_RE = re.compile(r", draws ([\d.]+) copied ([\d.]+) MB cpu ([\d.]+) ms(?: copy ([\d.]+) ms)?")
+_WELD_RE = re.compile(r", welds ([\d.]+) verts ([\d.]+) weld ([\d.]+) ms")
 _RT_RE = re.compile(r"^RT profile \(ms\): (.*) \((\d+x\d+)\)\s*$")
 _WORLD_RE = re.compile(r"^World pass targets: (\d+x\d+) \(render scale ([\d.]+) of (\d+x\d+)\)")
 _SWAP_RE = re.compile(r"^Swapchain (\d+x\d+)")
@@ -194,10 +195,10 @@ def parse_vulkan_log(text: str) -> dict:
     uncapped) and are dropped; a log without that line keeps all of them. The frame ring / staging columns
     (peak MB, mid-frame flushes) are taken over all remaining lines: a flush at level start counts too. The draw
     columns (draws per frame, MB copied into the ring per frame, CPU ms in DrawIndexedPrimitive per frame and the part
-    of it spent in the copies) average
-    over the last two thirds like the frame time.
+    of it spent in the copies) and the weld columns (smooth silhouette welded-normal rebuilds per frame, vertices
+    welded per frame, their CPU ms per frame) average over the last two thirds like the frame time.
     """
-    perf, rt, ring, draws = [], [], [], []
+    perf, rt, ring, draws, welds = [], [], [], [], []
     world = swap = rt_res = None
     for line in text.splitlines():
         m = _PERF_RE.match(line)
@@ -210,6 +211,9 @@ def parse_vulkan_log(text: str) -> dict:
             if d:
                 draws.append((float(d.group(1)), float(d.group(2)), float(d.group(3)),
                               float(d.group(4)) if d.group(4) is not None else None))
+            w = _WELD_RE.search(line)
+            if w:
+                welds.append((float(w.group(1)), float(w.group(2)), float(w.group(3))))
             continue
         m = _RT_RE.match(line)
         if m:
@@ -229,6 +233,7 @@ def parse_vulkan_log(text: str) -> dict:
                 perf.clear()
                 ring.clear()
                 draws.clear()
+                welds.clear()
             world = m
             continue
         m = _SWAP_RE.match(line)
@@ -238,6 +243,7 @@ def parse_vulkan_log(text: str) -> dict:
     perf = _last_two_thirds(perf)
     rt = _last_two_thirds(rt)
     draws = _last_two_thirds(draws)
+    welds = _last_two_thirds(welds)
     passes: dict[str, list[float]] = {}
     totals = []
     for sample in rt:
@@ -258,6 +264,9 @@ def parse_vulkan_log(text: str) -> dict:
         "copied_mb_per_frame": _mean([d[1] for d in draws]),
         "draw_cpu_ms": _mean([d[2] for d in draws]),
         "draw_copy_ms": _mean([d[3] for d in draws if d[3] is not None]),
+        "welds_per_frame": _mean([w[0] for w in welds]),
+        "weld_vertices_per_frame": _mean([w[1] for w in welds]),
+        "weld_ms": _mean([w[2] for w in welds]),
         "rt_samples": len(rt),
         "rt_total_ms": _mean(totals),
         "rt_passes": {name: _mean(values) for name, values in sorted(passes.items())},
@@ -423,7 +432,8 @@ def format_compare(a: dict, b: dict) -> str:
     lines.append(_row("fence wait ms", va.get("fence_ms"), vb.get("fence_ms")))
     lines.append(_row("RT total ms", va.get("rt_total_ms"), vb.get("rt_total_ms")))
     for label, key in (("draws/frame", "draws_per_frame"), ("copied MB/frame", "copied_mb_per_frame"), ("CPU in draws ms", "draw_cpu_ms"),
-                       ("CPU in copies ms", "draw_copy_ms")):
+                       ("CPU in copies ms", "draw_copy_ms"), ("weld rebuilds/frame", "welds_per_frame"),
+                       ("welded verts/frame", "weld_vertices_per_frame"), ("CPU in welds ms", "weld_ms")):
         if va.get(key) is not None or vb.get(key) is not None:
             lines.append(_row(label, va.get(key), vb.get(key)))
     ra, rb = va.get("rt_passes") or {}, vb.get("rt_passes") or {}
@@ -1173,6 +1183,9 @@ def print_bench(summary: dict):
         print(f"  draws {v['draws_per_frame']:.0f}/frame, copied {v['copied_mb_per_frame']:.2f} MB/frame, "
               f"CPU in draws {v['draw_cpu_ms']:.3f} ms/frame"
               + (f" (copies {v['draw_copy_ms']:.3f})" if v.get("draw_copy_ms") is not None else ""))
+    if v.get("welds_per_frame") is not None:
+        print(f"  smooth silhouette welds {v['welds_per_frame']:.1f}/frame, {v['weld_vertices_per_frame']:.0f} vertices/frame, "
+              f"CPU {v['weld_ms']:.3f} ms/frame")
     if v["rt_passes"]:
         print("  RT passes: " + ", ".join(f"{k} {val:.2f}" for k, val in v["rt_passes"].items() if val >= 0.005))
     if p["focus_lost"]:

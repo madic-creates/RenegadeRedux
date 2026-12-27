@@ -18,7 +18,7 @@
 
 /*
 ** Draw-path counters for the OPENW3D_PERF_LOG line (draws that copy into the frame ring, bytes copied, CPU time
-** in DrawIndexedPrimitive and the part of it spent in the copies) and the description of where the frame rings and
+** in DrawIndexedPrimitive, the part of it spent in the copies, and the smooth silhouette weld rebuilds) and the description of where the frame rings and
 ** staging buffers were placed. Header-only and free of Vulkan headers (the flag bits are the VkMemoryPropertyFlagBits /
 ** VkMemoryHeapFlagBits values), so it is testable without the renderer (tests/ww3d2/DrawPerfTests.cpp).
 */
@@ -36,6 +36,9 @@ struct DrawPerfAverages
 	double MegaBytes;	// per frame (MiB)
 	double Ms;			// per frame
 	double CopyMs;		// per frame, the part of Ms spent copying vertices, indices, motion and normals into the ring
+	double Welds;		// per frame, smooth silhouette welded-normal rebuilds (Get_Welded_Normals)
+	double WeldVertices;	// per frame, vertices those rebuilds welded
+	double WeldMs;		// per frame, CPU time of those rebuilds (part of Ms)
 };
 
 struct DrawPerf
@@ -44,19 +47,26 @@ struct DrawPerf
 	uint64_t Bytes = 0;
 	double Ms = 0.0;
 	double CopyMs = 0.0;
+	unsigned Welds = 0;
+	uint64_t WeldVertices = 0;
+	double WeldMs = 0.0;
 
 	void Add_Draw(uint64_t bytes) { ++Draws; Bytes += bytes; }
 	void Add_Time(double ms) { Ms += ms; }
 	void Add_Copy_Time(double ms) { CopyMs += ms; }
-	void Reset(void) { Draws = 0; Bytes = 0; Ms = 0.0; CopyMs = 0.0; }
+	void Add_Weld(uint64_t vertices, double ms) { ++Welds; WeldVertices += vertices; WeldMs += ms; }
+	void Reset(void) { Draws = 0; Bytes = 0; Ms = 0.0; CopyMs = 0.0; Welds = 0; WeldVertices = 0; WeldMs = 0.0; }
 	DrawPerfAverages Averages(unsigned frames) const
 	{
-		DrawPerfAverages avg = { 0.0, 0.0, 0.0, 0.0 };
+		DrawPerfAverages avg = { 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 };
 		if (frames != 0) {
 			avg.Draws = double(Draws) / frames;
 			avg.MegaBytes = double(Bytes) / (1024.0 * 1024.0) / frames;
 			avg.Ms = Ms / frames;
 			avg.CopyMs = CopyMs / frames;
+			avg.Welds = double(Welds) / frames;
+			avg.WeldVertices = double(WeldVertices) / frames;
+			avg.WeldMs = WeldMs / frames;
 		}
 		return avg;
 	}

@@ -43,9 +43,18 @@ int main()
 	Expect(std::fabs(avg.MegaBytes - (4000.0 + double(2u << 20)) / 2.0 / (1024.0 * 1024.0)) < 1e-9, "MB per frame");
 	Expect(std::fabs(avg.Ms - 1.0) < 1e-9, "ms per frame");
 	Expect(std::fabs(avg.CopyMs - 0.125) < 1e-9, "copy ms per frame");
+	// Smooth silhouettes: welded-normal rebuilds (count, vertices welded, CPU time) per frame.
+	perf.Add_Weld(5000, 0.2);
+	perf.Add_Weld(3000, 0.1);
+	perf.Add_Weld(2000, 0.3);
+	avg = perf.Averages(2);
+	Expect(std::fabs(avg.Welds - 1.5) < 1e-9, "welds per frame");
+	Expect(std::fabs(avg.WeldVertices - 5000.0) < 1e-9, "welded vertices per frame");
+	Expect(std::fabs(avg.WeldMs - 0.3) < 1e-9, "weld ms per frame");
 	perf.Reset();
 	avg = perf.Averages(2);
 	Expect(avg.Draws == 0.0 && avg.MegaBytes == 0.0 && avg.Ms == 0.0 && avg.CopyMs == 0.0, "reset");
+	Expect(avg.Welds == 0.0 && avg.WeldVertices == 0.0 && avg.WeldMs == 0.0, "reset welds");
 	avg = perf.Averages(0);
 	Expect(avg.Draws == 0.0 && avg.MegaBytes == 0.0 && avg.Ms == 0.0 && avg.CopyMs == 0.0, "no frames");
 

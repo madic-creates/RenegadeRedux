@@ -148,12 +148,25 @@ class VulkanLogTests(unittest.TestCase):
         self.assertAlmostEqual(s["draw_cpu_ms"], 2.0)
         self.assertAlmostEqual(s["draw_copy_ms"], 0.2)
 
+    def test_weld_columns_average_like_the_frame_time(self):
+        # Smooth silhouettes: welded-normal rebuilds per frame, vertices welded, CPU ms (Get_Welded_Normals).
+        line = ("perf: frame 6.00 ms, waits: fence 3.00, ring peak 1.0 MB flushes 0, staging peak 0.1 MB flushes 0, "
+                "draws 250 copied 0.80 MB cpu 2.000 ms copy 0.100 ms, welds {w:.1f} verts {v:.0f} weld {ms:.3f} ms\n")
+        s = rr.parse_vulkan_log(line.format(w=90.0, v=9e5, ms=9.0) + line.format(w=10.0, v=5000, ms=0.2)
+                                + line.format(w=30.0, v=15000, ms=0.4))
+        self.assertAlmostEqual(s["draw_copy_ms"], 0.1)
+        self.assertAlmostEqual(s["welds_per_frame"], 20.0)
+        self.assertAlmostEqual(s["weld_vertices_per_frame"], 10000.0)
+        self.assertAlmostEqual(s["weld_ms"], 0.3)
+
     def test_perf_lines_without_draw_columns_leave_them_empty(self):
         s = rr.parse_vulkan_log("perf: frame 3.00 ms, waits: fence 1.00\n" * 3)
         self.assertIsNone(s["draws_per_frame"])
         self.assertIsNone(s["copied_mb_per_frame"])
         self.assertIsNone(s["draw_cpu_ms"])
         self.assertIsNone(s["draw_copy_ms"])
+        self.assertIsNone(s["welds_per_frame"])
+        self.assertIsNone(s["weld_ms"])
 
     def test_perf_lines_without_world_line_are_all_used(self):
         log = "perf: frame 3.00 ms, waits: fence 1.00\n" * 3

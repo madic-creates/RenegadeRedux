@@ -2333,6 +2333,7 @@ const float *Device::Get_Welded_Normals(const Buffer &buffer, unsigned stride)
 	if (cache.Id == buffer.Id && cache.Version == buffer.Version && cache.Stride == stride && !cache.Normals.empty()) {
 		return cache.Normals.data();
 	}
+	const double weld_start = Perf_Log_On() ? Perf_Now() : 0.0;
 	cache.Id = buffer.Id;
 	cache.Version = buffer.Version;
 	cache.Stride = stride;
@@ -2421,6 +2422,9 @@ const float *Device::Get_Welded_Normals(const Buffer &buffer, unsigned stride)
 		for (auto it = Welds.begin(); it != Welds.end();) {
 			it = (uint32_t(FrameNumber) - it->second.LastFrame > 600 && &it->second != &cache) ? Welds.erase(it) : std::next(it);
 		}
+	}
+	if (Perf_Log_On()) {
+		PerfDraw.Add_Weld(count, Perf_Now() - weld_start);
 	}
 	return cache.Normals.data();
 }
