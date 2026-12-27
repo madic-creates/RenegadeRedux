@@ -1125,6 +1125,22 @@ GEO-01 (`docs/RHI_DESIGN.md` "Ground clutter"): the scatter probe as an option, 
 - Cost: on the GPU one multiply per blade vertex. CPU: one hash lookup per tuft at planting, and a pass over the grass cells near new walls when walls turn up after the grass (most walls come with the ground in the same frame, before planting starts). Not benched; a live GroundClutter Apply re-cuts all grass near walls in the frame after it.
 - Copies: `~/renegade-captures/td-31b5c8/` (`before/<rt|rt2|nort>`, `after/<rt|nort>`, `rendiff/<rt|nort>`, `side_by_side/`).
 
+## Ground clutter: nothing on narrow strips (2026-12-27)
+
+`docs/RHI_DESIGN.md` "Ground clutter: nothing on narrow strips". The line of rocks high on the cave wall in `geo_snow_pillar` (C&C_Glacier_Flying) lay on the sloped top of a thin rock fin (0.85 m wide, rising from 1 to 8 m between two walls of `l02_mnt02`), seen from the cave floor only where they poked over its edge. Cross build of branch `td/td-5ec940`; before is the same tree with `vk_scatter.cpp` and `vk_scatter_place.h` of main, same exe name, reference settings, RT on (runs `td-5ec940_before`, `td-5ec940_after3` under `build/rrtest/`, entries `geo_snow`, `snow`, `geo_field`, `geo_islands`).
+
+| Map | Instances before | after | change |
+|---|---:|---:|---:|
+| C&C_Glacier_Flying (`geo_snow`) | 125 371 | 121 489 | -3.1 % |
+| C&C_Field (`geo_field`) | 36 748 | 36 673 | -0.2 % |
+| C&C_Islands (`geo_islands`) | 134 734 | 133 334 | -1.0 % |
+
+- By eye: the chunks on the fin in `geo_snow_pillar` are gone (`side_by_side/geo_snow_pillar_fin_crop.png`); open ground and wall feet look the same. Every view changes a little (largest mean 0.34, `snow_ground_closeup`; 1.3 % of pixels): an instance left out no longer draws from the surface's random stream, so the instances after it lie elsewhere at the same density.
+- Where it bites (diagnostic build that paints skipped instances magenta, `paint/`): on Glacier the tops of the narrow walls and rims between cave floor and corridors and thin rock ridges; on Islands rock ridges outside the play area. No wall-foot rubble.
+- A first version took a wall as dropping when its part nearest a spot 0.5 m above the point was low. Leaning walls sunk into the floor (Islands tunnels) passed that, and 1 626 wall-foot rubble instances on Islands were lost (`strip_views/crop_-130_-20.png`); the wall's part near the point, clipped to a square, fixed it.
+- Cost: one wall-cell lookup per candidate at planting, counted in the planting work (budget unchanged, 1 ms per frame). No GPU change.
+- Copies: `~/renegade-captures/td-5ec940/` (`before/`, `after/`, `rendiff/` with `summary.md`, `side_by_side/`, `paint/`, `strip_views/`, `diag/` with the logs and the diagnostic patch; `*_first_attempt` is the first version).
+
 ## Smooth vehicles (SmoothVehicles) (2026-12-27)
 
 GEO-02 (`docs/RHI_DESIGN.md` "Smooth vehicles"): the subdivision probe as the HD generator's `make_hd.py --meshes 1|2` (`setup/hd/hd_meshes.py`) and the game option `SmoothVehicles`. Cross build of branch `td/td-986219` at `506ab452` (exe `renegade_td-986219.exe`), reference settings, benches 60 s, RT on; "off" rows are the same exe with `--smooth-vehicles off`, the files generated into the rrtest game folder with `--no-textures`. The worst-case place is the `geo_vehicles` row (five vehicle models from 16 m, `OPENW3D_RT_LOG=1`). Runs `td-986219_geo02_<veh|islands|field>_<off|l1|l2|l2_noskin>` under `build/rrtest/`.
@@ -1331,7 +1347,7 @@ Finding (c) above: C&C_Glacier_Flying had no scatter because none of its level g
 | off | 5.41 / 6.0 ms | 4.20 ms | 251 | 0.402 ms | 0.98 ms | | | |
 
 - 100 719 instances on the map (3.2 MB of the shared buffer), planted over 326 frames at the 1 ms budget (median 1.00 ms, max 1.23 ms). `CPU in draws` is 0.04 ms higher with the probe on (one run each, not checked against a noise pair): every lit level draw is now recorded for scatter, and its lamps are copied while its ground is still to be planted.
-- Captures (`td-d01a8c_after_rt` / `_after_nort` against `td-d01a8c_s0_rt` / `_s0_nort`, entries `snow` and `geo_snow`): every view changes (mean up to 1.8, `geo_snow_pillar`; `snow_gdi_ref` 1.2, `snow_ground_closeup` 0.9). By eye: ice-coloured chunks on the cave floor and piles at the foot of ice pillars and cliffs, rubble at the GDI building feet, clearly visible in the side-by-sides; a few chunks remain on a ledge high on one cave wall in `geo_snow_pillar`.
+- Captures (`td-d01a8c_after_rt` / `_after_nort` against `td-d01a8c_s0_rt` / `_s0_nort`, entries `snow` and `geo_snow`): every view changes (mean up to 1.8, `geo_snow_pillar`; `snow_gdi_ref` 1.2, `snow_ground_closeup` 0.9). By eye: ice-coloured chunks on the cave floor and piles at the foot of ice pillars and cliffs, rubble at the GDI building feet, clearly visible in the side-by-sides; a few chunks remain on a ledge high on one cave wall in `geo_snow_pillar` (the top of a thin rock fin; gone since "Ground clutter: nothing on narrow strips").
 - What it took: (1) recording dynamically lit level draws with the probe on, lit by their lamps and material per corner; (2) the snowy rock `l02_mnt02` is most of the map's ground and was rock ground (4 per square metre): 525 000 instances hit the 600 000 cap, so snow, ice and snow-covered rock got their own class (0.25 of the density); (3) the visible ice is a picture blended over `l02_mnt02`, so the chunks were rock grey until they took the blended picture's colour by its alpha; (4) on the larger `l02_mnt02` surface 119 000 of 141 000 instances were on cave roofs (flat, either winding counts as ground): flat triangles whose vertex normals point down now get none.
 - Copies: `~/renegade-captures/td-d01a8c/` (`before/<rt|nort>`, `after/<rt|nort>`, `rendiff/<rt|nort>` with `rendiff_<rt|nort>.txt`, `side_by_side/<rt|nort>_<view>.png`, `bench/` with both runs and the views file).
 

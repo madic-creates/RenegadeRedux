@@ -31,7 +31,8 @@
 **   - Scatter_Plant: ground draws (soil and rock pictures, Texture::Detail > 0, and grass) are scattered once, within
 **     a CPU budget per frame (vk_grass_budget.h, as grass; a large triangle pauses inside, ScatterCursor): small rocks
 **     on rock ground, a few on soil, more in the band at the foot of a cliff; rubble in the band at the foot of a wall
-**     (vk_scatter_place.h), coloured from the wall's picture. Not under floors and roads (the grass cover). The colour
+**     (vk_scatter_place.h), coloured from the wall's picture. Not under floors and roads (the grass cover), nor on
+**     narrow strips between walls (Scatter_On_Strip: the top of a thin rock fin, a shelf on a cliff). The colour
 **     is the picture under them (a small CPU copy, Scatter_Picture) times the ground's baked light, so the draw needs
 **     no texture. Snow and ice ground gets more than soil (vk_scatter_place.h Scatter_Ground_Density).
 **   - Ground lit at run time (C&C_Glacier_Flying has no prelit level geometry): with the probe on, Grass_Record_Draw
@@ -602,8 +603,9 @@ uint32_t Device::Scatter_Band_Step(const ScatterGround &g, const std::vector<uin
 	return uint32_t(1 + walls.size()) * candidates + cover_tests;
 }
 
-// One instance at 'point' (barycentric 'b') on a ground triangle, unless it lies under a floor or road. Returns the
-// floors and roads tested (work).
+// One instance at 'point' (barycentric 'b') on a ground triangle, unless it lies under a floor or road or on a narrow
+// strip between walls (Scatter_On_Strip: the top of a thin rock fin, a shelf on a cliff). Returns the floors, roads
+// and walls tested (work).
 uint32_t Device::Scatter_Emit(const ScatterGround &g, const float *point, const float *b, int kind, const uint8_t *wall_color, uint32_t &random,
 	std::vector<ScatterItem> &out)
 {
@@ -615,6 +617,19 @@ uint32_t Device::Scatter_Emit(const ScatterGround &g, const float *point, const 
 			if (Grass_Covered(GrassCover[id].P, point)) {
 				return tests;
 			}
+		}
+	}
+	// A wall is in every cell its box grown by the band touches, so the point's own cell holds all walls in reach.
+	const auto walls = Scatter->WallCells.find(Cell_Of(point[0], point[1], SCATTER_WALL_CELL));
+	if (walls != Scatter->WallCells.end()) {
+		tests += uint32_t(walls->second.size());
+		const bool strip = Scatter_On_Strip(point, g.N, [&](auto visit) {
+			for (uint32_t id : walls->second) {
+				visit(Scatter->Walls[id].P);
+			}
+		});
+		if (strip) {
+			return tests;
 		}
 	}
 	const ScatterState::Picture &picture = *g.Pic;

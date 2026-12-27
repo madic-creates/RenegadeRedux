@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <initializer_list>
 #include <iostream>
 #include <vector>
 
@@ -78,6 +79,100 @@ int main()
 	const float under[3] = { 5, 0.5f, 0 };
 	Check(!Scatter_Near_Wall(under, high_wall), "overhanging wall: nothing below");
 	Check(std::fabs(Scatter_Point_Triangle_Distance(one_metre, foot_wall) - 1.0f) < 1e-4f, "point-triangle distance 1 m");
+	{
+		float q[3];
+		Scatter_Closest_Point_Triangle(one_metre, foot_wall, q);
+		Check(std::fabs(q[0] - 5.0f) < 1e-4f && std::fabs(q[1]) < 1e-4f && std::fabs(q[2]) < 1e-4f, "closest point on the wall's foot");
+	}
+
+	// Narrow strips (C&C_Glacier_Flying, geo_snow_pillar): the sloped top of a thin rock fin, 0.85 m wide, rising from
+	// z = 1 to z = 8 between two vertical walls, carried a line of rocks high on the cave wall. A point with a wall that
+	// drops away on one side and another wall within reach on the other gets nothing; open ground, a wall's foot, a
+	// cliff's top edge and a corridor between two walls keep their clutter. The fin's corners as the level has them.
+	{
+		const float up[3] = { 0, 0, 1 };
+		const float *ground_n = up;
+		auto on_strip = [&](const float *point, std::initializer_list<const float *> walls) {
+			return Scatter_On_Strip(point, ground_n, [&](auto visit) {
+				for (const float *w : walls) visit(w);
+			});
+		};
+		const float fin_a[9] = { -20.97f, 137.75f, 0.0f, -12.11f, 128.99f, 8.0f, -20.97f, 137.75f, 1.0f };	// one side
+		const float fin_a2[9] = { -20.97f, 137.75f, 0.0f, -12.11f, 128.99f, 0.0f, -12.11f, 128.99f, 8.0f };
+		const float fin_b[9] = { -11.47f, 129.58f, 8.0f, -11.47f, 129.58f, 0.0f, -20.61f, 138.30f, 1.0f };	// the other
+		const float fin_b2[9] = { -20.61f, 138.30f, 1.0f, -11.47f, 129.58f, 0.0f, -20.61f, 138.30f, 0.0f };
+		const float top_a[9] = { -20.61f, 138.30f, 1.0f, -20.97f, 137.75f, 1.0f, -11.47f, 129.58f, 8.0f };
+		float tn[3], ta;
+		Check(Scatter_Normal(top_a, tn, ta) && Scatter_Is_Ground(tn), "the fin's top is ground");
+		ground_n = tn;
+		// Points on the ridge (barycentric mixes of its top), low, middle and high.
+		for (float s : { 0.15f, 0.5f, 0.85f }) {
+			const float b0 = (1.0f - s) * 0.5f, b1 = (1.0f - s) * 0.5f, b2 = s;
+			const float p[3] = { b0 * top_a[0] + b1 * top_a[3] + b2 * top_a[6], b0 * top_a[1] + b1 * top_a[4] + b2 * top_a[7],
+				b0 * top_a[2] + b1 * top_a[5] + b2 * top_a[8] };
+			Check(on_strip(p, { fin_a, fin_a2, fin_b, fin_b2 }), "top of a thin fin: a narrow strip");
+			Check(!on_strip(p, { fin_a, fin_a2 }), "only one side drops (a cliff's top edge): not a strip");
+		}
+		const float ridge[3] = { -16.29f, 133.655f, 4.5f };
+		Check(Scatter_Wall_Drops(ridge, tn, fin_a2) || Scatter_Wall_Drops(ridge, tn, fin_a), "the fin's side drops away below its top");
+		ground_n = up;
+
+		// A wall 4 m high standing on flat ground, sunk 1 m below it (walls often reach into the terrain).
+		const float rising[9] = { 0, 0, -1, 10, 0, -1, 5, 0, 4 };
+		const float rising2[9] = { 0, 0, -1, 10, 0, 4, 0, 0, 4 };
+		const float foot[3] = { 5, 0.4f, 0 };
+		Check(!Scatter_Wall_Drops(foot, up, rising) && !Scatter_Wall_Drops(foot, up, rising2), "a wall rising from the ground does not drop");
+		// Leaning walls (Islands tunnels, Nod buildings): 35 degrees off vertical, either way, sunk 1 m into the floor, do not
+		// drop either.
+		{
+			const float lean = std::tan(35.0f * 3.14159265f / 180.0f);
+			const float away[9] = { 0, lean, -1, 10, lean, -1, 10, -4 * lean, 4 };
+			const float away2[9] = { 0, lean, -1, 10, -4 * lean, 4, 0, -4 * lean, 4 };
+			const float over[9] = { 0, -lean, -1, 10, -lean, -1, 10, 4 * lean, 4 };
+			const float over2[9] = { 0, -lean, -1, 10, 4 * lean, 4, 0, 4 * lean, 4 };
+			float wn[3], wa;
+			Check(Scatter_Normal(away, wn, wa) && Scatter_Is_Wall(wn), "a 35 degree leaning wall is a wall");
+			const float near_away[3] = { 5, 0.3f, 0 }, near_over[3] = { 5, 0.3f, 0 };
+			Check(!Scatter_Wall_Drops(near_away, up, away) && !Scatter_Wall_Drops(near_away, up, away2), "a wall leaning away does not drop");
+			Check(!Scatter_Wall_Drops(near_over, up, over) && !Scatter_Wall_Drops(near_over, up, over2), "a wall leaning over the ground does not drop");
+			Check(!on_strip(near_over, { over, over2 }) && !on_strip(near_away, { away, away2 }), "a leaning wall's foot: not a strip");
+		}
+		// A wall split into a strip from 1 m below the floor to 10 cm above it and the part above, with another wall 0.8 m
+		// away: the strip alone looks like a drop, the part above on the same side says it rises.
+		{
+			const float low[9] = { 0, 0, -1, 10, 0, -1, 10, 0, 0.1f };
+			const float low2[9] = { 0, 0, -1, 10, 0, 0.1f, 0, 0, 0.1f };
+			const float high[9] = { 0, 0, 0.1f, 10, 0, 0.1f, 10, 0, 4 };
+			const float high2[9] = { 0, 0, 0.1f, 10, 0, 4, 0, 0, 4 };
+			const float across[9] = { 0, 0.8f, -1, 10, 0.8f, -1, 5, 0.8f, 4 };
+			Check(Scatter_Wall_Drops(foot, up, low), "the strip under the floor alone looks like a drop");
+			Check(!on_strip(foot, { low, low2, high, high2, across }), "a split wall and another wall: not a strip");
+		}
+		// Corridor: a second rising wall 0.8 m away on the other side.
+		const float other[9] = { 0, 0.8f, -1, 10, 0.8f, -1, 5, 0.8f, 4 };
+		const float other2[9] = { 0, 0.8f, -1, 10, 0.8f, 4, 0, 0.8f, 4 };
+		Check(!on_strip(foot, { rising, rising2, other, other2 }), "a corridor between two walls: not a strip");
+		Check(!on_strip(foot, { rising, rising2 }), "a wall's foot: not a strip");
+		Check(!on_strip(foot, {}), "open ground: not a strip");
+		// Shelf: ground at z = 0, a wall rising behind it at y = 0 and a 6 m drop 0.8 m in front (y = 0.8, top at z = 0).
+		const float drop[9] = { 0, 0.8f, -6, 10, 0.8f, -6, 10, 0.8f, 0 };
+		const float drop2[9] = { 0, 0.8f, -6, 10, 0.8f, 0, 0, 0.8f, 0 };
+		Check(Scatter_Wall_Drops(foot, up, drop) || Scatter_Wall_Drops(foot, up, drop2), "a cliff below the ground drops");
+		Check(on_strip(foot, { rising, rising2, drop, drop2 }), "a narrow shelf on a wall: a strip");
+		Check(!on_strip(foot, { drop, drop2 }), "a cliff's top edge alone: not a strip");
+		// A wider shelf (3 m): both walls out of reach.
+		const float far_drop[9] = { 0, 3.0f, -6, 10, 3.0f, -6, 10, 3.0f, 0 };
+		const float far_drop2[9] = { 0, 3.0f, -6, 10, 3.0f, 0, 0, 3.0f, 0 };
+		const float mid[3] = { 5, 1.5f, 0 };
+		Check(!on_strip(mid, { rising, rising2, far_drop, far_drop2 }), "a 3 m shelf: not a strip");
+		// Convex corner of a cliff top: drops on two sides at a right angle, not opposite.
+		const float side[9] = { 0.8f, -5, -6, 0.8f, 5, -6, 0.8f, 5, 0 };
+		const float side2[9] = { 0.8f, -5, -6, 0.8f, 5, 0, 0.8f, -5, 0 };
+		const float corner[3] = { 0.4f, 0.4f, 0 };
+		const float drop_y[9] = { -5, 0.8f, -6, 5, 0.8f, -6, 5, 0.8f, 0 };
+		const float drop_y2[9] = { -5, 0.8f, -6, 5, 0.8f, 0, -5, 0.8f, 0 };
+		Check(!on_strip(corner, { side, side2, drop_y, drop_y2 }), "a cliff top's corner: not a strip");
+	}
 
 	// Density per square metre within 10 % on the flat quad (100 m^2), averaged over seeds so the test is not luck.
 	for (float density : { 0.5f, 2.0f, 6.0f }) {

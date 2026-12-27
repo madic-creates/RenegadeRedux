@@ -2260,6 +2260,16 @@ On Islands the wall feet are grass, 0.38 to 0.40 m tall, and the clutter's chunk
 - Off and live: only while the clutter is on (no scatter state, no cut). `Rebuild_Scatter` (GroundClutter or its density on Apply) first lets all grass grow back (`Scatter_Unshorten_Grass`); with the clutter still on the walls come again from `GrassStatic` and cut it again in the next frame.
 - Captures and cost: `docs/BENCHMARK.md` "Ground clutter: short grass at wall feet".
 
+## Ground clutter: nothing on narrow strips (2026-12-27)
+
+In `geo_snow_pillar` (C&C_Glacier_Flying) a line of rocks seemed to stick to the cave wall high up. They lay on the sloped top of a thin rock fin: two walls of `l02_mnt02` 0.85 m apart, with a ground strip on top rising from 1 to 8 m. From the cave floor only the rocks over its near edge show.
+
+- Rule (`vk_scatter_place.h` `Scatter_On_Strip`, `Scatter_Wall_Drops`, `tests/ww3d2/ScatterPlaceTests.cpp`): a ground point gets no clutter when, within `SCATTER_STRIP_REACH` = 1 m, a wall drops away on one side and another wall, dropping or rising, stands on the opposite side (more than 120 degrees apart seen from above), and no wall rises on the drop's side. That covers the top of a thin fin or wall and a narrow shelf on a cliff; a cliff's top edge, a wall's foot, a corridor between two walls and a cliff top's corner keep their clutter.
+- Drop: the wall's part within reach (the triangle clipped to a 2 m square around the point) rises at most `SCATTER_DROP_TOP` = 0.2 m above the ground's plane and reaches `SCATTER_DROP_HEIGHT` = 0.5 m below it, heights along the ground's normal, so a sloped top edge running in the ground's plane counts as level. A wall rising from the ground has material above it there whatever its lean, also when it is sunk into the floor. A first version looked at the wall's point nearest a spot above the ground point; leaning walls sunk into the floor (Islands tunnels) read as drops and wall-foot rubble went missing. The same-side rule covers walls split into a strip under the floor and the part above.
+- Where: `Device::Scatter_Emit`, the one path of the base scatter, the wall band and the late band; the walls come from the point's wall cell (every wall within the band is in it). The walls tested count as planting work.
+- Walls that turn up after a surface was planted do not take its instances away again (as for the floor and road cover).
+- Captures and counts: `docs/BENCHMARK.md` "Ground clutter: nothing on narrow strips".
+
 ## Geometry probe: displaced rock (experimental, OPENW3D_GEO_DISPLACE, off by default) (2026-12-27)
 
 Phase 3 candidate 1 (`docs/specs/visual-geometry.md`, plan `docs/plans/2026-12-27-visual-geometry-audit.md` Task 4): the cliffs, mountains and cave walls that the rock shader already draws with a relief (`vk_rocks.cpp`, `rock.glsl`) are tessellated and really displaced by that relief. Code: `vk_displace.h` (pure helpers: edge level, distance fade, env parsing, which draws; `tests/ww3d2/DisplaceTests.cpp`), `shaders/ffp_disp.tesc` / `ffp_disp.tese`, the pipeline flag `FFP_DISPLACE` in `vk_draw.cpp`. No `RhiEnhancement`, no INI key, no menu entry: off unless the env variable is set.

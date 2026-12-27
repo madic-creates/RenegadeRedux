@@ -81,21 +81,18 @@ inline void Scatter_Point(const float *t, uint32_t &random, float out[3], float 
 	}
 }
 
-// Distance from a point to a triangle in 3D (Ericson, Real-Time Collision Detection 5.1.5).
-inline float Scatter_Point_Triangle_Distance(const float *p, const float *t)
+// The point of a triangle closest to a point in 3D (Ericson, Real-Time Collision Detection 5.1.5), into 'q'.
+inline void Scatter_Closest_Point_Triangle(const float *p, const float *t, float q[3])
 {
 	auto sub = [](const float *a, const float *b, float *o) { o[0] = a[0] - b[0]; o[1] = a[1] - b[1]; o[2] = a[2] - b[2]; };
 	auto dot = [](const float *a, const float *b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
 	const float *a = t, *b = t + 3, *c = t + 6;
-	float ab[3], ac[3], ap[3], bp[3], cp[3], q[3];
+	float ab[3], ac[3], ap[3], bp[3], cp[3];
 	sub(b, a, ab);
 	sub(c, a, ac);
 	sub(p, a, ap);
 	auto at = [&](float v, float w) {
 		for (int k = 0; k < 3; ++k) q[k] = a[k] + ab[k] * v + ac[k] * w;
-		float d[3];
-		sub(p, q, d);
-		return std::sqrt(dot(d, d));
 	};
 	const float d1 = dot(ab, ap), d2 = dot(ac, ap);
 	if (d1 <= 0.0f && d2 <= 0.0f) return at(0.0f, 0.0f);
@@ -115,7 +112,16 @@ inline float Scatter_Point_Triangle_Distance(const float *p, const float *t)
 		return at(1.0f - w, w);
 	}
 	const float denom = 1.0f / (va + vb + vc);
-	return at(vb * denom, vc * denom);
+	at(vb * denom, vc * denom);
+}
+
+// Distance from a point to a triangle in 3D.
+inline float Scatter_Point_Triangle_Distance(const float *p, const float *t)
+{
+	float q[3];
+	Scatter_Closest_Point_Triangle(p, t, q);
+	const float d[3] = { p[0] - q[0], p[1] - q[1], p[2] - q[2] };
+	return std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
 }
 
 // Is a ground point in the band at the foot of a wall triangle? A wall that hangs above the point (its lowest corner
@@ -127,6 +133,107 @@ inline bool Scatter_Near_Wall(const float *point, const float *wall, float band 
 		return false;
 	}
 	return Scatter_Point_Triangle_Distance(point, wall) <= band;
+}
+
+constexpr float SCATTER_STRIP_REACH = 1.0f;		// metres: walls this near on opposite sides of a point make a narrow strip
+constexpr float SCATTER_DROP_HEIGHT = 0.5f;		// a wall that drops away reaches at least this far below the ground
+constexpr float SCATTER_DROP_TOP = 0.2f;			// and rises no more than this above it, near the point
+
+// Does a wall drop away below a ground point (the side of a ledge or of a thin fin, not a wall rising from the
+// ground)? Its part within SCATTER_STRIP_REACH of the point (seen from above: the triangle clipped to a square around
+// it) rises at most SCATTER_DROP_TOP above the ground's plane ('normal': the ground's unit normal, facing up) and
+// reaches SCATTER_DROP_HEIGHT below it. Heights along the normal, so a sloped top edge that runs in the ground's plane
+// counts as level. A wall rising from the ground has its part near the point above the ground, whatever its lean and
+// also when it is sunk into the terrain.
+inline bool Scatter_Wall_Drops(const float *point, const float *normal, const float *wall)
+{
+	float poly[2][9][3];
+	int count = 3, cur = 0;
+	for (int k = 0; k < 3; ++k) {
+		for (int c = 0; c < 3; ++c) {
+			poly[0][k][c] = wall[k * 3 + c];
+		}
+	}
+	// Sutherland-Hodgman against x >= px - r, x <= px + r, y >= py - r, y <= py + r.
+	for (int plane = 0; plane < 4 && count > 0; ++plane) {
+		const int axis = plane / 2;
+		const float sign = (plane & 1) ? -1.0f : 1.0f, limit = point[axis] - sign * SCATTER_STRIP_REACH;
+		auto inside = [&](const float *v) { return sign * (v[axis] - limit); };
+		int out = 0;
+		for (int i = 0; i < count; ++i) {
+			const float *v = poly[cur][i], *w = poly[cur][(i + 1) % count];
+			const float dv = inside(v), dw = inside(w);
+			if (dv >= 0.0f) {
+				for (int c = 0; c < 3; ++c) poly[1 - cur][out][c] = v[c];
+				++out;
+			}
+			if ((dv >= 0.0f) != (dw >= 0.0f)) {
+				const float t = dv / (dv - dw);
+				for (int c = 0; c < 3; ++c) poly[1 - cur][out][c] = v[c] + (w[c] - v[c]) * t;
+				++out;
+			}
+		}
+		count = out;
+		cur = 1 - cur;
+	}
+	if (count == 0) {
+		return false;
+	}
+	float top = -1e30f, bottom = 1e30f;
+	for (int i = 0; i < count; ++i) {
+		const float *v = poly[cur][i];
+		const float h = (v[0] - point[0]) * normal[0] + (v[1] - point[1]) * normal[1] + (v[2] - point[2]) * normal[2];
+		top = std::max(top, h);
+		bottom = std::min(bottom, h);
+	}
+	return top <= SCATTER_DROP_TOP && bottom <= -SCATTER_DROP_HEIGHT;
+}
+
+// Is a ground point on a narrow strip, where clutter reads as floating rather than lying on the ground (C&C_Glacier_Flying:
+// the sloped top of a thin rock fin, 0.85 m wide and up to 8 m high, seen from the cave floor)? Within
+// SCATTER_STRIP_REACH there is a wall that drops away on one side and another wall, dropping or rising, on the opposite
+// side (more than 120 degrees apart seen from above), and no wall rising on the drop's side. A cliff's top edge, a wall's foot, a corridor between two walls
+// and a cliff top's corner are not strips. 'for_each_wall(visit)' calls visit(const float *wall) for each wall near
+// the point; at most 16 walls in reach are looked at. 'normal': the ground's unit normal at the point, facing up.
+template <typename ForEachWall>
+inline bool Scatter_On_Strip(const float *point, const float *normal, ForEachWall for_each_wall)
+{
+	float dir[16][2];
+	bool drops[16];
+	int count = 0;
+	for_each_wall([&](const float *wall) {
+		if (count >= 16 || !Scatter_Near_Wall(point, wall, SCATTER_STRIP_REACH)) {
+			return;
+		}
+		float q[3];
+		Scatter_Closest_Point_Triangle(point, wall, q);
+		const float dx = q[0] - point[0], dy = q[1] - point[1], length = std::sqrt(dx * dx + dy * dy);
+		if (!(length > 1e-3f)) {
+			return;		// right at the wall: no side to tell
+		}
+		dir[count][0] = dx / length;
+		dir[count][1] = dy / length;
+		drops[count] = Scatter_Wall_Drops(point, normal, wall);
+		++count;
+	});
+	// A drop counts unless a wall on the same side rises (a wall split into a strip below the ground and the part above).
+	bool side_drops[16];
+	for (int i = 0; i < count; ++i) {
+		side_drops[i] = drops[i];
+		for (int j = 0; side_drops[i] && j < count; ++j) {
+			if (!drops[j] && dir[i][0] * dir[j][0] + dir[i][1] * dir[j][1] > 0.7f) {
+				side_drops[i] = false;
+			}
+		}
+	}
+	for (int i = 0; i < count; ++i) {
+		for (int j = 0; side_drops[i] && j < count; ++j) {
+			if (dir[i][0] * dir[j][0] + dir[i][1] * dir[j][1] < -0.5f) {
+				return true;
+			}
+		}
+	}
+	return false;
 }
 
 // Where one triangle's scatter stands when it is done in steps: how many candidates it gets (drawn first, as at once)
