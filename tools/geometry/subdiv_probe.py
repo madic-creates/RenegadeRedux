@@ -18,7 +18,7 @@ Per level each triangle becomes four (Loop subdivision):
     every level;
   - per-vertex arrays (UVs of every stage, vertex colours DCG/DIG/SCG) are interpolated on the unwelded mesh, so
     UV seams stay boundaries; per-vertex ids take an endpoint's id; per-triangle arrays (surface type, shader and
-    texture ids) are carried to the four children;
+    texture ids) are carried to the children (four per triangle; fewer in a skin, see below);
   - by default a vertex only moves along its normal (flat parts keep their texture mapping; --full-loop for
     classic Loop);
   - normals are recomputed, smooth inside each smoothing group.

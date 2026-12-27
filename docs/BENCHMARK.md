@@ -1164,6 +1164,18 @@ Can offline subdivision on the player's PC (spec `docs/specs/visual-geometry.md`
 - Result for GEO-02 (plan Task 2, step 5): skins are not subdivided (`skins=False`, reason `"skin"`); visibly wrong in motion at both levels, and expensive for characters. Task 2's file list (`v_*`, `dsp_*`, `p_*`, `w_rock*`) has no characters anyway. Treads keep their original shape next to rounded hulls and tyres.
 - Copies: `~/renegade-captures/td-dbe865/` (`bench/` with `summary.md`, `motion/`, `sidebyside/`, `report/` with the probe's report files, the views files and run scripts).
 
+**Subdivided skins without stretching (2026-12-27).** The probe now splits only skin edges whose two ends follow the same bone (on every copy of the welded edge); edges between two bones stay as they are at every level, and a triangle with one or two split edges becomes two or three triangles (no T-junctions). A new vertex then always lies on a single-bone edge and takes that bone, so nothing stretches in motion; next to a bone boundary a triangle fans from the new vertex to the other bone's corner, which turns with the bones like the stock triangle. Same motion captures as above (`renegade_td-dbe865.exe`, same views and sequences, probe files of `v_*` and `c_*` with `--split-collision`), runs `td-3c2d18_<ltank|mammoth|soldiers>_<l1|l2>` against the `td-dbe865_*_before` and `_m2` (old all-edges level 2) runs:
+
+| Skins | Count | Triangles in | Level 1, all edges / single-bone | Level 2, all edges / single-bone |
+|---|---:|---:|---:|---:|
+| vehicles (`v_*`) | 192 | 6194 | 24776 / 18312 | 99104 / 60500 |
+| characters (`c_*`) | 665 | 146247 | 580572 / 434775 | 2317872 / 1466115 |
+
+- Motion: the Mammoth's and the Nod light tank's road wheels keep their shape at both levels (`sidebyside/zoom_mammoth_treads_seq5_before_oldl2_newl1_newl2.png`, `zoom_ltank_treads_seq5_before_oldl2_newl2.png`: the old level 2 saw-tooth is gone, the new rows match the stock wheels). The soldiers lose the hip wedge and the shoulder spikes (`zoom_kicker_seq5_before_oldl2_newl1_newl2.png`, `zoom_soldiers_left_seq5_*`). Characters look like the stock ones in motion; most of their surface is near a bone boundary, so subdivision adds little visible rounding there.
+- Cost: not benched again. Vehicle skins were within noise at level 1 and +0.07 ms at level 2 with every edge split, and now have 61 % of those triangles at level 2. Characters keep 63 % of the old level 2 triangles, so the old crowd result (+2.0 ms, CPU-bound) still rules them out at level 2.
+- Result: vehicle skins can be subdivided now (GEO-02's `skins` switch, follow-up issue); characters stay out for cost, and Task 2's file list has none anyway.
+- Copies: `~/renegade-captures/td-3c2d18/` (`motion/` with the PNG frames, `sidebyside/`, `report/` with the probe's level 1 and 2 reports, the run script, views and the zoom script).
+
 ## Geometry probe: scatter (2026-12-27)
 
 Phase 3 candidate 3, procedural rocks and rubble (`OPENW3D_GEO_SCATTER=1`, `docs/RHI_DESIGN.md` "Geometry probe: scatter"). Cross build of branch `td/td-ad2a66`, same machine and reference settings as the geometry baseline above, density default (4 per square metre on rock ground), `OPENW3D_GEO_SCATTER_LOG=1`. Benches 60 s, RT on; "off" rows are the same exe with `OPENW3D_GEO_SCATTER=0`. The dense place is the `geo_isl_gdi_wall_foot` view (GDI building wall foot on Islands, rubble band in view).
