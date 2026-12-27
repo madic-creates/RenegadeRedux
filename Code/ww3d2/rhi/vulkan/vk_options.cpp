@@ -28,6 +28,7 @@
 #include "vk_dlss.h"
 #include "vk_fsr.h"
 #include "vk_shadowmap.h"
+#include "vk_tessellation.h"
 
 #include <algorithm>
 #include <chrono>
@@ -345,6 +346,7 @@ void Device::Read_Option_Flags(void)
 	if (const char *pn = getenv("OPENW3D_PN")) {
 		SmoothSilhouettes = atoi(pn) != 0;
 	}
+	SmoothSilhouettes = SmoothSilhouettes && TessellationOn;		// PN triangles need tessellation shaders (vk_tessellation.h)
 	Read_Filmic_Flag();
 	Read_Surface_Flags();
 	// The RT part only once Create_Rt_Resources made its pipelines (never without ray queries: RtEnabled stays off).
@@ -413,6 +415,12 @@ void Device::Apply_Options(RhiApplyResult &result)
 	}
 	Read_Option_Flags();
 	result.rebuilt |= set & REBUILD_FLAGS;
+	// Smooth silhouettes turned on without tessellation shaders: reported like a group that failed, and switched off.
+	const int smooth = int(RhiEnhancement::SMOOTH_SILHOUETTES);
+	if (current.enhancement[smooth] && !AppliedOptions.enhancement[smooth] &&
+		vkrhi::Smooth_Silhouettes_Failed(Enhancement_Wanted(RhiEnhancement::SMOOTH_SILHOUETTES), TessellationOn)) {
+		Fail_Enhancements(result, Enhancement_Bit(RhiEnhancement::SMOOTH_SILHOUETTES));
+	}
 	// Shadow maps stand in for RT sun shadows, so they follow the option, the RT shadow switch and RtEnabled, which any
 	// group above may have switched (fog, smoke, lights, water).
 	if ((set & REBUILD_SHADOW_MAPS) || RtEnabled != rt_was_enabled) {

@@ -1452,7 +1452,8 @@ private:
 	bool PipelineStats = false;		// OPENW3D_PIPELINE_STATS=1: log the FFP fragment statistics of new pipelines
 	VkShaderModule PnControlShader = VK_NULL_HANDLE;	// ffp_pn.tesc / .tese: smooth silhouettes
 	VkShaderModule PnEvalShader = VK_NULL_HANDLE;
-	bool SmoothSilhouettes = false;	// --smooth-silhouettes / OPENW3D_PN
+	bool SmoothSilhouettes = false;	// --smooth-silhouettes / OPENW3D_PN; never without TessellationOn
+	bool TessellationOn = false;	// tessellationShader enabled (vk_tessellation.h; OPENW3D_NO_TESSELLATION=1 simulates a GPU without it)
 	bool PnDraw = false;			// this draw is tessellated (Get_Pipeline key)
 	// Welded normals per vertex buffer (object space xyz, w = smoothness weight), rebuilt when the
 	// buffer's version changes (skins: once per lock), over the buffer's last lock if the draw lies in it (vk_weld.h).

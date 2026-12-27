@@ -695,6 +695,7 @@ when the device is created, so a change applies after a restart.
 - **Smooth silhouettes (PN triangles):**
   - **Which draws:** indexed triangle lists of dynamically lit meshes (`SetDrawLighting` DYNAMIC) with an
     XYZ + normal vertex format. These are soldiers, weapons and the parts of vehicles and defences.
+  - **Hardware:** needs `tessellationShader`, which is optional (docs/specs/visual-geometry.md, decision 4; `vk_tessellation.h`). Device creation requests it only when the GPU has it and `OPENW3D_NO_TESSELLATION=1` does not turn it off (that variable simulates a GPU without it). Without it `TessellationOn` is false: the PN shader modules are not made, `Build_Ffp_Pipeline` refuses `FFP_PN` keys (also stale ones from a pipeline manifest), `SmoothSilhouettes` stays off, and the game draws today's look. An INI or `OPENW3D_PN` asking for it at start is switched off with a log line; turning it on in the options reports it like other failed enhancements ("Could not turn on: Smooth silhouettes. It stays off.", `failed_enhancement`).
   - **Tessellation:** `ffp_pn.tesc` sets per-edge levels from each edge's on-screen length (one segment
     per ~10 pixels, at most 8). Each level depends only on the edge's two end points, so neighbouring
     patches agree.

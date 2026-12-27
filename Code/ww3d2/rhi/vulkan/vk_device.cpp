@@ -32,6 +32,7 @@
 #include "vk_fsr.h"
 #include "vk_instance_extensions.h"
 #include "vk_reflex.h"
+#include "vk_tessellation.h"
 
 #include <algorithm>
 #include <chrono>
@@ -470,11 +471,15 @@ bool Device::Create_Device_Objects(void)
 	features.features.samplerAnisotropy = VK_TRUE;
 	features.features.textureCompressionBC = VK_TRUE;
 	features.features.fillModeNonSolid = VK_TRUE;
-	features.features.tessellationShader = VK_TRUE;	// smooth silhouettes (PN triangles)
 	features.features.depthBiasClamp = VK_TRUE;
 	features.features.independentBlend = VK_TRUE;	// motion / reactive attachments blend differently from colour
 	VkPhysicalDeviceFeatures supported = {};
 	vkGetPhysicalDeviceFeatures(Ctx->Physical, &supported);
+	// Smooth silhouettes (PN triangles) need tessellation shaders; without them the device keeps today's look.
+	TessellationOn = vkrhi::Tessellation_Usable(supported.tessellationShader == VK_TRUE,
+		vkrhi::Tessellation_Env_Disabled(getenv("OPENW3D_NO_TESSELLATION")));
+	features.features.tessellationShader = TessellationOn ? VK_TRUE : VK_FALSE;
+	Log("Tessellation shaders: %s%c", TessellationOn ? "on" : (supported.tessellationShader ? "off (OPENW3D_NO_TESSELLATION)" : "off (not supported by the GPU)"), 10);
 	features.features.shaderInt16 = supported.shaderInt16;	// used by FSR's shaders
 
 	std::vector<const char *> extensions = { VK_KHR_SWAPCHAIN_EXTENSION_NAME, VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME };

@@ -34,6 +34,7 @@
 #include "vk_pipeline_manifest.h"
 #include "vk_materials.h"
 #include "vk_particle_light.h"
+#include "vk_tessellation.h"
 
 #include "ffp_vert.h"
 #include "ffp_frag.h"
@@ -813,12 +814,19 @@ bool Device::Create_Draw_Resources(void)
 		vkCreateShaderModule(Dev, &module_info, nullptr, &LeanFragmentShader);
 	}
 	Log("FFP fragment shader: %s%c", LeanFragmentShader != VK_NULL_HANDLE ? "lean variant for plain draws" : "full module for every draw (OPENW3D_FFP_LEAN=0)", 10);
-	module_info.codeSize = sizeof(ffp_pn_tesc_spv);
-	module_info.pCode = ffp_pn_tesc_spv;
-	vkCreateShaderModule(Dev, &module_info, nullptr, &PnControlShader);
-	module_info.codeSize = sizeof(ffp_pn_tese_spv);
-	module_info.pCode = ffp_pn_tese_spv;
-	vkCreateShaderModule(Dev, &module_info, nullptr, &PnEvalShader);
+	if (TessellationOn) {		// without tessellation shaders no PN module or pipeline exists (vk_tessellation.h)
+		module_info.codeSize = sizeof(ffp_pn_tesc_spv);
+		module_info.pCode = ffp_pn_tesc_spv;
+		vkCreateShaderModule(Dev, &module_info, nullptr, &PnControlShader);
+		module_info.codeSize = sizeof(ffp_pn_tese_spv);
+		module_info.pCode = ffp_pn_tese_spv;
+		vkCreateShaderModule(Dev, &module_info, nullptr, &PnEvalShader);
+	}
+	if (vkrhi::Smooth_Silhouettes_Failed(Enhancement_Wanted(RhiEnhancement::SMOOTH_SILHOUETTES), TessellationOn)) {
+		// Off for this run, so turning it on in the options reports it as failed (Apply_Options); the INI keeps the choice.
+		Rhi_Set_Enhancement(RhiEnhancement::SMOOTH_SILHOUETTES, false);
+		Log("Smooth silhouettes could not be turned on: no tessellation shaders%c", 10);
+	}
 	Read_Option_Flags();		// (vk_options.cpp) smooth silhouettes, filmic, bump maps, soft particles; the RT part once its resources exist
 	Log("Smooth silhouettes (PN triangles): %s%c", SmoothSilhouettes ? "on" : "off", 10);
 
@@ -1136,6 +1144,9 @@ VkResult Device::Build_Ffp_Pipeline(const vkrhi::FfpPipelineDesc &desc, VkPipeli
 	const bool shadow_maps_on = (desc.Flags & vkrhi::FFP_SHADOW_MAPS) != 0;
 	const bool materials_on = (desc.Flags & vkrhi::FFP_MATERIALS) != 0;
 	const bool detail_on = (desc.Flags & vkrhi::FFP_DETAIL) != 0;
+	if (pn && PnControlShader == VK_NULL_HANDLE) {
+		return VK_ERROR_FEATURE_NOT_PRESENT;		// no tessellation this session (e.g. a manifest entry from a run with it)
+	}
 	const VkShaderModule vertex_shader = particle_lit ? ParticleVertexShader : VertexShader;
 	const VkShaderModule fragment_shader = rock ? Rock_Shader() : (lean ? LeanFragmentShader : FragmentShader);
 	const VkPipelineLayout layout = particle_lit ? ParticlePipelineLayout : PipelineLayout;
