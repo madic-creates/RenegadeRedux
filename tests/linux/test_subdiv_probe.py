@@ -179,6 +179,49 @@ class SubdivProbeTests(unittest.TestCase):
         self.assertIn("collision", info["COLL"]["skipped"])
         self.assertEqual(info["COLL"]["tris_out"], info["COLL"]["tris_in"])
 
+    def hlod(self, names, bones):
+        sub = b''.join(chunk(0x704, struct.pack('<I', b) + n.encode().ljust(32, b'\0')) for n, b in zip(names, bones))
+        arr = chunk(0x703, struct.pack('<If', len(names), 0.0)) + sub
+        hdr = struct.pack('<II', 0x10000, 1) + b'BOX'.ljust(16, b'\0') + b'BOX'.ljust(16, b'\0')
+        return chunk(0x700, chunk(0x701, hdr) + chunk(0x702, arr, True), True)
+
+    def test_split_collision_keeps_collision_mesh_and_adds_render_copy(self):
+        pos, nrm, tris = octahedron()
+        coll = mesh_bytes("HULL", pos, nrm, tris, attr=0x20)
+        raw = coll + self.hlod(["BOX.HULL"], [3])
+        out, info = self.run_file(raw, levels=1, crease_deg=80, split_collision=True)
+        meshes = [out[o:o + 8 + s] for t, o, s in self.sp.chunks(out) if t == 0]
+        self.assertEqual(len(meshes), 2)
+        orig = self.sp.read_mesh(meshes[0])
+        # The collision mesh keeps every byte except the hidden flag in its header.
+        self.assertEqual(orig["attr"], 0x20 | 0x1000)
+        a, b = bytearray(meshes[0]), bytearray(coll)
+        a[8 + 8 + 4:8 + 8 + 8] = b[8 + 8 + 4:8 + 8 + 8] = b'\0\0\0\0'
+        self.assertEqual(a, b)
+        copy = self.sp.read_mesh(meshes[1])
+        self.assertEqual(copy["attr"] & 0xFF0, 0)
+        self.assertEqual(len(copy["tris"]), 32)
+        self.assertNotEqual(copy["name"], "HULL")
+        self.assertLessEqual(len(copy["name"]), 15)
+        self.assertEqual(info["HULL"]["skipped"], None)
+        self.assertEqual(info["HULL"]["split"], copy["name"])
+        # The HLOD has one more sub-object, on the same bone.
+        h = next(out[o:o + 8 + s] for t, o, s in self.sp.chunks(out) if t == 0x700)
+        arr = next(h[o:o + 8 + s] for t, o, s in self.sp.chunks(h, 8) if t == 0x702)
+        subs = [arr[o + 8:o + 8 + s] for t, o, s in self.sp.chunks(arr, 8) if t == 0x704]
+        hdr = next(arr[o + 8:o + 8 + s] for t, o, s in self.sp.chunks(arr, 8) if t == 0x703)
+        self.assertEqual(struct.unpack_from('<I', hdr)[0], 2)
+        self.assertEqual([(struct.unpack_from('<I', s)[0], self.sp.cstr(s[4:])) for s in subs],
+                         [(3, "BOX.HULL"), (3, "BOX." + copy["name"])])
+
+    def test_split_collision_needs_hlod(self):
+        # A collision mesh no HLOD refers to could not get its render copy instantiated: left as it is.
+        pos, nrm, tris = octahedron()
+        raw = mesh_bytes("HULL", pos, nrm, tris, attr=0x20)
+        out, info = self.run_file(raw, levels=1, crease_deg=80, split_collision=True)
+        self.assertEqual(out, raw)
+        self.assertIn("collision", info["HULL"]["skipped"])
+
     def test_skinned_and_capped_meshes_skipped(self):
         pos, nrm, tris = octahedron()
         raw = mesh_bytes("SKIN", pos, nrm, tris, attr=0x20000)

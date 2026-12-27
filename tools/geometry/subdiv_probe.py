@@ -378,15 +378,103 @@ def subdivide_mesh(raw, levels, crease_deg, max_tris):
     return root.bytes(), info
 
 
-def process_w3d(raw, levels=1, crease_deg=35.0, max_tris=200000):
-    """Subdivide every mesh chunk of a .w3d file; other chunks are copied. Returns (bytes, {mesh name: info})."""
-    out, report = [], {}
+FLAG_HIDDEN = 0x00001000
+HLOD, HLOD_LOD_ARRAY, HLOD_ARRAY_HEADER, HLOD_SUB_OBJECT = 0x700, 0x702, 0x703, 0x704
+
+
+def _hlod_refs(raw):
+    """Upper-case 'CONTAINER.MESH' names of every HLOD sub-object of the file."""
+    refs = set()
+    for n in parse(raw):
+        if n.typ == HLOD and n.sub:
+            for arr in n.kids:
+                if arr.typ == HLOD_LOD_ARRAY and arr.sub:
+                    refs.update(cstr(k.data[4:]).upper() for k in arr.kids if k.typ == HLOD_SUB_OBJECT)
+    return refs
+
+
+def _set_header(raw, attr=None, name=None):
+    """The mesh chunk with its header's attributes and/or mesh name replaced (all other bytes as they are)."""
+    (root,) = parse(raw)
+    h = next(n for n in root.kids if n.typ == HEADER3)
+    hdr = bytearray(h.data)
+    if attr is not None:
+        struct.pack_into('<I', hdr, 4, attr)
+    if name is not None:
+        hdr[8:24] = name.encode('latin-1')[:15].ljust(16, b'\0')
+    h.data = bytes(hdr)
+    return root.bytes()
+
+
+def _copy_name(name, taken):
+    for suffix in ('~S', '~S2', '~S3'):
+        cand = name[:15 - len(suffix)] + suffix
+        if cand.upper() not in taken:
+            return cand
+    return None
+
+
+def _add_hlod_copies(raw, copies):
+    """HLOD chunk with a sub-object for each render copy, on the bone of the mesh it was made from."""
+    (root,) = parse(raw)
+    for arr in root.kids:
+        if arr.typ != HLOD_LOD_ARRAY or not arr.sub:
+            continue
+        add = []
+        for k in arr.kids:
+            if k.typ == HLOD_SUB_OBJECT:
+                full = cstr(k.data[4:])
+                cont, _, mesh = full.rpartition('.')
+                new = copies.get(full.upper())
+                if new:
+                    add.append(Node(HLOD_SUB_OBJECT, False,
+                                    data=k.data[:4] + (cont + '.' + new).encode('latin-1')[:31].ljust(32, b'\0')))
+        if add:
+            h = next(k for k in arr.kids if k.typ == HLOD_ARRAY_HEADER)
+            count, = struct.unpack_from('<I', h.data)
+            h.data = struct.pack('<I', count + len(add)) + h.data[4:]
+            arr.kids.extend(add)
+    return root.bytes()
+
+
+def process_w3d(raw, levels=1, crease_deg=35.0, max_tris=200000, split_collision=False):
+    """Subdivide every mesh chunk of a .w3d file; other chunks are copied. Returns (bytes, {mesh name: info}).
+
+    split_collision: a render mesh that also carries collision flags (most vehicle hulls are projectile hit
+    meshes) is kept byte for byte with only W3D_MESH_FLAG_HIDDEN added, so collision and hit tests see exactly
+    the same mesh (MeshClass::Cast_* ignore the hidden flag), and a subdivided copy without collision flags is
+    added next to it and to every HLOD level that used it, on the same bone. Only for meshes an HLOD of the
+    file refers to (otherwise the copy would never be instantiated)."""
+    refs = _hlod_refs(raw) if split_collision else set()
+    taken = set()
+    for t, o, s in chunks(raw):
+        if t == MESH:
+            taken.add(read_mesh(raw[o:o + 8 + s])["name"].upper())
+    out, report, copies = [], {}, {}
     for t, o, s in chunks(raw):
         piece = raw[o:o + 8 + s]
         if t == MESH:
-            name = read_mesh(piece)["name"]
+            m = read_mesh(piece)
+            name, attr = m["name"], m["attr"]
+            full = (m["container"] + '.' + name).upper()
+            new = None
+            if split_collision and attr & FLAG_COLLISION_MASK and full in refs:
+                new = _copy_name(name, taken)
+            if new:
+                copy = _set_header(piece, attr=attr & ~FLAG_COLLISION_MASK, name=new)
+                done, info = subdivide_mesh(copy, levels, crease_deg, max_tris)
+                if info["skipped"] is None:
+                    taken.add(new.upper())
+                    copies[full] = new
+                    info["split"] = new
+                    out.append(_set_header(piece, attr=attr | FLAG_HIDDEN))
+                    out.append(done)
+                    report[name] = info
+                    continue
             piece, info = subdivide_mesh(piece, levels, crease_deg, max_tris)
             report[name] = info
+        elif t == HLOD and copies:
+            piece = _add_hlod_copies(piece, copies)
         out.append(piece)
     return b''.join(out), report
 
@@ -450,6 +538,9 @@ def main(argv=None):
     ap.add_argument('--levels', type=int, choices=(1, 2), default=1)
     ap.add_argument('--crease-deg', type=float, default=35.0)
     ap.add_argument('--max-tris', type=int, default=200000, help='skip meshes that would get more triangles')
+    ap.add_argument('--split-collision', action='store_true',
+                    help='for render meshes with collision flags: keep the mesh (hidden, still colliding) and add a '
+                         'subdivided render-only copy to the HLOD')
     args = ap.parse_args(argv)
     if bool(args.game) == bool(args.files):
         ap.error('give --game or --files')
@@ -466,11 +557,12 @@ def main(argv=None):
             with open(f, 'rb') as fh:
                 sources[os.path.basename(f).lower()] = fh.read()
     os.makedirs(args.out, exist_ok=True)
-    report = {"meshes": {}, "files": {}, "levels": args.levels, "crease_deg": args.crease_deg}
+    report = {"meshes": {}, "files": {}, "levels": args.levels, "crease_deg": args.crease_deg,
+              "split_collision": args.split_collision}
     total = 0
     for name in sorted(sources):
         raw = sources[name]
-        out, info = process_w3d(raw, args.levels, args.crease_deg, args.max_tris)
+        out, info = process_w3d(raw, args.levels, args.crease_deg, args.max_tris, args.split_collision)
         for mesh, i in info.items():
             report["meshes"][f"{name}/{mesh}"] = i
         changed = out != raw
