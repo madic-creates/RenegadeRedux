@@ -325,7 +325,11 @@ def subdivide(pos, nrm, tris, crease_deg, vert_avg=(), vert_first=(), normal_onl
     avg = [np.concatenate([x, ((x[lo].astype(np.float64) + x[hi]) / 2).round().astype(x.dtype)
                            if np.issubdtype(x.dtype, np.integer) else ((x[lo] + x[hi]) / 2).astype(x.dtype)])
            for x in vert_avg]
-    first = [np.concatenate([x, x[lo]]) for x in vert_first]
+    # Per-vertex ids (a skin's bone) come from the end with the lower welded id, not the lower index: the copies
+    # of a split edge (UV seam, smoothing group) may be numbered the other way round, and their midpoints, which
+    # share one spot, must follow the same end or they pull apart when the bones move.
+    take = np.where(pid[lo] <= pid[hi], lo, hi)
+    first = [np.concatenate([x, x[take]]) for x in vert_first]
     uh = np.where(is_hard[wid[ufirst]])[0]
     new_hard = np.vstack([np.stack([lo[uh], n + uh], 1), np.stack([n + uh, hi[uh]], 1)])
     m = (n + uid).reshape(t, 3)          # midpoints of edges 0-1, 1-2, 2-0

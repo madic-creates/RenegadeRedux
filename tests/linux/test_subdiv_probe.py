@@ -412,6 +412,21 @@ class SubdivProbeTests(unittest.TestCase):
             self.assertIsNone(rep["meshes"]["char.w3d/SKIN"]["skipped"])
             self.assertEqual(rep["fold_ratio"], 0.5)
 
+    def test_split_edge_copies_take_the_same_end(self):
+        # A seam: both triangles have their own copies of the edge A-B, numbered the other way round (A < B in one,
+        # B' < A' in the other). The two new midpoints lie on one spot and must follow the same end's id (the
+        # bone of a skin), or they pull apart when the bones move.
+        pos = np.array([[0, 0, 0], [1, 0, 0], [0.5, 1, 0], [1, 0, 0], [0, 0, 0], [0.5, -1, 0]], float)
+        nrm = np.tile([0, 0, 1.0], (6, 1))
+        tris = np.array([[0, 1, 2], [3, 5, 4]])
+        ids = np.array([1, 2, 1, 2, 1, 2], np.uint32)
+        p2, _, _, _, (ids2,), _ = self.sp.subdivide(pos, nrm, tris, 35.0, (), [ids])
+        key = [tuple(np.round(p, 5)) for p in p2]
+        by_spot = {}
+        for k, i in zip(key, ids2.tolist()):
+            by_spot.setdefault(k, set()).add(i)
+        self.assertTrue(all(len(v) == 1 for v in by_spot.values()), by_spot)
+
     def test_skins_off_leaves_skins_unchanged(self):
         # --no-skins (Task 2's skins=False): skins keep their bytes and are reported "skin"; rigid meshes still change.
         raw, _, _ = self.skin_file()
