@@ -2037,3 +2037,12 @@ The snow mission M02 showed pink sunlit snow and rock, magenta snow in shade, an
 - New per-draw or per-frame code must not call `getenv` directly: cache it in a `static const` (as most features already do) or use `RhiEnvOnce`. `OPENW3D_MOTION_LOG` in `SetMotionObject` was the other per-draw call and is now a `static const bool`.
 - The push descriptor rework (constants through a dynamic-offset UBO or push constants, vertex data at stride-aligned ring offsets) is not done: push, vertex binds and `vkCmdDrawIndexed` together measured about 0.1 ms per frame.
 - Test: `tests/ww3d2/EnvOnceTests.cpp` (value kept after the environment changes, unset stays nullptr, empty stays empty).
+
+## RT idle skip keeps the scene for cloud shadows and wet ground (2026-12-27)
+
+`Rt_Scene_Wanted` (see "RT scene only on frames that trace") did not count the weather pass (`Rt_Weather_Pass`, `rt_weather.comp`), which traces against the TLAS (cloud shadows, rain shelter, puddle reflections) and sits in step 5 of `Rt_End_World` behind `RtTlasValid`. With volumetric smoke as the only RT feature, cloud shadows and wet ground vanished on frames without smoke and popped in when smoke appeared.
+
+- **Change:** the strength math of the pass moved to `vk_clouds.h` (`Cloud_Shadow_Strength`, `Ground_Wetness`, `Weather_Pass_Draws`); `Device::Weather_Strengths` feeds it the frame's state and is asked by both `Rt_Weather_Pass` and `Rt_Scene_Wanted`. A frame keeps its RT scene exactly when the weather pass would draw something (shadow > 0 or wetness > 0).
+- **Cost:** on a cloudy or wet map with smoke as the only RT feature the idle skip no longer saves the scene build there (Field spawn, 3440x1440, no upscaler, 45 s bench: 2.85 ms/frame with the weather missing -> 3.30 ms with it, `OPENW3D_RT_IDLE_SKIP=0` 3.39 ms; RT profile scene 0.22 ms + weather 0.26 ms, before 0 + 0). Clear dry maps still skip. The default settings (RT shadows/AO/GI/relight on) already built the scene every frame and are unchanged.
+- **Tests:** `CloudsTests` covers the shadow strength (off without clouds, sun, noise picture, cover or strength; weaker at night and under a closed cover), the wetness clamp and when the pass draws.
+- Bench runs: `~/renegade-captures/td-0eecd8/bench/`. The 8-view captures of the three builds are byte-identical (`~/renegade-captures/td-0eecd8/rendiff/`): those frames had the RT scene on already, so they cannot show the difference.
