@@ -1414,6 +1414,23 @@ Follow-up of the table above: `geo_fld_ref_pipe` measured 0.59 while the other F
 - Limits: the 65 split is tuned to Field's dark gravel; on Islands the bright grass falls on the bright side and the split says nothing there. The surroundings are judged in screen space, so a chunk whose neighbourhood is mostly slab counts as bright even where it lies on gravel.
 - Copies: `~/renegade-captures/td-24e998/analysis/` (`mask.py`, `rubble_on_gravel.py`, `mask_<view>.png` for `geo_fld_ref_pipe`, `geo_fld_rock_lamp`, `geo_fld_wf`, tables `after_rt_field.txt`, `before_rt_field.txt`, `after_rt.txt`, `before_rt.txt`).
 
+### Scatter colour: pictures blended over prelit ground (2026-12-27)
+
+Follow-up of the snow map item (3) above: on prelit ground the chunks took the colour of the base picture only, so where a second picture is painted over it they had the wrong one. Cross build of branch `td/td-144dda`, reference settings, RT on, `--only islands geo_islands field geo_field`. Before is the same tree with the scatter sources of the parent commit (incremental rebuild), after and a second after run (noise pair) the change. Runs `td-144dda_before_rt`, `td-144dda_after_rt`, `td-144dda_after2_rt` under `build/rrtest/`.
+
+| View (RT) | changed pixels (max channel > 24/255) | rock luma before | rock luma after | ground around (12 px ring, after) |
+|---|---:|---:|---:|---:|
+| `geo_fld_bumps` | 20 227 | 0.301 | 0.188 | 0.201 |
+| `field_ground_closeup` | 13 187 | 0.323 | 0.203 | 0.193 |
+| `field_gdi_ref_sun` | 3 770 | 0.298 | 0.173 | 0.168 |
+| `islands_foliage` | 887 | 0.325 | 0.437 | 0.436 |
+
+- Over noise in all Field and `geo_field` views (mean error up to 0.19, `geo_fld_bumps`) and in `islands_cliff_rock`, `islands_distance_haze`, `islands_foliage`, `islands_shore_water` (mean up to 0.06); every `geo_islands` view and the other Islands views bit-identical. Field has the layered surfaces in its ground views (`l11_gravel`, `l03_bushes` under `l03_wetdrt`); on Islands only `grnd1` under `snd` is layered, in few views.
+- By eye (`side_by_side/`): on Field the chunks on the gravel were pink-grey and stood out bright against the dark wet dirt painted over it; now they have its dark brown-grey and sit in it (`geo_fld_bumps` was the 1.41 outlier of "Scatter colour" above). On Islands the few changed chunks in the grass get the sand colour; hard to see between the blades.
+- Cost: only at planting, one more pass over the frame's later draws per surface still to be planted and one more triangle read per layered triangle. Planting time from `OPENW3D_GROUND_CLUTTER_LOG=1`: Islands 155.2 ms before, 154.5 ms after (174 290 instances both), Field 75.5 / 74.9 ms (60 039 both), within run noise. Drawing is unchanged (same instances, same buffer). No change to the "Geometry budget" totals.
+- Not checked: non-RT (the colour is computed on the CPU before the draw, the same for both paths) and C&C_Glacier_Flying (its lit layers go through the same code; now the topmost two non-grass layers instead of the last one).
+- Copies: `~/renegade-captures/td-144dda/` (`before/`, `after/`, `after2/`, `rendiff/` with `summary.md`, `side_by_side/` with crops of the changed area, before left).
+
 ## Geometry probe 1: displaced rock (2026-12-27)
 
 Phase 3 candidate 1, tessellation with displacement (`OPENW3D_GEO_DISPLACE=1`, `docs/RHI_DESIGN.md` "Geometry probe: displaced rock"). Cross build of branch `td/td-cc54b1`, same machine as the geometry baseline above. **Reference settings plus `--bump-maps on`:** the rock relief the displacement reads is part of Bump maps, off at code defaults, so `--visual-defaults` alone has no rock draws and the `geo_base_*` sets have no rock relief. Before and after are therefore this branch's own sets, the same exe without and with the env variable: `td-cc54b1_bump_rt` (and `_rt_noise`, `_nort`) against `td-cc54b1_disp_rt` / `_disp_nort`, entries `geo_islands`, `geo_field`, `geo_snow`, `islands`, `field`, `snow`, height 70 cm (`OPENW3D_GEO_DISPLACE_CM=70`, now the default), 6 px per segment.
