@@ -33,9 +33,10 @@ def chunk(typ, body, sub=False):
 
 
 def mesh_bytes(name, pos, nrm, tris, uv=None, attr=0, dcg=None, per_tri_tex=False, bones=None, container='BOX',
-               shader=bytes(16)):
+               shader=bytes(16), shaders=None, shader_ids=None):
     """A W3D mesh chunk as the exporter writes it: header, vertices, normals, triangles, shade indices,
-    material info, one vertex material, one shader, one texture, one pass with one texture stage."""
+    material info, one vertex material, one shader, one texture, one pass with one texture stage.
+    shaders (list of 16-byte shaders) with shader_ids (one per triangle) give the pass several shaders instead."""
     pos = np.asarray(pos, np.float32)
     nrm = np.asarray(nrm, np.float32)
     tris = np.asarray(tris, np.uint32)
@@ -58,7 +59,9 @@ def mesh_bytes(name, pos, nrm, tris, uv=None, attr=0, dcg=None, per_tri_tex=Fals
         uv = pos[:, :2]
     tex_ids = np.arange(len(tris), dtype='<u4') % 2 if per_tri_tex else np.zeros(1, '<u4')
     stage = chunk(0x49, tex_ids.tobytes()) + chunk(0x4A, np.asarray(uv, '<f4').tobytes())
-    mpass = chunk(0x39, struct.pack('<I', 0)) + chunk(0x3A, struct.pack('<I', 0))
+    if shaders is None:
+        shaders, shader_ids = [shader], [0]
+    mpass = chunk(0x39, struct.pack('<I', 0)) + chunk(0x3A, np.asarray(shader_ids, '<u4').tobytes())
     if dcg is not None:
         mpass += chunk(0x3B, np.asarray(dcg, np.uint8).tobytes())
     mpass += chunk(0x48, stage, True)
@@ -67,8 +70,8 @@ def mesh_bytes(name, pos, nrm, tris, uv=None, attr=0, dcg=None, per_tri_tex=Fals
         infl = chunk(0x0E, b''.join(struct.pack('<H6x', b) for b in bones))
     body = (chunk(0x1F, bytes(hdr)) + chunk(0x02, pos.tobytes()) + chunk(0x03, nrm.tobytes()) + infl
             + chunk(0x20, tri.tobytes()) + chunk(0x22, np.arange(len(pos), dtype='<u4').tobytes())
-            + chunk(0x28, struct.pack('<IIII', 1, 1, 1, 2 if per_tri_tex else 1))
-            + chunk(0x2A, vm, True) + chunk(0x29, shader)
+            + chunk(0x28, struct.pack('<IIII', 1, 1, len(shaders), 2 if per_tri_tex else 1))
+            + chunk(0x2A, vm, True) + chunk(0x29, b''.join(shaders))
             + chunk(0x30, chunk(0x31, chunk(0x32, b'a.tga\0'), True) + chunk(0x31, chunk(0x32, b'b.tga\0'), True), True)
             + chunk(0x38, mpass, True))
     return chunk(0x00, body, True)
@@ -660,6 +663,30 @@ class HDMeshesTests(unittest.TestCase):
             self.assertFalse(rep["files"]["v_glass.w3d"]["written"])
             self.assertEqual(rep["skipped"].get("blended"), 1)
             self.assertFalse((game / "Data" / "HD" / "meshes" / "v_glass.w3d").exists())
+
+    def test_mostly_opaque_sorted_mesh_subdivided(self):
+        # A sorted mesh whose blended part is small (the Nod buggy's tyre: opaque tread, blended hub decal in the same
+        # first pass) is subdivided; the sorting pool draws its opaque triangles first (td-b90689). Its blended
+        # triangles keep their shader.
+        pos, nrm, tris = octahedron()
+        ids = [1, 1, 1, 0, 0, 0, 0, 0]
+        raw = mesh_bytes("TYRE", pos, nrm, tris, shaders=[bytes(16), ALPHA_BLEND], shader_ids=ids)
+        out, info = self.hm.process_w3d(raw, levels=1, crease_deg=35, skip_blended=True)
+        self.assertIsNone(info["TYRE"]["skipped"])
+        self.assertEqual(info["TYRE"]["tris_out"], 32)
+        m = self.hm.read_mesh(out)
+        sid = next(n for n in next(self.hm._passes(m["node"].kids)).kids if n.typ == 0x3A)
+        self.assertEqual(int((np.frombuffer(sid.data, '<u4') == 1).sum()), 12)
+        # Mostly blended (more than half of the triangles): left as it is, like a fully blended decal or glass.
+        raw = mesh_bytes("GUN", pos, nrm, tris, shaders=[bytes(16), ALPHA_BLEND], shader_ids=[1, 1, 1, 1, 1, 0, 0, 0])
+        out, info = self.hm.process_w3d(raw, levels=1, crease_deg=35, skip_blended=True)
+        self.assertEqual(out, raw)
+        self.assertEqual(info["GUN"]["skipped"], "blended")
+        # A static sort level sorts the whole mesh: skipped whatever its shaders.
+        raw = bytearray(mesh_bytes("SORTED", pos, nrm, tris))
+        struct.pack_into('<i', raw, 16 + 56, 1)         # mesh chunk header 8 + header chunk header 8
+        out, info = self.hm.process_w3d(bytes(raw), levels=1, crease_deg=35, skip_blended=True)
+        self.assertEqual(info["SORTED"]["skipped"], "blended")
 
     def test_collision_meshes_byte_identical(self):
         hull = self.round_mesh("HULL", attr=0x20)

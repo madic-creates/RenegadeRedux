@@ -28,7 +28,8 @@ Per level each triangle becomes four (Loop subdivision):
 Skipped meshes (reason in report.json, bytes left unchanged): any collision flag in the mesh header (collision and
 hit tests stay as they are; with --split-collision such a mesh is kept hidden and gets a render-only copy instead),
 meshes the engine sorts with --skip-blended (first pass blends without alpha test, or a static sort level: reason
-"blended"; make() always skips them, docs/BENCHMARK.md "Where the 48 ms went"),
+"blended"; make() always uses it, docs/BENCHMARK.md "Where the 48 ms went") unless at most half of their triangles
+blend (blended_share: tyres with a blended hub decal are subdivided),
 skins whose hierarchy is not found or that use weighted influences (skins are subdivided in the bind pose; only
 edges whose ends follow the same bone are split, since a new vertex can follow one bone only and would stretch an
 edge between two bones in motion: docs/BENCHMARK.md "Subdivided skins"; --no-skins leaves every skin as it is,
@@ -450,24 +451,32 @@ def _check_supported(root, nv, nt, skin=False):
                     raise Unsupported(f"unsupported prelit chunk 0x{k.typ:X}")
 
 
-def engine_sorts(root):
-    """Whether the engine draws this mesh sorted (MeshModelClass::read_shader_ids: a shader of the first pass blends,
-    i.e. its destination blend is not ZERO, without alpha test; or a static sort level in the header). Such meshes
-    go through SortingRendererClass, which splits a subdivided one into many small draws."""
+# Sorted meshes with at most this share of blended triangles are subdivided (td-74b06e): the tyres of the Nod buggy,
+# the Nod truck and the mobile artillery (opaque tread, a blended hub decal of 4 to 20 triangles in the same first pass)
+# and the medium tank's hatch. The sorting pool draws their opaque triangles first, one draw each (td-b90689), so only
+# the small blended part goes through the depth sort. Meshes that are mostly or wholly blended (decals, logos, glass,
+# shadow cards, muzzle flashes, the medium tank's gun) stay as they are: flat, nothing to round, and their blended
+# triangles, interleaved with other sorted meshes, are what split the pool into many small draws.
+MAX_BLENDED_SHARE = 0.5
+
+
+def blended_share(root):
+    """Share of the triangles the engine draws sorted (MeshModelClass::read_shader_ids: a shader of the first pass
+    blends, i.e. its destination blend is not ZERO, without alpha test). 0 when the mesh is not sorted at all; 1 with a
+    static sort level in the header, which sorts the whole mesh. Sorted meshes go through SortingRendererClass."""
     hdr = next((n for n in root.kids if n.typ == HEADER3), None)
     if hdr is not None and len(hdr.data) >= HEADER_SORT_LEVEL + 4 and struct.unpack_from('<i', hdr.data, HEADER_SORT_LEVEL)[0] != 0:
-        return True
+        return 1.0
     sh = next((n for n in root.kids if n.typ == SHADERS), None)
     first = next(_passes(root.kids), None)
     if sh is None or first is None:
-        return False
+        return 0.0
     ids = next((n for n in first.kids if n.typ == SHADER_IDS), None)
-    used = set(np.frombuffer(ids.data, '<u4').tolist()) if ids is not None else {0}
-    for i in used:
-        o = i * SHADER_SIZE
-        if o + SHADER_SIZE <= len(sh.data) and sh.data[o + SHADER_DEST_BLEND] != 0 and sh.data[o + SHADER_ALPHA_TEST] == 0:
-            return True
-    return False
+    ids = np.frombuffer(ids.data, '<u4') if ids is not None else np.zeros(1, np.uint32)
+    count = len(sh.data) // SHADER_SIZE
+    blends = np.array([sh.data[i * SHADER_SIZE + SHADER_DEST_BLEND] != 0 and sh.data[i * SHADER_SIZE + SHADER_ALPHA_TEST] == 0
+                       for i in range(count)] + [False], bool)
+    return float(blends[np.minimum(ids, count)].mean()) if len(ids) else 0.0
 
 
 def subdivide_mesh(raw, levels, crease_deg, max_tris, normal_only=True, fold_ratio=0.5, bones=None, skins=True,
@@ -480,7 +489,7 @@ def subdivide_mesh(raw, levels, crease_deg, max_tris, normal_only=True, fold_rat
     links a vertex to exactly one bone (W3dVertInfStruct), so only edges whose ends share a bone get a new vertex
     (it takes that bone); edges between two bones stay as they are at every level, as in the original mesh.
     skins=False leaves every skin as it is (reason "skin"); skip_blended leaves meshes the engine sorts as they are
-    (reason "blended", engine_sorts)."""
+    unless their blended part is small (reason "blended", blended_share, MAX_BLENDED_SHARE)."""
     m = read_mesh(raw)
     root = m["node"]
     nt, nv = len(m["tris"]), len(m["pos"])
@@ -493,7 +502,7 @@ def subdivide_mesh(raw, levels, crease_deg, max_tris, normal_only=True, fold_rat
         return skip("levels 0")
     if m["attr"] & FLAG_COLLISION_MASK:
         return skip(f"collision flags 0x{m['attr'] & FLAG_COLLISION_MASK:X}")
-    if skip_blended and engine_sorts(root):
+    if skip_blended and blended_share(root) > MAX_BLENDED_SHARE:
         return skip("blended")
     geo = m["attr"] & FLAG_GEOMETRY_MASK
     skin = geo == GEOMETRY_SKIN
@@ -729,7 +738,8 @@ def process_w3d(raw, levels=1, crease_deg=35.0, max_tris=200000, split_collision
 
     Skins use the hierarchy of the HLOD named like their container (or the hierarchy of that name), from this
     file or from extra_hierarchies ({upper name: bones} of other files, see hierarchies()); skins=False skips
-    them; skip_blended leaves meshes the engine sorts as they are (engine_sorts)."""
+    them; skip_blended leaves meshes the engine sorts as they are unless their blended part is small
+    (blended_share)."""
     htrees = dict(extra_hierarchies or {})
     htrees.update(hierarchies(raw))
     hlod_h = _hlod_hierarchy(raw)
@@ -884,8 +894,8 @@ def _reason_key(reason):
 
 def make(game_dir, out_dir, level, skins=True, progress=None):
     """Smooth vehicle meshes: subdivides the vehicle and prop models of <game_dir>/Data/always*.dat at level 1 or 2
-    (normal-only, collision meshes kept byte for byte and hidden with a render-only copy, sorted meshes skipped) and
-    writes each changed file to out_dir (temporary name, then renamed) and, last, out_dir/meshes.json:
+    (normal-only, collision meshes kept byte for byte and hidden with a render-only copy, sorted meshes skipped unless at
+    most half of them blends) and writes each changed file to out_dir (temporary name, then renamed) and, last, out_dir/meshes.json:
     {"version": <hd version>, "level": n, "skins": bool, "files": [written files]}; the game loads only those.
 
     Files in out_dir that no meshes.json of this generator listed are the player's and never touched (reported
@@ -980,7 +990,8 @@ def main(argv=None):
     sk.add_argument('--no-skins', action='store_true',
                     help='leave skinned meshes (treads, characters) as they are (reason "skin")')
     ap.add_argument('--skip-blended', action='store_true',
-                    help='leave meshes the engine sorts (blended first pass) as they are (reason "blended"), as make() does')
+                    help='leave meshes the engine sorts (blended first pass) as they are unless at most half of their '
+                         'triangles blend (reason "blended"), as make() does')
     sk.add_argument('--skins-only', metavar='PATTERNS',
                     help='subdivide skins only in files matching these comma-separated patterns (GEO-02: v_*); '
                          'skins of other files stay as they are (reason "skin")')
