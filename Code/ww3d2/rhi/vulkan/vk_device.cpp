@@ -30,6 +30,7 @@
 #include "vk_allocator_flags.h"
 #include "vk_dlss.h"
 #include "vk_fsr.h"
+#include "vk_instance_extensions.h"
 #include "vk_reflex.h"
 
 #include <algorithm>
@@ -43,6 +44,7 @@ namespace vkrhi {
 
 static_assert(ALLOCATOR_MEMORY_BUDGET == VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT, "vk_allocator_flags.h out of step with VMA");
 static_assert(ALLOCATOR_BUFFER_DEVICE_ADDRESS == VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT, "vk_allocator_flags.h out of step with VMA");
+static_assert(Same_Name(DEBUG_UTILS_EXTENSION, VK_EXT_DEBUG_UTILS_EXTENSION_NAME), "vk_instance_extensions.h out of step with Vulkan");
 
 // OPENW3D_PERF_LOG=1: every 300 frames, the average frame interval and the time Present spends
 // waiting (fence, acquire, present) in ms, plus the peak frame ring / staging use and the mid-frame
@@ -97,6 +99,19 @@ bool Validation_Requested(void)
 {
 	const char *value = getenv("OPENW3D_VK_VALIDATION");
 	return value != nullptr && value[0] == '1';
+}
+
+std::vector<std::string> Instance_Extension_Names(void)
+{
+	uint32_t count = 0;
+	vkEnumerateInstanceExtensionProperties(nullptr, &count, nullptr);
+	std::vector<VkExtensionProperties> properties(count);
+	vkEnumerateInstanceExtensionProperties(nullptr, &count, properties.data());
+	std::vector<std::string> names;
+	for (uint32_t i = 0; i < count; ++i) {
+		names.push_back(properties[i].extensionName);
+	}
+	return names;
 }
 
 bool Has_Layer(const char *name)
@@ -199,16 +214,22 @@ bool Context::Create(void)
 	app.pEngineName = "WW3D";
 	app.apiVersion = VK_API_VERSION_1_3;
 
-	std::vector<const char *> extensions = { VK_KHR_SURFACE_EXTENSION_NAME };
+	std::vector<const char *> required = { VK_KHR_SURFACE_EXTENSION_NAME };
 #ifdef _WIN32
-	extensions.push_back(VK_KHR_WIN32_SURFACE_EXTENSION_NAME);
+	required.push_back(VK_KHR_WIN32_SURFACE_EXTENSION_NAME);
 #endif
 	std::vector<const char *> layers;
 	const bool validation = Validation_Requested() && Has_Layer("VK_LAYER_KHRONOS_validation");
 	if (validation) {
 		layers.push_back("VK_LAYER_KHRONOS_validation");
-		extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
 	}
+	// VK_EXT_debug_utils whenever offered: Streamline/NGX record debug labels on our command buffers
+	// (vk_instance_extensions.h).
+	const std::vector<std::string> available = Instance_Extension_Names();
+	const std::vector<const char *> extensions = Instance_Extensions_To_Enable(required, available, validation);
+	Log("VK_EXT_debug_utils: %s\n", std::any_of(extensions.begin(), extensions.end(),
+		[](const char *name) { return strcmp(name, DEBUG_UTILS_EXTENSION) == 0; }) ?
+		"enabled" : "not offered");
 
 	VkInstanceCreateInfo info = { VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO };
 	info.pApplicationInfo = &app;
