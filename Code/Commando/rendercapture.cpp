@@ -480,6 +480,7 @@ static Vector3 TestSoldierDir;
 static int TestSoldierCount = 0;
 static float TestSoldierMoveMetres = 0.0f;
 static float TestSoldierMoveSeconds = 0.0f;
+static bool TestSoldierMoveCircle = false;
 static double TestSoldierSeconds = 0.0;
 
 static void Spawn_Test_Models(void)
@@ -615,8 +616,11 @@ static void Spawn_Test_Models(void)
 		}
 		// OPENW3D_CAPTURE_SOLDIERS_ANIM="<anim>[,<anim>...]": soldier i loops animation i % n (a name without a dot gets
 		// "S_A_HUMAN."), for big pose changes every frame: running (H_A_A0A1), dives (H_A_DIV1), kicks
-		// (H_A_CRESENTKICK) instead of the idle stance.
+		// (H_A_CRESENTKICK) instead of the idle stance. A name ending in "!" plays once and then holds its last frame
+		// for good (the soldier stays in a locked animation state, as a boss does): death falls (H_A_622A, H_A_632A,
+		// H_A_612A, H_A_FLMB), poses that never come back.
 		std::vector<std::string> anims;
+		std::vector<bool> anim_holds;
 		if (const char *anim_text = getenv("OPENW3D_CAPTURE_SOLDIERS_ANIM")) {
 			std::string all_anims(anim_text);
 			for (size_t start = 0; start <= all_anims.size();) {
@@ -626,17 +630,22 @@ static void Spawn_Test_Models(void)
 				}
 				if (end > start) {
 					std::string anim = all_anims.substr(start, end - start);
+					const bool hold = anim.back() == '!';
+					if (hold) {
+						anim.pop_back();
+					}
 					if (anim.find('.') == std::string::npos) {
 						anim = "S_A_HUMAN." + anim;
 					}
 					HAnimClass *hanim = WW3DAssetManager::Get_Instance()->Get_HAnim(anim.c_str());
 					if (hanim != nullptr) {
 						char line[160];
-						snprintf(line, sizeof(line), "soldier anim %s %d frames %.2f s", anim.c_str(), hanim->Get_Num_Frames(),
-							float(hanim->Get_Num_Frames()) / std::max(hanim->Get_Frame_Rate(), 1.0f));
+						snprintf(line, sizeof(line), "soldier anim %s %d frames %.2f s%s", anim.c_str(), hanim->Get_Num_Frames(),
+							float(hanim->Get_Num_Frames()) / std::max(hanim->Get_Frame_Rate(), 1.0f), hold ? " once, held" : "");
 						Manifest.push_back(line);
 						hanim->Release_Ref();
 						anims.push_back(anim);
+						anim_holds.push_back(hold);
 					} else {
 						Manifest.push_back("soldier anim " + anim + " not found");
 					}
@@ -646,9 +655,13 @@ static void Spawn_Test_Models(void)
 		}
 		// OPENW3D_CAPTURE_SOLDIERS_MOVE="<metres> <seconds>": every soldier also slides back and forth that far along its
 		// row, one period in that many seconds of game time, each soldier a little out of step with the next
-		// (Update_Test_Soldiers): skins that change place as well as pose, as running characters do.
+		// (Update_Test_Soldiers): skins that change place as well as pose, as running characters do. A third word
+		// "circle" makes each soldier run round a circle of that diameter about its place instead, facing along the
+		// path, one lap in that many seconds: place and heading keep changing, as on a long run across the map.
 		if (const char *move_text = getenv("OPENW3D_CAPTURE_SOLDIERS_MOVE")) {
-			sscanf(move_text, "%f %f", &TestSoldierMoveMetres, &TestSoldierMoveSeconds);
+			char mode[16] = {};
+			sscanf(move_text, "%f %f %15s", &TestSoldierMoveMetres, &TestSoldierMoveSeconds, mode);
+			TestSoldierMoveCircle = strcmp(mode, "circle") == 0;
 		}
 		TestSoldierDir = columns;
 		TestSoldierCount = 0;
@@ -674,7 +687,11 @@ static void Spawn_Test_Models(void)
 			tm.Set_Translation(at + Vector3(0.0f, 0.0f, 0.1f));
 			obj->Set_Transform(tm);
 			if (!anims.empty() && obj->As_SoldierGameObj() != nullptr) {
-				obj->As_SoldierGameObj()->Set_Animation(anims[i % anims.size()].c_str(), true);
+				const bool hold = anim_holds[i % anims.size()];
+				obj->As_SoldierGameObj()->Set_Animation(anims[i % anims.size()].c_str(), !hold);
+				if (hold) {	// not back to standing when it ends: the last frame stays
+					obj->As_SoldierGameObj()->Get_Human_State()->Set_State(HumanStateClass::LOCKED_ANIMATION);
+				}
 			}
 			if (TestSoldierCount < MAX_TEST_SOLDIERS) {
 				TestSoldierRefs[TestSoldierCount] = obj;
@@ -750,9 +767,23 @@ static void Update_Test_Soldiers(float frame_seconds)
 			continue;
 		}
 		const double phase = TestSoldierSeconds / TestSoldierMoveSeconds + double(i) * 0.137;
-		const float offset = TestSoldierMoveMetres * 0.5f * float(sin(phase * 2.0 * 3.14159265358979));
+		const double angle = phase * 2.0 * 3.14159265358979;
 		Matrix3D tm = TestSoldierHome[i];
-		tm.Set_Translation(tm.Get_Translation() + TestSoldierDir * offset);
+		if (TestSoldierMoveCircle) {
+			// Round a circle of diameter TestSoldierMoveMetres that starts at its place, facing along the path.
+			const float radius = TestSoldierMoveMetres * 0.5f;
+			const Vector3 home = tm.Get_Translation();
+			const Vector3 centre = home - TestSoldierDir * radius;
+			const Vector3 at = centre + Vector3(float(cos(angle)) * TestSoldierDir.X - float(sin(angle)) * TestSoldierDir.Y,
+				float(sin(angle)) * TestSoldierDir.X + float(cos(angle)) * TestSoldierDir.Y, 0.0f) * radius;
+			const float heading = atan2f(TestSoldierDir.Y, TestSoldierDir.X) + float(angle) + 3.14159265f * 0.5f;
+			tm.Make_Identity();
+			tm.Rotate_Z(heading);
+			tm.Set_Translation(Vector3(at.X, at.Y, home.Z));
+		} else {
+			const float offset = TestSoldierMoveMetres * 0.5f * float(sin(angle));
+			tm.Set_Translation(tm.Get_Translation() + TestSoldierDir * offset);
+		}
 		obj->Set_Transform(tm);
 	}
 }
