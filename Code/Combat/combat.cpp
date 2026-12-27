@@ -46,6 +46,7 @@
 #include "light.h"
 #include "lightenvironment.h"
 #include "rhi/rhi.h"
+#include "level_render_name.h"
 #include <vector>
 #include "damage.h"
 #include "ww3d.h"
@@ -462,7 +463,12 @@ void	CombatManager::Load_Level_Threaded( const char * map_name, bool preload_ass
 
 	_preload_assets = preload_assets;
 	_load_map_name = map_name;
-	Rhi_Set_Level_Name(map_name);		// per-level colour grade
+	// Per-level colour grade and pipeline manifest: a savegame counts as the map it was saved on (level_render_name.h).
+	StringClass saved_map(0, true);
+	if (Needs_Saved_Map_Name(map_name)) {
+		SaveGameManager::Peek_Map_Name(map_name, saved_map);
+	}
+	Rhi_Set_Level_Name(Level_Render_Name(map_name, saved_map.Peek_Buffer()).c_str());
 
 	WWASSERT(!thread.Is_Running());
 	thread.Stop();

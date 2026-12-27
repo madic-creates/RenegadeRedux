@@ -289,6 +289,9 @@ int main()
 		const float glow_centre = Bloom_Knee_Centre(BLOOM_GLOW_THRESHOLD, BLOOM_KNEE);
 		const float lamp = Bloom_Share(1.0f, 1.0f, CENTRE, glow_centre, BLOOM_KNEE, BLOOM_GLOW_GAIN);
 		Check(lamp * BLOOM_STRENGTH >= 0.25f, "a white lamp puts at least a quarter of its light into the glow");
+		// Gain 6 put 73 % of a white lamp's light into the glow: the M02 tunnel lamps blew out into a large white-cyan
+		// halo over the ice behind them (user report 2026-12-27). Bright but natural: under 40 %.
+		Check(lamp * BLOOM_STRENGTH < 0.4f, "a white lamp puts under 40 % of its light into the glow (no blown-out halo)");
 		Check(Bloom_Share(1.0f, 0.0f, CENTRE, glow_centre, BLOOM_KNEE, BLOOM_GLOW_GAIN) == 0.0f, "a white wall (no mark) does not bloom");
 		Check(Bloom_Share(BLOOM_GLOW_THRESHOLD, 1.0f, CENTRE, glow_centre, BLOOM_KNEE, BLOOM_GLOW_GAIN) < 1e-6f,
 			"the dark parts of a screen (at or below the glow threshold) do not glow");

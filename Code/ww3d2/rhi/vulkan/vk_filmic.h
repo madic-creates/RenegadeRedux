@@ -86,9 +86,11 @@ constexpr float Bloom_Knee_Centre(float threshold, float knee)
 // first step reads it back as the glow weight, lowers the threshold for it towards BLOOM_GLOW_THRESHOLD and multiplies
 // its light by up to BLOOM_GLOW_GAIN. The sky keeps the clear's alpha 0 (it would read as share 1), so pixels with depth
 // at the far plane (the sky, and particles drawn in front of it, which write no depth) count as no glow: an explosion
-// against the sky blooms by the normal threshold.
+// against the sky blooms by the normal threshold. The gain was 6 (tuned on Field's small lamps and thin screens): that
+// put 73 % of a white lamp's light into the glow, and larger self-lit areas (the lit tunnel mouth of M02) blew out into
+// a white-cyan halo. 3 keeps a visible glow around lamps and screens at 37 % (OPENW3D_BLOOM_GLOW_GAIN=6 is the old look).
 constexpr float BLOOM_GLOW_THRESHOLD = 0.3f;
-constexpr float BLOOM_GLOW_GAIN = 6.0f;
+constexpr float BLOOM_GLOW_GAIN = 3.0f;
 constexpr float BLOOM_SKY_DEPTH = 0.999999f;	// as aerial_haze.comp
 
 // Glow weight of a (filtered) world-image alpha and depth: the emissive share, none for the sky.
