@@ -17,9 +17,11 @@ Per level each triangle becomes four (Loop subdivision):
   - per-vertex arrays (UVs of every stage, vertex colours DCG/DIG/SCG) are interpolated on the unwelded mesh, so
     UV seams stay boundaries; per-vertex ids take an endpoint's id; per-triangle arrays (surface type, shader and
     texture ids) are carried to the four children;
+  - by default a vertex only moves along its normal (flat parts keep their texture mapping; --full-loop for
+    classic Loop);
   - normals are recomputed, smooth inside each smoothing group.
 Skipped meshes (reason in report.json, bytes left unchanged): any collision flag in the mesh header (collision and
-hit tests stay as they are), skinned meshes (their vertex influences would need interpolation: a follow-up),
+hit tests stay as they are; with --split-collision such a mesh is kept hidden and gets a render-only copy instead), skinned meshes (their vertex influences would need interpolation: a follow-up),
 non-normal geometry types (camera aligned, boxes), chunks this probe does not understand, and meshes whose
 triangle count would exceed --max-tris. A file in which no mesh changed is not written.
 """

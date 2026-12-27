@@ -1019,6 +1019,35 @@ Starting point of visual upgrade phase 3 (geometry detail, `docs/specs/visual-ge
 
 Geometry budget: GPU pass times of these rows plus at most 2 ms; CPU on Islands: `CPU in draws` of row Islands/RT plus at most 0.2 ms.
 
+## Geometry probe 2: offline subdivision of round meshes (2026-12-27)
+
+Can offline subdivision on the player's PC (spec `docs/specs/visual-geometry.md`, decision 5) add visible roundness? Probe script `tools/geometry/subdiv_probe.py` (Loop subdivision, creases at dihedral angles over `--crease-deg` 35 and at authored normal splits, UV seams kept, normals recomputed per smoothing group; reads the `.w3d` files from the player's archives at run time, writes loose files outside git), staged into the game folder only for the run with `rrtest.py capture|capture-set|bench --stage-dir`. Exe `renegade_td-0ece2d.exe` for before and after (the deployed main exe lacks the `geo_vehicles` model row), reference settings `--upscaler dlss --render-scale 0.67 --visual-defaults`. Runs `td-e63a1b_*` under `build/rrtest/`.
+
+**Collision first:** of the 213 meshes of the five `geo_vehicles` models, 120 carry a collision flag (all `0x20`, projectile: every hull, turret, wheel and barrel of the visible LODs is also the mesh shots hit), 53 are skinned (treads, suspension) and 2 camera aligned (muzzle flashes). With the strict rule (collision meshes never replaced) only 38 small meshes change: logos, seats, wheel shadow quads. The probe therefore has `--split-collision`: the collision mesh stays byte for byte as it was, only `W3D_MESH_FLAG_HIDDEN` added (`MeshClass::Cast_*` ignore the hidden flag, so hit tests see the same mesh), and a subdivided render-only copy is added beside it to every HLOD level that used it, on the same bone. Map terrain cannot use this: staging Field's `mp_field.w3d` split this way (235 of 240 meshes collision, 6.3 MB) hid the whole level, since the level places its meshes by themselves and not through the file's HLOD (run `td-e63a1b_subdiv`, copied as evidence). Map rocks, building shells and pipes of the multiplayer maps are all in such terrain files, so this probe cannot touch them.
+
+| Set (`geo_vehicles`) | Mean err | > 8/255 | Seen in the side-by-sides |
+|---|---:|---:|---|
+| full Loop, level 2 (`td-e63a1b_subdiv2`) | 0.62-6.42 | 2.0-15.3 % | Tyre outlines rounder, but textures swim: wheel hubs, doors and the Mammoth's track pods smeared, window corners rounded. Unusable. |
+| normal-only, level 2 (`td-e63a1b_subdiv_n`, default of the script) | 0.39-2.72 | 1.1-8.5 % | Humvee and buggy tyres clearly round instead of 8- or 10-sided, hub and door textures unchanged. The medium tank's turret front and other angular armour plates (dihedrals under 35 degrees) are softened into a bulge: wrong for those shapes. Mammoth pods keep their shape with slightly smoother shading. |
+| Smooth silhouettes on, no subdivision (`td-e63a1b_pn`) | 0.25-1.55 | 0.7-4.0 % | PN rounds shading and inner surfaces a little, but the tyre outlines stay as polygonal as before (side-by-side `sidebyside/pn_vs_subdiv_humvee.png`: PN above, subdivision below); subdivision is the clearly visible way to round silhouettes. |
+
+- Normal-only: Loop's new positions are kept only along the vertex normal (edge points along the mean of their ends'), so flat parts keep every vertex where the texture maps it and only curved parts round; classic Loop is `--full-loop`.
+- `geo_field` (before2 vs subdiv_n): every view within 0.018 mean error, `geo_fld_rock_close` identical: the staged rock and pipe props (`dsp_rock1-5`, `dsp_*pipe*`, `dsp_tibtank`) and `mgref_ag_1`, `mgwep_ag_1` are not in those views; Field's rocks, pipes and buildings are terrain (above).
+- Buildings on purpose (`mgref_ag_1`, `mgwep_ag_1`, 48 and 68 triangles of exterior trim, no collision flags): written, but not in view, so not judged here.
+
+**Cost.** Bench at the `geo_vehicles` setup (Field, the five models in a row, camera at the first view of `geo_vehicles.views`, 30 s):
+
+| Run | Frame avg / p99 | Fence wait | Draws | Triangles (world pass) | CPU in draws | World raster (GPU) | RT total |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| before (`td-e63a1b_bench_before`) | 6.27 / 8.5 ms | 1.91 ms | 488 | 10844 | 0.74 ms | 1.04 ms | 4.91 ms |
+| level 1 normal-only, split (`td-e63a1b_bench_subdiv_l1`) | 50.2 / 53.4 ms | 0-2 ms | 652 | 17120 | 1.23 ms | | 6.30 ms |
+| level 2 normal-only, split (`td-e63a1b_bench_subdiv`) | about 500 ms (game step clamped at 200 ms, no play frames counted) | | | | | 1.38 ms | 9.58 ms |
+
+- The staged models make the game CPU-bound far outside the draw calls: about 48 ms per frame at level 1 (the fence wait drops to zero, `CPU in draws` is only 1.2 ms). Unknown where (not profiled; follow-up issue). The draw count also rises by about 160 per frame, so the copies or the hidden originals still draw somewhere. Until that is found, the probe's cost is not acceptable, and the 2 ms / 0.2 ms budget cannot be judged.
+- Generation: the five vehicles take 0.16 s (level 1) / 0.28 s (level 2) and 3.0 / 7.8 MB. All 449 vehicle and prop files of `always.dat`/`Always2.dat` (`v_*`, `dsp_*`, `p_*`, `w_rock*`; 128356 triangles, 3272 meshes changed, 261 skipped) take 2.2 s / 4.8 s and 49 / 135 MB, far inside the few minutes / 1 GB limit (decision 5).
+- Not checked: a drive and collision play run with the staged vehicles (the bench above already runs at 20 fps or less, so it would not show normal handling); LOD switch popping; RT shadow and AO errors on the copies.
+- Copies: `~/renegade-captures/td-f9ded7/subdiv/` (`before/`, `full_loop_l2/`, `normal_l2/`, `pn/`, `terrain_split_broken/`, `rendiff/`, `bench/`, `report/` with the probe's `report.json` files).
+
 ## BLAS batch at level start (2026-12-26)
 
 How big is the first frame's BLAS batch, and does it cause a spike? Cross build, `rrtest.py bench --seconds 15`, `--rt-shadows on` (the player's INI otherwise: 2293x960 rendered, 3440x1440 output), `OPENW3D_RT_LOG=1` (logs every frame that builds static geometry, with the batch's scratch). Largest batch per map, from `vulkan.log`:
