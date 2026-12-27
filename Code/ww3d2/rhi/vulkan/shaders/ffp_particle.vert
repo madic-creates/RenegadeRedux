@@ -8,6 +8,8 @@
 // the rest (sky) always, + the level's lights from the light grid (no shadows). The global ambient is no sky
 // estimate: W3D keeps D3DRS_AMBIENT white and puts the ambient in its lights. Particle_Rt_Base and
 // Particle_Rt_Reference_Luma in vk_particle_light.h are the reference (tests/ww3d2/ParticleLightTests.cpp).
+// The shadow ray's result also goes to ffp.frag in the specular alpha (particle draws carry no specular): it lights
+// the sprite per pixel by the sun's colour where the sun reaches it (Particle_Rt_Pixel_Share).
 
 #define LIT_PARTICLES 1
 
@@ -46,11 +48,11 @@ float Particle_Rt_Reference_Luma(float sun_luma)
 	return max(sun_luma, PARTICLE_FULL_SUN_LUMA) / PARTICLE_SUN_SHARE;
 }
 
-vec3 Particle_Light(vec3 view_position)
+vec3 Particle_Light(vec3 view_position, out float sun_visible)
 {
 	vec3 world = (inverse_view * vec4(view_position, 1.0)).xyz;
 	float sun_luma = particle_sun.w > 0.5 ? max(Particle_Luma(rt_sun_color.rgb), 0.0) : 0.0;
-	float sun_visible = 1.0;
+	sun_visible = 1.0;
 	vec3 light = vec3(0.0);		// the level's lights
 	if (particle_sun.w > 0.5) {
 		rayQueryEXT q;
@@ -82,7 +84,7 @@ vec3 Particle_Light(vec3 view_position)
 		}
 	}
 	float reference = Particle_Rt_Reference_Luma(sun_luma);
-	float share = PARTICLE_SUN_SHARE * min(sun_luma / PARTICLE_FULL_SUN_LUMA, 1.0);
+	float share = PARTICLE_SUN_SHARE * min(sun_luma / PARTICLE_FULL_SUN_LUMA, 1.0);		// (Particle_Sun_Share)
 	float base = clamp(1.0 - share * (1.0 - sun_visible) + Particle_Luma(light) / reference, 0.25, 1.5);
 	// Dynamic lights (muzzle flashes, explosions; after the level's lights, unshadowed): coloured,
 	// relative to the same reference, so a blast lights the smoke around it.

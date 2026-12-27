@@ -909,7 +909,8 @@ bool Device::Create_Draw_Resources(void)
 	Create_Tree_Resources();
 	Create_Traces();
 	Create_Rock_Resources();
-	Log("Soft particles: %s, lit: %s%c", SoftParticles ? "on" : "off", LitParticles ? "on" : RasterLitParticles ? "raster (no ray queries)" : "off", 10);
+	Log("Soft particles: %s, lit: %s, glow %.2f%c", SoftParticles ? "on" : "off", LitParticles ? "on" : RasterLitParticles ? "raster (no ray queries)" : "off",
+		LitParticles ? ParticleGlowStrength : 0.0f, 10);
 	if (!Create_Upscale_Resources()) {
 		return false;
 	}
@@ -1749,8 +1750,9 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 			fall = nullptr;
 			water_depth = false;
 		}
-		particle_lit = particle_kind == 1 && LitParticles && !RtWorldEnded && ParticleSetValid[FrameIndex] && (FVF & D3DFVF_NORMAL) == 0 &&
-			RenderStates[D3DRS_LIGHTING] == 0;
+		// (no FVF test: W3D's particle buffers carry a normal, so a "no normal" test let almost no smoke through, the
+		// C&C_Field blast smoke included; meshes are kept out by DrawLighting and D3DRS_LIGHTING, as for the raster light)
+		particle_lit = particle_kind == 1 && LitParticles && !RtWorldEnded && ParticleSetValid[FrameIndex] && RenderStates[D3DRS_LIGHTING] == 0;
 	}
 	// Without ray queries: alpha-blended sprites lit in ffp.frag by the sun (vk_particle_light.h). The light needs
 	// no depth copy, so it also takes the sprites that write depth (the C&C_Field blast smoke, e_master01), which get no fade.
@@ -1925,8 +1927,11 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 		c.particle_sun = { SunDirection[0], SunDirection[1], SunDirection[2], SunValid ? 1.0f : 0.0f };
 		c.particle_params = { particle_kind != 0 ? fade : 0.0f, float(particle_kind), particle_lit ? float(PARTICLE_LIGHT_RT) : particle_raster_lit ? float(PARTICLE_LIGHT_RASTER) : 0.0f, 0.0f };
 		c.particle_ambient = To_Vec4(D3DCOLOR(RtGlobalAmbient));
-		if (particle_raster_lit) {
+		if (particle_raster_lit || particle_lit) {
 			c.material_sun_color = { SunColor[0], SunColor[1], SunColor[2], 0.0f };		// (no material on particles) the sun's colour
+		}
+		if (particle_lit) {
+			c.particle_ambient.w = ParticleGlowStrength;		// ffp.frag: the per-pixel sun light after the RT one (Particle_Rt_Pixel_Share)
 		}
 	} else if ((vs & VS_LIGHTING) == 0 && RenderStates[D3DRS_ALPHABLENDENABLE] == 0 && Textures[0] != nullptr &&
 			Textures[0]->GetType() == D3DRTYPE_TEXTURE && static_cast<Texture *>(Textures[0])->Glow) {
@@ -2385,6 +2390,8 @@ void Device::Create_Particle_Lighting(void)
 	if (mode != PARTICLE_LIGHT_RT) {
 		return;
 	}
+	const char *glow = getenv("OPENW3D_PARTICLE_GLOW");		// strength of the per-pixel sun light with RT (0 off, default 1)
+	ParticleGlowStrength = glow != nullptr ? std::min(std::max(float(atof(glow)), 0.0f), PARTICLE_GLOW_STRENGTH_MAX) : 1.0f;
 	const VkDescriptorSetLayoutBinding bindings[3] = {
 		{ 0, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr },
 		{ 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr },

@@ -79,31 +79,48 @@ inline void Particle_Normal(float alpha_dx, float alpha_dy, float n[3])
 const float PARTICLE_SUN_SHARE = 0.7f;			// the sun's share of a sprite's authored light in full sun
 const float PARTICLE_FULL_SUN_LUMA = 0.45f;		// sun colour luma from which the share is full (C&C_Field 0.52, Islands about 0.8)
 
+// The sun's share of a sprite's authored light: PARTICLE_SUN_SHARE in full sun, smaller for a dim sun, 0 with none (or NaN).
+inline float Particle_Sun_Share(float sun_luma)
+{
+	return sun_luma > 0.0f ? PARTICLE_SUN_SHARE * std::min(sun_luma / PARTICLE_FULL_SUN_LUMA, 1.0f) : 0.0f;
+}
+
+// The factor on the sprite's colour for a sun share (0..1): the authored look (1) with the share scaled by the sun term.
+inline float Particle_Shared_Light(float share, float sun_term)
+{
+	if (!(share > 0.0f) || !(sun_term == sun_term)) {
+		return 1.0f;
+	}
+	return std::min(std::max(1.0f + std::min(share, 1.0f) * (sun_term - 1.0f), PARTICLE_LIGHT_MIN), PARTICLE_SUN_TERM_MAX);
+}
+
 // The factor on the sprite's colour: the authored look (1) with the sun's share scaled by its term. sun_luma: luma of the
 // level's sun colour; a dim sun gets a smaller share. The device's global ambient is no measure of the sky here (W3D keeps
 // D3DRS_AMBIENT white and puts the ambient in its lights), so the share is a constant. No sun: unchanged.
 inline float Particle_Raster_Light(float sun_luma, float sun_term)
 {
-	if (!(sun_luma > 0.0f) || !(sun_term == sun_term)) {
-		return 1.0f;
-	}
-	const float share = PARTICLE_SUN_SHARE * std::min(sun_luma / PARTICLE_FULL_SUN_LUMA, 1.0f);
-	return std::min(std::max(1.0f + share * (sun_term - 1.0f), PARTICLE_LIGHT_MIN), PARTICLE_SUN_TERM_MAX);
+	return Particle_Shared_Light(Particle_Sun_Share(sun_luma), sun_term);
 }
 
 const float PARTICLE_GLOW = 1.0f;				// sun light added per unit of term above 1 (scaled by the share)
 const float PARTICLE_GLOW_MAX = 0.35f;			// most sun colour added to a pixel
+
+// Sun light scattered towards the eye for a sun share (0..1), added to the sprite's colour times the sun's colour: the part
+// of the term above the authored look, capped. 0 where the term is at most 1, and with share 0.
+inline float Particle_Shared_Glow(float share, float sun_term)
+{
+	if (!(share > 0.0f) || !(sun_term > 1.0f)) {
+		return 0.0f;
+	}
+	return std::min(std::min(share, 1.0f) * (std::min(sun_term, PARTICLE_SUN_TERM_MAX) - 1.0f) * PARTICLE_GLOW, PARTICLE_GLOW_MAX);
+}
 
 // Sun light scattered towards the eye, added to the sprite's colour times the sun's colour: the part of the term above
 // the authored look. The game's smoke is dark soot, which a factor alone barely changes; this lights its sunny edges and
 // back-lit rim in the sun's colour. 0 where the term is at most 1, and with no sun.
 inline float Particle_Raster_Glow(float sun_luma, float sun_term)
 {
-	if (!(sun_luma > 0.0f) || !(sun_term > 1.0f)) {
-		return 0.0f;
-	}
-	const float share = PARTICLE_SUN_SHARE * std::min(sun_luma / PARTICLE_FULL_SUN_LUMA, 1.0f);
-	return std::min(share * (std::min(sun_term, PARTICLE_SUN_TERM_MAX) - 1.0f) * PARTICLE_GLOW, PARTICLE_GLOW_MAX);
+	return Particle_Shared_Glow(Particle_Sun_Share(sun_luma), sun_term);
 }
 
 // RT particle light (ffp_particle.vert, keep in step): the luma that light at a sprite is measured against (the authored
@@ -124,10 +141,25 @@ inline float Particle_Rt_Base(float sun_luma, float sun_visible, float local_lum
 	const float sun = sun_luma > 0.0f ? sun_luma : 0.0f;
 	const float v = sun_visible == sun_visible ? std::min(std::max(sun_visible, 0.0f), 1.0f) : 1.0f;
 	const float local = local_luma > 0.0f ? local_luma : 0.0f;
-	const float share = PARTICLE_SUN_SHARE * std::min(sun / PARTICLE_FULL_SUN_LUMA, 1.0f);
+	const float share = Particle_Sun_Share(sun);
 	const float base = 1.0f - share * (1.0f - v) + local / Particle_Rt_Reference_Luma(sun);
 	return std::min(std::max(base, PARTICLE_LIGHT_MIN), PARTICLE_SUN_TERM_MAX);
 }
+
+// RT particle light, per pixel (ffp.frag, particle_params.z = 1, keep in step): ffp_particle.vert scales the colour per
+// vertex (Particle_Rt_Base: shadow ray, lamps, flashes) but that factor is about 1 for sunlit smoke, and the game's smoke is
+// black soot: it stayed a black void with ray tracing on (C&C_Field blasts). So ffp.frag also applies the raster path's
+// per-pixel sun term and glow (Particle_Shared_Light, Particle_Shared_Glow) with this share: the sun's share where the
+// vertex's shadow ray reached the sun (sun_visible 0..1, interpolated), times the glow strength (OPENW3D_PARTICLE_GLOW,
+// default 1, 0 = off). In 0..1; NaN inputs give 0.
+inline float Particle_Rt_Pixel_Share(float sun_luma, float sun_visible, float strength)
+{
+	const float v = sun_visible == sun_visible ? std::min(std::max(sun_visible, 0.0f), 1.0f) : 0.0f;
+	const float k = strength > 0.0f ? strength : 0.0f;
+	return std::min(Particle_Sun_Share(sun_luma) * v * k, 1.0f);
+}
+
+const float PARTICLE_GLOW_STRENGTH_MAX = 3.0f;		// OPENW3D_PARTICLE_GLOW is clamped to 0..this
 
 enum ParticleLightMode
 {

@@ -115,6 +115,29 @@ int main()
 	Near(Particle_Rt_Reference_Luma(0.0f), PARTICLE_FULL_SUN_LUMA / PARTICLE_SUN_SHARE, "RT: no sun: fixed reference");
 	Near(Particle_Rt_Reference_Luma(0.7f), 1.0f, "RT: bright sun: sun is its share of the reference");
 
+	// RT per-pixel sun light (ffp.frag, particle_params.z = 1): the raster path's term and glow, with the sun's share
+	// scaled by the vertex's shadow ray and the glow strength (OPENW3D_PARTICLE_GLOW).
+	Near(Particle_Sun_Share(0.6f), PARTICLE_SUN_SHARE, "share: full sun");
+	Near(Particle_Sun_Share(0.0f), 0.0f, "share: no sun");
+	Near(Particle_Sun_Share(NAN), 0.0f, "share: NaN sun");
+	Near(Particle_Rt_Pixel_Share(0.6f, 1.0f, 1.0f), Particle_Sun_Share(0.6f), "RT pixel: sunlit, strength 1 = raster share");
+	Near(Particle_Rt_Pixel_Share(0.6f, 0.0f, 1.0f), 0.0f, "RT pixel: in the sun's shadow: no sun term");
+	Near(Particle_Rt_Pixel_Share(0.6f, 0.5f, 1.0f), 0.5f * PARTICLE_SUN_SHARE, "RT pixel: half shadowed");
+	Near(Particle_Rt_Pixel_Share(0.6f, 1.0f, 0.0f), 0.0f, "RT pixel: strength 0 = off");
+	Near(Particle_Rt_Pixel_Share(0.6f, 1.0f, 9.0f), 1.0f, "RT pixel: share capped at 1");
+	Near(Particle_Rt_Pixel_Share(NAN, NAN, NAN), 0.0f, "RT pixel: NaN: off");
+	// The raster functions are the shared functions at the raster share (no shadow, strength 1).
+	for (int t = 0; t <= 15; ++t) {
+		const float term = 0.1f * float(t);
+		Near(Particle_Shared_Light(Particle_Sun_Share(0.6f), term), Particle_Raster_Light(0.6f, term), "shared light = raster light");
+		Near(Particle_Shared_Glow(Particle_Sun_Share(0.6f), term), Particle_Raster_Glow(0.6f, term), "shared glow = raster glow");
+		Near(Particle_Shared_Light(0.0f, term), 1.0f, "share 0: authored look");
+		Near(Particle_Shared_Glow(0.0f, term), 0.0f, "share 0: no glow");
+	}
+	// The C&C_Field night (sun luma 0.52), a sunlit thin back-lit edge of the soot: visibly lit in the sun's colour.
+	Expect(Particle_Shared_Glow(Particle_Rt_Pixel_Share(0.52f, 1.0f, 1.0f), Particle_Sun_Term(-1.0f, 0.2f)) > 0.25f, "RT pixel: soot rim glows");
+	Expect(Particle_Shared_Glow(Particle_Rt_Pixel_Share(0.52f, 0.0f, 1.0f), Particle_Sun_Term(-1.0f, 0.2f)) == 0.0f, "RT pixel: shadowed soot: no glow");
+
 	if (Failures == 0) {
 		std::cout << "particle light tests passed\n";
 	}

@@ -150,7 +150,9 @@ void main()
 
 #ifdef LIT_PARTICLES
 	if (particle_params.z > 0.5) {
-		diffuse.rgb *= Particle_Light(position);
+		float sun_visible;
+		diffuse.rgb *= Particle_Light(position, sun_visible);
+		specular.a = sun_visible;		// ffp.frag: the per-pixel sun light (particle draws carry no specular)
 	}
 #endif
 	out_diffuse = diffuse;

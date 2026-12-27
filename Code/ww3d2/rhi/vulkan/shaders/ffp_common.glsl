@@ -54,7 +54,7 @@ layout(set = 0, binding = 0, std140) uniform DrawState
 	mat4 inverse_view;		// camera space -> world (D3D layout)
 	vec4 particle_sun;		// world direction towards the sun, w = 1 valid
 	vec4 particle_params;	// x: soft fade distance (m, 0 off), y: 1 fade alpha / 2 fade colour, z: 1 lit (ray traced, ffp_particle.vert) / 2 lit without RT (ffp.frag), w: 0
-	vec4 particle_ambient;	// rgb sky light (global ambient)
+	vec4 particle_ambient;	// rgb sky light (global ambient); w RT lit particles: glow strength (OPENW3D_PARTICLE_GLOW)
 
 	// Waterfalls (vk_water.cpp): x: 0 none, 1 fall, 2 steep creek, 3 mist, 4 foam on the pool; y: time (s), z: 1 = flows along v (else u), w: 1 = that
 	// coordinate grows downstream, -1 = shrinks | range across, metres per unit across and along | z of the pool, z of the top, texture scroll

@@ -357,9 +357,10 @@ float Behind(void)
 // look it was authored for. Each pixel gets an approximate normal from the alpha gradient (the puff's edges face sideways,
 // its middle the camera): the side facing the sun brightens; the side away darkens where dense and glows where thin.
 // Light above the authored look is added in the sun's colour (the game's smoke is dark soot). material_sun_color = the
-// sun's colour. Reference and tests: Particle_Normal, Particle_Sun_Term, Particle_Raster_Light, Particle_Raster_Glow.
+// sun's colour. Reference and tests: Particle_Normal, Particle_Sun_Term, Particle_Shared_Light, Particle_Shared_Glow.
+// share: the sun's share (Particle_Sun_Share without ray tracing; Particle_Rt_Pixel_Share with it, after the RT vertex light).
 // main takes the alpha derivatives in uniform control flow (a branch on the draw constants), before any discard.
-vec3 Particle_Raster_Lit(vec3 color, float density, vec2 alpha_d)
+vec3 Particle_Raster_Lit(vec3 color, float density, vec2 alpha_d, float share)
 {
 	if (particle_sun.w < 0.5) {
 		return color;
@@ -376,10 +377,10 @@ vec3 Particle_Raster_Lit(vec3 color, float density, vec2 alpha_d)
 	float front = max(c, 0.0), back = max(-c, 0.0);
 	float body = 1.0 + 0.5 * front - d * (0.12 + 0.45 * back);		// PARTICLE_LIT_GAIN, PARTICLE_SELF_SHADE, PARTICLE_BACK_SHADE
 	float term = clamp(body + (1.0 - d) * 1.0 * back * (0.5 + 0.5 * back), 0.0, 1.5);		// PARTICLE_RIM, PARTICLE_SUN_TERM_MAX
-	float share = 0.7 * min(Luma(material_sun_color.rgb) / 0.45, 1.0);		// PARTICLE_SUN_SHARE, PARTICLE_FULL_SUN_LUMA
 	if (!(share > 0.0)) {
 		return color;
 	}
+	share = min(share, 1.0);
 	float factor = clamp(1.0 + share * (term - 1.0), 0.25, 1.5);		// PARTICLE_LIGHT_MIN (Particle_Raster_Light)
 	float glow = min(share * max(term - 1.0, 0.0) * 1.0, 0.35);		// PARTICLE_GLOW, PARTICLE_GLOW_MAX (Particle_Raster_Glow)
 	return color * factor + material_sun_color.rgb * glow;
@@ -766,7 +767,7 @@ void main()
 {
 	float kind = fall[0].x;				// special material (vk_draw.cpp): sky, falls, crystal, cracked soil, tiberium ground, sun behind clouds
 	float soft = particle_params.x;		// soft particles
-	float raster_lit = particle_params.z;	// 2: lit particle without ray tracing (Particle_Raster_Lit)
+	float raster_lit = particle_params.z;	// lit particle (Particle_Raster_Lit): 2 without ray tracing, 1 with it (after ffp_particle.vert)
 #ifdef LEAN
 	// Lean build for plain draws (vk_draw.cpp picks it when fall[0].x == 0, particle_params.x <= 0 and particle_params.z <= 0): the compiler drops the
 	// special-material and soft-particle paths, so the module needs far fewer registers (64 -> 36 on an RTX 5060 Ti).
@@ -950,8 +951,15 @@ void main()
 	} else if (kind > 5.5) {
 		color.rgb = Tiberium_Ground(color.rgb);
 	}
-	if (raster_lit > 1.5) {		// (uniform: the derivatives are valid)
-		color.rgb = Particle_Raster_Lit(color.rgb, color.a, vec2(dFdx(color.a), dFdy(color.a)));		// before the fog, as the RT particle light
+	if (raster_lit > 0.5) {		// (uniform: the derivatives are valid)
+		vec2 alpha_d = vec2(dFdx(color.a), dFdy(color.a));
+		float share = 0.7 * min(max(Luma(material_sun_color.rgb), 0.0) / 0.45, 1.0);		// Particle_Sun_Share (PARTICLE_SUN_SHARE, PARTICLE_FULL_SUN_LUMA)
+		if (raster_lit < 1.5) {
+			// RT: the vertex stage already lit the colour (Particle_Rt_Base); the sun term per pixel where its shadow ray
+			// reached the sun (in_specular.a), times the glow strength (particle_ambient.w). Particle_Rt_Pixel_Share.
+			share *= clamp(in_specular.a, 0.0, 1.0) * max(particle_ambient.w, 0.0);
+		}
+		color.rgb = Particle_Raster_Lit(color.rgb, color.a, alpha_d, share);		// before the fog
 	}
 	if (ps_flags.y != 0) {
 		color.rgb = mix(fog_color.rgb, color.rgb, Fog_Factor());
@@ -986,7 +994,10 @@ void main()
 #endif
 	float reactive = 0.0;
 	if (motion_misc.x == 1.0) {
-		reactive = color.a;
+		// Soft smoke is many thin layers and the mask keeps the largest (MAX blend), far below their coverage: the RT
+		// relighting (rt_relight_finish.glsl) then rescaled the smoke with the building behind it (a slab with the
+		// building's outline, C&C_Field blasts). Its thin layers count 4x.
+		reactive = soft > 0.0 && particle_params.y < 1.5 ? min(color.a * 4.0, 1.0) : color.a;
 	} else if (motion_misc.x == 2.0) {
 		reactive = max(color.r, max(color.g, color.b));
 	} else if (cracked) {

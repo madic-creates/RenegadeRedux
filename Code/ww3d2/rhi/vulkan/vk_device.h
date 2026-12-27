@@ -1524,6 +1524,7 @@ private:
 	bool SoftParticles = false;
 	bool LitParticles = false;			// particle lighting set up (needs ray tracing)
 	bool RasterLitParticles = false;	// soft particles lit in ffp.frag by the sun: no ray queries (vk_particle_light.h)
+	float ParticleGlowStrength = 1.0f;	// RT lit particles: per-pixel sun light in ffp.frag (OPENW3D_PARTICLE_GLOW, 0 off)
 	bool RasterLitLogged = false;		// "Raster lit particles: first draw" written
 	bool ParticleLitDraw = false;		// this draw (Get_Pipeline key)
 	bool RtWorldEnded = false;			// Rt_End_World ran this frame: the slot's TLAS is being rebuilt
