@@ -44,6 +44,7 @@
 #include "vk_rt_blas_batch.h"
 #include "vk_rt_instance.h"
 #include "vk_rt_exposure.h"
+#include "vk_water_raster.h"
 #include "../../hdtexture.h"
 #include "rt_debug_comp.h"
 #include "rt_lighting_comp.h"
@@ -1063,7 +1064,7 @@ bool Device::Rt_Record_Draw(D3DPRIMITIVETYPE type, INT base_vertex, UINT min_ind
 			}
 		}
 		const float extent = std::max(hi[0] - lo[0], hi[1] - lo[1]);
-		if (extent > 20.0f && hi[2] - lo[2] < 0.02f * extent + 0.05f) {
+		if (Water_Raster_Surface(extent, hi[2] - lo[2])) {	// vk_water_raster.h: the raster water picks the same
 			record.Reflect = RT_REFLECT_WATER;
 			++RtStats.Water;
 		}

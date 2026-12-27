@@ -184,6 +184,8 @@ void main()
 				if (dot(geometric, view_dir) > 0.0) {
 					geometric = -geometric;
 				}
+				// Steep triangles of a water surface (a creek's falls) keep their own look (WATER_FLAT_NZ, vk_water_raster.h).
+				water = abs(geometric.z) > 0.87;
 			}
 		}
 	}
@@ -242,10 +244,12 @@ void main()
 			float t = rayQueryGetIntersectionTEXT(r, true);
 			bottom_depth = max(-dot(into * t, geometric), 0.0);
 			vec3 floor_color = shade_hit(r, into, log2(max((distance + t) * 100.0 / pc.render.y, 1.0)));
-			// Absorption: red goes first (blue-green water).
+			// Absorption: red goes first (blue-green water), tinting the bottom; the fade into the water's own colour is
+			// one share for all channels (Water_Refraction, vk_water_raster.h: per channel, grey water over a dark bed
+			// turned dark red).
 			vec3 absorb = vec3(0.45, 0.12, 0.09) * 3.0 / clarity;
-			vec3 transmit = exp(-absorb * t);
-			refraction = mix(color.rgb, floor_color * vec3(0.85, 0.97, 1.0), transmit);
+			float fade = exp(-(absorb.r + absorb.g + absorb.b) / 3.0 * t);
+			refraction = floor_color * vec3(0.85, 0.97, 1.0) * exp(-absorb * t) + color.rgb * (1.0 - fade);
 		}
 	}
 

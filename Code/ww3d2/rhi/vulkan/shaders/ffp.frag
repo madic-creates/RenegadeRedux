@@ -518,6 +518,11 @@ vec4 Water_Raster(vec4 base, float sun_shadow)
 	bool have_depth = mod(fall[0].z, 2.0) > 0.5;
 	bool blended = fall[0].z > 1.5;
 	vec3 world = (inverse_view * vec4(in_view_position, 1.0)).xyz;
+	// Steep triangles of a water surface (a creek's falls) keep their own look (Water_Flat_Triangle).
+	vec3 face = cross(dFdx(world), dFdy(world));
+	if (!(abs(face.z) > 0.87 * length(face))) {
+		return base;
+	}
 	vec3 eye = (inverse_view * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
 	vec3 to_surface = world - eye;
 	float distance = length(to_surface);
