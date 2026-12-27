@@ -26,7 +26,8 @@ Skipped meshes (reason in report.json, bytes left unchanged): any collision flag
 hit tests stay as they are; with --split-collision such a mesh is kept hidden and gets a render-only copy instead),
 skins whose hierarchy is not found or that use weighted influences (skins are subdivided in the bind pose; only
 edges whose ends follow the same bone are split, since a new vertex can follow one bone only and would stretch an
-edge between two bones in motion: docs/BENCHMARK.md "Subdivided skins"; --no-skins leaves every skin as it is),
+edge between two bones in motion: docs/BENCHMARK.md "Subdivided skins"; --no-skins leaves every skin as it is,
+--skins-only v_* subdivides skins only in the vehicle files, as GEO-02 ships it),
 non-normal geometry types (camera aligned, boxes), chunks this probe does not understand, and meshes whose
 triangle count would exceed --max-tris. A file in which no mesh changed is not written.
 """
@@ -809,11 +810,16 @@ def main(argv=None):
     ap.add_argument('--split-collision', action='store_true',
                     help='for render meshes with collision flags: keep the mesh (hidden, still colliding) and add a '
                          'subdivided render-only copy to the HLOD')
-    ap.add_argument('--no-skins', action='store_true',
+    sk = ap.add_mutually_exclusive_group()
+    sk.add_argument('--no-skins', action='store_true',
                     help='leave skinned meshes (treads, characters) as they are (reason "skin")')
+    sk.add_argument('--skins-only', metavar='PATTERNS',
+                    help='subdivide skins only in files matching these comma-separated patterns (GEO-02: v_*); '
+                         'skins of other files stay as they are (reason "skin")')
     args = ap.parse_args(argv)
     if bool(args.game) == bool(args.files):
         ap.error('give --game or --files')
+    skin_patterns = [p.strip().lower() for p in args.skins_only.split(',') if p.strip()] if args.skins_only else None
     t0 = time.monotonic()
     if args.game:
         patterns = [p.strip().lower() for p in args.only.split(',') if p.strip()]
@@ -839,12 +845,13 @@ def main(argv=None):
     os.makedirs(args.out, exist_ok=True)
     report = {"meshes": {}, "files": {}, "levels": args.levels, "crease_deg": args.crease_deg,
               "fold_ratio": args.fold_ratio, "split_collision": args.split_collision,
-              "normal_only": not args.full_loop, "skins": not args.no_skins}
+              "normal_only": not args.full_loop, "skins": not args.no_skins, "skins_only": skin_patterns}
     total = 0
     for name in sorted(sources):
         raw = sources[name]
+        skins = not args.no_skins and (skin_patterns is None or any(fnmatch.fnmatch(name, p) for p in skin_patterns))
         out, info = process_w3d(raw, args.levels, args.crease_deg, args.max_tris, args.split_collision,
-                                not args.full_loop, args.fold_ratio, htrees, not args.no_skins)
+                                not args.full_loop, args.fold_ratio, htrees, skins)
         for mesh, i in info.items():
             report["meshes"][f"{name}/{mesh}"] = i
         changed = out != raw

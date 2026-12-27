@@ -496,6 +496,27 @@ class SubdivProbeTests(unittest.TestCase):
             self.assertEqual(rep["meshes"]["char.w3d/SKIN"]["skipped"], "skin")
             self.assertFalse(rep["skins"])
 
+    def test_skins_only_limits_skins_to_matching_files(self):
+        # --skins-only v_* (GEO-02: vehicle skins were checked in motion, the flags, chains and trees of dsp_* were
+        # not): skins of matching files are subdivided, skins of other files keep their bytes and are reported "skin".
+        raw, _, _ = self.skin_file()
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "v_tank.w3d").write_bytes(raw)
+            (Path(tmp) / "dsp_flag.w3d").write_bytes(raw)
+            out_dir = Path(tmp) / "out"
+            self.assertEqual(self.sp.main(["--files", str(Path(tmp) / "v_tank.w3d"), str(Path(tmp) / "dsp_flag.w3d"),
+                                           "--out", str(out_dir), "--skins-only", "V_*"]), 0)
+            rep = json.loads((out_dir / "report.json").read_text())
+            self.assertIsNone(rep["meshes"]["v_tank.w3d/SKIN"]["skipped"])
+            self.assertEqual(rep["meshes"]["dsp_flag.w3d/SKIN"]["skipped"], "skin")
+            self.assertEqual(rep["skins_only"], ["v_*"])
+            self.assertTrue((out_dir / "v_tank.w3d").exists())
+            self.assertFalse((out_dir / "dsp_flag.w3d").exists())
+
+    def test_skins_only_and_no_skins_exclusive(self):
+        with self.assertRaises(SystemExit):
+            self.sp.main(["--files", "x.w3d", "--out", "o", "--no-skins", "--skins-only", "v_*"])
+
     def test_skinned_mesh_without_hierarchy_skipped(self):
         raw, _, _ = self.skin_file(with_hierarchy=False)
         out, info = self.run_file(raw, levels=1, crease_deg=35)
