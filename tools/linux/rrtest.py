@@ -15,6 +15,7 @@ Subcommands (run with `python -I tools/linux/rrtest.py <command> --help` for det
   diff <a> <b>                rendiff.py of two captures, plus max pixel diff; --noise <c> <d> for a noise reference
   diff-set <a> <b>            diff of two capture-set runs, one row per view in <out>/summary.md
   live-check <key> <value> --from <old>  change an option mid-run, compare with fresh starts (verdict.json)
+  lan-check <name>            host + joining client on one machine, an option changed on the client (verdict.json)
   default-manifest <name>     capture runs of every map that make the shipped pipeline manifest
   compare <a> <b>             side-by-side table of two bench summaries
 
@@ -1615,6 +1616,254 @@ def cmd_live_check(cfg: Config, args) -> int:
     return 0 if good else 1
 
 
+# lan-check: a listen-server host and a joining client on this machine (docs/RHI_DESIGN.md, "Checked in a two-client
+# LAN match"). The client runs from a second game folder (symlinks to the first, own copies of the exe and DLLs) so the
+# two _vulkan.log files stay apart; both get OPENW3D_SECOND_INSTANCE and a private windowed INI, because two fullscreen
+# or borderless instances on one screen leave the client stuck before the main menu.
+LAN_MARKER = "rrtest_lan_second_folder"	# marks a second game folder as the tool's own (the only kind it deletes)
+LAN_INI = "rrtest_ini_lan.ini"
+LAN_NET_LOG = "rrtest_lan_net.log"
+LAN_SEQUENCE = "300 6 300"				# client captures at frames 300 ... 1800
+LAN_CHANGE_FRAME = 750
+LAN_BACK_FRAME = 1350
+LAN_NET_TICK_RE = re.compile(r"^T (\d+) map (\S+) out (\d+) in (\d+)\s*$")
+LAN_NET_OBJECT_RE = re.compile(r"^O \S+ ([SV]) ")
+
+
+def parse_net_log(text: str) -> list[dict]:
+    """The ticks of an OPENW3D_NET_TEST_LOG (Code/Commando/nettest.h): one 'T <ms> map <map> out <bytes> in <bytes>'
+    line a second, then one 'O <id> <S|V> x y z health' line per soldier or vehicle. Other lines are skipped."""
+    ticks = []
+    for line in text.splitlines():
+        m = LAN_NET_TICK_RE.match(line)
+        if m:
+            ticks.append({"ms": int(m.group(1)), "map": m.group(2), "out": int(m.group(3)), "in": int(m.group(4)),
+                          "soldiers": 0, "vehicles": 0})
+            continue
+        m = LAN_NET_OBJECT_RE.match(line)
+        if m and ticks:
+            ticks[-1]["soldiers" if m.group(1) == "S" else "vehicles"] += 1
+    return ticks
+
+
+def lan_presence(ticks: list[dict], players: int) -> dict:
+    """How long every player was in the match: ticks with at least `players` soldiers, the longest unbroken run of
+    them and whether there was a gap (more such ticks than the longest run), plus the peak outgoing bandwidth."""
+    with_all = run = longest = 0
+    for t in ticks:
+        if t["soldiers"] >= players:
+            with_all += 1
+            run += 1
+            longest = max(longest, run)
+        else:
+            run = 0
+    return {"ticks": len(ticks), "ticks_with_all": with_all, "longest_run": longest, "gap": with_all > longest,
+            "out_max": max((t["out"] for t in ticks), default=0)}
+
+
+def windowed_ini(text: str, width: int, height: int) -> str:
+    """The INI text with Width, Height, Windowed=1 and Borderless=0 in [RenderDevice]: keys there are replaced, missing
+    ones added at the end of the section, the section added if there is none. Other sections stay as they are."""
+    want = {"Width": str(width), "Height": str(height), "Windowed": "1", "Borderless": "0"}
+    lines = text.splitlines()
+    start = next((i for i, l in enumerate(lines) if l.strip().lower() == "[renderdevice]"), None)
+    if start is None:
+        if lines and lines[-1].strip():
+            lines.append("")
+        lines.append("[RenderDevice]")
+        lines += [f"{k}={v}" for k, v in want.items()]
+        return "\n".join(lines) + "\n"
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].lstrip().startswith("[")), len(lines))
+    missing = dict(want)
+    for i in range(start + 1, end):
+        key = lines[i].split("=", 1)[0].strip()
+        if "=" in lines[i] and key in missing:
+            lines[i] = f"{key}={missing.pop(key)}"
+    insert = end
+    while insert > start + 1 and not lines[insert - 1].strip():
+        insert -= 1
+    lines[insert:insert] = [f"{k}={v}" for k, v in missing.items()]
+    return "\n".join(lines) + "\n"
+
+
+def lan_client_env(ip: str, port: int, key: str | None, value: str | None, old: str | None, change_frame: int,
+                   back_frame: int | None, sequence: str) -> dict:
+    """Game environment of the joining client: joins ip:port and captures `sequence`; with a key it starts with
+    key=old, sets key=value at change_frame and, unless back_frame is None, key=old again at back_frame."""
+    env = {"OPENW3D_NET_TEST": f"join {ip}:{port}", "OPENW3D_NET_TEST_NAME": "Client", "OPENW3D_CAPTURE_SEQUENCE": sequence}
+    if key is not None:
+        env["OPENW3D_TEST_OPTION_INIT"] = f"{key}={old}"
+        env["OPENW3D_TEST_OPTION"] = f"{change_frame} {key}={value}"
+        if back_frame is not None:
+            env["OPENW3D_TEST_OPTION_THEN"] = f"{back_frame} {key}={old}"
+    return env
+
+
+def second_game_plan(entries: dict, exe_name: str) -> dict:
+    """What the second game folder gets of each entry of the first (name -> is a file): 'copy' for the exe that runs
+    and every DLL (Wine loads them by their real path) and openw3d.ini (never a link to the player's file), 'link' for
+    the rest. Left out: other exes, logs, files of earlier tool runs (rrtest_*, _*)."""
+    plan = {}
+    for name, is_file in entries.items():
+        low = name.lower()
+        if name.startswith(("_", "rrtest_")) or low.endswith(".log"):
+            continue
+        if is_file and low.endswith(".exe") and name != exe_name:
+            continue
+        if is_file and (low.endswith(".dll") or name == exe_name or low == "openw3d.ini"):
+            plan[name] = "copy"
+        else:
+            plan[name] = "link"
+    return plan
+
+
+def lan_second_dir(cfg) -> Path:
+    return cfg.game_dir.parent / f"{cfg.game_dir.name} rrtest-lan"
+
+
+def remove_second_game_dir(dest: Path) -> None:
+    """Delete a second game folder made by make_second_game_dir (refused without its marker). Links are removed, never
+    followed, so the first folder stays as it is."""
+    if not (dest / LAN_MARKER).is_file():
+        raise ToolError(f"{dest} exists but was not made by rrtest (no {LAN_MARKER}): move it away first")
+    shutil.rmtree(dest)
+
+
+def make_second_game_dir(src: Path, dest: Path, exe_name: str) -> None:
+    if dest.exists():
+        remove_second_game_dir(dest)
+    dest.mkdir()
+    (dest / LAN_MARKER).write_text(f"second game folder of {src}, made by rrtest lan-check; deleted after the run\n")
+    for name, action in second_game_plan({p.name: p.is_file() for p in src.iterdir()}, exe_name).items():
+        if action == "copy":
+            shutil.copy2(src / name, dest / name)
+        else:
+            (dest / name).symlink_to(src / name)
+
+
+def launch_lan_game(cfg, gdir: Path, exe_name: str, game_args, env: dict, log) -> subprocess.Popen:
+    """Start one instance of a LAN check in gdir (its own session, so stop_game can end it); output goes to log."""
+    full = dict(os.environ)
+    full.update({"STEAM_COMPAT_DATA_PATH": str(cfg.compat_data), "STEAM_COMPAT_CLIENT_INSTALL_PATH": str(cfg.steam_root),
+                 "SteamAppId": cfg.app_id, "SteamGameId": cfg.app_id})
+    full.update(env)
+    cmd = [str(cfg.proton), "run", str(gdir / exe_name)] + list(game_args)
+    print(f"rrtest: [{gdir.name}] " + " ".join(f"{k}={v}" for k, v in env.items()) + " " + " ".join(cmd[2:]), flush=True)
+    return subprocess.Popen(cmd, cwd=gdir, env=full, start_new_session=True, stdout=log, stderr=subprocess.STDOUT)
+
+
+def _wait_lan(cfg, proc, timeout: float, label: str):
+    """Exit code of one instance, or 'timeout' after ending it."""
+    try:
+        return proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        print(f"rrtest: {label} did not exit within {timeout:.0f} s, ending it", flush=True)
+        stop_game(proc, cfg.proton, cfg.compat_data)
+        return "timeout"
+
+
+def _collect_lan(gdir: Path, out_name: str, dest: Path) -> None:
+    dest.mkdir(parents=True, exist_ok=True)
+    src = gdir / out_name
+    if src.exists():
+        for item in src.iterdir():
+            shutil.move(str(item), str(dest / item.name))
+        src.rmdir()
+    for name, to in ((VULKAN_LOG, "vulkan.log"), (LAN_NET_LOG, "net.log")):
+        if (gdir / name).exists():
+            shutil.move(str(gdir / name), str(dest / to))
+
+
+def _read(path: Path) -> str:
+    return path.read_text(errors="replace") if path.exists() else ""
+
+
+def cmd_lan_check(cfg, args) -> int:
+    cfg.require_game()
+    exe_name = args.exe or cfg.exe_name
+    check_run_exe(exe_name)
+    if not (cfg.game_dir / exe_name).exists():
+        raise ToolError(f"{cfg.game_dir / exe_name} not deployed: run `rrtest.py deploy` first")
+    key = value = None
+    if args.option:
+        key, sep, value = args.option.partition("=")
+        if not sep or not key:
+            raise ToolError(f"--option {args.option!r}: expected KEY=VALUE")
+        if args.from_value is None:
+            raise ToolError("--option needs --from <value the client starts with>")
+    out = _results_path(cfg, args.name, args.force)
+    common = {"OPENW3D_SECOND_INSTANCE": "1", "OPENW3D_CONFIG_INI": LAN_INI, "OPENW3D_NET_TEST_LOG": LAN_NET_LOG,
+              **parse_env(args.env)}
+    host_env = {**common, "OPENW3D_NET_TEST": "host", "OPENW3D_NET_TEST_NAME": "Host", **parse_env(args.host_env)}
+    client_env = {**common, **lan_client_env(args.ip, args.port, key, value, args.from_value, args.change_frame,
+                                             args.back_frame if args.back else None, args.sequence),
+                  **parse_env(args.client_env)}
+    base = ["--multi", "--capture-map", args.map, "--capture-out"]
+    host_args = ["--ip", args.ip] + base + ["rrtest_lan_host", "--capture-play", str(args.host_play)] + args.game_args
+    client_args = base + ["rrtest_lan_client"] + args.game_args
+    a, b = cfg.game_dir, lan_second_dir(cfg)
+    codes = {"host": None, "client": None}
+    with cfg.lock(f"lan-check {args.name}"):
+        out.mkdir(parents=True)
+        if (a / VULKAN_LOG).exists():		# not ours (a manual run): keep it, as run_game does
+            os.replace(a / VULKAN_LOG, a / (VULKAN_LOG + ".before-rrtest"))
+        for stale in (a / "rrtest_lan_host", a / LAN_NET_LOG):
+            if stale.is_dir():
+                shutil.rmtree(stale)
+            elif stale.exists():
+                stale.unlink()
+        make_second_game_dir(a, b, exe_name)
+        ini_src = a / "openw3d.ini"
+        ini = windowed_ini(ini_src.read_text(errors="replace") if ini_src.is_file() else "", args.width, args.height)
+        host = client = None
+        try:
+            for gdir in (a, b):
+                (gdir / LAN_INI).write_text(ini)
+            with open(out / "host_stdout.txt", "w") as hlog, open(out / "client_stdout.txt", "w") as clog:
+                host = launch_lan_game(cfg, a, exe_name, host_args, host_env, hlog)
+                time.sleep(args.join_delay)
+                client = launch_lan_game(cfg, b, exe_name, client_args, client_env, clog)
+                codes["client"] = _wait_lan(cfg, client, args.timeout, "client")
+                client = None
+                codes["host"] = _wait_lan(cfg, host, args.timeout, "host")
+                host = None
+        finally:
+            for proc in (client, host):		# an interrupt or error while one still runs
+                if proc is not None:
+                    stop_game(proc, cfg.proton, cfg.compat_data)
+            _collect_lan(a, "rrtest_lan_host", out / "host")
+            _collect_lan(b, "rrtest_lan_client", out / "client")
+            if (a / LAN_INI).exists():
+                (a / LAN_INI).unlink()
+            remove_second_game_dir(b)
+    host_log, client_log = _read(out / "host" / "vulkan.log"), _read(out / "client" / "vulkan.log")
+    presence = lan_presence(parse_net_log(_read(out / "host" / "net.log")), players=2)
+    client_ticks = parse_net_log(_read(out / "client" / "net.log"))
+    apply = parse_apply_lines(client_log)
+    verdict = {"map": args.map, "option": args.option, "from": args.from_value, "game_args": args.game_args,
+               "host_exit": codes["host"], "client_exit": codes["client"],
+               "client_capture_ok": "result OK" in _read(out / "client" / "capture.txt"),
+               "client_images": len(list((out / "client").glob("seq_*.tga"))),
+               "client_ticks_on_host": presence["ticks_with_all"], "client_gap": presence["gap"],
+               "host_out_max": presence["out_max"],
+               "client_traffic": any(t["in"] > 0 for t in client_ticks),
+               "applies": len(apply["applied"]),
+               "apply_ms": [a_["ms"] for a_ in apply["applied"]],
+               "failed_groups": [hex(a_["failed"]) for a_ in apply["applied"] if a_["failed"]],
+               "host_applies": len(parse_apply_lines(host_log)["applied"]),
+               "validation_errors": count_validation_errors(host_log) + count_validation_errors(client_log)}
+    expected_applies = 0 if key is None else (2 if args.back else 1)
+    verdict["ok"] = bool(
+        "timeout" not in (codes["host"], codes["client"]) and verdict["client_capture_ok"] and verdict["client_images"]
+        and verdict["client_ticks_on_host"] > 0 and not verdict["client_gap"] and verdict["client_traffic"]
+        and verdict["applies"] >= expected_applies and not verdict["failed_groups"] and verdict["host_applies"] == 0
+        and verdict["validation_errors"] == 0)
+    (out / "verdict.json").write_text(json.dumps(verdict, indent=2) + "\n")
+    print(json.dumps(verdict, indent=2))
+    print(f"  stored in {out}")
+    return 0 if verdict["ok"] else 1
+
+
 # default-manifest: the pipeline manifest shipped in the game folder (vk_pipeline_manifest_default.txt), so the first
 # session after install prebuilds its pipelines too (docs/RHI_DESIGN.md, "Shipped default pipeline manifest").
 MANIFEST_HEADER = "OpenW3D pipeline manifest "
@@ -2051,6 +2300,48 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--wrapper", metavar="CMD", help="command put before `proton run ...` (see capture)")
     p.set_defaults(func=cmd_default_manifest)
 
+    p = sub.add_parser("lan-check", help="two-instance LAN match: a host and a joining client, an option changed on the "
+                                         "client; game args after --",
+                       description="Starts a listen-server host (OPENW3D_NET_TEST=host, --ip <ip>, --capture-play "
+                                   "<host-play>) in the game folder and, after --join-delay seconds, a client "
+                                   "(OPENW3D_NET_TEST=\"join <ip>:<port>\") from a second game folder next to it "
+                                   "(links to the first, own copies of the exe and DLLs; deleted after the run). Both "
+                                   "run with OPENW3D_SECOND_INSTANCE=1 and a private copy of openw3d.ini in a "
+                                   "<width>x<height> window. The client captures OPENW3D_CAPTURE_SEQUENCE=<sequence>; "
+                                   "with --option KEY=VALUE --from OLD it starts with KEY=OLD, sets KEY=VALUE at "
+                                   "--change-frame and KEY=OLD again at --back-frame (unless --no-back). Stores both "
+                                   "sides' captures, vulkan.log and net.log (OPENW3D_NET_TEST_LOG) in "
+                                   "<results>/<name>/{host,client}/ and writes verdict.json: ok when the host saw the "
+                                   "client's soldier without a gap, the client captured, the client applied the "
+                                   "option (no failed groups), the host applied nothing and neither log has a "
+                                   "validation error. The game lock is held for the whole run. Game arguments after "
+                                   "'--' go to both instances.")
+    p.add_argument("name", help="run name, stored as <results>/<name> (prefix it with your issue id)")
+    p.add_argument("--option", metavar="KEY=VALUE", help="INI key and the value the client sets at --change-frame")
+    p.add_argument("--from", dest="from_value", metavar="OLD", help="value the client starts with (needed with --option)")
+    p.add_argument("--change-frame", type=int, default=LAN_CHANGE_FRAME, help=f"default {LAN_CHANGE_FRAME}")
+    p.add_argument("--back-frame", type=int, default=LAN_BACK_FRAME, help=f"default {LAN_BACK_FRAME}")
+    p.add_argument("--no-back", dest="back", action="store_false", help="do not set the option back to OLD")
+    p.add_argument("--sequence", default=LAN_SEQUENCE, metavar="'FIRST COUNT STEP'",
+                   help=f"client capture frames (default '{LAN_SEQUENCE}'); the client exits after the last one")
+    p.add_argument("--map", default="C&C_Islands.mix", help="map (default C&C_Islands.mix)")
+    p.add_argument("--join-delay", type=float, default=45.0, metavar="S",
+                   help="seconds between host and client start, so the host's server is up (default 45)")
+    p.add_argument("--host-play", type=int, default=150, metavar="S",
+                   help="host --capture-play seconds; must outlast the client's join and sequence (default 150)")
+    p.add_argument("--ip", default="127.0.0.1", help="address the host binds to and the client joins (default 127.0.0.1)")
+    p.add_argument("--port", type=int, default=4848, help="port the client joins (default 4848)")
+    p.add_argument("--width", type=int, default=1280, help="window width of both (default 1280)")
+    p.add_argument("--height", type=int, default=720, help="window height of both (default 720)")
+    p.add_argument("--timeout", type=float, default=400.0, metavar="S",
+                   help="per instance: seconds to wait for its exit before ending it (default 400)")
+    p.add_argument("--env", action="append", default=[], metavar="K=V", help="extra environment for both (repeatable)")
+    p.add_argument("--host-env", action="append", default=[], metavar="K=V", help="extra environment for the host")
+    p.add_argument("--client-env", action="append", default=[], metavar="K=V", help="extra environment for the client")
+    p.add_argument("--exe", help="deployed exe to start (default: this tree's)")
+    p.add_argument("--force", action="store_true", help="overwrite an existing run of that name")
+    p.set_defaults(func=cmd_lan_check)
+
     p = sub.add_parser("compare", help="side-by-side table of two bench summaries")
     p.add_argument("a")
     p.add_argument("b")
@@ -2061,9 +2352,10 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv=None) -> int:
     tool_args, game_args = split_game_args(sys.argv[1:] if argv is None else argv)
     args = build_parser().parse_args(tool_args)
-    if game_args and args.command not in ("bench", "capture", "capture-set", "live-check", "default-manifest"):
-        print("rrtest: error: game arguments after '--' only apply to bench, capture, capture-set, live-check and "
-              "default-manifest", file=sys.stderr)
+    if game_args and args.command not in ("bench", "capture", "capture-set", "live-check", "lan-check",
+                                          "default-manifest"):
+        print("rrtest: error: game arguments after '--' only apply to bench, capture, capture-set, live-check, "
+              "lan-check and default-manifest", file=sys.stderr)
         return 2
     args.game_args = game_args
     try:

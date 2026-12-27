@@ -1107,5 +1107,243 @@ class LiveCheckTests(unittest.TestCase):
         self.assertEqual(rr.count_validation_errors("a\nValidation Error: x\nb Validation Error y\n"), 2)
 
 
+HOST_NET_LOG = """T 1000 map C&C_Islands.mix out 0 in 0
+O 1500000078 S -129.30 30.76 0.05 100
+T 2000 map C&C_Islands.mix out 592 in 200
+O 1500000078 S -129.30 30.76 0.05 100
+T 3000 map C&C_Islands.mix out 7736 in 916
+O 1500000078 S -129.26 30.84 0.07 100
+O 1500000176 S -78.17 -116.67 0.08 100
+O 1500000183 V 59.53 -156.31 120.44 600
+T 4000 map C&C_Islands.mix out 11728 in 900
+O 1500000078 S -129.26 30.84 0.07 100
+O 1500000176 S -78.17 -116.67 0.08 100
+bad line
+T 5000 map C&C_Islands.mix out 720 in 720
+O 1500000078 S -129.26 30.84 0.07 100
+"""
+
+
+class LanCheckTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.saved_launch = rr.launch_lan_game
+        self.saved_stop = rr.stop_game
+
+    def tearDown(self):
+        rr.launch_lan_game = self.saved_launch
+        rr.stop_game = self.saved_stop
+        self.tmp.cleanup()
+
+    def test_parse_net_log(self):
+        ticks = rr.parse_net_log(HOST_NET_LOG)
+        self.assertEqual(len(ticks), 5)
+        self.assertEqual(ticks[2], {"ms": 3000, "map": "C&C_Islands.mix", "out": 7736, "in": 916,
+                                    "soldiers": 2, "vehicles": 1})
+        self.assertEqual(ticks[3]["soldiers"], 2)
+        self.assertEqual(ticks[4]["soldiers"], 1)
+        self.assertEqual(rr.parse_net_log(""), [])
+
+    def test_lan_presence_counts_ticks_with_every_player(self):
+        p = rr.lan_presence(rr.parse_net_log(HOST_NET_LOG), players=2)
+        self.assertEqual(p["ticks"], 5)
+        self.assertEqual(p["ticks_with_all"], 2)
+        self.assertEqual(p["longest_run"], 2)
+        self.assertFalse(p["gap"])
+        self.assertEqual(p["out_max"], 11728)
+
+    def test_lan_presence_gap(self):
+        text = HOST_NET_LOG + "T 6000 map C&C_Islands.mix out 1 in 1\nO 1 S 0 0 0 100\nO 2 S 0 0 0 100\n"
+        p = rr.lan_presence(rr.parse_net_log(text), players=2)
+        self.assertEqual(p["ticks_with_all"], 3)
+        self.assertEqual(p["longest_run"], 2)
+        self.assertTrue(p["gap"])
+        self.assertEqual(rr.lan_presence([], players=2)["ticks_with_all"], 0)
+
+    def test_windowed_ini_replaces_keys_in_render_device(self):
+        text = "[Options]\nWidth=5\n[RenderDevice]\nWidth=3440\nHeight=1440\nWindowed=0\nBorderless=1\n[Sound]\nX=1\n"
+        out = rr.windowed_ini(text, 1280, 720)
+        self.assertIn("[Options]\nWidth=5\n", out)		# other sections untouched
+        self.assertIn("[RenderDevice]\nWidth=1280\nHeight=720\nWindowed=1\nBorderless=0\n[Sound]", out)
+
+    def test_windowed_ini_adds_missing_keys_and_section(self):
+        out = rr.windowed_ini("[Options]\nA=1\n[RenderDevice]\nWidth=800\n\n[Sound]\nX=1\n", 1280, 720)
+        self.assertIn("[RenderDevice]\nWidth=1280\nHeight=720\nWindowed=1\nBorderless=0\n", out)
+        self.assertIn("[Sound]\nX=1", out)
+        out = rr.windowed_ini("[Options]\nA=1\n", 640, 480)
+        self.assertIn("[Options]\nA=1\n", out)
+        self.assertIn("[RenderDevice]\nWidth=640\nHeight=480\nWindowed=1\nBorderless=0\n", out)
+        self.assertIn("[RenderDevice]\nWidth=640", rr.windowed_ini("", 640, 480))
+
+    def test_lan_client_env_with_option(self):
+        env = rr.lan_client_env("127.0.0.1", 4848, "Hdr", "0", "1", 750, 1350, "300 6 300")
+        self.assertEqual(env["OPENW3D_NET_TEST"], "join 127.0.0.1:4848")
+        self.assertEqual(env["OPENW3D_NET_TEST_NAME"], "Client")
+        self.assertEqual(env["OPENW3D_TEST_OPTION_INIT"], "Hdr=1")
+        self.assertEqual(env["OPENW3D_TEST_OPTION"], "750 Hdr=0")
+        self.assertEqual(env["OPENW3D_TEST_OPTION_THEN"], "1350 Hdr=1")
+        self.assertEqual(env["OPENW3D_CAPTURE_SEQUENCE"], "300 6 300")
+
+    def test_lan_client_env_without_option_or_back(self):
+        env = rr.lan_client_env("127.0.0.1", 4848, None, None, None, 750, 1350, "300 6 300")
+        for k in ("OPENW3D_TEST_OPTION_INIT", "OPENW3D_TEST_OPTION", "OPENW3D_TEST_OPTION_THEN"):
+            self.assertNotIn(k, env)
+        env = rr.lan_client_env("127.0.0.1", 4848, "Hdr", "0", "1", 750, None, "300 6 300")
+        self.assertEqual(env["OPENW3D_TEST_OPTION"], "750 Hdr=0")
+        self.assertNotIn("OPENW3D_TEST_OPTION_THEN", env)
+
+    def test_second_game_plan(self):
+        names = {"renegade_test.exe": True, "renegade.exe": True, "renegade_other.exe": True, "scripts.dll": True,
+                 "openw3d.ini": True, "Data": False, "_vulkan.log": True, "net.log": True, "rrtest_x": False,
+                 "always.dat": True}
+        plan = rr.second_game_plan(names, "renegade_test.exe")
+        self.assertEqual(plan["renegade_test.exe"], "copy")
+        self.assertEqual(plan["scripts.dll"], "copy")
+        self.assertEqual(plan["openw3d.ini"], "copy")
+        self.assertEqual(plan["Data"], "link")
+        self.assertEqual(plan["always.dat"], "link")
+        for skipped in ("renegade.exe", "renegade_other.exe", "_vulkan.log", "net.log", "rrtest_x"):
+            self.assertNotIn(skipped, plan)
+
+    def make_game(self):
+        cfg = FakeCfg(self.root)
+        cfg.proton, cfg.compat_data = "proton", self.root / "pfx"
+        g = cfg.game_dir
+        (g / cfg.exe_name).write_bytes(b"exe")
+        (g / "renegade.exe").write_bytes(b"release")
+        (g / "scripts.dll").write_bytes(b"dll")
+        (g / "openw3d.ini").write_text("[RenderDevice]\nWidth=3440\nWindowed=0\n")
+        (g / "Data").mkdir()
+        (g / "_vulkan.log").write_text("old")
+        return cfg
+
+    def test_make_second_game_dir_and_refuse_foreign_folder(self):
+        cfg = self.make_game()
+        b = rr.lan_second_dir(cfg)
+        self.assertEqual(b.parent, cfg.game_dir.parent)
+        rr.make_second_game_dir(cfg.game_dir, b, cfg.exe_name)
+        self.assertTrue((b / cfg.exe_name).is_file() and not (b / cfg.exe_name).is_symlink())
+        self.assertTrue((b / "Data").is_symlink())
+        self.assertFalse((b / "renegade.exe").exists())
+        self.assertFalse((b / "_vulkan.log").exists())
+        self.assertTrue((b / rr.LAN_MARKER).exists())
+        rr.make_second_game_dir(cfg.game_dir, b, cfg.exe_name)		# ours: replaced
+        rr.remove_second_game_dir(b)
+        self.assertFalse(b.exists())
+        self.assertTrue((cfg.game_dir / "Data").is_dir())			# symlink target untouched
+        b.mkdir()
+        (b / "foreign").write_text("x")
+        with self.assertRaises(rr.ToolError):
+            rr.make_second_game_dir(cfg.game_dir, b, cfg.exe_name)
+        with self.assertRaises(rr.ToolError):
+            rr.remove_second_game_dir(b)
+        self.assertTrue((b / "foreign").exists())
+
+    def lan_args(self, **kw):
+        import argparse
+        ns = dict(name="t-lan", map="C&C_Islands.mix", option=None, from_value=None, back=True, change_frame=750, back_frame=1350,
+                  sequence="300 6 300", join_delay=0.0, host_play=150, ip="127.0.0.1", port=4848, width=1280,
+                  height=720, timeout=5.0, env=[], host_env=[], client_env=[], exe=None, force=False, game_args=[])
+        ns.update(kw)
+        return argparse.Namespace(**ns)
+
+    def fake_launch(self, client_joins=True, client_hangs=False):
+        launches = []
+
+        class Proc:
+            def __init__(self, code, hang):
+                self.code, self.hang, self.pid = code, hang, 0
+
+            def wait(self, timeout=None):
+                if self.hang:
+                    raise subprocess.TimeoutExpired("game", timeout)
+                return self.code
+
+        def launch(cfg, gdir, exe_name, game_args, env, log):
+            role = "host" if env["OPENW3D_NET_TEST"] == "host" else "client"
+            launches.append({"role": role, "dir": gdir, "args": list(game_args), "env": dict(env),
+                             "ini": (gdir / env["OPENW3D_CONFIG_INI"]).read_text()})
+            out = gdir / game_args[game_args.index("--capture-out") + 1]
+            out.mkdir()
+            (out / "capture.txt").write_text("result OK\n")
+            if role == "host":
+                (gdir / env["OPENW3D_NET_TEST_LOG"]).write_text(HOST_NET_LOG if client_joins else
+                                              "T 1 map m out 0 in 0\nO 1 S 0 0 0 100\n")
+                (gdir / "_vulkan.log").write_text("host log\n")
+            else:
+                for i in range(6):
+                    (out / f"seq_{i:03d}.tga").write_bytes(b"x")
+                (gdir / env["OPENW3D_NET_TEST_LOG"]).write_text("T 1 map m out 5 in 9\n")
+                (gdir / "_vulkan.log").write_text(
+                    "options: applied groups 0x483 failed 0x0 in 235.5 ms, gpu bytes 4, images 1\n"
+                    "options: applied groups 0x483 failed 0x0 in 2.4 ms, gpu bytes 4, images 1\n")
+            return Proc(0, client_hangs and role == "client")
+        return launch, launches
+
+    def test_cmd_lan_check_runs_host_then_client_and_cleans_up(self):
+        cfg = self.make_game()
+        rr.launch_lan_game, launches = self.fake_launch()
+        code = rr.cmd_lan_check(cfg, self.lan_args(option="Hdr=0", from_value="1", game_args=["--foo"]))
+        self.assertEqual(code, 0)
+        self.assertEqual([l["role"] for l in launches], ["host", "client"])
+        host, client = launches
+        self.assertEqual(host["dir"], cfg.game_dir)
+        self.assertEqual(client["dir"], rr.lan_second_dir(cfg))
+        self.assertIn("--ip", host["args"])
+        self.assertIn("--capture-play", host["args"])
+        self.assertIn("--multi", client["args"])
+        self.assertIn("--foo", client["args"])
+        self.assertEqual(client["env"]["OPENW3D_TEST_OPTION_INIT"], "Hdr=1")
+        self.assertEqual(client["env"]["OPENW3D_TEST_OPTION_THEN"], "1350 Hdr=1")
+        for l in launches:
+            self.assertEqual(l["env"]["OPENW3D_SECOND_INSTANCE"], "1")
+            self.assertIn("Windowed=1", l["ini"])
+        out = cfg.results_dir / "t-lan"
+        self.assertTrue((out / "client" / "seq_005.tga").exists())
+        self.assertTrue((out / "host" / "net.log").exists())
+        self.assertTrue((out / "client" / "vulkan.log").exists())
+        verdict = __import__("json").loads((out / "verdict.json").read_text())
+        self.assertTrue(verdict["ok"])
+        self.assertEqual(verdict["client_ticks_on_host"], 2)
+        self.assertEqual(verdict["applies"], 2)
+        self.assertEqual(verdict["client_images"], 6)
+        # nothing left behind in the game folder, the player's INI unchanged, the second folder gone
+        self.assertFalse(rr.lan_second_dir(cfg).exists())
+        self.assertEqual(sorted(p.name for p in cfg.game_dir.iterdir()),
+                         sorted([cfg.exe_name, "renegade.exe", "scripts.dll", "openw3d.ini", "Data",
+                                 "_vulkan.log.before-rrtest"]))
+        self.assertIn("Windowed=0", (cfg.game_dir / "openw3d.ini").read_text())
+        self.assertEqual(len(cfg.locks), 1)
+
+    def test_cmd_lan_check_fails_without_join(self):
+        cfg = self.make_game()
+        rr.launch_lan_game, _ = self.fake_launch(client_joins=False)
+        self.assertEqual(rr.cmd_lan_check(cfg, self.lan_args()), 1)
+        verdict = __import__("json").loads((cfg.results_dir / "t-lan" / "verdict.json").read_text())
+        self.assertFalse(verdict["ok"])
+        self.assertEqual(verdict["client_ticks_on_host"], 0)
+
+    def test_cmd_lan_check_stops_a_hanging_client(self):
+        cfg = self.make_game()
+        rr.launch_lan_game, _ = self.fake_launch(client_hangs=True)
+        stopped = []
+        rr.stop_game = lambda proc, proton, compat, grace=10.0: stopped.append(proc)
+        self.assertEqual(rr.cmd_lan_check(cfg, self.lan_args()), 1)
+        self.assertEqual(len(stopped), 1)
+        verdict = __import__("json").loads((cfg.results_dir / "t-lan" / "verdict.json").read_text())
+        self.assertEqual(verdict["client_exit"], "timeout")
+        self.assertFalse(rr.lan_second_dir(cfg).exists())
+
+    def test_lan_check_parser(self):
+        args = rr.build_parser().parse_args(["lan-check", "t-x", "--option", "Hdr=0", "--from", "1"])
+        self.assertEqual(args.from_value, "1")
+        self.assertEqual(args.option, "Hdr=0")
+        self.assertEqual(args.map, "C&C_Islands.mix")
+        self.assertTrue(args.back)
+        args = rr.build_parser().parse_args(["lan-check", "t-x", "--no-back"])
+        self.assertFalse(args.back)
+
+
 if __name__ == "__main__":
     unittest.main()
