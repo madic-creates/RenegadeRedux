@@ -1123,6 +1123,28 @@ What does the RT scene cost with many infantry in view, where every skinned mesh
 - Validation layer 1.4.370 (forced host layer as in RHI_DESIGN.md "World-phase boundaries: by-eye and validation checks"), 32 soldiers, refit on and off: only the known 10 `ShaderOutputNotConsumed` warnings in both.
 - Proxy limits: AMD/Intel build and refit speed not measured; one character model (all skins the same size).
 
+## RT skin refit under big pose changes (2026-12-27)
+
+Do refitted skin BLASes (docs/RHI_DESIGN.md "Skin BLAS refit") make the ray passes slower when characters run and fight instead of standing idle? A refit keeps the tree of the last full build and only moves its boxes, so big pose changes and movement loosen them; a full rebuild every 32 frames per skin bounds that. Same setup as "RT scene with a crowd of skinned characters": cross build, `rrtest.py bench --seconds 40`, Reflex off, own INI plus `--upscaler dlss --render-scale 0.67 --rt-shadows on`, C&C_Field, `OPENW3D_CAPTURE_SOLDIERS=64`, `OPENW3D_CAPTURE_SOLDIERS_AT="56 -36 128"`, `OPENW3D_RT_LOG=1`. Views: `crowd 64 -46 3.5 54 -33 1.0` (as before) and `close 59.5 -40.5 2.2 54 -33 1.0` (crowd fills more of the screen). "Action" adds the new `OPENW3D_CAPTURE_SOLDIERS_ANIM="H_A_A0A1,H_A_DIV1,H_A_CRESENTKICK,H_A_BODYSLAM"` (soldier i loops animation i % 4: running 0.73 s, forward dive 0.93 s, kick 0.77 s, body slam 5.9 s) and `OPENW3D_CAPTURE_SOLDIERS_MOVE="3 2"` (each soldier slides 3 m back and forth along its row every 2 s, out of step with its neighbours), so every skin changes pose and place every frame. Compared: refit (default), `OPENW3D_RT_SKIN_REFIT=0` (fresh BLAS every frame, the best tree possible) and `OPENW3D_RT_SKIN_REBUILD=1000000` (refit only, never rebuilt: the worst case). GPU pass times in ms, averages of the last two thirds. Runs `td-a860e9_<view>_<idle|act>[_norefit|_norebuild]` under `build/rrtest/`, captures and table in `~/renegade-captures/td-a860e9/`.
+
+| Run | Frame | scene | shadows rays | surface | relight rays | indirect rays | fog march | lights |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| crowd, idle, refit | 7.28 | 0.224 | 0.020 | 0.340 | 0.620 | 0.025 | 0.534 | 0.121 |
+| crowd, idle, fresh build | 7.34 | 0.392 | 0.030 | 0.340 | 0.620 | 0.025 | 0.536 | 0.096 |
+| crowd, action, refit (2 runs) | 7.32 / 7.21 | 0.220 / 0.228 | 0.029 / 0.029 | 0.340 / 0.340 | 0.621 / 0.627 | 0.028 / 0.030 | 0.539 / 0.540 | 0.120 / 0.122 |
+| crowd, action, fresh build (2 runs) | 7.40 / 7.33 | 0.399 / 0.398 | 0.030 / 0.030 | 0.340 / 0.340 | 0.633 / 0.622 | 0.026 / 0.027 | 0.540 / 0.542 | 0.121 / 0.092 |
+| crowd, action, refit, no rebuild | 7.11 | 0.167 | 0.029 | 0.340 | 0.628 | 0.030 | 0.541 | 0.097 |
+| close, idle, refit | 7.35 | 0.226 | 0.040 | 0.341 | 0.631 | 0.040 | 0.563 | 0.121 |
+| close, idle, fresh build | 7.45 | 0.392 | 0.050 | 0.340 | 0.639 | 0.040 | 0.571 | 0.091 |
+| close, action, refit | 7.30 | 0.220 | 0.046 | 0.343 | 0.641 | 0.042 | 0.564 | 0.095 |
+| close, action, fresh build | 7.55 | 0.400 | 0.046 | 0.343 | 0.641 | 0.042 | 0.575 | 0.099 |
+| close, action, refit, no rebuild | 7.30 | 0.163 | 0.046 | 0.344 | 0.641 | 0.042 | 0.566 | 0.122 |
+
+- No trace cost from refitting under big pose changes: with the action crowd every ray pass is within 0.01 ms of the fresh-build runs, refit or not, in both views. Even never rebuilding (about 5000 frames of refits on each skin's first tree) does not slow any pass. `shadows rays` is the pass that sees the crowd most (0.02-0.05 ms in all); it is equal with action (0.029 vs 0.030, 0.046 vs 0.046). In the idle runs it was 0.01 ms lower with refit than with fresh builds, the opposite of loosened trees.
+- `lights` jumps between about 0.09 and 0.12 ms independent of the mode (the known drift); the frame time differences (7.11-7.55 ms) are within run-to-run noise plus the "scene" saving.
+- The periodic rebuild itself costs about 0.055 ms of GPU "scene" per frame at 64 soldiers (0.220-0.228 vs 0.163-0.167 ms); CPU BLAS work 0.13-0.16 vs 0.12 ms. Refits per frame: about 196 of 202 skins with the rebuild, all of them without.
+- Limits: the harness animations loop, so a pose comes back within at most 6 s and the slide stays within 3 m; poses that never come back (death animations, a character lying for good) and long runs across the map are not covered. The skins' share of the ray passes is small (a few hundredths of a ms), so only a loosening worth more than about 0.005 ms would show. One GPU (RTX 5060 Ti), one character model; AMD/Intel not measured.
+
 ## Smooth silhouettes in a crowd: weld rebuilds (2026-12-27)
 
 With smooth silhouettes on, `Get_Welded_Normals` (vk_draw.cpp) rebuilt the welded normals of the **whole** shared dynamic vertex buffer (5000 vertices) after every lock of it, and every skin category's lock bumps the buffer's version. Measured with the new `welds` columns of the `perf:` line (rebuilds per frame, vertices welded per frame, their CPU ms; `rrtest.py bench` stores them as `welds_per_frame`, `weld_vertices_per_frame`, `weld_ms`). Same crowd as "RT scene with a crowd of skinned characters" (`OPENW3D_CAPTURE_SOLDIERS=n`, `OPENW3D_CAPTURE_SOLDIERS_AT="56 -36 128"`, views file `crowd 64 -46 3.5 54 -33 1.0`), cross build, `bench --seconds 40`, own INI plus `--upscaler dlss --render-scale 0.67 --smooth-silhouettes on`. Before = main plus only the counters (`td-9f56cb_before_n<n>`), after = range weld plus kept grouping (`td-9f56cb_after2_n<n>`; `td-9f56cb_after_n<n>` is the range weld alone).
