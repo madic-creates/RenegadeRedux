@@ -357,45 +357,45 @@ Live graphics options load Streamline at start whenever its DLL is there, so DLS
 
 ## Live option apply times (2026-12-26)
 
-Time of `Device::Apply_Options` per option (the `options: applied ... in <ms> ms` line of `vulkan.log`: GPU wait, group rebuilds, flag reads), from the Task 8 sweep of `docs/plans/2026-12-26-live-graphics-options.md` (`docs/RHI_DESIGN.md`, "Live graphics options: full sweep and the live/restart split"). Main `86cb354b`, RTX 5060 Ti, 3440x1440, `--upscaler dlss --render-scale 0.67 --visual-defaults` (upscaler rows without `--upscaler`, render scale row without `--render-scale`), C&C_Islands `islands_beach_n` unless named, validation layer on (`OPENW3D_VK_VALIDATION=1`), one run each. "Off" values marked "earlier task" are from the live checks of Tasks 3 to 6 on earlier builds (`~/renegade-captures/td-9024bc/`, `td-cdbcad/`, `td-a1d7f5/`, `td-b7478d/`); the off direction of this sweep was not run for those (time), and "-" means no off run at all. "skipped": the option is read every frame or set on the game side, the device has nothing to rebuild (`options: apply skipped`).
+Time of `Device::Apply_Options` per option (the `options: applied ... in <ms> ms` line of `vulkan.log`: GPU wait, group rebuilds, flag reads), from the Task 8 sweep of `docs/plans/2026-12-26-live-graphics-options.md` (`docs/RHI_DESIGN.md`, "Live graphics options: full sweep and the live/restart split"). RTX 5060 Ti, 3440x1440, `--upscaler dlss --render-scale 0.67 --visual-defaults` (upscaler rows without `--upscaler`, render scale row without `--render-scale`), C&C_Islands `islands_beach_n` unless named, validation layer on (`OPENW3D_VK_VALIDATION=1`), one run each. The on column is from main `86cb354b` (`~/renegade-captures/td-aa87fd/sweep/`); the off column is one later sweep of every option on one build, main `575288b2` (`~/renegade-captures/td-882b4a/sweep/`, same setup, all 32 checks pass with no validation error and no failed group). Lit decals has no off run (the sweep driver checks it in the on direction only). "skipped": the option is read every frame or set on the game side, the device has nothing to rebuild (`options: apply skipped`).
 
 | Option | On, or to the right-hand value (ms) | Off, or back (ms) |
 |---|---:|---:|
-| Aerial haze | 1.5 | 1.2 |
-| Screen-space AO (RT AO off) | 0.8 | 1.4 |
+| Aerial haze | 1.5 | 2.4 |
+| Screen-space AO (RT AO off) | 0.8 | 0.6 |
 | Shadow maps (RT sun shadows off) | 0.3 | 0.4 |
-| Materials | 0.2 | - |
-| Detail textures | 0.2 | - |
-| Sharpening | skipped | - |
-| Motion blur | skipped | - |
-| Depth of field | skipped | - |
-| RT AO strength 100 <-> 30 | 0.2 | - |
-| Smooth silhouettes | 0.2 | 0.2 (earlier task) |
-| Filmic | 0.2 | 0.2 (earlier task) |
-| RT shadows | 0.5 | 0.2 (earlier task) |
-| RT AO | 0.6 | 0.2 (earlier task) |
-| RT reflections | 0.3 | 0.2 (earlier task) |
-| RT GI | 0.2 | 0.2 (earlier task) |
-| RT relight | 0.2 | 0.2 (earlier task) |
-| HDR | 3.1 | 0.8 (earlier task) |
-| Volumetric fog | 0.8 | 0.2 (earlier task) |
-| Volumetric fog quality 1 <-> 3 | 0.7 | 0.6 (earlier task) |
-| Dynamic lights (effects view) | 0.8 | 0.2 (earlier task) |
-| Emissive lights (`int_ref_mct`) | 0.6 | 0.2 (earlier task) |
-| Water | 1.5 | 0.6 (earlier task) |
-| Volumetric smoke (effects view) | 1.3 | 1.4 (earlier task) |
-| Clouds | 0.9 | 0.4 (earlier task) |
-| Bump maps | 2.0 | 0.7 (earlier task) |
-| Soft particles (effects view) | 1.4 | 0.3 (earlier task) |
-| Grass | 0.8 | 1.8 (earlier task) |
-| Render scale 67 <-> 100 % (DLAA) | 0.1 | 0.1 (earlier task) |
-| Upscaler none <-> TAAU | 0.6 | 0.8 (earlier task) |
-| Upscaler TAAU <-> DLSS | 0.7 | 1.8 (earlier task) |
-| Upscaler DLSS <-> FSR | 2.4 | 4.3 (earlier task) |
-| HD textures (`islands_cliff_rock`) | 0.2 | 0.2 (earlier task) |
+| Materials | 0.2 | 0.2 |
+| Detail textures | 0.2 | 0.2 |
+| Sharpening | skipped | skipped |
+| Motion blur | skipped | skipped |
+| Depth of field | skipped | skipped |
+| RT AO strength 100 <-> 30 | 0.2 | 0.2 |
+| Smooth silhouettes | 0.2 | 0.3 |
+| Filmic | 0.2 | 0.2 |
+| RT shadows | 0.5 | 0.3 |
+| RT AO | 0.6 | 0.7 |
+| RT reflections | 0.3 | 0.1 |
+| RT GI | 0.2 | 0.2 |
+| RT relight | 0.2 | 0.2 |
+| HDR | 3.1 | 0.7 |
+| Volumetric fog | 0.8 | 0.2 |
+| Volumetric fog quality 1 <-> 3 | 0.7 | 0.7 (163.7 on the first run: cold pipeline cache of a new exe) |
+| Dynamic lights (effects view) | 0.8 | 0.2 |
+| Emissive lights (`int_ref_mct`) | 0.6 | 0.6 |
+| Water | 1.5 | 0.6 |
+| Volumetric smoke (effects view) | 1.3 | 1.5 |
+| Clouds | 0.9 | 1.1 |
+| Bump maps | 2.0 | 0.8 |
+| Soft particles (effects view) | 1.4 | 0.2 |
+| Grass | 0.8 | 1.7 |
+| Render scale 67 <-> 100 % (DLAA) | 0.1 | 0.2 |
+| Upscaler none <-> TAAU | 0.6 | 0.8 |
+| Upscaler TAAU <-> DLSS | 0.7 | 1.8 |
+| Upscaler DLSS <-> FSR | 2.4 | 4.2 |
+| HD textures (`islands_cliff_rock`) | 0.2 | 0.3 |
 | Lit decals | skipped | - |
 
-- Largest: DLSS from FSR 4.3 ms, FSR from DLSS 2.4 ms, HDR on 3.1 ms, bump maps on 2.0 ms. All far below the plan's 2 s per apply; the "please wait" frame costs more than the apply itself.
+- Largest: DLSS from FSR 4.2 ms, FSR from DLSS 2.4 ms, HDR on 3.1 ms, bump maps on 2.0 ms. A pipeline rebuild on a cold pipeline cache (first fog quality change after a new exe) took 163.7 ms once. All far below the plan's 2 s per apply; the "please wait" frame costs more than the apply itself.
 - Not in these numbers: work the apply only starts. HD textures, grass and materials reload or re-name textures on their next use (`REBUILD_TEXTURES`), grass plants its tufts again within its per-frame budget, and the shadow map grows at the next `Shadow_End_World`, so part of their cost lands in the frames after the apply. Not measured as a frame-time spike here.
 - Leak runs (20 flips, `--repeat 20`): GPU memory and live image count do not grow for any group (`docs/RHI_DESIGN.md`).
 
