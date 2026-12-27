@@ -171,6 +171,19 @@ class SubdivProbeTests(unittest.TestCase):
         p = read_mesh(self.sp, out)["pos"]
         self.assertTrue(((np.abs(p) < 1e-5) | (np.abs(p - 1) < 1e-5)).any(1).all())
 
+    def test_flat_fan_keeps_texture_in_place(self):
+        # A flat hexagon fan with UV = XY (a wheel hub): normal-only smoothing keeps every new vertex where the
+        # texture maps it; full Loop slides vertices in the plane while the UVs are interpolated (texture swims).
+        ang = np.radians(np.arange(6) * 60)
+        pos = np.vstack([[0, 0, 0], np.stack([np.cos(ang), np.sin(ang), np.zeros(6)], 1)])
+        nrm = np.tile([0, 0, 1.0], (7, 1))
+        tris = np.array([[0, 1 + i, 1 + (i + 1) % 6] for i in range(6)])
+        raw = mesh_bytes("HUB", pos, nrm, tris, uv=pos[:, :2])
+        m = read_mesh(self.sp, self.run_file(raw, levels=2, crease_deg=35)[0])
+        np.testing.assert_allclose(m["uv"][0], m["pos"][:, :2], atol=1e-5)
+        m = read_mesh(self.sp, self.run_file(raw, levels=2, crease_deg=35, normal_only=False)[0])
+        self.assertGreater(np.abs(m["uv"][0] - m["pos"][:, :2]).max(), 1e-2)
+
     def test_collision_mesh_left_untouched(self):
         pos, nrm, tris = octahedron()
         raw = mesh_bytes("COLL", pos, nrm, tris, attr=0x10)

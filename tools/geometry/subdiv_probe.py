@@ -53,25 +53,41 @@ def cstr(b):
     return b.split(b'\0')[0].decode('latin-1')
 
 
-class Node:
-    """One chunk: payload bytes for a leaf, children for a container (the size's high bit, kept as read)."""
+# Chunks that hold sub-chunks (some exporters leave the size's high bit clear on them, so it is not relied on).
+CONTAINERS = {0x00, 0x23, 0x24, 0x25, 0x26, 0x2A, 0x2B, 0x30, 0x31, 0x38, 0x48, 0x700, 0x702, 0x705, 0x706}
 
-    def __init__(self, typ, sub, data=None, kids=None):
-        self.typ, self.sub, self.data, self.kids = typ, sub, data, kids
+
+class Node:
+    """One chunk: payload bytes for a leaf, children for a container; the size's high bit is written back as read."""
+
+    def __init__(self, typ, flag, data=None, kids=None):
+        self.typ, self.flag, self.data, self.kids = typ, flag, data, kids
+
+    @property
+    def sub(self):
+        return self.kids is not None
 
     def bytes(self):
-        body = b''.join(k.bytes() for k in self.kids) if self.sub else self.data
-        return chunk(self.typ, body, self.sub)
+        body = b''.join(k.bytes() for k in self.kids) if self.kids is not None else self.data
+        return chunk(self.typ, body, self.flag)
+
+
+def _well_formed(data, off, end):
+    while off + 8 <= end:
+        s = struct.unpack_from('<I', data, off + 4)[0] & 0x7FFFFFFF
+        off += 8 + s
+    return off == end
 
 
 def parse(data, off=0, end=None):
+    end = len(data) if end is None else end
     out = []
     for t, o, s in chunks(data, off, end):
-        sub = bool(struct.unpack_from('<I', data, o + 4)[0] & 0x80000000)
-        if sub:
-            out.append(Node(t, True, kids=parse(data, o + 8, o + 8 + s)))
+        flag = bool(struct.unpack_from('<I', data, o + 4)[0] & 0x80000000)
+        if (flag or t in CONTAINERS) and _well_formed(data, o + 8, o + 8 + s):
+            out.append(Node(t, flag, kids=parse(data, o + 8, o + 8 + s)))
         else:
-            out.append(Node(t, False, data=bytes(data[o + 8:o + 8 + s])))
+            out.append(Node(t, flag, data=bytes(data[o + 8:o + 8 + s])))
     return out
 
 
@@ -153,8 +169,11 @@ def _face_normals(pos, tris):
     return np.cross(pos[tris[:, 1]] - pos[tris[:, 0]], pos[tris[:, 2]] - pos[tris[:, 0]])
 
 
-def subdivide(pos, nrm, tris, crease_deg, vert_avg=(), vert_first=()):
-    """One Loop level. pos/nrm (n,3), tris (t,3); vert_avg / vert_first: per-vertex arrays (first axis n) that are
+def subdivide(pos, nrm, tris, crease_deg, vert_avg=(), vert_first=(), normal_only=True):
+    """One Loop level. normal_only: a vertex only moves along its surface normal (the welded vertex's area-weighted
+    face normal; an edge point along the mean of its ends'), so flat regions keep their vertices exactly where the
+    texture maps them and only curved parts round; full Loop also slides vertices along the surface while UVs are
+    interpolated linearly, which makes textures swim on coarse meshes. pos/nrm (n,3), tris (t,3); vert_avg / vert_first: per-vertex arrays (first axis n) that are
     averaged / take an endpoint's value at new edge vertices. Returns pos, nrm, tris, vert_avg, vert_first of the
     result; child triangles 4i..4i+3 belong to triangle i."""
     n, t = len(pos), len(tris)
@@ -211,6 +230,16 @@ def subdivide(pos, nrm, tris, crease_deg, vert_avg=(), vert_first=()):
     vert_pt = (1 - k * beta)[:, None] * P + beta[:, None] * nsum
     vert_pt = np.where((ccount == 2)[:, None], P * 3 / 4 + csum / 8, vert_pt)
     vert_pt = np.where((ccount > 2)[:, None], P, vert_pt)
+    if normal_only:
+        vn = np.zeros((nv, 3))
+        for j in range(3):
+            np.add.at(vn, pid[tris[:, j]], fn)
+        vn /= np.maximum(np.linalg.norm(vn, axis=1, keepdims=True), 1e-30)
+        vert_pt = P + ((vert_pt - P) * vn).sum(1, keepdims=True) * vn
+        en = vn[wedges[:, 0]] + vn[wedges[:, 1]]
+        en /= np.maximum(np.linalg.norm(en, axis=1, keepdims=True), 1e-30)
+        mid = ends / 2
+        edge_pt = mid + ((edge_pt - mid) * en).sum(1, keepdims=True) * en
     # New vertices: one per unwelded edge (UV seams and smoothing groups keep their own copies).
     ukey = np.stack([np.minimum(a, b), np.maximum(a, b)], 1)
     uedges, uid, ufirst = None, None, None
@@ -286,7 +315,7 @@ def _check_supported(root, nv, nt):
                     raise Unsupported(f"unsupported prelit chunk 0x{k.typ:X}")
 
 
-def subdivide_mesh(raw, levels, crease_deg, max_tris):
+def subdivide_mesh(raw, levels, crease_deg, max_tris, normal_only=True):
     """Returns (bytes, info) for one mesh chunk; the input bytes unchanged when the mesh is skipped."""
     m = read_mesh(raw)
     root = m["node"]
@@ -341,7 +370,7 @@ def subdivide_mesh(raw, levels, crease_deg, max_tris):
     first = [as_array(x) for x in v_first]
     pos, nrm, tris = m["pos"], m["nrm"], m["tris"]
     for _ in range(levels):
-        pos, nrm, tris, avg, first = subdivide(pos, nrm, tris, crease_deg, avg, first)
+        pos, nrm, tris, avg, first = subdivide(pos, nrm, tris, crease_deg, avg, first, normal_only)
     nrm = smooth_normals(pos, nrm, tris)
     rep = 4 ** levels
     for node, arr in zip(v_avg, avg):
@@ -437,7 +466,7 @@ def _add_hlod_copies(raw, copies):
     return root.bytes()
 
 
-def process_w3d(raw, levels=1, crease_deg=35.0, max_tris=200000, split_collision=False):
+def process_w3d(raw, levels=1, crease_deg=35.0, max_tris=200000, split_collision=False, normal_only=True):
     """Subdivide every mesh chunk of a .w3d file; other chunks are copied. Returns (bytes, {mesh name: info}).
 
     split_collision: a render mesh that also carries collision flags (most vehicle hulls are projectile hit
@@ -462,7 +491,7 @@ def process_w3d(raw, levels=1, crease_deg=35.0, max_tris=200000, split_collision
                 new = _copy_name(name, taken)
             if new:
                 copy = _set_header(piece, attr=attr & ~FLAG_COLLISION_MASK, name=new)
-                done, info = subdivide_mesh(copy, levels, crease_deg, max_tris)
+                done, info = subdivide_mesh(copy, levels, crease_deg, max_tris, normal_only)
                 if info["skipped"] is None:
                     taken.add(new.upper())
                     copies[full] = new
@@ -471,7 +500,7 @@ def process_w3d(raw, levels=1, crease_deg=35.0, max_tris=200000, split_collision
                     out.append(done)
                     report[name] = info
                     continue
-            piece, info = subdivide_mesh(piece, levels, crease_deg, max_tris)
+            piece, info = subdivide_mesh(piece, levels, crease_deg, max_tris, normal_only)
             report[name] = info
         elif t == HLOD and copies:
             piece = _add_hlod_copies(piece, copies)
@@ -538,6 +567,9 @@ def main(argv=None):
     ap.add_argument('--levels', type=int, choices=(1, 2), default=1)
     ap.add_argument('--crease-deg', type=float, default=35.0)
     ap.add_argument('--max-tris', type=int, default=200000, help='skip meshes that would get more triangles')
+    ap.add_argument('--full-loop', action='store_true',
+                    help='classic Loop positions (vertices also slide along the surface; textures swim) instead of '
+                         'moving vertices only along their normal')
     ap.add_argument('--split-collision', action='store_true',
                     help='for render meshes with collision flags: keep the mesh (hidden, still colliding) and add a '
                          'subdivided render-only copy to the HLOD')
@@ -558,11 +590,12 @@ def main(argv=None):
                 sources[os.path.basename(f).lower()] = fh.read()
     os.makedirs(args.out, exist_ok=True)
     report = {"meshes": {}, "files": {}, "levels": args.levels, "crease_deg": args.crease_deg,
-              "split_collision": args.split_collision}
+              "split_collision": args.split_collision, "normal_only": not args.full_loop}
     total = 0
     for name in sorted(sources):
         raw = sources[name]
-        out, info = process_w3d(raw, args.levels, args.crease_deg, args.max_tris, args.split_collision)
+        out, info = process_w3d(raw, args.levels, args.crease_deg, args.max_tris, args.split_collision,
+                                not args.full_loop)
         for mesh, i in info.items():
             report["meshes"][f"{name}/{mesh}"] = i
         changed = out != raw
