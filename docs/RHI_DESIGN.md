@@ -2319,6 +2319,8 @@ Phase 3 candidate 1 (`docs/specs/visual-geometry.md`, plan `docs/plans/2026-12-2
 
 ## Geometry probe: LOD budgets (experimental, OPENW3D_LOD_BUDGET_SCALE / OPENW3D_LOD_LOG, off by default) (2026-12-27)
 
+Removed (2026-12-27, phase 3 Task 4): longer LOD distances were left out by the user, so the budget scale, the LOD log and `lod_budget.h` are gone; `Optimize_LODs` is back to the draw distance factor and max detail LOD alone. The text below describes the removed probe.
+
 Phase 3 candidate 4 (`docs/specs/visual-geometry.md`, plan `docs/plans/2026-12-27-visual-geometry-audit.md` Task 7). No `RhiEnhancement`, no INI key, no menu entry. Code: `PhysicsSceneClass::Optimize_LODs` / `Log_LOD_Stats` (`Code/wwphys/pscene.cpp`), budget and statistics helpers in `Code/wwphys/lod_budget.h` (tests `tests/wwphys/LodBudgetTests.cpp`).
 
 - `OPENW3D_LOD_BUDGET_SCALE=<f>` (read once, 0.01 to 100, default 1) multiplies both LOD polygon budgets on top of the draw distance factor; it has no effect while "Max detail LOD" is on, so probe runs add `--max-lod off`.

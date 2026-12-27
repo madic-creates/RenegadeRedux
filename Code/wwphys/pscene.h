@@ -944,9 +944,6 @@ public:
 	** fog range (CCameraClass, WeatherMgrClass) and the LOD polygon budgets by scale^2 (the visible ground
 	** area). Set_Max_LOD_Detail(true) lifts the LOD budgets so every object draws its top LOD.
 	** 1.0 / false = original. OPENW3D_DRAW_DISTANCE=<scale> and OPENW3D_MAX_LOD=0|1 override the settings.
-	** Geometry probe (experimental): OPENW3D_LOD_BUDGET_SCALE=<f> multiplies both budgets, OPENW3D_LOD_LOG=1
-	** writes the LOD state of the visible objects to _lod.log (Log_LOD_Stats); =2 also each LOD change and the LOD
-	** of the dynamic objects with several LODs on each camera move.
 	*/
 	static void					Set_Draw_Distance_Scale(float scale);
 	static float				Get_Draw_Distance_Scale(void);
@@ -1030,13 +1027,6 @@ protected:
 														RefPhysListClass * dyn_obj_list,
 														RefPhysListClass * static_obj_list,
 														RefPhysListClass * static_ws_mesh_list	);
-	void							Log_LOD_Stats(	CameraClass & camera,
-														RefPhysListClass * dyn_obj_list,
-														RefPhysListClass * static_obj_list,
-														RefPhysListClass * static_ws_mesh_list,
-														float dynamic_budget,
-														float static_budget,
-														float optimize_ms	);
 	/*
 	** Internal Vis functions.  These are used to generate the VIS data.
 	*/

@@ -116,14 +116,10 @@
 #include "dx8wrapper.h"
 #include "physresourcemgr.h"
 #include "phys3.h"
-#include "lod_budget.h"
-#include "hlod.h"
-#include <unordered_map>
 
 #include "umbrasupport.h"
 #include <algorithm>
 #include <cstdlib>
-#include <chrono>
 
 
 #define STATISTICS_FRAMES  20					// number of frames to average statistics across
@@ -1215,15 +1211,6 @@ void PhysicsSceneClass::Optimize_LODs
 )
 {
 	WWPROFILE("Optimize_LODs");
-	const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
-
-	// Draw distance: scale^2 more budget for the larger visible area; max detail = no budget limit.
-	// OPENW3D_LOD_BUDGET_SCALE multiplies both budgets (geometry probe, experimental, docs/RHI_DESIGN.md).
-	static const float probe_scale = Lod_Budget_Scale_From_Text(getenv("OPENW3D_LOD_BUDGET_SCALE"));
-	const bool max_lod = Get_Max_LOD_Detail();
-	const float draw_scale = Get_Draw_Distance_Scale();
-	const float dynamic_budget = Lod_Budget_Cost(DynamicPolyBudget, draw_scale, probe_scale, max_lod);
-	const float static_budget = Lod_Budget_Cost(StaticPolyBudget, draw_scale, probe_scale, max_lod);
 
 	// process the dynamic objects
 	PredictiveLODOptimizerClass::Clear();
@@ -1232,7 +1219,10 @@ void PhysicsSceneClass::Optimize_LODs
 		it.Peek_Obj()->Peek_Model()->Prepare_LOD(camera);
 		it.Peek_Obj()->Set_Last_Visible_Frame(CurrentFrameNumber);
 	}
-	PredictiveLODOptimizerClass::Optimize_LODs(dynamic_budget);
+	// Draw distance: scale^2 more budget for the larger visible area; max detail = no budget limit.
+	const bool max_lod = Get_Max_LOD_Detail();
+	const float budget_scale = Get_Draw_Distance_Scale() * Get_Draw_Distance_Scale();
+	PredictiveLODOptimizerClass::Optimize_LODs(max_lod ? 1.0e9f : float(DynamicPolyBudget) * budget_scale);
 
 	// process the static objects
 	PredictiveLODOptimizerClass::Clear();
@@ -1244,108 +1234,7 @@ void PhysicsSceneClass::Optimize_LODs
 		it.Peek_Obj()->Peek_Model()->Prepare_LOD(camera);
 		it.Peek_Obj()->Set_Last_Visible_Frame(CurrentFrameNumber);
 	}
-	PredictiveLODOptimizerClass::Optimize_LODs(static_budget);
-
-	const float optimize_ms = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - start).count();
-	Log_LOD_Stats(camera, dyn_objs, static_objs, static_ws_meshes, dynamic_budget, static_budget, optimize_ms);
-}
-
-
-/***********************************************************************************************
- * PhysicsSceneClass::Log_LOD_Stats -- LOD state of the visible objects (OPENW3D_LOD_LOG=1)     *
- *                                                                                             *
- * Geometry probe (experimental): every 300 frames, the average per frame of the visible       *
- * objects, those with several LODs, those below their top LOD and their summed cost, against  *
- * the budget, and the CPU time of Optimize_LODs, written to _lod.log in the working directory *
- * (stderr does not reach the test tool's logs under Proton).                                  *
- *=============================================================================================*/
-void PhysicsSceneClass::Log_LOD_Stats
-(
-	CameraClass & camera,
-	RefPhysListClass * dyn_objs,
-	RefPhysListClass * static_objs,
-	RefPhysListClass * static_ws_meshes,
-	float dynamic_budget,
-	float static_budget,
-	float optimize_ms
-)
-{
-	static const int level = Lod_Log_Level_From_Text(getenv("OPENW3D_LOD_LOG"));
-	if (level == 0) {
-		return;
-	}
-	static FILE * file = fopen("_lod.log", "w");
-	if (file == nullptr) {
-		return;
-	}
-
-	LodStats dyn, stat;
-	RefPhysListIterator it(dyn_objs);
-	// Level 2: the LOD of every dynamic object with several LODs on each camera move, and each LOD change (keyed by
-	// object address: a diagnostic, entries of removed objects stay).
-	static std::unordered_map<const RenderObjClass *, int> last_level;
-	static Vector3 last_camera(0, 0, 0);
-	const bool camera_moved = level >= 2 && (camera.Get_Position() - last_camera).Length() > 1.0f;
-	if (camera_moved) {
-		last_camera = camera.Get_Position();
-		fprintf(file, "camera: frame %u at %.1f %.1f %.1f\n", CurrentFrameNumber, last_camera.X, last_camera.Y, last_camera.Z);
-	}
-	for (it.First(); !it.Is_Done(); it.Next()) {
-		RenderObjClass * model = it.Peek_Obj()->Peek_Model();
-		dyn.Add(model->Get_LOD_Level(), model->Get_LOD_Count(), model->Get_Cost());
-		if (level < 2 || model->Get_LOD_Count() < 2) {
-			continue;
-		}
-		auto found = last_level.find(model);
-		const bool changed = found == last_level.end() || found->second != model->Get_LOD_Level();
-		if (changed || camera_moved) {
-			last_level[model] = model->Get_LOD_Level();
-			const float dist = (model->Get_Bounding_Sphere().Center - camera.Get_Position()).Length();
-			fprintf(file, "%s frame %u '%s' level %d of %d dist %.1f screen %.6f cost %.0f",
-				changed ? "lod-change:" : "  lod:", CurrentFrameNumber, model->Get_Name() != nullptr ? model->Get_Name() : "",
-				model->Get_LOD_Level(), model->Get_LOD_Count(), dist, model->Get_Screen_Size(camera), model->Get_Cost());
-			if (changed && model->Class_ID() == RenderObjClass::CLASSID_HLOD) {
-				const HLodClass * hlod = static_cast<const HLodClass *>(model);
-				for (int l = 0; l < hlod->Get_LOD_Count(); l++) {
-					fprintf(file, " | lod%d max-screen %g", l, hlod->Get_Max_Screen_Size(l));
-				}
-			}
-			fprintf(file, "\n");
-		}
-	}
-	if (level >= 2) {
-		fflush(file);
-	}
-	for (it.First(static_objs); !it.Is_Done(); it.Next()) {
-		RenderObjClass * model = it.Peek_Obj()->Peek_Model();
-		stat.Add(model->Get_LOD_Level(), model->Get_LOD_Count(), model->Get_Cost());
-	}
-	for (it.First(static_ws_meshes); !it.Is_Done(); it.Next()) {
-		RenderObjClass * model = it.Peek_Obj()->Peek_Model();
-		stat.Add(model->Get_LOD_Level(), model->Get_LOD_Count(), model->Get_Cost());
-	}
-
-	static LodStats dyn_sum, stat_sum;
-	static int frames = 0;
-	static float ms_sum = 0.0f;
-	ms_sum += optimize_ms;
-	dyn_sum.Objects += dyn.Objects; dyn_sum.MultiLod += dyn.MultiLod; dyn_sum.Reduced += dyn.Reduced; dyn_sum.Cost += dyn.Cost;
-	stat_sum.Objects += stat.Objects; stat_sum.MultiLod += stat.MultiLod; stat_sum.Reduced += stat.Reduced; stat_sum.Cost += stat.Cost;
-	if (++frames < 300) {
-		return;
-	}
-	const float n = float(frames);
-	fprintf(file, "lod: frame %u dynamic objects %.1f multi-lod %.1f reduced %.1f cost %.0f budget %.0f | "
-		"static objects %.1f multi-lod %.1f reduced %.1f cost %.0f budget %.0f | optimize %.3f ms | max-lod %d draw-distance %.2f\n",
-		CurrentFrameNumber,
-		dyn_sum.Objects / n, dyn_sum.MultiLod / n, dyn_sum.Reduced / n, dyn_sum.Cost / n, dynamic_budget,
-		stat_sum.Objects / n, stat_sum.MultiLod / n, stat_sum.Reduced / n, stat_sum.Cost / n, static_budget, ms_sum / n,
-		Get_Max_LOD_Detail() ? 1 : 0, Get_Draw_Distance_Scale());
-	fflush(file);
-	dyn_sum = LodStats();
-	stat_sum = LodStats();
-	ms_sum = 0.0f;
-	frames = 0;
+	PredictiveLODOptimizerClass::Optimize_LODs(max_lod ? 1.0e9f : float(StaticPolyBudget) * budget_scale);
 }
 
 

@@ -67,3 +67,5 @@ Ordered by visual gain per ms. Each item is one issue, verified with `capture-se
 Not on the list: displacement on terrain and concrete walls (finding 3, not built: td-21d176), subdivision of map terrain (finding 6, cannot be done without hiding the level), longer LOD distances (finding 15, no visible gain), full Loop subdivision (finding 8, smears textures).
 
 **Budget:** GPU 0.032 + 0.2 + 0.35 = about 0.58 ms of 2 ms (worst cases taken from different views; they do not all occur in one frame). CPU on Islands 0.008 + 0.03 + 0.016 = about 0.05 ms of 0.2 ms. All three items are inside both budgets; GEO-01 only once its planting spikes are fixed (td-e63bee), GEO-02 only with blended meshes left out (td-9198a2 open).
+
+**Shipped (2026-12-27):** GEO-01 as `GroundClutter` (td-d3291a), GEO-02 as `SmoothVehicles` with `make_hd.py --meshes` (td-986219; sorted meshes with blended parts td-74b06e, td-9497d7), GEO-03 as `RockDisplacement` (td-95cb3b); the probe code no shipped item uses, the LOD budget probe, was removed in plan Task 4 (td-5f6370). Costs: `docs/BENCHMARK.md` "Geometry budget".

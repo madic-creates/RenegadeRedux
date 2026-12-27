@@ -18,7 +18,7 @@ namespace vkrhi {
 constexpr int DISPLACE_HEIGHT_MIN_CM = 35;
 constexpr int DISPLACE_HEIGHT_MAX_CM = 100;
 constexpr int DISPLACE_HEIGHT_DEFAULT_CM = 70;
-// Pixels per tessellated segment: the probe's tuned value (OPENW3D_GEO_DISPLACE_PX is gone).
+// Pixels per tessellated segment: the value tuned with the displacement probe.
 constexpr float DISPLACE_PIXELS_PER_SEGMENT = 6.0f;
 
 constexpr int Displace_Height_Cm(int height_cm)

@@ -1095,6 +1095,31 @@ Running cost of the phase 3 geometry items against the budgets of `docs/specs/vi
 | Ground clutter | `GroundClutter` (on, density high) | 0.027 / 0.000 / 0.006 | 0.001 | 0.027 / 0.001 | 2026-12-27 | `7c04fca9` |
 | Smooth vehicles, level 2 | `SmoothVehicles` (on; setup option, level 1 default) | 0.031 / 0.000 / 0.003 | 0.003 | 0.058 / 0.004 | 2026-12-27 | `506ab452` |
 | Rock displacement, 70 cm | `RockDisplacement` (on, height 70 cm; acts with Bump maps) | 0.346 / 0.003 / 0.000 | 0.000 | 0.404 / 0.004 | 2026-12-27 | `1c3231fd` |
+| All three together: clutter high, smooth vehicles level 2, rock displacement 100 cm, Bump maps on | as above | 0.384 rock + 0.131 vehicles + 0.020 wall foot = 0.535 (worst cases of different views) / -0.006 / 0.011 | -0.004 (noise, counted 0) | 0.535 / 0.004 of 2 / 0.2 | 2026-12-27 | `a8f68f04` |
+
+Closed (phase 3 Task 4): all three items together use about a quarter of the 2 ms GPU budget and nothing measurable of the 0.2 ms CPU budget on Islands. Details in "Geometry budget: all items on" below.
+
+## Geometry budget: all items on (2026-12-27)
+
+Phase 3 Task 4 (plan `docs/plans/2026-12-27-visual-geometry-improvements.md`): every geometry item on at its most expensive setting against all of them off, after the LOD probe was removed. Cross build of branch `td/td-5f6370` at `a8f68f04` (exe `renegade_td-5f6370.exe`), reference settings plus `--bump-maps on` in every run, benches 60 s, RT on. "on" is `--ground-clutter on --smooth-vehicles on --rock-displacement on` with `OPENW3D_ROCK_DISPLACEMENT_HEIGHT=100` and level 2 files from `hd_meshes.make(..., 2)` (118.9 MB, 2539 meshes changed); "off" is the same exe with all three off. `--smooth-vehicles on` must be given: capture and bench runs count the INI default as off (`hdmesh.h`). Places: Islands `islands_beach_n`, Field spawn, the rock close-up (`geo_isl_rock_close`), the Islands wall foot (`geo_isl_gdi_wall_foot`) and the `geo_vehicles` row (five vehicle models from 16 m). Runs `td-5f6370_geo_all_<place>_<off|on2>` under `build/rrtest/` (the `_on` runs without `2` had no smooth vehicles and are not used).
+
+| Run | Frame avg / p99 | Fence wait | Draws | Triangles | Tessellated draws | CPU in draws | World raster (GPU) | RT scene | RT total |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Islands `islands_beach_n`, off | 4.56 / 4.7 ms | 3.42 ms | 192 | 4281 | 0 | 0.362 ms | 0.618 ms | 0.12 ms | 3.69 ms |
+| Islands `islands_beach_n`, on | 4.57 / 5.3 ms | 3.43 ms | 192 | 5271 | 10 | 0.358 ms | 0.612 ms | 0.12 ms | 3.69 ms |
+| Field spawn, off | 6.33 / 6.7 ms | 5.03 ms | 229 | 5178 | 0 | 0.376 ms | 0.979 ms | 0.12 ms | 5.04 ms |
+| Field spawn, on | 6.35 / 7.5 ms | 4.94 ms | 229 | 20674 | 9 | 0.415 ms | 0.990 ms | 0.12 ms | 5.06 ms |
+| rock close-up, off | 6.74 / 7.3 ms | 5.76 ms | 127 | 3702 | 0 | 0.250 ms | 1.640 ms | 0.08 ms | 4.84 ms |
+| rock close-up, on | 6.03 / 6.2 ms | 5.05 ms | 127 | 4722 | 25 | 0.252 ms | 2.024 ms | 0.08 ms | 3.77 ms |
+| wall foot, off | 6.57 / 6.7 ms | 5.44 ms | 197 | 3566 | 0 | 0.348 ms | 1.471 ms | 0.12 ms | 4.83 ms |
+| wall foot, on | 6.61 / 6.8 ms | 5.41 ms | 198 | 15675 | 1 | 0.383 ms | 1.491 ms | 0.13 ms | 4.84 ms |
+| vehicles, off (second run; the first had p99 8.9 ms and CPU in draws 0.829 ms) | 6.23 / 7.0 ms | 4.35 ms | 396 | 10462 | 0 | 0.653 ms | 1.129 ms | 0.13 ms | 4.75 ms |
+| vehicles, on | 6.39 / 7.1 ms | 4.22 ms | 479 | 87904 | 12 | 0.839 ms | 1.190 ms | 0.20 ms | 4.84 ms |
+
+- GPU: rock displacement at 100 cm costs +0.384 ms world raster at the close-up (70 cm: +0.346 ms), the level 2 vehicles +0.061 ms world raster and +0.07 ms RT scene at the vehicle row, clutter +0.020 ms at the wall foot; Islands and Field within noise (-0.006 / +0.011 ms). Sum of the worst cases 0.535 ms of 2 ms; they come from different views, so no frame pays all of it. The rock close-up frame is again faster with displacement on (relight rays and filter, see "Rock displacement (RockDisplacement)").
+- CPU on Islands: `CPU in draws` -0.004 ms, within noise (0 of 0.2 ms). Outside the budget's place: +0.186 ms at the vehicle row (83 more draws, level 2 hub triangles, as td-9497d7 measured), +0.039 ms at the Field spawn, +0.035 ms at the wall foot.
+- Default look (step 3): `capture-set td-5f6370_geo_final -- REF` against `geo_main_rt` differs over the noise in almost every view, but main has 42 commits since that baseline (`ec1f6733`: sorting pool, headlights, grass shadow maps without RT, clutter colour), so the check was made on this exe alone: defaults (`geo_final`, `geo_final_nort`) against all three off (`geo_alloff`, `geo_alloff_nort`), noise pair `geo_final` / `geo_final_noise` (at most mean 0.042, `fall_side`). Over the noise only ground clutter: rubble at wall and cliff feet (`geo_isl_nod_wall_foot` RT mean 2.78 / 10.1 % of pixels over 8/255, `islands_foliage` 1.65, `geo_isl_gdi_wall_foot` 1.30, `islands_shadow_wall` 1.08; non-RT `geo_isl_nod_wall_foot` only 0.47, because without RT that wall foot lies in the sun shadow map and the rubble is dark there) and sparse pebbles on soil in the Field, effect and firing views (0.01 to 0.88); heatmaps show nothing else (`final/side_by_side/`, off left, on middle, heatmap right). Smooth vehicles count as off in capture runs (`geo_final_nosv` with `--smooth-vehicles off` is identical to `geo_final`) and rock displacement needs Bump maps, so neither changes the default captures. Interiors: RT at most mean 0.022 (barracks, outside visible through the doors; refinery corridor 0.010 with max 7 levels and no pixel over 8/255), non-RT only the two barracks door views.
+- Copies: `~/renegade-captures/td-5f6370/` (`final/` diff reports and side-by-sides, `bench_summary.md`, `run_all.sh`, `run2.sh`, `run3.sh` and logs). The image sets stay under `build/rrtest/` (disk nearly full).
 
 ## Ground clutter (GroundClutter) (2026-12-27)
 
