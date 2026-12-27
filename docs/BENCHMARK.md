@@ -1439,6 +1439,19 @@ Do refitted skin BLASes (docs/RHI_DESIGN.md "Skin BLAS refit") make the ray pass
 - The periodic rebuild itself costs about 0.055 ms of GPU "scene" per frame at 64 soldiers (0.220-0.228 vs 0.163-0.167 ms); CPU BLAS work 0.13-0.16 vs 0.12 ms. Refits per frame: about 196 of 202 skins with the rebuild, all of them without.
 - Limits: the harness animations loop, so a pose comes back within at most 6 s and the slide stays within 3 m; poses that never come back (death animations, a character lying for good) and long runs across the map are not covered. The skins' share of the ray passes is small (a few hundredths of a ms), so only a loosening worth more than about 0.005 ms would show. One GPU (RTX 5060 Ti), one character model; AMD/Intel not measured.
 
+## RT skin refit: full rebuild every 256 frames (2026-12-27)
+
+The 32-frame full rebuild of refitted skins cost about 0.055 ms of GPU "scene" at 64 soldiers with no trace benefit measured (previous section), so the default became 256 frames (`RT_SKIN_REBUILD_FRAMES`, vk_rt_skin_refit.h; `OPENW3D_RT_SKIN_REBUILD` still overrides it). Same action crowd and settings as "RT skin refit under big pose changes" (view `crowd`, 64 soldiers running, diving, kicking, sliding; `--upscaler dlss --render-scale 0.67 --rt-shadows on`, `OPENW3D_RT_LOG=1`, `bench --seconds 40`), one build of the change, the old interval with `OPENW3D_RT_SKIN_REBUILD=32`, two runs each. Runs `td-f3fb42_act_<r256|r256b|r32|r32b>` under `build/rrtest/`, table in `~/renegade-captures/td-f3fb42/`.
+
+| run | frame ms | scene | shadows rays | surface | lights | relight rays | indirect rays | refits | CPU BLAS ms |
+|---|---|---|---|---|---|---|---|---|---|
+| 256 (new default) | 6.53 / 6.58 | 0.175 / 0.177 | 0.027 / 0.029 | 0.340 / 0.340 | 0.123 / 0.121 | 0.625 / 0.628 | 0.029 / 0.029 | ~201 of 202 | 0.125 / 0.117 |
+| 32 (old default) | 6.66 / 6.62 | 0.226 / 0.229 | 0.030 / 0.029 | 0.341 / 0.340 | 0.124 / 0.123 | 0.636 / 0.630 | 0.030 / 0.028 | 194-197 of 202 | 0.134 / 0.135 |
+
+- "Scene" -0.05 ms per frame, close to the never-rebuild runs of the previous section (0.163-0.167 ms); CPU BLAS work -0.01 ms. The frame gains about 0.05-0.1 ms (within run-to-run noise beyond the scene saving).
+- Ray passes equal within 0.01 ms, as with never rebuilding.
+- At 60-150 fps a skin's tree is now at most 2-4 s old. Still open (td-eb9e1f): poses that do not come back; the rebuild interval is the bound for them.
+
 ## M01 after the intro: dynamic draws as skins (2026-12-27)
 
 User report: M01 runs at about 3 fps as soon as the player gets control (the intro is smooth), since main 5dada215. Reproduced with the user's savegame right after the intro (`--env OPENW3D_CAPTURE_SAVE=savegame19.sav`, "Start - Nach Intro", `--map M01.mix`), and with the campaign start (`OPENW3D_CAPTURE_CAMPAIGN=1`, 180 s: smooth for the intro, 200 ms frames from about 70 s on). The plain `--map M01.mix` bench at the spawn point does not show it. Bisected with deployed branch exes (fine up to td-c3740f, slow from td-294fb5), then `OPENW3D_RT_SKIN_REFIT=0` on the slow build: the skin BLAS refit. `OPENW3D_RT_LOG=1`: about 300 dynamic draws per frame got new keys every frame, only 11 refits, 9106 BLASes cached, CPU BLAS work 360 ms per frame. Fix: a dynamic draw becomes a kept skin only when its key was drawn last frame too (docs/RHI_DESIGN.md "Skin BLAS refit"). Cross build, own INI, `rrtest.py bench`, savegame19:
