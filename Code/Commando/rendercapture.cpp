@@ -471,7 +471,8 @@ static int TestVehicleFrames = 0;
 static void Spawn_Test_Models(void)
 {
 	static int calls = 0;
-	const char *list = getenv("OPENW3D_CAPTURE_MODELS") ? getenv("OPENW3D_CAPTURE_MODELS") : (getenv("OPENW3D_CAPTURE_VEHICLE") ? "" : nullptr);
+	const char *list = getenv("OPENW3D_CAPTURE_MODELS") ? getenv("OPENW3D_CAPTURE_MODELS") :
+		((getenv("OPENW3D_CAPTURE_VEHICLE") || getenv("OPENW3D_CAPTURE_SOLDIERS")) ? "" : nullptr);
 	if (list == nullptr || COMBAT_STAR == nullptr || COMBAT_CAMERA == nullptr || calls >= 2) {
 		return;
 	}
@@ -543,6 +544,57 @@ static void Spawn_Test_Models(void)
 		COMBAT_SCENE->Add_Render_Object(model);
 		model->Release_Ref();
 		Manifest.push_back("model " + names[i]);
+	}
+	// OPENW3D_CAPTURE_SOLDIERS="<count> [preset|-] [spacing]": a crowd of soldier game objects (the player's own preset for
+	// "-" or none) in rows of 8, spacing (2) m apart, the first row OPENW3D_CAPTURE_MODELS_DIST m in front of the camera,
+	// facing it: RT scene cost of many skinned characters in view. OPENW3D_CAPTURE_SOLDIERS_AT="x y degrees": the first row
+	// is centred there instead and the rows go on in that direction (for a bench with a views file: the camera of a timed
+	// play is placed only after the spawn).
+	if (const char *soldiers_text = getenv("OPENW3D_CAPTURE_SOLDIERS")) {
+		int count = 0;
+		char preset[96] = {};
+		float soldier_spacing = 2.0f;
+		sscanf(soldiers_text, "%d %95s %f", &count, preset, &soldier_spacing);
+		if ((preset[0] == 0 || strcmp(preset, "-") == 0) && COMBAT_STAR != nullptr) {
+			snprintf(preset, sizeof(preset), "%s", COMBAT_STAR->Get_Definition().Get_Name());
+		}
+		Vector3 origin = pos + fwd * dist, rows = fwd, columns = right;
+		float soldier_facing = facing + 3.14159265f;
+		float at_x = 0.0f, at_y = 0.0f, at_deg = 0.0f;
+		const bool placed = getenv("OPENW3D_CAPTURE_SOLDIERS_AT") && sscanf(getenv("OPENW3D_CAPTURE_SOLDIERS_AT"), "%f %f %f", &at_x, &at_y, &at_deg) == 3;
+		if (placed) {
+			const float a = at_deg * 3.14159265f / 180.0f;
+			origin.Set(at_x, at_y, 0.0f);
+			rows.Set(cosf(a), sinf(a), 0.0f);
+			columns.Set(sinf(a), -cosf(a), 0.0f);
+			soldier_facing = a + 3.14159265f;
+		}
+		int spawned = 0;
+		for (int i = 0; i < count; ++i) {
+			PhysicalGameObj *obj = ObjectLibraryManager::Create_Object(preset);
+			if (obj == nullptr) {
+				Manifest.push_back(std::string("soldier ") + preset + " not found");
+				break;
+			}
+			obj->Start_Observers();
+			const int row = i / 8, column = i % 8;
+			Vector3 at = origin + rows * (float(row) * soldier_spacing) + columns * ((float(column) - 3.5f) * soldier_spacing);
+			CastResultStruct result;
+			const float reach = placed ? 200.0f : 30.0f;		// (from far above for a place away from the camera)
+			at.Z = pos.Z;
+			LineSegClass ray(at + Vector3(0.0f, 0.0f, reach), at - Vector3(0.0f, 0.0f, reach));
+			PhysRayCollisionTestClass test(ray, &result, TERRAIN_ONLY_COLLISION_GROUP, COLLISION_TYPE_PROJECTILE);
+			COMBAT_SCENE->Cast_Ray(test);
+			ray.Compute_Point(result.Fraction, &at);
+			Matrix3D tm(true);
+			tm.Rotate_Z(soldier_facing);
+			tm.Set_Translation(at + Vector3(0.0f, 0.0f, 0.1f));
+			obj->Set_Transform(tm);
+			++spawned;
+		}
+		char line[160];
+		snprintf(line, sizeof(line), "soldiers %d of %s", spawned, preset);
+		Manifest.push_back(line);
 	}
 	// OPENW3D_CAPTURE_VEHICLE="<preset> [metres per frame] [turret degrees per frame]": a real vehicle game object in
 	// front of the camera, side on. In sequence mode it slides forward and aims its turret round (Update_Test_Vehicle),

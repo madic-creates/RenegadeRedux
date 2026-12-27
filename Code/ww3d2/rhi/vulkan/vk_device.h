@@ -731,6 +731,13 @@ private:
 		VkDeviceSize IndexOffset = 0, UvOffset = 0, ColorOffset = 0, NormalOffset = 0;
 		bool HasUv = false, HasColor = false, HasNormal = false;
 		float Lo[3] = {}, Hi[3] = {};	// object-space bounds
+		// Skinned mesh kept across frames and refitted (Transient too; vk_raytrace.cpp "skin refit"). As/Storage/Attributes
+		// are the slot of the frame that last built it, the Skin* ones the other slot: two frames in flight never share one.
+		bool Skin = false;
+		VkAccelerationStructureKHR SkinOtherAs = VK_NULL_HANDLE;
+		RtBuffer SkinOtherStorage, SkinOtherAttributes;
+		VkDeviceSize SkinBuildScratch = 0, SkinUpdateScratch = 0;
+		uint32_t SkinFrame = 0;		// frame of its last build or refit (0: none valid)
 	};
 	struct RtPendingBuild
 	{
@@ -740,6 +747,7 @@ private:
 		std::vector<float> Uvs;		// stage 0 texture coordinates (if the draw has plain ones)
 		std::vector<uint32_t> Colors;	// diffuse vertex colours (if the vertices have them)
 		std::vector<float> Normals;		// object-space vertex normals (if the vertices have them)
+		bool Update = false;			// a built skin's new pose: Positions and Normals only
 	};
 	struct RtInstanceRecord
 	{
@@ -769,6 +777,7 @@ private:
 		VkAccelerationStructureKHR Tlas = VK_NULL_HANDLE;
 		RtBuffer TlasStorage;
 		RtBuffer Scratch;
+		RtBuffer BlasScratch;	// BLAS batch scratch, kept while it stays small (RT_BLAS_SCRATCH_POOL)
 		RtBuffer Instances;
 		RtBuffer Materials;		// RtMaterial per instance (set 1, binding 0)
 		RtBuffer Lights;			// header + RtLight per local light (set 1, binding 2)
@@ -783,7 +792,7 @@ private:
 	};
 	struct RtFrameStats
 	{
-		uint32_t Instances = 0, Triangles = 0, BuiltBlases = 0, BuiltTriangles = 0, DeferredBlases = 0, AlphaTested = 0, Dynamic = 0, BadTransforms = 0, BadVertices = 0, OtherCamera = 0, Transient = 0, Persistent = 0, Sunlit = 0, AlphaInstances = 0, AlphaTextures = 0, EnvDraws = 0, EnvMarked = 0, EnvSkipped = 0, Water = 0, Reflective = 0, Textures = 0, GiInstances = 0, Lights = 0, Emissive = 0;
+		uint32_t Instances = 0, Triangles = 0, BuiltBlases = 0, Refits = 0, BuiltTriangles = 0, DeferredBlases = 0, AlphaTested = 0, Dynamic = 0, BadTransforms = 0, BadVertices = 0, OtherCamera = 0, Transient = 0, Persistent = 0, Sunlit = 0, AlphaInstances = 0, AlphaTextures = 0, EnvDraws = 0, EnvMarked = 0, EnvSkipped = 0, Water = 0, Reflective = 0, Textures = 0, GiInstances = 0, Lights = 0, Emissive = 0;
 		uint64_t BuiltScratch = 0;		// scratch bytes of this frame's BLAS batch
 	};
 	bool RtEnabled = false;
@@ -1306,6 +1315,7 @@ private:
 	bool RtReservoirValid = false;
 	void Rt_Build_Light_Grid(void);
 	std::vector<uint64_t> RtTransientKeys;
+	std::unordered_set<uint64_t> RtSkinKeys;		// RtBlases entries with Skin set
 	// The surface each pixel shows and the tiles with work for each pass (vk_surface.cpp, rt_surface.comp)
 	enum RtTileList { RT_TILES_LIGHT, RT_TILES_GI, RT_TILES_REFLECT, RT_TILES_WATER, RT_TILE_LISTS };	// rt_tiles.glsl
 	GpuImage RtSurface;				// render res, RGBA32UI
@@ -1350,6 +1360,7 @@ private:
 	// Mapped write-once input (Create_Static_Buffer, counted as BLAS input).
 	bool Rt_Create_Static_Buffer(VkDeviceSize size, VkBufferUsageFlags usage, VkDeviceSize alignment, RtBuffer &out);
 	void Rt_Destroy_Buffer(RtBuffer &buffer, bool deferred);
+	void Rt_Free_Blas(RtBlas &blas, RtFrameData &frame);
 	bool Create_Rt_Resources(void);
 	void Destroy_Rt_Resources(void);
 	bool Rt_Record_Draw(D3DPRIMITIVETYPE type, INT base_vertex, UINT min_index, UINT num_vertices, UINT start_index, UINT prim_count);

@@ -27,8 +27,11 @@
 ** - BLASes are keyed by (vertex buffer, its version, index buffer, its version, draw range) and built
 **   once; static level geometry is drawn the same way every frame, so after the first frames nothing
 **   is rebuilt. Entries unused for RT_EVICT_FRAMES frames are freed.
-** - Dynamic vertex buffers (CPU-skinned characters) change every frame: their BLASes are built for
-**   the frame that drew them and freed after it (PREFER_FAST_BUILD).
+** - Dynamic vertex buffers (CPU-skinned characters) change every frame. A skin is named by its range of its
+**   container's index buffer (each skinned mesh instance owns one), not by where this frame put its vertices: its
+**   BLAS is built once (ALLOW_UPDATE) and refitted to the new pose every frame, with a full rebuild every
+**   RtSkinRebuildFrames frames and after a frame without it ("skin refit"). OPENW3D_RT_SKIN_REFIT=0: built for the
+**   frame that drew them and freed after it (PREFER_FAST_BUILD both ways).
 ** - Draws made with another camera than the world camera (the first-person weapon) are left out.
 ** - Instances carry the surface's lighting class (RhiDrawLighting) and whether it is level geometry
 **   (RhiDevice::SetDrawLevel), see vk_rt_instance.h: mask RT_MASK_STATIC for prelit, unknown and level
@@ -43,6 +46,7 @@
 #include "vk_device.h"
 #include "vk_clouds.h"
 #include "vk_rt_blas_batch.h"
+#include "vk_rt_skin_refit.h"
 #include "vk_rt_instance.h"
 #include "vk_rt_exposure.h"
 #include "vk_water_raster.h"
@@ -72,12 +76,30 @@ VkPipeline Rt_Compute_Pipeline(VkDevice device, VkPipelineLayout layout, const u
 namespace {
 
 const uint32_t RT_EVICT_FRAMES = 600;
+const uint32_t RT_SKIN_EVICT_FRAMES = 30;	// a refitted skin not drawn for this long is freed
+const VkDeviceSize RT_BLAS_SCRATCH_POOL = 16ull * 1024 * 1024;	// BLAS batch scratch up to this size is kept per frame slot
+// OPENW3D_RT_SKIN_REFIT=0: skins get a new BLAS every frame (the path before refitting). OPENW3D_RT_SKIN_REBUILD=n: full
+// rebuild of a refitted skin every n frames (32, vk_rt_skin_refit.h).
+const bool RtSkinRefit = !(getenv("OPENW3D_RT_SKIN_REFIT") && atoi(getenv("OPENW3D_RT_SKIN_REFIT")) == 0);
+const uint32_t RtSkinRebuildFrames = getenv("OPENW3D_RT_SKIN_REBUILD") ? uint32_t(std::max(1, atoi(getenv("OPENW3D_RT_SKIN_REBUILD")))) : 32u;
 const uint32_t RT_CUSTOM_SUNLIT = 2;		// drawn with the sun among its lights
 const uint32_t RT_PERSIST_FRAMES = 600;
 const uint32_t RT_REFLECT_WATER = 1;		// mirror-like: Fresnel blend towards the reflection
 const uint32_t RT_REFLECT_ENV = 2;		// environment-mapped (shiny): the reflection is added, like the env pass
 const uint32_t RT_REFLECT_GLOSSY = 3;	// material pass: metal / polished surfaces by texture name (RtMaterial.surface)
 const uint32_t RT_SURFACE_METAL = 1, RT_SURFACE_POLISHED = 2, RT_SURFACE_GLASS = 3;
+
+// OPENW3D_RT_LOG: CPU time of the BLAS work, summed between the GPU time lines (Rt_End_World). Copies = the
+// per-draw copies of skinned meshes in Rt_Record_Draw, builds = step 1 of Rt_End_World (buffers, AS objects, recording)
+// plus freeing the slot's old AS objects at its start.
+const bool RtLogCpu = getenv("OPENW3D_RT_LOG") != nullptr;
+double RtCpuCopyMs = 0.0;
+double RtCpuBuildMs = 0.0;
+
+double Rt_Ms_Since(std::chrono::steady_clock::time_point start)
+{
+	return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+}
 
 /*
 ** Material pass: what a surface is made of, from its texture's file name. Renegade has no material
@@ -335,6 +357,24 @@ void Device::Rt_Destroy_Buffer(RtBuffer &buffer, bool deferred)
 		}
 	}
 	buffer = RtBuffer();
+}
+
+// Frees a BLAS once this frame slot comes round again (both slots of a refitted skin).
+void Device::Rt_Free_Blas(RtBlas &blas, RtFrameData &frame)
+{
+	if (blas.As != VK_NULL_HANDLE) {
+		frame.DeferredAs.emplace_back(blas.As, blas.Storage);
+	} else {
+		Rt_Destroy_Buffer(blas.Storage, true);
+	}
+	Rt_Destroy_Buffer(blas.Attributes, true);
+	if (blas.SkinOtherAs != VK_NULL_HANDLE) {
+		frame.DeferredAs.emplace_back(blas.SkinOtherAs, blas.SkinOtherStorage);
+	} else {
+		Rt_Destroy_Buffer(blas.SkinOtherStorage, true);
+	}
+	Rt_Destroy_Buffer(blas.SkinOtherAttributes, true);
+	blas = RtBlas();
 }
 
 bool Device::Create_Rt_Resources(void)
@@ -673,13 +713,18 @@ void Device::Destroy_Rt_Resources(void)
 		if (entry.second.As) vkDestroyAccelerationStructureKHR(Dev, entry.second.As, nullptr);
 		Rt_Destroy_Buffer(entry.second.Storage, false);
 		Rt_Destroy_Buffer(entry.second.Attributes, false);
+		if (entry.second.SkinOtherAs) vkDestroyAccelerationStructureKHR(Dev, entry.second.SkinOtherAs, nullptr);
+		Rt_Destroy_Buffer(entry.second.SkinOtherStorage, false);
+		Rt_Destroy_Buffer(entry.second.SkinOtherAttributes, false);
 	}
 	RtBlases.clear();
+	RtSkinKeys.clear();
 	for (RtFrameData &frame : RtFrames) {
 		if (frame.Tlas) vkDestroyAccelerationStructureKHR(Dev, frame.Tlas, nullptr);
 		frame.Tlas = VK_NULL_HANDLE;
 		Rt_Destroy_Buffer(frame.TlasStorage, false);
 		Rt_Destroy_Buffer(frame.Scratch, false);
+		Rt_Destroy_Buffer(frame.BlasScratch, false);
 		Rt_Destroy_Buffer(frame.Instances, false);
 		for (auto &old : frame.DeferredAs) {
 			vkDestroyAccelerationStructureKHR(Dev, old.first, nullptr);
@@ -848,8 +893,19 @@ bool Device::Rt_Record_Draw(D3DPRIMITIVETYPE type, INT base_vertex, UINT min_ind
 	}
 	const bool transient = (Stream->Desc.Usage & D3DUSAGE_DYNAMIC) != 0;	// skins: new vertices every frame
 
-	// What stays is named by its contents, not by where it lies in the buffers (vk_geometry.cpp).
-	const uint64_t shape_key = transient ? base_key : Geometry_Key(vertex_begin, num_vertices, min_index, start_index, index_count);
+	// What stays is named by its contents, not by where it lies in the buffers (vk_geometry.cpp). A skin by its index
+	// range: every skinned mesh instance has its own in its container's index buffer, while its place in the dynamic
+	// vertex buffer moves with what else is visible.
+	const bool skin = transient && RtSkinRefit;
+	uint64_t skin_key = 0;
+	if (skin) {
+		skin_key = Mix(0x5C1, uint64_t(uintptr_t(&Indices->Storage)));
+		skin_key = Mix(skin_key, Indices->Storage.Version);
+		skin_key = Mix(skin_key, (uint64_t(start_index) << 32) | index_count);
+		skin_key = Mix(skin_key, (uint64_t(num_vertices) << 32) | min_index);
+		skin_key = Mix(skin_key, StreamStride);
+	}
+	const uint64_t shape_key = skin ? skin_key : transient ? base_key : Geometry_Key(vertex_begin, num_vertices, min_index, start_index, index_count);
 	uint64_t key = Mix(shape_key, (uint64_t(has_normal ? normal_offset : 0xFFFF) << 32) | (uint64_t(has_uv ? uv_offset : 0xFFFF) << 16) | (has_color ? color_offset : 0xFFFF));
 	if (transient) {
 		key = Mix(key, 0xD1);
@@ -859,12 +915,22 @@ bool Device::Rt_Record_Draw(D3DPRIMITIVETYPE type, INT base_vertex, UINT min_ind
 	}
 
 	auto found = RtBlases.find(key);
-	if (found == RtBlases.end()) {
+	// A built skin's first draw this frame: its new pose (positions, normals) for the refit at the end of the pass.
+	bool skin_pose = found != RtBlases.end() && found->second.Skin && found->second.LastFrame != RtFrameCounter;
+	if (skin_pose && found->second.As == VK_NULL_HANDLE) {
+		RtBlases.erase(found);		// never built (a frame that did not trace dropped its build): queued anew below
+		found = RtBlases.end();
+		skin_pose = false;
+	}
+	if (found == RtBlases.end() || skin_pose) {
 		// New geometry: copy its positions, (rebased) indices and shading attributes for the build at the end of the pass.
+		const auto copy_start = RtLogCpu ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point();
 		RtPendingBuild build;
 		build.Key = key;
+		build.Update = skin_pose;
 		build.Positions.resize(size_t(num_vertices) * 3);
-		RtBlas blas;
+		RtBlas fresh;
+		RtBlas &blas = skin_pose ? found->second : fresh;
 		for (int k = 0; k < 3; ++k) {
 			blas.Lo[k] = 1e30f;
 			blas.Hi[k] = -1e30f;
@@ -882,15 +948,15 @@ bool Device::Rt_Record_Draw(D3DPRIMITIVETYPE type, INT base_vertex, UINT min_ind
 				blas.Hi[k] = std::max(blas.Hi[k], dst[k]);
 			}
 		}
-		build.Indices.resize(index_count);
 		const uint8_t *indices = Indices->Storage.Data.data() + size_t(start_index) * index_size;
-		for (UINT i = 0; i < index_count; ++i) {
+		build.Indices.resize(skin_pose ? 0 : index_count);
+		for (UINT i = 0; !skin_pose && i < index_count; ++i) {
 			const uint32_t value = index_size == 4 ? reinterpret_cast<const uint32_t *>(indices)[i] : reinterpret_cast<const uint16_t *>(indices)[i];
 			// Index values address base_vertex + value; our vertex 0 is base_vertex + min_index.
 			const int64_t local = int64_t(value) - int64_t(min_index);
 			build.Indices[i] = (local >= 0 && local < int64_t(num_vertices)) ? uint32_t(local) : 0u;
 		}
-		if (has_uv) {
+		if (has_uv && !skin_pose) {
 			build.Uvs.resize(size_t(num_vertices) * 2);
 			for (UINT v = 0; v < num_vertices; ++v) {
 				memcpy(&build.Uvs[size_t(v) * 2], src + size_t(v) * StreamStride + uv_offset, 8);
@@ -907,23 +973,33 @@ bool Device::Rt_Record_Draw(D3DPRIMITIVETYPE type, INT base_vertex, UINT min_ind
 				}
 			}
 		}
-		if (has_color) {
+		if (has_color && !skin_pose) {
 			build.Colors.resize(num_vertices);
 			for (UINT v = 0; v < num_vertices; ++v) {
 				memcpy(&build.Colors[v], src + size_t(v) * StreamStride + color_offset, 4);
 			}
 		}
 		RtPending.push_back(std::move(build));
-		blas.Triangles = prim_count;
-		blas.Transient = transient;
-		blas.Alpha = alpha;
-		blas.HasUv = has_uv;
-		blas.HasColor = has_color;
-		blas.HasNormal = has_normal;
-		found = RtBlases.emplace(key, std::move(blas)).first;
+		if (!skin_pose) {
+			fresh.Triangles = prim_count;
+			fresh.Transient = transient;
+			fresh.Skin = skin;
+			fresh.Alpha = alpha;
+			fresh.HasUv = has_uv;
+			fresh.HasColor = has_color;
+			fresh.HasNormal = has_normal;
+			found = RtBlases.emplace(key, std::move(fresh)).first;
+			if (skin) {
+				RtSkinKeys.insert(key);
+			} else if (transient) {
+				RtTransientKeys.push_back(key);
+			}
+		}
 		if (transient) {
-			RtTransientKeys.push_back(key);
 			++RtStats.Dynamic;
+			if (RtLogCpu) {
+				RtCpuCopyMs += Rt_Ms_Since(copy_start);
+			}
 		}
 	}
 	found->second.LastFrame = RtFrameCounter;
@@ -1198,16 +1274,23 @@ void Device::Rt_End_World(VkCommandBuffer cmd)
 	if (RtGpuMsCount >= 60) {
 		static const bool log_time = getenv("OPENW3D_RT_LOG") != nullptr;
 		if (log_time) {
-			Log("RT: GPU time %.3f ms/frame (average of %u frames, %ux%u)%c", RtGpuMsSum / RtGpuMsCount, RtGpuMsCount, SceneColor.Width, SceneColor.Height, 10);
+			Log("RT: GPU time %.3f ms/frame (average of %u frames, %ux%u); CPU skinned copies %.3f, BLAS builds %.3f ms/frame%c", RtGpuMsSum / RtGpuMsCount,
+				RtGpuMsCount, SceneColor.Width, SceneColor.Height, RtCpuCopyMs / RtGpuMsCount, RtCpuBuildMs / RtGpuMsCount, 10);
 		}
+		RtCpuCopyMs = 0.0;
+		RtCpuBuildMs = 0.0;
 		RtGpuMsSum = 0.0;
 		RtGpuMsCount = 0;
 	}
+	const auto free_start = RtLogCpu ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point();
 	for (auto &old : frame.DeferredAs) {
 		vkDestroyAccelerationStructureKHR(Dev, old.first, nullptr);
 		Rt_Destroy_Buffer(old.second, false);
 	}
 	frame.DeferredAs.clear();
+	if (RtLogCpu) {
+		RtCpuBuildMs += Rt_Ms_Since(free_start);
+	}
 	Rt_Forget_Dead_Views();
 	Rt_Mark(cmd, nullptr);
 
@@ -1230,6 +1313,7 @@ void Device::Rt_End_World(VkCommandBuffer cmd)
 	}
 
 	// 1. BLAS builds for new geometry (one batch, its scratch within RtScratchBudget, see vk_rt_blas_batch.h).
+	const auto build_start = RtLogCpu ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point();
 	if (!RtPending.empty()) {
 		std::vector<VkAccelerationStructureGeometryKHR> geometries(RtPending.size());
 		std::vector<VkAccelerationStructureBuildGeometryInfoKHR> infos(RtPending.size());
@@ -1237,6 +1321,7 @@ void Device::Rt_End_World(VkCommandBuffer cmd)
 		std::vector<const VkAccelerationStructureBuildRangeInfoKHR *> range_ptrs(RtPending.size());
 		std::vector<VkDeviceSize> scratch_offsets(RtPending.size());
 		std::vector<size_t> pending_of(RtPending.size());	// batch slot -> RtPending index
+		std::vector<bool> refit(RtPending.size(), false);	// batch slot: a skin's refit (MODE_UPDATE)
 		std::vector<bool> keep(RtPending.size(), false);	// stays pending for a later frame
 		VkDeviceSize scratch_total = 0;
 		size_t built = 0;
@@ -1249,15 +1334,63 @@ void Device::Rt_End_World(VkCommandBuffer cmd)
 				logged_failure = true;
 				Log("RT: out of memory for geometry, trying again%c", 10);
 			}
+			RtSkinKeys.erase(key);
 			RtBlases.erase(key);
 		};
 		for (size_t i = 0; i < RtPending.size(); ++i) {
 			RtPendingBuild &pending = RtPending[i];
 			const auto found = RtBlases.find(pending.Key);
-			if (found == RtBlases.end() || found->second.As != VK_NULL_HANDLE) {
+			if (found == RtBlases.end() || (found->second.As != VK_NULL_HANDLE && !pending.Update)) {
 				continue;		// evicted while it waited for its build, or queued twice and already built
 			}
 			RtBlas &blas = found->second;
+			if (pending.Update) {
+				// A built skin's new pose, into the slot the GPU has finished with, refitted or built anew (vk_rt_skin_refit.h).
+				const RtSkinStep step = Rt_Skin_Step(blas.SkinFrame, RtFrameCounter, pending.Key, RtSkinRebuildFrames);
+				if (step.Swap) {
+					std::swap(blas.As, blas.SkinOtherAs);
+					std::swap(blas.Storage, blas.SkinOtherStorage);
+					std::swap(blas.Attributes, blas.SkinOtherAttributes);
+				}
+				const bool update = step.Update;
+				blas.Address = 0;		// (set again once the build is recorded)
+				blas.SkinFrame = 0;
+				memcpy(blas.Attributes.Mapped, pending.Positions.data(), pending.Positions.size() * sizeof(float));
+				if (!pending.Normals.empty()) {
+					memcpy(blas.Attributes.Mapped + blas.NormalOffset, pending.Normals.data(), pending.Normals.size() * sizeof(float));
+				}
+				vmaFlushAllocation(Allocator, blas.Attributes.Allocation, 0, VK_WHOLE_SIZE);
+				VkAccelerationStructureGeometryKHR &geometry = geometries[built];
+				geometry = { VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR };
+				geometry.geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR;
+				geometry.flags = blas.Alpha ? 0 : VK_GEOMETRY_OPAQUE_BIT_KHR;
+				VkAccelerationStructureGeometryTrianglesDataKHR &triangles = geometry.geometry.triangles;
+				triangles = { VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR };
+				triangles.vertexFormat = VK_FORMAT_R32G32B32_SFLOAT;
+				triangles.vertexStride = 12;
+				triangles.maxVertex = uint32_t(pending.Positions.size() / 3) - 1;
+				triangles.indexType = VK_INDEX_TYPE_UINT32;
+				triangles.vertexData.deviceAddress = blas.Attributes.Address;
+				triangles.indexData.deviceAddress = blas.Attributes.Address + blas.IndexOffset;
+				VkAccelerationStructureBuildGeometryInfoKHR &info = infos[built];
+				info = { VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR };
+				info.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
+				info.flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR | VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR;
+				info.mode = update ? VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR : VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
+				info.srcAccelerationStructure = update ? blas.SkinOtherAs : VK_NULL_HANDLE;
+				info.dstAccelerationStructure = blas.As;
+				info.geometryCount = 1;
+				info.pGeometries = &geometry;
+				const VkDeviceSize build_scratch = update ? blas.SkinUpdateScratch : blas.SkinBuildScratch;
+				scratch_offsets[built] = scratch_total;
+				scratch_total += build_scratch;
+				ranges[built] = { blas.Triangles, 0, 0, 0 };
+				range_ptrs[built] = &ranges[built];
+				refit[built] = update;
+				pending_of[built] = i;
+				++built;
+				continue;
+			}
 			const VkDeviceSize position_bytes = pending.Positions.size() * sizeof(float);
 			const VkDeviceSize index_bytes = pending.Indices.size() * sizeof(uint32_t);
 			const VkDeviceSize uv_bytes = pending.Uvs.size() * sizeof(float);
@@ -1285,6 +1418,9 @@ void Device::Rt_End_World(VkCommandBuffer cmd)
 			info = { VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR };
 			info.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
 			info.flags = blas.Transient ? VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR : VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
+			if (blas.Skin) {
+				info.flags |= VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR;
+			}
 			info.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
 			info.geometryCount = 1;
 			info.pGeometries = &geometry;
@@ -1346,44 +1482,103 @@ void Device::Rt_End_World(VkCommandBuffer cmd)
 			blas.UvOffset = uv_offset;
 			blas.ColorOffset = color_offset;
 			blas.NormalOffset = normal_offset;
+			if (blas.Skin) {
+				// The other frame slot's storage, AS and inputs (indices, UVs, colours stay; poses are written per frame).
+				bool ok = Rt_Create_Buffer(input_bytes, input_usage, true, 16, blas.SkinOtherAttributes) &&
+					Rt_Create_Buffer(sizes.accelerationStructureSize, VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR, false, 256, blas.SkinOtherStorage);
+				if (ok) {
+					create.buffer = blas.SkinOtherStorage.Buffer;
+					ok = vkCreateAccelerationStructureKHR(Dev, &create, nullptr, &blas.SkinOtherAs) == VK_SUCCESS;
+				}
+				if (!ok) {
+					vkDestroyAccelerationStructureKHR(Dev, blas.As, nullptr);
+					blas.As = VK_NULL_HANDLE;
+					Rt_Destroy_Buffer(blas.Storage, false);
+					Rt_Destroy_Buffer(blas.Attributes, true);
+					Rt_Destroy_Buffer(blas.SkinOtherAttributes, true);
+					Rt_Destroy_Buffer(blas.SkinOtherStorage, false);
+					blas.SkinOtherAs = VK_NULL_HANDLE;
+					failed(pending.Key);
+					continue;
+				}
+				memcpy(blas.SkinOtherAttributes.Mapped, input.Mapped, size_t(input_bytes));
+				vmaFlushAllocation(Allocator, blas.SkinOtherAttributes.Allocation, 0, VK_WHOLE_SIZE);
+				blas.SkinBuildScratch = build_scratch;
+				blas.SkinUpdateScratch = (sizes.updateScratchSize + RtScratchAlignment - 1) & ~(RtScratchAlignment - 1);
+			}
 			pending_of[built] = i;
 			++built;
 		}
 		bool batch_failed = false;
 		if (built > 0) {
 			static uint32_t forced_failures = getenv("OPENW3D_RT_FAIL_SCRATCH") ? uint32_t(atoi(getenv("OPENW3D_RT_FAIL_SCRATCH"))) : 0u;
-			RtBuffer scratch;
-			if (!Rt_Take_Forced_Failure(forced_failures) &&
-					Rt_Create_Buffer(scratch_total, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, false, RtScratchAlignment, scratch)) {
+			// Small batches (skinned meshes every frame) reuse this slot's scratch buffer; big ones (a level's static
+			// geometry) get one of their own, freed after the frame.
+			RtBuffer own_scratch;
+			RtBuffer *scratch = nullptr;
+			if (!Rt_Take_Forced_Failure(forced_failures)) {
+				const VkDeviceSize pool_size = Rt_Blas_Scratch_Pool_Size(frame.BlasScratch.Size, scratch_total, RT_BLAS_SCRATCH_POOL);
+				if (pool_size != 0) {
+					if (pool_size != frame.BlasScratch.Size) {
+						Rt_Destroy_Buffer(frame.BlasScratch, true);
+						Rt_Create_Buffer(pool_size, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, false, RtScratchAlignment, frame.BlasScratch);
+					}
+					if (frame.BlasScratch.Buffer != VK_NULL_HANDLE) {
+						scratch = &frame.BlasScratch;
+					}
+				} else if (Rt_Create_Buffer(scratch_total, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, false, RtScratchAlignment, own_scratch)) {
+					scratch = &own_scratch;
+				}
+			}
+			if (scratch != nullptr) {
+				uint32_t refits = 0;
 				for (size_t b = 0; b < built; ++b) {
 					RtBlas &blas = RtBlases[RtPending[pending_of[b]].Key];
 					// The address only now: until its build is recorded, step 2 never instances it.
 					VkAccelerationStructureDeviceAddressInfoKHR address = { VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR };
 					address.accelerationStructure = blas.As;
 					blas.Address = vkGetAccelerationStructureDeviceAddressKHR(Dev, &address);
+					if (blas.Skin) {
+						blas.SkinFrame = RtFrameCounter;
+					}
 					infos[b].pGeometries = &geometries[b];
-					infos[b].scratchData.deviceAddress = scratch.Address + scratch_offsets[b];
-					RtStats.BuiltTriangles += ranges[b].primitiveCount;
+					infos[b].scratchData.deviceAddress = scratch->Address + scratch_offsets[b];
+					if (refit[b]) {
+						++refits;
+					} else {
+						RtStats.BuiltTriangles += ranges[b].primitiveCount;
+					}
 				}
 				vkCmdBuildAccelerationStructuresKHR(cmd, uint32_t(built), infos.data(), range_ptrs.data());
-				Rt_Destroy_Buffer(scratch, true);
-				RtStats.BuiltBlases += uint32_t(built);
+				Rt_Destroy_Buffer(own_scratch, true);
+				RtStats.BuiltBlases += uint32_t(built) - refits;
+				RtStats.Refits += refits;
 				RtStats.BuiltScratch += scratch_total;
 			} else {
 				// No scratch for the whole batch: nothing was recorded. Free what was made for it; static geometry
 				// waits for the next frames with half the budget, dynamic geometry (this frame only) and a single
-				// build that can't be split are dropped (the next draw queues them again).
+				// build that can't be split are dropped (the next draw queues them again). A built skin keeps its
+				// slots and is not instanced this frame; its next pose gets a full build.
 				batch_failed = true;
 				Log("RT: no scratch memory for %zu BLAS builds (%.2f MB), next batches within %.2f MB%c", built, scratch_total / 1048576.0,
 					Rt_Scratch_Budget_After_Failure(scratch_total) / 1048576.0, 10);
 				for (size_t b = 0; b < built; ++b) {
 					const size_t i = pending_of[b];
 					RtBlas &blas = RtBlases[RtPending[i].Key];
+					if (RtPending[i].Update) {
+						continue;		// (Address and SkinFrame are 0 already)
+					}
 					vkDestroyAccelerationStructureKHR(Dev, blas.As, nullptr);		// no command uses it yet
 					blas.As = VK_NULL_HANDLE;
 					blas.Address = 0;
 					Rt_Destroy_Buffer(blas.Storage, false);
 					Rt_Destroy_Buffer(blas.Attributes, true);
+					if (blas.SkinOtherAs != VK_NULL_HANDLE) {
+						vkDestroyAccelerationStructureKHR(Dev, blas.SkinOtherAs, nullptr);
+						blas.SkinOtherAs = VK_NULL_HANDLE;
+					}
+					Rt_Destroy_Buffer(blas.SkinOtherStorage, false);
+					Rt_Destroy_Buffer(blas.SkinOtherAttributes, true);
 					if (built > 1 && !blas.Transient) {
 						keep[i] = true;
 						++deferred;
@@ -1417,6 +1612,10 @@ void Device::Rt_End_World(VkCommandBuffer cmd)
 		barrier.dstAccessMask = VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
 		vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
 			0, 1, &barrier, 0, nullptr, 0, nullptr);
+	}
+
+	if (RtLogCpu) {
+		RtCpuBuildMs += Rt_Ms_Since(build_start);
 	}
 
 	// 2. Instances of this frame plus the prelit ones drawn recently (BLASes that failed to build are skipped).
@@ -1549,6 +1748,21 @@ void Device::Rt_End_World(VkCommandBuffer cmd)
 		}
 	}
 	RtTransientKeys.clear();
+	// Refitted skins nobody drew for a while (dead, out of view, a relocked index buffer).
+	if ((RtFrameCounter & 7) == 0) {
+		for (auto key = RtSkinKeys.begin(); key != RtSkinKeys.end();) {
+			auto it = RtBlases.find(*key);
+			if (it == RtBlases.end() || RtFrameCounter - it->second.LastFrame > RT_SKIN_EVICT_FRAMES) {
+				if (it != RtBlases.end()) {
+					Rt_Free_Blas(it->second, frame);
+					RtBlases.erase(it);
+				}
+				key = RtSkinKeys.erase(key);
+			} else {
+				++key;
+			}
+		}
+	}
 
 	// 4. Evict geometry nobody drew for a while (another level, destroyed objects, relocked buffers).
 	if ((RtFrameCounter & 63) == 0) {
@@ -1558,10 +1772,10 @@ void Device::Rt_End_World(VkCommandBuffer cmd)
 		}
 		for (auto it = RtBlases.begin(); it != RtBlases.end();) {
 			if (RtFrameCounter - it->second.LastFrame > RT_EVICT_FRAMES) {
-				if (it->second.As != VK_NULL_HANDLE) {
-					frame.DeferredAs.emplace_back(it->second.As, it->second.Storage);
-					Rt_Destroy_Buffer(it->second.Attributes, true);
+				if (it->second.Skin) {
+					RtSkinKeys.erase(it->first);
 				}
+				Rt_Free_Blas(it->second, frame);
 				it = RtBlases.erase(it);
 			} else {
 				++it;
@@ -1582,8 +1796,8 @@ void Device::Rt_End_World(VkCommandBuffer cmd)
 		} else {
 			++logged;
 		}
-		Log("RT: frame %u instances %u (%u prelit kept, %u sunlit draws, %u alpha-tested, %u textures) triangles %u, built %u BLAS (%u tris, %u dynamic, %.2f MB scratch, %u deferred, budget %.2f MB), %zu cached, skipped alpha-test %u other-camera %u bad-transform %u, bad vertices %u; reflective %u (water draws %u, env passes %u marked %u skipped %u), indirect-lit %u, local lights %u, emissive lights %u (of %zu candidates)%c",
-			RtFrameCounter, RtStats.Instances, RtStats.Persistent, RtStats.Sunlit, RtStats.AlphaInstances, RtStats.Textures, RtStats.Triangles, RtStats.BuiltBlases, RtStats.BuiltTriangles, RtStats.Dynamic, RtStats.BuiltScratch / 1048576.0, RtStats.DeferredBlases, RtScratchBudget / 1048576.0, RtBlases.size(),
+		Log("RT: frame %u instances %u (%u prelit kept, %u sunlit draws, %u alpha-tested, %u textures) triangles %u, built %u BLAS (%u tris, %u dynamic, %u refits, %.2f MB scratch, %u deferred, budget %.2f MB), %zu cached, skipped alpha-test %u other-camera %u bad-transform %u, bad vertices %u; reflective %u (water draws %u, env passes %u marked %u skipped %u), indirect-lit %u, local lights %u, emissive lights %u (of %zu candidates)%c",
+			RtFrameCounter, RtStats.Instances, RtStats.Persistent, RtStats.Sunlit, RtStats.AlphaInstances, RtStats.Textures, RtStats.Triangles, RtStats.BuiltBlases, RtStats.BuiltTriangles, RtStats.Dynamic, RtStats.Refits, RtStats.BuiltScratch / 1048576.0, RtStats.DeferredBlases, RtScratchBudget / 1048576.0, RtBlases.size(),
 			RtStats.AlphaTested, RtStats.OtherCamera, RtStats.BadTransforms, RtStats.BadVertices, RtStats.Reflective, RtStats.Water, RtStats.EnvDraws, RtStats.EnvMarked, RtStats.EnvSkipped, RtStats.GiInstances, RtStats.Lights, RtStats.Emissive, RtEmissive.size(), 10);
 	}
 
