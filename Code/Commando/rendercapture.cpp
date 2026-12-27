@@ -469,6 +469,19 @@ static float TestVehicleSpeed = 0.0f;
 static float TestVehicleTurn = 0.0f;
 static int TestVehicleFrames = 0;
 
+/*
+** Crowd soldiers (OPENW3D_CAPTURE_SOLDIERS) kept for OPENW3D_CAPTURE_SOLDIERS_MOVE: their spawn transform and the
+** direction they slide in. A fixed array: a GameObjReference links itself into its target's list and must not move.
+*/
+static const int MAX_TEST_SOLDIERS = 256;
+static GameObjReference TestSoldierRefs[MAX_TEST_SOLDIERS];
+static Matrix3D TestSoldierHome[MAX_TEST_SOLDIERS];
+static Vector3 TestSoldierDir;
+static int TestSoldierCount = 0;
+static float TestSoldierMoveMetres = 0.0f;
+static float TestSoldierMoveSeconds = 0.0f;
+static double TestSoldierSeconds = 0.0;
+
 static void Spawn_Test_Models(void)
 {
 	static int calls = 0;
@@ -600,6 +613,45 @@ static void Spawn_Test_Models(void)
 			columns.Set(sinf(a), -cosf(a), 0.0f);
 			soldier_facing = a + 3.14159265f;
 		}
+		// OPENW3D_CAPTURE_SOLDIERS_ANIM="<anim>[,<anim>...]": soldier i loops animation i % n (a name without a dot gets
+		// "S_A_HUMAN."), for big pose changes every frame: running (H_A_A0A1), dives (H_A_DIV1), kicks
+		// (H_A_CRESENTKICK) instead of the idle stance.
+		std::vector<std::string> anims;
+		if (const char *anim_text = getenv("OPENW3D_CAPTURE_SOLDIERS_ANIM")) {
+			std::string all_anims(anim_text);
+			for (size_t start = 0; start <= all_anims.size();) {
+				size_t end = all_anims.find(',', start);
+				if (end == std::string::npos) {
+					end = all_anims.size();
+				}
+				if (end > start) {
+					std::string anim = all_anims.substr(start, end - start);
+					if (anim.find('.') == std::string::npos) {
+						anim = "S_A_HUMAN." + anim;
+					}
+					HAnimClass *hanim = WW3DAssetManager::Get_Instance()->Get_HAnim(anim.c_str());
+					if (hanim != nullptr) {
+						char line[160];
+						snprintf(line, sizeof(line), "soldier anim %s %d frames %.2f s", anim.c_str(), hanim->Get_Num_Frames(),
+							float(hanim->Get_Num_Frames()) / std::max(hanim->Get_Frame_Rate(), 1.0f));
+						Manifest.push_back(line);
+						hanim->Release_Ref();
+						anims.push_back(anim);
+					} else {
+						Manifest.push_back("soldier anim " + anim + " not found");
+					}
+				}
+				start = end + 1;
+			}
+		}
+		// OPENW3D_CAPTURE_SOLDIERS_MOVE="<metres> <seconds>": every soldier also slides back and forth that far along its
+		// row, one period in that many seconds of game time, each soldier a little out of step with the next
+		// (Update_Test_Soldiers): skins that change place as well as pose, as running characters do.
+		if (const char *move_text = getenv("OPENW3D_CAPTURE_SOLDIERS_MOVE")) {
+			sscanf(move_text, "%f %f", &TestSoldierMoveMetres, &TestSoldierMoveSeconds);
+		}
+		TestSoldierDir = columns;
+		TestSoldierCount = 0;
 		int spawned = 0;
 		for (int i = 0; i < count; ++i) {
 			PhysicalGameObj *obj = ObjectLibraryManager::Create_Object(preset);
@@ -621,6 +673,14 @@ static void Spawn_Test_Models(void)
 			tm.Rotate_Z(soldier_facing);
 			tm.Set_Translation(at + Vector3(0.0f, 0.0f, 0.1f));
 			obj->Set_Transform(tm);
+			if (!anims.empty() && obj->As_SoldierGameObj() != nullptr) {
+				obj->As_SoldierGameObj()->Set_Animation(anims[i % anims.size()].c_str(), true);
+			}
+			if (TestSoldierCount < MAX_TEST_SOLDIERS) {
+				TestSoldierRefs[TestSoldierCount] = obj;
+				TestSoldierHome[TestSoldierCount] = tm;
+				++TestSoldierCount;
+			}
 			++spawned;
 		}
 		char line[160];
@@ -675,6 +735,28 @@ static void Spawn_Test_Models(void)
 }
 
 // Moves the test vehicle and turns its turret through the game's own targeting.
+/*
+** OPENW3D_CAPTURE_SOLDIERS_MOVE: places each crowd soldier on its slide for this much game time.
+*/
+static void Update_Test_Soldiers(float frame_seconds)
+{
+	if (TestSoldierCount == 0 || TestSoldierMoveMetres == 0.0f || TestSoldierMoveSeconds <= 0.0f) {
+		return;
+	}
+	TestSoldierSeconds += frame_seconds;
+	for (int i = 0; i < TestSoldierCount; ++i) {
+		PhysicalGameObj *obj = TestSoldierRefs[i].Get_Ptr() ? TestSoldierRefs[i].Get_Ptr()->As_PhysicalGameObj() : nullptr;
+		if (obj == nullptr) {
+			continue;
+		}
+		const double phase = TestSoldierSeconds / TestSoldierMoveSeconds + double(i) * 0.137;
+		const float offset = TestSoldierMoveMetres * 0.5f * float(sin(phase * 2.0 * 3.14159265358979));
+		Matrix3D tm = TestSoldierHome[i];
+		tm.Set_Translation(tm.Get_Translation() + TestSoldierDir * offset);
+		obj->Set_Transform(tm);
+	}
+}
+
 static void Update_Test_Vehicle(void)
 {
 	if (TestVehicleRef.Get_Ptr() == nullptr) {	// none, or destroyed (an empty helicopter that crashed)
@@ -1364,6 +1446,7 @@ void RenderCaptureClass::Think(void)
 					Spawn_Test_Models();
 				}
 				Update_Test_Vehicle();
+				Update_Test_Soldiers(TimeManager::Get_Frame_Seconds());
 				Update_Test_Blasts(StateFrames);
 				Update_Test_Fire(StateFrames);
 				Update_Test_Option(StateFrames);
@@ -1541,6 +1624,7 @@ void RenderCaptureClass::Think(void)
 			const double wall = std::chrono::duration<double>(std::chrono::steady_clock::now() - PlayStart).count();
 			NetTest::Play_Step(wall, OutDir.c_str());
 			PlayGameSeconds += TimeManager::Get_Frame_Seconds();
+			Update_Test_Soldiers(TimeManager::Get_Frame_Seconds());
 			for (const int step = int(wall * 30.0); PlayBlastStep < step;) {
 				Update_Test_Blasts(++PlayBlastStep, true);
 			}
