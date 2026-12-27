@@ -22,6 +22,7 @@ static RhiOptionState Defaults()
 		s.enhancement[i] = Rhi_Enhancement_Info(RhiEnhancement(i)).default_on;
 	}
 	s.fog_quality = 2;
+	s.ground_clutter_density = 2;
 	s.rt_shadows = s.rt_ao = s.rt_reflections = s.rt_gi = s.rt_relight = true;
 	s.rt_ao_strength = 100;
 	s.upscaler = int(RhiUpscaler::DLSS);
@@ -97,6 +98,22 @@ int main()
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::MATERIALS), false) == (REBUILD_FLAGS | REBUILD_TEXTURES));
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::DETAIL_TEXTURES), true) == REBUILD_FLAGS);
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::DETAIL_TEXTURES), false) == REBUILD_FLAGS);
+
+	// Ground clutter: re-planted only (scatter state cleared, no pipeline or grass resource rebuilt).
+	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::GROUND_CLUTTER), true) == (REBUILD_FLAGS | REBUILD_SCATTER));
+	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::GROUND_CLUTTER), false) == (REBUILD_FLAGS | REBUILD_SCATTER));
+	CHECK((Live_Enhancement_Rebuild(RhiEnhancement::GROUND_CLUTTER) & (REBUILD_GRASS_TREES | REBUILD_TEXTURES | REBUILD_RELIGHT_PIPELINES)) == 0);
+	// Its density re-plants while it is on, and does nothing while it is off.
+	{
+		RhiOptionState low = a;
+		low.ground_clutter_density = 1;
+		CHECK(Live_Rebuild_Set(a, low, true) == (REBUILD_FLAGS | REBUILD_SCATTER));
+		RhiOptionState off = a, off_low = a;
+		off.enhancement[int(RhiEnhancement::GROUND_CLUTTER)] = false;
+		off_low.enhancement[int(RhiEnhancement::GROUND_CLUTTER)] = false;
+		off_low.ground_clutter_density = 1;
+		CHECK(Live_Rebuild_Set(off, off_low, true) == 0);
+	}
 
 	// Fog quality only matters while the fog is on.
 	{

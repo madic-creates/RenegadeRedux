@@ -27,6 +27,7 @@ enum class RhiUpscaler
 struct RhiOptionState {
 	bool enhancement[int(RhiEnhancement::COUNT)];
 	int fog_quality;					// 1..3
+	int ground_clutter_density;			// 1 low, 2 high (GroundClutterDensity)
 	bool rt_shadows, rt_ao, rt_reflections, rt_gi, rt_relight;
 	int rt_ao_strength;					// 0..100
 	int upscaler;						// int(RhiUpscaler)
@@ -51,6 +52,7 @@ enum RhiRebuild : uint32_t {
 	REBUILD_TEXTURES = 1u << 12,			// WW3D::_Invalidate_Textures (game side)
 	REBUILD_FSR = 1u << 13,
 	REBUILD_SHADOW_MAPS = 1u << 14,			// sun shadow maps on/off (ShadowMapsActive, vk_shadowmap.cpp)
+	REBUILD_SCATTER = 1u << 15,				// ground clutter re-planted (vk_scatter.cpp); no pipeline or grass resource made again
 };
 
 // Groups an enhancement rebuilds when it flips (REBUILD_FLAGS is added by Live_Rebuild_Set). 0: read every frame
@@ -83,6 +85,8 @@ constexpr uint32_t Live_Enhancement_Rebuild(RhiEnhancement which)
 		// The draws read DetailOn (pipelines are keyed by it, ffp.frag DETAIL); a texture's tile is set when it is named,
 		// whatever the option, and the tiles are read on first use.
 		case RhiEnhancement::DETAIL_TEXTURES:    return REBUILD_FLAGS;
+		// The scatter state is made again from the next draws (the grass is placed again with it, as for a new level).
+		case RhiEnhancement::GROUND_CLUTTER:     return REBUILD_SCATTER;
 		default:                                 return 0;
 	}
 }
@@ -110,6 +114,11 @@ inline uint32_t Live_Rebuild_Set(const RhiOptionState &old_state, const RhiOptio
 	if (old_state.fog_quality != new_state.fog_quality &&
 		Enhancement_Effective(new_state.enhancement[int(RhiEnhancement::VOLUMETRIC_FOG)], fog.needs_ray_query, has_ray_query)) {
 		set |= REBUILD_VOLUMETRIC;
+	}
+
+	// Ground clutter density matters only while the clutter is on.
+	if (old_state.ground_clutter_density != new_state.ground_clutter_density && new_state.enhancement[int(RhiEnhancement::GROUND_CLUTTER)]) {
+		set |= REBUILD_SCATTER;
 	}
 
 	if (has_ray_query &&

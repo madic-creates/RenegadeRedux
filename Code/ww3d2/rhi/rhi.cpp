@@ -133,6 +133,9 @@ bool Rhi_Get_Enhancement(RhiEnhancement which) { return Enhancements[int(which)]
 static int FogQuality = 2;
 void Rhi_Set_Volumetric_Fog_Quality(int quality) { FogQuality = quality < 1 ? 1 : quality > 3 ? 3 : quality; }
 int Rhi_Get_Volumetric_Fog_Quality(void) { return FogQuality; }
+static int GroundClutterDensity = 2;
+void Rhi_Set_Ground_Clutter_Density(int level) { GroundClutterDensity = level <= 1 ? 1 : 2; }
+int Rhi_Get_Ground_Clutter_Density(void) { return GroundClutterDensity; }
 static char LevelName[260] = "";
 void Rhi_Set_Level_Name(const char *map_name)
 {
@@ -162,6 +165,7 @@ RhiOptionState Rhi_Current_Option_State(void)
 		state.enhancement[e] = Rhi_Get_Enhancement(RhiEnhancement(e));
 	}
 	state.fog_quality = Rhi_Get_Volumetric_Fog_Quality();
+	state.ground_clutter_density = Rhi_Get_Ground_Clutter_Density();
 	state.rt_shadows = Rhi_Get_Ray_Traced_Shadows();
 	state.rt_ao = Rhi_Get_Ray_Traced_AO();
 	state.rt_reflections = Rhi_Get_Ray_Traced_Reflections();

@@ -3,6 +3,7 @@
 
 #include "vk_scatter_place.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <iostream>
@@ -263,6 +264,57 @@ int main()
 		Check(out[0] >= 0.0f && out[0] <= 1.0f && out[1] <= 1.0f && out[2] <= 1.0f && std::isfinite(out[0]), "rubble of a black wall: finite, in range");
 		Scatter_Instance_Color(black, white, strong, out);
 		Check(out[0] == 0.0f && out[1] == 0.0f && out[2] == 0.0f, "rubble on black ground: black");
+	}
+
+	// Ground clutter (GroundClutter): no chunk larger than SCATTER_MAX_EXTENT across at any seed, rocks and rubble (mine
+	// readability, docs/specs/visual-geometry.md); the extent is the largest distance between two corners of the shape
+	// as scatter.vert builds it.
+	{
+		bool capped = true;
+		float largest = 0.0f;
+		int big[2] = {};
+		for (uint32_t seed = 0; seed < 100000u; ++seed) {
+			for (int kind = 0; kind < 2; ++kind) {
+				const float extent = Scatter_Instance_Extent(seed, kind);
+				largest = std::max(largest, extent);
+				capped = capped && extent <= SCATTER_MAX_EXTENT && extent > 0.0f;
+				big[kind] += extent >= SCATTER_MAX_EXTENT * 0.5f ? 1 : 0;
+			}
+		}
+		Check(SCATTER_MAX_EXTENT <= 0.25f, "size cap: at most 25 cm");
+		Check(capped, "size cap: every instance within SCATTER_MAX_EXTENT");
+		Check(largest > SCATTER_MAX_EXTENT * 0.8f, "size cap: the biggest come near the cap (still visible)");
+		// Visible by eye (user decision 2026-12-25): most chunks sit near the cap, not at the small end.
+		Check(big[0] > 60000 && big[1] > 60000, "size cap: most chunks at least half the cap across");
+	}
+
+	// Three rubble shapes (jittered box, wedge, chipped box), each picked from the seed at least 20 % of the time.
+	{
+		int count[SCATTER_RUBBLE_SHAPES] = {};
+		for (uint32_t seed = 0; seed < 1000u; ++seed) {
+			const int shape = Scatter_Rubble_Shape(seed);
+			Check(shape >= 0 && shape < SCATTER_RUBBLE_SHAPES, "shapes: in range");
+			if (shape >= 0 && shape < SCATTER_RUBBLE_SHAPES) {
+				++count[shape];
+			}
+		}
+		Check(SCATTER_RUBBLE_SHAPES == 3, "shapes: three");
+		for (int shape = 0; shape < SCATTER_RUBBLE_SHAPES; ++shape) {
+			Check(count[shape] >= 200, "shapes: each at least 20 %");
+		}
+	}
+
+	// Density setting (GroundClutterDensity): low plants half of high within 10 % on the flat quad; high is the probe's.
+	{
+		Check(Scatter_Clutter_Density(2) == 4.0f, "density: high is the probe's 4 per square metre");
+		Check(Scatter_Clutter_Density(0) == Scatter_Clutter_Density(1) && Scatter_Clutter_Density(9) == Scatter_Clutter_Density(2),
+			"density: out of range clamps");
+		double low = 0.0, high = 0.0;
+		for (int s = 0; s < 20; ++s) {
+			low += double(Scatter_All(flat_a, Scatter_Clutter_Density(1), 300u + uint32_t(s) * 7919u).size() / 3);
+			high += double(Scatter_All(flat_a, Scatter_Clutter_Density(2), 900u + uint32_t(s) * 104729u).size() / 3);
+		}
+		Check(high > 0.0 && std::fabs(low / high - 0.5) <= 0.05, "density: low plants half of high within 10 %");
 	}
 
 	if (Failures == 0) {

@@ -14,6 +14,9 @@ enum class RhiEnhancement {
 	FILMIC, CLOUDS, AERIAL_HAZE, SHADOW_MAPS, SCREEN_SPACE_AO, MATERIALS, DETAIL_TEXTURES, LENS,
 	// Clarity + CAS on the world image after the upscaler (vk_sharpen.h, vk_post.cpp).
 	SHARPEN,
+	// Visual upgrade phase 3 (docs/plans/2026-12-27-visual-geometry-improvements.md): rubble and small rocks at wall and
+	// cliff feet (vk_scatter.cpp); effective only with GRASS on (planting rides on the grass system's recorded draws).
+	GROUND_CLUTTER,
 	COUNT
 };
 
@@ -49,6 +52,7 @@ inline constexpr RhiEnhancementInfo RhiEnhancementTable[] = {
 	{ RhiEnhancement::DETAIL_TEXTURES,     "DetailTextures",    "--detail-textures",    "OPENW3D_DETAIL_TEXTURES", true,  false, false },
 	{ RhiEnhancement::LENS,                "Lens",              "--lens",               "OPENW3D_LENS",            false, false, false },
 	{ RhiEnhancement::SHARPEN,             "Sharpen",           "--sharpen",            "OPENW3D_SHARPEN",         true,  false, false },
+	{ RhiEnhancement::GROUND_CLUTTER,      "GroundClutter",     "--ground-clutter",     "OPENW3D_GROUND_CLUTTER",  true,  false, false },
 };
 
 static_assert(sizeof(RhiEnhancementTable) / sizeof(RhiEnhancementTable[0]) == size_t(RhiEnhancement::COUNT),

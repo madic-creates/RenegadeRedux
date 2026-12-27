@@ -416,6 +416,7 @@ public:
 	bool Rebuild_Relight_Pipelines(RhiApplyResult &result);
 	bool Rebuild_Particle_Lighting(RhiApplyResult &result);
 	bool Rebuild_Grass_Trees(RhiApplyResult &result);
+	bool Rebuild_Scatter(RhiApplyResult &result);
 	// FSR (REBUILD_FSR): load the FidelityFX loader if that was not done at start; failure: upscaler TAAU.
 	bool Rebuild_Fsr(RhiApplyResult &result);
 	// Not in the group table: before the groups when the upscaler changed. Frees what the old upscaler held (DLSS
@@ -1006,6 +1007,7 @@ private:
 	std::unordered_map<uint64_t, GrassPatch> GrassPatches;
 	std::unordered_set<uint64_t> GrassSeen;			// cover draws already added
 	std::unordered_map<uint64_t, uint32_t> GrassPlaces;	// how many places each cover geometry was seen at
+	std::unordered_set<uint64_t> GrassStatic;		// cover draws taken as static (their walls go to the scatter)
 	std::vector<GrassTriangle> GrassCover;
 	std::unordered_map<int64_t, std::vector<uint32_t>> GrassCoverCells;
 	size_t GrassTufts = 0;
@@ -1163,7 +1165,7 @@ private:
 	bool Grass_Plant(GrassPatch &patch, const GrassDraw &draw, const std::vector<const GrassDraw *> &later);
 	void Grass_Cover_Patch(GrassPatch &patch, const float *p);
 	void Grass_Draw(void);
-	// Procedural scatter (vk_scatter.cpp; geometry probe, OPENW3D_GEO_SCATTER=1, off by default; needs grass on).
+	// Ground clutter (vk_scatter.cpp; RhiEnhancement::GROUND_CLUTTER, on by default; needs grass on).
 	ScatterState *Scatter = nullptr;
 	static_assert(FRAME_COUNT == 2, "ScatterState::QueryWritten");
 	bool MultiDrawIndirect = false;		// multiDrawIndirect and drawIndirectFirstInstance enabled

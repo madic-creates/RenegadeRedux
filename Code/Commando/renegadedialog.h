@@ -929,6 +929,7 @@ enum class RenegadeDialogID {
 #define IDC_SHARPEN_STRENGTH_SETTING    1753
 #define IDC_CLARITY_STRENGTH_SLIDER     1754
 #define IDC_CLARITY_STRENGTH_SETTING    1755
+#define IDC_GROUND_CLUTTER_COMBO        1756
 #define IDC_VISIT_WEB_BUTTON            11037
 #define IDC_EXIT_BUTTON                 11038
 

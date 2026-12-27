@@ -1071,6 +1071,50 @@ Starting point of visual upgrade phase 3 (geometry detail, `docs/specs/visual-ge
 
 Geometry budget: GPU pass times of these rows plus at most 2 ms; CPU on Islands: `CPU in draws` of row Islands/RT plus at most 0.2 ms.
 
+## Geometry baseline on main (2026-12-27)
+
+Reference image sets for the phase 3 geometry tasks (plan `docs/plans/2026-12-27-visual-geometry-improvements.md`, Task 1 step 1), taken again because `e132cfdb` changed blended surfaces after the `geo_base_*` sets above (audit finding 16). Cross build of main `ec1f6733` (exe `renegade_td-d3291a.exe`), same machine, reference settings `--upscaler dlss --render-scale 0.67 --visual-defaults`; non-RT sets add `--rt-shadows off --rt-ao off --rt-reflections off --rt-gi off --rt-relight off`, bump sets add `--bump-maps on`. All twelve entries of the visual test set.
+
+| Set | Run under `build/rrtest/` | Settings |
+|---|---|---|
+| `geo_main_rt` | `td-d3291a_geo_main_rt` | REF |
+| `geo_main_rt_noise` | `td-d3291a_geo_main_rt_noise` | REF, second run of the same exe |
+| `geo_main_nort` | `td-d3291a_geo_main_nort` | REF, non-RT |
+| `geo_main_bump_rt` | `td-d3291a_geo_main_bump_rt` | REF `--bump-maps on` |
+| `geo_main_bump_nort` | `td-d3291a_geo_main_bump_nort` | REF `--bump-maps on`, non-RT |
+
+- Noise (`diff-set geo_main_rt geo_main_rt_noise`): every view identical (PSNR inf), the `firing` sequence included, except `int_barracks_door_in` (mean 0.004, max 27), `int_barracks_door_out` (0.011, max 31), `fall_side` (0.043, max 74) and `fall_side_lo` (0.008, max 13).
+- Copies: `~/renegade-captures/td-d3291a/baseline/` (`rt/`, `rt_noise/`, `nort/`, `bump_rt/`, `bump_nort/`, `noise_diff/`).
+
+## Geometry budget
+
+Running cost of the phase 3 geometry items against the budgets of `docs/specs/visual-geometry.md` (decisions 1 and 2): at most 2 ms GPU per frame for all items together on the reference machine (RTX 5060 Ti, 3440x1440, DLSS 67 %), at most 0.2 ms added CPU per frame on Islands. GPU from the item's own pass times (on minus off, worst case place, Islands `islands_beach_n`, Field spawn), CPU from `CPU in draws` plus the item's own CPU row on Islands, on minus off.
+
+| Item | Toggle (default) | GPU ms worst / Islands / Field | CPU ms Islands | Total GPU / CPU | Date | Build |
+|---|---|---:|---:|---:|---|---|
+| Ground clutter | `GroundClutter` (on, density high) | 0.027 / 0.000 / 0.006 | 0.001 | 0.027 / 0.001 | 2026-12-27 | `7c04fca9` |
+
+## Ground clutter (GroundClutter) (2026-12-27)
+
+GEO-01 (`docs/RHI_DESIGN.md` "Ground clutter"): the scatter probe as an option, chunks capped at 25 cm across, three rubble shapes, density low/high. Cross build of branch `td/td-d3291a` at `7c04fca9` for the benches and live checks (before the rebase onto the colour fix; the colour does not change cost) (exe `renegade_td-d3291a_gc.exe`), reference settings, `OPENW3D_GROUND_CLUTTER_LOG=1`, benches 60 s, RT on; "off" rows are the same exe with `--ground-clutter off`. The worst-case place is the `geo_isl_gdi_wall_foot` camera (`-82 62 1.2` looking at `-88 68 0.2`). Runs `td-d3291a_geo01_<islands|wallfoot|field>_<on|off>` under `build/rrtest/`.
+
+| Run | Frame avg / p99 | Fence wait | Draws | CPU in draws | World raster (GPU) | RT total | Clutter drawn / draws | Clutter CPU (cull, record) | Clutter GPU | Instances | Planting |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| Islands `islands_beach_n`, on | 4.50 / 5.1 ms | 3.38 ms | 192 | 0.330 ms | 0.57 ms | 3.68 ms | 0 / 0 | 0.001 ms | 0.000 ms | 36 416 | 164 frames, median 1.00, max 1.02 ms |
+| Islands `islands_beach_n`, off | 4.50 / 4.7 ms | 3.41 ms | 192 | 0.339 ms | 0.57 ms | 3.68 ms | | | | | |
+| Islands wall foot, on | 6.46 / 6.6 ms | 5.31 ms | 197 | 0.349 ms | 1.38 ms | 4.79 ms | 7195 / 2 | 0.010 ms | 0.027 ms | 36 621 | 91 frames, median 1.00, max 1.07 ms |
+| Islands wall foot, off | 6.44 / 7.3 ms | 5.33 ms | 197 | 0.337 ms | 1.36 ms | 4.79 ms | | | | | |
+| Field spawn, on | 6.24 / 6.6 ms | 4.88 ms | 231 | 0.394 ms | 0.91 ms | 5.05 ms | 1099 / 2 | 0.008 ms | 0.006 ms | 7909 | 29 frames, median 1.00, max 1.03 ms |
+| Field spawn, off | 6.24 / 6.9 ms | 4.97 ms | 230 | 0.367 ms | 0.89 ms | 5.04 ms | | | | | |
+
+- Cost: the clutter pass is at most 0.027 ms GPU (wall foot) and 0.010 ms CPU; frame times and `CPU in draws` differ on minus off by run-to-run noise only (Islands -0.009 ms, wall foot +0.012 ms, Field +0.027 ms in `CPU in draws`, one run each). Budget row above. As in the probe, the beach view has no clutter in view.
+- Planting stays within its 1 ms budget: the largest planting time of one frame is 1.07 ms (wall foot), against steady CPU of 0.010 ms once planted.
+- Captures (`capture-set td-d3291a_geo01_<before|after|nort_before|nort_after>`, `--only geo_islands geo_field geo_snow islands field snow`, before = `--ground-clutter off`; `td-d3291a_geo01_low` with `OPENW3D_GROUND_CLUTTER_DENSITY=1`): `diff-set` before/after against the noise pair of the baseline above is over the noise in every view but `islands_beach_n` (identical), RT and non-RT; largest means `geo_isl_nod_wall_foot` 0.49, `geo_snow_pillar` 0.39, `geo_fld_bumps` 0.25. The capture sets were taken again after the rebase onto the colour fix (td-555503), same exe as the benches otherwise.
+- By eye (side-by-sides `~/renegade-captures/td-d3291a/side_by_side/`): clearly visible rubble at the wall foot of `geo_fld_rock_lamp` (RT and non-RT, at night) and ice-coloured chunks on the floor and at the pillar's foot in `geo_snow_pillar`, with varied shapes; at `field_shadow_wall` the rubble takes the gravel's colour and brightness and is visible but subtle; low density visibly thinner. On Islands (`geo_isl_gdi_wall_foot`, `geo_isl_nod_wall_foot`, `geo_isl_gdi_corner`) the wall feet are grass, the grass is 0.38 to 0.40 m tall and the 25 cm chunks are hidden in it (0.08 to 0.9 % of pixels change): open in td-31b5c8. A first version with sizes mostly at the small end (8 to 10 cm, r squared) was faint even on bare ground; sizes are now mostly near the cap.
+- Colour (td-555503, on main before this change): no dark mulch on the ice and no bright chunks at night without RT any more; the price is lower contrast where the rubble lies on gravel of its own brightness. A first capture run without the colour fix (dark grey chunks on ice, bright at night) made the clutter stand out more.
+- Live (`live-check`, validation on, Field `field_shadow_wall`): GroundClutter on and off and the density apply in 0.4 to 1.3 ms with no validation errors; six on/off round trips leak nothing. Off matches a fresh start exactly; on and density low and Grass back on (with clutter on) differ from a fresh start by 0.7 to 0.9 % of pixels (mean 1.7), all of it clutter chunks in other places: where an instance lands depends on the order in which walls and ground surfaces are first seen (a surface's random stream is shared by its own scatter and its wall band), and a live re-plant sees them in a different order than a level start. The look is the same; `live-check` reports `match` false for density and Grass because their fresh pairs had zero noise.
+- Copies: `~/renegade-captures/td-d3291a/` (`baseline/`, `before/<rt|nort>`, `after/<rt|nort|low>`, `rendiff/<rt|nort|main_rt_vs_after|main_nort_vs_nort_after>`, `bench/<run>/` with `summary.json` and the Vulkan log, `live/`, `side_by_side/`).
+
 ## Geometry probe 2: offline subdivision of round meshes (2026-12-27)
 
 Can offline subdivision on the player's PC (spec `docs/specs/visual-geometry.md`, decision 5) add visible roundness? Probe script `tools/geometry/subdiv_probe.py` (Loop subdivision, creases at dihedral angles over `--crease-deg` 35 and at authored normal splits, UV seams kept, normals recomputed per smoothing group; reads the `.w3d` files from the player's archives at run time, writes loose files outside git), staged into the game folder only for the run with `rrtest.py capture|capture-set|bench --stage-dir`. Exe `renegade_td-0ece2d.exe` for before and after (the deployed main exe lacks the `geo_vehicles` model row), reference settings `--upscaler dlss --render-scale 0.67 --visual-defaults`. Runs `td-e63a1b_*` under `build/rrtest/`.

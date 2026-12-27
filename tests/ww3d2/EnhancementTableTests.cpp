@@ -88,13 +88,14 @@ int main()
 				CHECK(envs.insert(info.env).second);
 			}
 		}
-		CHECK(with_env == 21);
+		CHECK(with_env == 22);
 	}
 
 	// New rows of the visual upgrade, appended in this order.
 	CHECK(int(RhiEnhancement::FILMIC) == int(RhiEnhancement::GRASS) + 1);
 	CHECK(int(RhiEnhancement::SHARPEN) == int(RhiEnhancement::LENS) + 1);
-	CHECK(int(RhiEnhancement::SHARPEN) + 1 == int(RhiEnhancement::COUNT));
+	CHECK(int(RhiEnhancement::GROUND_CLUTTER) == int(RhiEnhancement::SHARPEN) + 1);
+	CHECK(int(RhiEnhancement::GROUND_CLUTTER) + 1 == int(RhiEnhancement::COUNT));
 	Check_Row(RhiEnhancement::FILMIC, "Filmic", "--filmic", true);
 	Check_Row(RhiEnhancement::CLOUDS, "Clouds", "--clouds", true);
 	Check_Row(RhiEnhancement::AERIAL_HAZE, "AerialHaze", "--aerial-haze", true);
@@ -104,6 +105,10 @@ int main()
 	Check_Row(RhiEnhancement::DETAIL_TEXTURES, "DetailTextures", "--detail-textures", true);
 	Check_Row(RhiEnhancement::LENS, "Lens", "--lens", false);
 	Check_Row(RhiEnhancement::SHARPEN, "Sharpen", "--sharpen", true);	// Clarity + CAS after the upscaler (2026-12-26)
+	// Rubble and small rocks at wall and cliff feet (visual upgrade phase 3, GEO-01).
+	Check_Row(RhiEnhancement::GROUND_CLUTTER, "GroundClutter", "--ground-clutter", true);
+	CHECK(Rhi_Enhancement_Info(RhiEnhancement::GROUND_CLUTTER).env != nullptr &&
+		std::strcmp(Rhi_Enhancement_Info(RhiEnhancement::GROUND_CLUTTER).env, "OPENW3D_GROUND_CLUTTER") == 0);
 
 	// Flag lookup.
 	CHECK(Rhi_Enhancement_By_Flag("--ssao") != nullptr && Rhi_Enhancement_By_Flag("--ssao")->which == RhiEnhancement::SCREEN_SPACE_AO);

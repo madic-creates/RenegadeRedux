@@ -17,7 +17,11 @@
 */
 
 /*
-** Procedural scatter (geometry probe, experimental; OPENW3D_GEO_SCATTER=1, off by default; needs grass on).
+** Ground clutter (RhiEnhancement::GROUND_CLUTTER, INI GroundClutter, --ground-clutter on|off, OPENW3D_GROUND_CLUTTER;
+** on by default; effective only with grass on). Density setting GroundClutterDensity (1 low, 2 high; env
+** OPENW3D_GROUND_CLUTTER_DENSITY), Scatter_Clutter_Density. Switching either on Apply re-plants (REBUILD_SCATTER,
+** Device::Rebuild_Scatter): the scatter state is made again and filled from the next draws, no pipeline is rebuilt.
+** OPENW3D_GROUND_CLUTTER_LOG logs walls, planting times and the GPU time of the draws.
 **
 ** Small rocks and rubble made in scatter.vert from a seed, no map data. Rides on the grass system: the static level
 ** draws it records (Grass_Record_Draw) are the ground and the walls.
@@ -60,12 +64,12 @@ const size_t SCATTER_MAX_INSTANCES = 600000;	// 32 bytes each
 const float SCATTER_DISTANCE = 60.0f;			// metres: none beyond
 const float SCATTER_FULL = 18.0f;				// metres: all within, then thinning out
 const uint32_t SCATTER_VERTICES[2] = { 60, 36 };	// rock, rubble (scatter.vert)
-const double SCATTER_PLANT_BUDGET_MS = 1.0;		// per frame (OPENW3D_GEO_SCATTER_PLANT_MS)
+const double SCATTER_PLANT_BUDGET_MS = 1.0;		// per frame (capture stills plant at once, Grass_Plant_Budget)
 // Most candidates between looks at the clock inside one ground triangle: each also tests the floors and roads in its
 // cover cell (work counted after the step), which can be many.
 const uint32_t SCATTER_CANDIDATE_STEP = 64;
 
-// Instances per square metre, relative to OPENW3D_GEO_SCATTER_DENSITY (ground classes: vk_scatter_place.h).
+// Instances per square metre, relative to the density setting (ground classes: vk_scatter_place.h).
 const float DENSITY_CLIFF_FOOT = 3.0f;
 const float DENSITY_WALL_FOOT = 5.0f;
 
@@ -180,9 +184,7 @@ struct ScatterSurface
 
 struct ScatterState
 {
-	float Density = 4.0f;			// OPENW3D_GEO_SCATTER_DENSITY, per square metre on rock ground
-	float PlantBudget = float(SCATTER_PLANT_BUDGET_MS);
-	bool PlantBudgetFromEnv = false;
+	float Density = SCATTER_DENSITY_HIGH;	// per square metre on rock ground (Scatter_Clutter_Density)
 	VkBuffer Buffer = VK_NULL_HANDLE;
 	VmaAllocation Allocation = nullptr;
 	uint8_t *Mapped = nullptr;
@@ -192,6 +194,7 @@ struct ScatterState
 	struct Wall { float P[9]; bool Rock; uint8_t Color[3]; };
 	std::vector<Wall> Walls;
 	std::unordered_map<int64_t, std::vector<uint32_t>> WallCells;
+	std::unordered_set<uint64_t> WallDraws;		// static draws whose walls are in (Scatter_Add_Walls once per draw)
 	std::unordered_map<uint64_t, ScatterSurface> Surfaces;
 	using Picture = ScatterPicture;
 	std::vector<ScatterGround> Ground;
@@ -254,20 +257,20 @@ const ScatterState::Picture &Scatter_Picture(ScatterState &s, Texture *texture)
 
 void Device::Create_Scatter(void)
 {
-	const char *on = getenv("OPENW3D_GEO_SCATTER");
-	if (on == nullptr || atoi(on) == 0 || Scatter != nullptr) {
+	// Grass resources are made (this is called from Create_Grass_Resources and Rebuild_Scatter only while they are).
+	if (Scatter != nullptr || !Enhancement_Wanted(RhiEnhancement::GROUND_CLUTTER)) {
 		return;
 	}
+	int level = Rhi_Get_Ground_Clutter_Density();
+	if (const char *density = getenv("OPENW3D_GROUND_CLUTTER_DENSITY")) {
+		if (density[0] != 0) {
+			level = atoi(density);
+		}
+	}
 	Scatter = new ScatterState;
-	if (const char *density = getenv("OPENW3D_GEO_SCATTER_DENSITY")) {
-		Scatter->Density = std::min(std::max(float(atof(density)), 0.1f), 40.0f);
-	}
-	if (const char *budget = getenv("OPENW3D_GEO_SCATTER_PLANT_MS")) {
-		Scatter->PlantBudget = std::min(std::max(float(atof(budget)), 0.0f), 1000.0f);
-		Scatter->PlantBudgetFromEnv = true;
-	}
-	Log("Scatter (geometry probe): on, %.1f per square metre on rock ground, up to %.0f m, %s%c", Scatter->Density, SCATTER_DISTANCE,
-		MultiDrawIndirect ? "one indirect draw per kind" : "no multi-draw indirect: a draw per cell", 10);
+	Scatter->Density = Scatter_Clutter_Density(level);
+	Log("Ground clutter: on, %s, %.1f per square metre on rock ground, up to %.0f m, %s%c", level <= 1 ? "low" : "high", Scatter->Density,
+		SCATTER_DISTANCE, MultiDrawIndirect ? "one indirect draw per kind" : "no multi-draw indirect: a draw per cell", 10);
 }
 
 void Device::Scatter_Clear(void)
@@ -285,6 +288,7 @@ void Device::Scatter_Clear(void)
 	Scatter->Cells.clear();
 	Scatter->Walls.clear();
 	Scatter->WallCells.clear();
+	Scatter->WallDraws.clear();
 	Scatter->Ground.clear();
 	Scatter->Bands.clear();
 	Scatter->GroundCells.clear();
@@ -360,11 +364,11 @@ std::shared_ptr<const ScatterLighting> Device::Grass_Draw_Lighting(void) const
 // Steep triangles of a static draw seen for the first time: walls (rubble at their foot) and cliffs (rocks).
 void Device::Scatter_Add_Walls(const GrassDraw &draw)
 {
-	if (Scatter == nullptr || draw.Ground == nullptr) {
+	if (Scatter == nullptr || draw.Ground == nullptr || !Scatter->WallDraws.insert(draw.Key).second) {
 		return;
 	}
 	const bool rock = draw.Ground->Rock.Rock;
-	static const bool log_scatter = getenv("OPENW3D_GEO_SCATTER_LOG") != nullptr;
+	static const bool log_scatter = getenv("OPENW3D_GROUND_CLUTTER_LOG") != nullptr;
 	// Masonry: anything static and steep that is not soil, foliage, water, glass-like glow or tiberium (most building
 	// pictures have no Detail class, so that alone is not enough).
 	const Texture &t = *draw.Ground;
@@ -566,7 +570,7 @@ bool Device::Scatter_Plant_Surface(ScatterSurface &surface, const GrassDraw &dra
 	ScatterState &s = *Scatter;
 	const auto start = std::chrono::steady_clock::now();
 	auto step_ms = [&start]() { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count(); };
-	const double budget = Grass_Plant_Budget(s.PlantBudget, s.PlantBudgetFromEnv, GrassPlantAtOnce);
+	const double budget = Grass_Plant_Budget(SCATTER_PLANT_BUDGET_MS, false, GrassPlantAtOnce);
 	if (surface.Random == 0) {
 		surface.Random = uint32_t(draw.Key ^ (draw.Key >> 32)) | 1u;
 	}
@@ -677,7 +681,7 @@ bool Device::Scatter_Plant_Surface(ScatterSurface &surface, const GrassDraw &dra
 	if (paused) {
 		return false;
 	}
-	static const bool log_scatter = getenv("OPENW3D_GEO_SCATTER_LOG") != nullptr;
+	static const bool log_scatter = getenv("OPENW3D_GROUND_CLUTTER_LOG") != nullptr;
 	if (log_scatter) {
 		size_t kinds[2] = {};
 		for (const ScatterItem &item : surface.Items) {
@@ -760,15 +764,15 @@ bool Device::Scatter_Plant(void)
 	}
 	ScatterState &s = *Scatter;
 	if (s.SpentFrame != FrameNumber) {
-		static const bool log_scatter = getenv("OPENW3D_GEO_SCATTER_LOG") != nullptr;
+		static const bool log_scatter = getenv("OPENW3D_GROUND_CLUTTER_LOG") != nullptr;
 		if (log_scatter && s.Spent > 0.0) {
 			Log("Scatter: planting took %.2f ms in frame %llu%c", s.Spent, (unsigned long long)s.SpentFrame, 10);
 		}
 		s.SpentFrame = FrameNumber;
 		s.Spent = 0.0;
 	}
-	const double budget = Grass_Plant_Budget(s.PlantBudget, s.PlantBudgetFromEnv, GrassPlantAtOnce);
-	static const bool log_bands = getenv("OPENW3D_GEO_SCATTER_LOG") != nullptr;
+	const double budget = Grass_Plant_Budget(SCATTER_PLANT_BUDGET_MS, false, GrassPlantAtOnce);
+	static const bool log_bands = getenv("OPENW3D_GROUND_CLUTTER_LOG") != nullptr;
 	// Bands of late walls first (they are what the camera just came close to).
 	while (!s.Bands.empty() && Grass_Plant_May_Start(s.Spent, budget)) {
 		ScatterBand &band = s.Bands.front();
@@ -854,7 +858,7 @@ void Device::Scatter_Draw(VkCommandBuffer cmd, VkPipeline pipeline, VkDeviceSize
 	if (s.Buffer == VK_NULL_HANDLE || pipeline == VK_NULL_HANDLE) {
 		return;
 	}
-	static const bool log_scatter = getenv("OPENW3D_GEO_SCATTER_LOG") != nullptr;
+	static const bool log_scatter = getenv("OPENW3D_GROUND_CLUTTER_LOG") != nullptr;
 	const auto start = std::chrono::steady_clock::now();
 	const float side_x = std::sqrt(1.0f + proj.m[0][0] * proj.m[0][0]), side_y = std::sqrt(1.0f + proj.m[1][1] * proj.m[1][1]);
 	uint64_t drawn = 0;
@@ -941,7 +945,7 @@ void Device::Scatter_Draw(VkCommandBuffer cmd, VkPipeline pipeline, VkDeviceSize
 // Before the grass pass begins (no query reset inside a render pass).
 void Device::Scatter_Before_Pass(VkCommandBuffer cmd)
 {
-	static const bool log_scatter = getenv("OPENW3D_GEO_SCATTER_LOG") != nullptr;
+	static const bool log_scatter = getenv("OPENW3D_GROUND_CLUTTER_LOG") != nullptr;
 	if (Scatter == nullptr || !log_scatter) {
 		return;
 	}

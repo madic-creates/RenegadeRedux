@@ -107,6 +107,7 @@ class cUserOptions
 		static cRegistryInt SoftParticles;
 		static cRegistryInt VolumetricFog;
 		static cRegistryInt VolumetricFogQuality;	// 1 low, 2 medium, 3 high
+		static cRegistryInt GroundClutterDensity;	// 1 low, 2 high (RhiEnhancement::GROUND_CLUTTER)
 		static cRegistryInt VolumetricSmoke;
 		static cRegistryInt DynamicLights;
 		static cRegistryInt Hdr;
@@ -123,6 +124,7 @@ class cUserOptions
 		static cRegistryInt DetailTextures;
 		static cRegistryInt Lens;
 		static cRegistryInt Sharpen;
+		static cRegistryInt GroundClutter;			// phase 3 (rhi_enhancements.h GROUND_CLUTTER)
 		static cRegistryInt SharpenStrength;		// percent, CAS sharpness (0 = CAS off)
 		static cRegistryInt ClarityStrength;		// percent, Clarity local contrast (0 = off)
 		// The registry option of an enhancement table row (key and default from rhi_enhancements.h).

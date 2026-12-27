@@ -245,6 +245,16 @@ static const struct { int Value; const unichar_t *Name; } FogChoices[] = {
 	{ 0, U_CHAR("Off") }, { 1, U_CHAR("Low") }, { 2, U_CHAR("Medium") }, { 3, U_CHAR("High") },
 };
 
+// Ground clutter: the switch (GroundClutter) and the density (GroundClutterDensity) in one combo, like the fog quality.
+static const struct { int Value; const unichar_t *Name; } ClutterChoices[] = {
+	{ 0, U_CHAR("Off") }, { 1, U_CHAR("Low") }, { 2, U_CHAR("High") },
+};
+
+static bool Clutter_Forced (void)
+{
+	return cUserOptions::Is_Forced ("GroundClutter") || cUserOptions::Is_Forced ("GroundClutterDensity");
+}
+
 static const struct { int Value; const unichar_t *Name; } FpsChoices[] = {
 	{ 0, U_CHAR("Off") }, { 30, U_CHAR("30") }, { 60, U_CHAR("60") }, { 120, U_CHAR("120") }, { 144, U_CHAR("144") },
 	{ 165, U_CHAR("165") }, { 240, U_CHAR("240") },
@@ -878,9 +888,12 @@ DlgConfigEnhancementsTabClass::Init_Forced_Controls (void)
 WideStringClass
 DlgConfigEnhancementsTabClass::Option_Name (RhiEnhancement which)
 {
-	// Volumetric fog is a quality combo box; its label is a static without an id.
+	// Volumetric fog and ground clutter are combo boxes; their labels are statics without an id.
 	if (which == RhiEnhancement::VOLUMETRIC_FOG) {
 		return WideStringClass (Local_Text (U_CHAR("Volumetric fog")));
+	}
+	if (which == RhiEnhancement::GROUND_CLUTTER) {
+		return WideStringClass (Local_Text (U_CHAR("Ground clutter")));
 	}
 	int id = -1;
 	RenegadeDialogID dialog = RenegadeDialogID::IDD_CONFIG_ENHANCEMENTS;
@@ -1088,6 +1101,21 @@ DlgConfigVisualUpgradeTabClass::On_Init_Dialog (void)
 		slider->Set_Pos (percent);
 		Show_Percent (this, strength.SettingId, percent);
 	}
+	if (ComboBoxCtrlClass *clutter = (ComboBoxCtrlClass *)Get_Dlg_Item (IDC_GROUND_CLUTTER_COMBO)) {
+		int level = cUserOptions::GroundClutter.Get () != 0 ? std::min (std::max (cUserOptions::GroundClutterDensity.Get (), 1), 2) : 0;
+		if (Grey_If_Forced (clutter, Clutter_Forced ())) {
+			// The value this run uses, as the device reads it (vk_scatter.cpp Create_Scatter).
+			level = Rhi_Get_Ground_Clutter_Density ();
+			if (const char *env = getenv ("OPENW3D_GROUND_CLUTTER_DENSITY")) {
+				if (env[0] != 0) {
+					level = atoi (env) <= 1 ? 1 : 2;
+				}
+			}
+			level = Effective_Enhancement (RhiEnhancement::GROUND_CLUTTER) ? level : 0;
+			any_forced = true;
+		}
+		Fill_Choice_Combo (clutter, ClutterChoices, level);
+	}
 	Show_Forced_Note (Get_Dlg_Item (IDC_FORCED_NOTE), any_forced);
 	ChildDialogClass::On_Init_Dialog ();
 }
@@ -1121,6 +1149,15 @@ DlgConfigVisualUpgradeTabClass::On_Destroy (void)
 		const SliderCtrlClass *slider = (const SliderCtrlClass *)Get_Dlg_Item (strength.SliderId);
 		if (slider != nullptr && !cUserOptions::Is_Forced (strength.IniKey)) {
 			Set_Live_Option_If_Changed (strength.IniKey, slider->Get_Pos ());
+		}
+	}
+	{
+		int clutter = 0;		// the switch and the density are separate settings
+		if (!Clutter_Forced () && Get_Choice ((ComboBoxCtrlClass *)Get_Dlg_Item (IDC_GROUND_CLUTTER_COMBO), clutter)) {
+			Set_Live_Option_If_Changed (Rhi_Enhancement_Info (RhiEnhancement::GROUND_CLUTTER).ini_key, clutter != 0 ? 1 : 0);
+			if (clutter != 0) {
+				Set_Live_Option_If_Changed ("GroundClutterDensity", clutter);
+			}
 		}
 	}
 	LiveOptions::Request_Apply ();		// applied live by the main loop once the options are closed

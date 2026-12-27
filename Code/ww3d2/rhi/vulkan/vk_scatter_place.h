@@ -1,6 +1,6 @@
 #pragma once
 
-// Procedural scatter (geometry probe, vk_scatter.cpp, OPENW3D_GEO_SCATTER): where small rocks and rubble go. Pure
+// Ground clutter (RhiEnhancement::GROUND_CLUTTER, vk_scatter.cpp): where small rocks and rubble go, and how big they are. Pure
 // placement helpers on world-space triangles (9 floats: three corners x, y, z; z is up), deterministic for one seed.
 // Portable, no Vulkan: the tests use it.
 
@@ -182,7 +182,7 @@ inline uint32_t Scatter_Triangle(const float *t, float density, uint32_t &random
 	return Scatter_Triangle_Step(t, density, random, cursor, UINT32_MAX, emit, min_up);
 }
 
-// Instances per square metre by ground class, relative to OPENW3D_GEO_SCATTER_DENSITY: rock ground the most; snow and
+// Instances per square metre by ground class, relative to the density setting (Scatter_Clutter_Density): rock ground the most; snow and
 // ice more than soil, because snow maps (C&C_Glacier_Flying) have little rock ground that is flat enough and the
 // colour of the picture under them makes the instances read as ice chunks and snow clods; grass grows its own.
 constexpr float SCATTER_DENSITY_ROCK_GROUND = 1.0f;
@@ -313,6 +313,125 @@ inline void Scatter_Instance_Color(const float ground[3], const float *wall, con
 		const float v = albedo[c] * light[c];
 		out[c] = std::isfinite(v) ? std::min(std::max(v, 0.0f), 1.0f) : 0.0f;
 	}
+}
+
+// The density setting (GroundClutterDensity, 1 low, 2 high): instances per square metre on rock ground. High is the
+// probe's density, the one the geometry audit judged visible; low is half of it.
+constexpr float SCATTER_DENSITY_HIGH = 4.0f;
+
+inline float Scatter_Clutter_Density(int level)
+{
+	return level <= 1 ? SCATTER_DENSITY_HIGH * 0.5f : SCATTER_DENSITY_HIGH;
+}
+
+// The shapes scatter.vert builds from an instance's seed, mirrored here so the tests can measure them. Kind 0 is a small
+// rock (a jittered icosahedron), kind 1 rubble: one of SCATTER_RUBBLE_SHAPES shapes made from the 8 corners of a box
+// (0 jittered box, 1 wedge: the top corners pulled to a ridge, 2 chipped box: one corner pushed in).
+constexpr float SCATTER_MAX_EXTENT = 0.25f;			// metres across, largest chunk (mine readability)
+constexpr float SCATTER_ROCK_MIN_EXTENT = 0.08f;	// smallest rock across
+constexpr float SCATTER_RUBBLE_MIN_EXTENT = 0.10f;	// smallest piece of rubble across
+constexpr int SCATTER_RUBBLE_SHAPES = 3;
+constexpr float SCATTER_BOX_CORNER = 1.35f;			// box corners: +-1 jittered by +-0.35 per axis
+constexpr float SCATTER_ROCK_RADIUS = 1.25f;		// icosahedron corners: radius 0.70..1.25
+
+// scatter.vert hash() and h01().
+inline uint32_t Scatter_Hash(uint32_t x)
+{
+	x ^= x >> 16;
+	x *= 0x7feb352du;
+	x ^= x >> 15;
+	x *= 0x846ca68bu;
+	x ^= x >> 16;
+	return x;
+}
+
+inline float Scatter_H01(uint32_t x)
+{
+	return float(Scatter_Hash(x) >> 8) * (1.0f / 16777216.0f);
+}
+
+inline int Scatter_Rubble_Shape(uint32_t seed)
+{
+	return int(Scatter_Hash(seed + 41u) % uint32_t(SCATTER_RUBBLE_SHAPES));
+}
+
+// The instance's scale per axis (its own x, y, up) at full size: the aspect from the seed, sized so that the bound of
+// its extent (any two corners: box 2 * 1.35 * |scale|, rock 2 * 1.25 * largest axis) is a size between the kind's
+// smallest and SCATTER_MAX_EXTENT, mostly near the cap and now and then a smaller one (visible by eye, user decision
+// 2026-12-25: readability is the toggle's and the density's job, not a smaller size).
+inline void Scatter_Instance_Scale(uint32_t seed, int kind, float scale[3])
+{
+	const bool box = kind != 0;
+	scale[0] = 0.8f + 0.4f * Scatter_H01(seed + 11u);
+	scale[1] = 0.6f + 0.4f * Scatter_H01(seed + 12u);
+	scale[2] = box ? 0.60f + 0.50f * Scatter_H01(seed + 13u) : 0.45f + 0.35f * Scatter_H01(seed + 13u);
+	const float bound = box ? 2.0f * SCATTER_BOX_CORNER * std::sqrt(scale[0] * scale[0] + scale[1] * scale[1] + scale[2] * scale[2])
+		: 2.0f * SCATTER_ROCK_RADIUS * std::max(scale[0], std::max(scale[1], scale[2]));
+	const float r = Scatter_H01(seed);
+	const float low = box ? SCATTER_RUBBLE_MIN_EXTENT : SCATTER_ROCK_MIN_EXTENT;
+	const float extent = SCATTER_MAX_EXTENT - (SCATTER_MAX_EXTENT - low) * r * r;
+	for (int c = 0; c < 3; ++c) {
+		scale[c] *= extent / bound;
+	}
+}
+
+// Corner v of the instance's shape in its own space (about -1..1, before the scale), as scatter.vert corner().
+inline void Scatter_Corner(uint32_t v, uint32_t seed, int kind, float out[3])
+{
+	const uint32_t key = seed * 92821u + v * 131u;
+	if (kind != 0) {
+		float p[3] = { (v & 1u) != 0u ? 1.0f : -1.0f, (v & 2u) != 0u ? 1.0f : -1.0f, (v & 4u) != 0u ? 1.0f : -1.0f };
+		const int shape = Scatter_Rubble_Shape(seed);
+		if (shape == 1 && (v & 4u) != 0u) {
+			p[0] = 0.0f;		// wedge: the top edge is a ridge
+		}
+		for (int c = 0; c < 3; ++c) {
+			p[c] += (Scatter_H01(key + 1u + uint32_t(c)) - 0.5f) * 0.7f;
+		}
+		if (shape == 2 && v == (Scatter_Hash(seed + 43u) & 7u)) {
+			for (int c = 0; c < 3; ++c) {
+				p[c] *= 0.3f;	// chipped: one corner pushed in towards the middle
+			}
+		}
+		for (int c = 0; c < 3; ++c) {
+			out[c] = p[c];
+		}
+		return;
+	}
+	const float G = 1.618034f;
+	static const float ICO[12][3] = {
+		{ -1.0f, G, 0.0f }, { 1.0f, G, 0.0f }, { -1.0f, -G, 0.0f }, { 1.0f, -G, 0.0f },
+		{ 0.0f, -1.0f, G }, { 0.0f, 1.0f, G }, { 0.0f, -1.0f, -G }, { 0.0f, 1.0f, -G },
+		{ G, 0.0f, -1.0f }, { G, 0.0f, 1.0f }, { -G, 0.0f, -1.0f }, { -G, 0.0f, 1.0f } };
+	const float *c = ICO[v % 12u];
+	const float length = std::sqrt(c[0] * c[0] + c[1] * c[1] + c[2] * c[2]);
+	const float radius = 0.70f + 0.55f * Scatter_H01(key + 1u);
+	for (int k = 0; k < 3; ++k) {
+		out[k] = c[k] / length * radius;
+	}
+}
+
+// The largest extent across in metres of one instance at full size: the largest distance between two of its corners.
+inline float Scatter_Instance_Extent(uint32_t seed, int kind)
+{
+	float scale[3];
+	Scatter_Instance_Scale(seed, kind, scale);
+	const uint32_t corners = kind != 0 ? 8u : 12u;
+	float p[12][3];
+	for (uint32_t v = 0; v < corners; ++v) {
+		Scatter_Corner(v, seed, kind, p[v]);
+		for (int c = 0; c < 3; ++c) {
+			p[v][c] *= scale[c];
+		}
+	}
+	float largest = 0.0f;
+	for (uint32_t a = 0; a < corners; ++a) {
+		for (uint32_t b = a + 1; b < corners; ++b) {
+			const float d[3] = { p[a][0] - p[b][0], p[a][1] - p[b][1], p[a][2] - p[b][2] };
+			largest = std::max(largest, d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+		}
+	}
+	return std::sqrt(largest);
 }
 
 } // namespace vkrhi

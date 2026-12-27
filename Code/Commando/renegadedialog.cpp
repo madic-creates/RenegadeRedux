@@ -1714,6 +1714,9 @@ static const DialogResourceControl controls_IDD_CONFIG_VISUAL_UPGRADE[] = {
 	{ CONTROL_STATIC,    92,  48,  64,  10, -1, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("Clarity strength") },
 	{ CONTROL_SLIDER,   156,  48,  84,  10, IDC_CLARITY_STRENGTH_SLIDER, WS_VISIBLE|TBS_BOTTOM|WS_TABSTOP|TBS_HORZ|TBS_BOTH|WS_CHILD|TBS_RIGHT|TBS_NOTICKS, nullptr },
 	{ CONTROL_STATIC,   240,  48,  24,  10, IDC_CLARITY_STRENGTH_SETTING, WS_VISIBLE|WS_GROUP|SS_CENTERIMAGE|WS_CHILD|SS_RIGHT, U_CHAR("40%") },
+	// Ground clutter (GroundClutter on/off and GroundClutterDensity in one combo: Off / Low / High).
+	{ CONTROL_STATIC,     4,  36,  84,  10, -1, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("Ground clutter") },
+	{ CONTROL_COMBOBOX,   4,  48,  80,  60, IDC_GROUND_CLUTTER_COMBO, WS_VISIBLE|WS_TABSTOP|WS_VSCROLL|CBS_DROPDOWNLIST|WS_CHILD, nullptr },
 	{ CONTROL_STATIC,     0,  64, 265,  10, IDC_FORCED_NOTE, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("Greyed out: set by the command line or an environment variable.") },
 };
 static const DialogResource dialog_IDD_CONFIG_VISUAL_UPGRADE = {

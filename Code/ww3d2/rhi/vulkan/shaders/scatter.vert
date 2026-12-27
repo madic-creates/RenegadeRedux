@@ -1,10 +1,12 @@
 #version 460
 
-// Procedural scatter (geometry probe, vk_scatter.cpp, OPENW3D_GEO_SCATTER): one instance is a small rock (kind 0, a
-// jittered icosahedron, 60 vertices) or a piece of rubble (kind 1, a jittered box, 36 vertices), made here from the
-// instance's seed. Vertices are jittered by their number, so the faces that share a corner stay closed; every vertex
-// knows its face's three corners, so the faces are flat-shaded. The colour (ground picture, for rubble the wall's hue at
-// the ground's brightness, times the ground's baked light: Scatter_Instance_Color) comes with the instance. Same Frame as grass.vert.
+// Ground clutter (RhiEnhancement::GROUND_CLUTTER, vk_scatter.cpp): one instance is a small rock (kind 0, a jittered
+// icosahedron, 60 vertices) or a piece of rubble (kind 1, 36 vertices from the 8 corners of a box: a jittered box, a
+// wedge or a chipped box, picked from the seed), made here from the instance's seed. Vertices are jittered by their
+// number, so the faces that share a corner stay closed; every vertex knows its face's three corners, so the faces are
+// flat-shaded. Sizes and shapes are mirrored in vk_scatter_place.h (Scatter_Instance_Scale, Scatter_Corner), whose tests
+// hold every chunk within SCATTER_MAX_EXTENT across. The colour (ground picture, for rubble the wall's hue at the
+// ground's brightness, times the ground's baked light: Scatter_Instance_Color) comes with the instance. Same Frame as grass.vert.
 
 layout(location = 0) in vec3 in_position;
 layout(location = 1) in vec4 in_normal;
@@ -65,13 +67,28 @@ float h01(uint x)
 	return float(hash(x) >> 8) * (1.0 / 16777216.0);
 }
 
-// A corner of the shape in its own space (about -1..1), jittered by the seed and its number.
-vec3 corner(uint v, uint seed, bool box)
+// vk_scatter_place.h: SCATTER_MAX_EXTENT, SCATTER_ROCK_MIN_EXTENT, SCATTER_RUBBLE_MIN_EXTENT, SCATTER_BOX_CORNER,
+// SCATTER_ROCK_RADIUS.
+const float MAX_EXTENT = 0.25;
+const float ROCK_MIN_EXTENT = 0.08;
+const float RUBBLE_MIN_EXTENT = 0.10;
+const float BOX_CORNER = 1.35;
+const float ROCK_RADIUS = 1.25;
+
+// A corner of the shape in its own space (about -1..1), jittered by the seed and its number (Scatter_Corner).
+vec3 corner(uint v, uint seed, bool box, uint rubble)
 {
 	uint key = seed * 92821u + v * 131u;
 	if (box) {
 		vec3 p = vec3((v & 1u) != 0u ? 1.0 : -1.0, (v & 2u) != 0u ? 1.0 : -1.0, (v & 4u) != 0u ? 1.0 : -1.0);
-		return p + (vec3(h01(key + 1u), h01(key + 2u), h01(key + 3u)) - 0.5) * 0.7;
+		if (rubble == 1u && (v & 4u) != 0u) {
+			p.x = 0.0;		// wedge: the top edge is a ridge
+		}
+		p += (vec3(h01(key + 1u), h01(key + 2u), h01(key + 3u)) - 0.5) * 0.7;
+		if (rubble == 2u && v == (hash(seed + 43u) & 7u)) {
+			p *= 0.3;		// chipped: one corner pushed in towards the middle
+		}
+		return p;
 	}
 	return normalize(ICO[v]) * (0.70 + 0.55 * h01(key + 1u));
 }
@@ -100,10 +117,14 @@ void main()
 	}
 
 	uint seed = hash(in_random.y * 2654435761u ^ floatBitsToUint(in_position.x) ^ (floatBitsToUint(in_position.y) * 3u));
+	uint rubble = hash(seed + 41u) % 3u;		// SCATTER_RUBBLE_SHAPES
+	// Scatter_Instance_Scale: the aspect from the seed, sized so the bound of its extent is between the kind's smallest and
+	// MAX_EXTENT, mostly near the cap and now and then a smaller one.
 	float r = h01(seed);
-	// Mostly small ones, now and then a bigger one.
-	float size = shape.x * (box ? mix(0.08, 0.27, r * r) : mix(0.05, 0.27, r * r)) * grow;
-	vec3 scale = size * vec3(0.8 + 0.4 * h01(seed + 11u), 0.6 + 0.4 * h01(seed + 12u), box ? 0.60 + 0.50 * h01(seed + 13u) : 0.45 + 0.35 * h01(seed + 13u));
+	vec3 scale = vec3(0.8 + 0.4 * h01(seed + 11u), 0.6 + 0.4 * h01(seed + 12u), box ? 0.60 + 0.50 * h01(seed + 13u) : 0.45 + 0.35 * h01(seed + 13u));
+	float bound = box ? 2.0 * BOX_CORNER * length(scale) : 2.0 * ROCK_RADIUS * max(scale.x, max(scale.y, scale.z));
+	float low = box ? RUBBLE_MIN_EXTENT : ROCK_MIN_EXTENT;
+	scale *= shape.x * (MAX_EXTENT - (MAX_EXTENT - low) * r * r) / bound * grow;
 
 	// Frame on the ground: up along its normal, a random turn about it, rubble tilted a little.
 	vec3 n = normalize(in_normal.xyz);
@@ -128,7 +149,7 @@ void main()
 	uint ids[3];
 	for (uint c = 0u; c < 3u; ++c) {
 		ids[c] = box ? BOX_FACES[face * 3u + c] : ICO_FACES[face * 3u + c];
-		vec3 l = corner(ids[c], seed, box) * scale;
+		vec3 l = corner(ids[c], seed, box, rubble) * scale;
 		corners[c] = root + x_axis * l.x + y_axis * l.y + up * l.z;
 	}
 	vec3 face_normal = normalize(cross(corners[1] - corners[0], corners[2] - corners[0]) + vec3(0.0, 0.0, 1e-7));

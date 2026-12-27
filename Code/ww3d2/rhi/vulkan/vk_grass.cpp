@@ -347,6 +347,7 @@ void Device::Grass_Clear(void)
 	GrassPatches.clear();
 	GrassSeen.clear();
 	GrassPlaces.clear();
+	GrassStatic.clear();
 	GrassCover.clear();
 	GrassCoverCells.clear();
 	GrassDraws.clear();
@@ -1391,9 +1392,15 @@ void Device::Grass_Draw(void)
 		const auto surface = surfaces.find(draw.Key);
 		if (surface != surfaces.end()) {
 			surface->second.push_back(i);
-		} else if (!draw.Blend && GrassSeen.insert(draw.Key).second && ++GrassPlaces[draw.Shape] <= 64) {
-			Grass_Add_Cover(draw);		// (something seen at ever new places moves: a lift, a door)
-			Scatter_Add_Walls(draw);
+		} else if (!draw.Blend) {
+			if (GrassSeen.insert(draw.Key).second && ++GrassPlaces[draw.Shape] <= 64) {
+				Grass_Add_Cover(draw);		// (something seen at ever new places moves: a lift, a door)
+				GrassStatic.insert(draw.Key);
+			}
+			// Walls of a static draw the scatter has not seen yet (also after a re-plant, Rebuild_Scatter).
+			if (Scatter != nullptr && GrassStatic.count(draw.Key) != 0) {
+				Scatter_Add_Walls(draw);
+			}
 		}
 	}
 	struct Visible { GrassPatch *Patch; const GrassDraw *Draw; };

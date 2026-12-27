@@ -101,6 +101,7 @@ static const int DEFAULT_RT_GI = 1;	// only acts with ray queries (RtEnabled sta
 static const int DEFAULT_RT_RELIGHT = 1;	// with GI (VU-06); only acts with ray queries
 static const int DEFAULT_DEBRIS = 1;	// VU-15: vehicle deaths and heavy explosions throw debris (debris_rules.h)
 static const int DEFAULT_VOLUMETRIC_FOG_QUALITY = 2;
+static const int DEFAULT_GROUND_CLUTTER_DENSITY = 2;	// high: the probe's density (vk_scatter_place.h Scatter_Clutter_Density)
 static const int DEFAULT_SHARPEN_STRENGTH = 45;	// CAS sharpness in percent (vk_sharpen.h SHARPEN_CAS_PERCENT_DEFAULT)
 static const int DEFAULT_CLARITY_STRENGTH = 40;	// Clarity strength in percent (vk_sharpen.h SHARPEN_CLARITY_PERCENT_DEFAULT)
 
@@ -117,6 +118,7 @@ cRegistryInt cUserOptions::SmoothSilhouettes(					APPLICATION_SUB_KEY_NAME_OPTIO
 cRegistryInt cUserOptions::SoftParticles(						APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(SOFT_PARTICLES));
 cRegistryInt cUserOptions::VolumetricFog(						APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(VOLUMETRIC_FOG));
 cRegistryInt cUserOptions::VolumetricFogQuality(					APPLICATION_SUB_KEY_NAME_OPTIONS,	"VolumetricFogQuality",				DEFAULT_VOLUMETRIC_FOG_QUALITY);
+cRegistryInt cUserOptions::GroundClutterDensity(					APPLICATION_SUB_KEY_NAME_OPTIONS,	"GroundClutterDensity",				DEFAULT_GROUND_CLUTTER_DENSITY);
 cRegistryInt cUserOptions::VolumetricSmoke(						APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(VOLUMETRIC_SMOKE));
 cRegistryInt cUserOptions::DynamicLights(						APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(DYNAMIC_LIGHTS));
 cRegistryInt cUserOptions::EmissiveLights(						APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(EMISSIVE_LIGHTS));
@@ -131,6 +133,7 @@ cRegistryInt cUserOptions::Materials(							APPLICATION_SUB_KEY_NAME_OPTIONS,	EN
 cRegistryInt cUserOptions::DetailTextures(						APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(DETAIL_TEXTURES));
 cRegistryInt cUserOptions::Lens(									APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(LENS));
 cRegistryInt cUserOptions::Sharpen(								APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(SHARPEN));
+cRegistryInt cUserOptions::GroundClutter(							APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(GROUND_CLUTTER));
 cRegistryInt cUserOptions::SharpenStrength(						APPLICATION_SUB_KEY_NAME_OPTIONS,	"SharpenStrength",					DEFAULT_SHARPEN_STRENGTH);
 cRegistryInt cUserOptions::ClarityStrength(						APPLICATION_SUB_KEY_NAME_OPTIONS,	"ClarityStrength",					DEFAULT_CLARITY_STRENGTH);
 cRegistryInt cUserOptions::FieldOfView(							APPLICATION_SUB_KEY_NAME_OPTIONS,	"FieldOfView",							0);
@@ -164,7 +167,7 @@ cRegistryInt &cUserOptions::Enhancement_Option(RhiEnhancement which)
 		&BumpMaps, &SmoothSilhouettes, &SoftParticles, &VolumetricFog, &DynamicLights, &Hdr, &EmissiveLights, &Water,
 		&MotionBlur, &DepthOfField, &VolumetricSmoke, &Grass,
 		&Filmic, &Clouds, &AerialHaze, &ShadowMaps, &ScreenSpaceAO, &Materials, &DetailTextures, &Lens,
-		&Sharpen,
+		&Sharpen, &GroundClutter,
 	};
 	static_assert(sizeof(options) / sizeof(options[0]) == size_t(RhiEnhancement::COUNT), "one option per enhancement");
 	return *options[int(which)];
@@ -192,6 +195,7 @@ static const char *Forced_Option_Env(const char *ini_key)
 		{ "RayTracedGI",          "OPENW3D_RT_GI" },
 		{ "RayTracedRelight",     "OPENW3D_RT_RELIGHT" },
 		{ "VolumetricFogQuality", "OPENW3D_VOLUMETRIC_QUALITY" },
+		{ "GroundClutterDensity", "OPENW3D_GROUND_CLUTTER_DENSITY" },
 		{ "Upscaler",             "OPENW3D_UPSCALER" },
 		{ "RenderScalePercent",   "OPENW3D_RENDER_SCALE" },
 		{ "HDTextures",           "OPENW3D_HD_TEXTURES" },
@@ -268,6 +272,7 @@ cUserOptions::ParseResult cUserOptions::Parse_Command_Line(int argc, char *argv[
 			Rhi_Set_Enhancement(which, visual_defaults ? Rhi_Enhancement_Info(which).default_on : Enhancement_Option(which).Get() != 0);
 		}
 		Rhi_Set_Volumetric_Fog_Quality(visual_defaults ? DEFAULT_VOLUMETRIC_FOG_QUALITY : VolumetricFogQuality.Get());
+		Rhi_Set_Ground_Clutter_Density(visual_defaults ? DEFAULT_GROUND_CLUTTER_DENSITY : GroundClutterDensity.Get());
 		Rhi_Set_Sharpen_Strength(visual_defaults ? DEFAULT_SHARPEN_STRENGTH : SharpenStrength.Get());
 		Rhi_Set_Clarity_Strength(visual_defaults ? DEFAULT_CLARITY_STRENGTH : ClarityStrength.Get());
 		CCameraClass::Set_Field_Of_View(float(FieldOfView.Get()));

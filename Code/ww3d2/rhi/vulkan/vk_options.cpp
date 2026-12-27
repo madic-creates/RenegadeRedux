@@ -67,6 +67,7 @@ const GroupEntry Groups[] = {
 	{ REBUILD_HDR, &Device::Rebuild_Hdr },
 	{ REBUILD_SMOKE_FIRE, &Device::Rebuild_Smoke_Fire },
 	{ REBUILD_GRASS_TREES, &Device::Rebuild_Grass_Trees },
+	{ REBUILD_SCATTER, &Device::Rebuild_Scatter },		// after GRASS_TREES: made with the grass resources
 };
 
 } // namespace
@@ -232,6 +233,18 @@ bool Device::Rebuild_Grass_Trees(RhiApplyResult &result)
 		Destroy_Tree_Resources();
 		Destroy_Grass_Resources();
 		return Fail_Enhancements(result, Enhancement_Bit(RhiEnhancement::GRASS));
+	}
+	return true;
+}
+
+bool Device::Rebuild_Scatter(RhiApplyResult &)
+{
+	// Re-planted from the next draws (walls from the static draws the grass system took, GrassStatic; ground surfaces
+	// planted again as they are drawn); grass and trees stay as they are. No pipeline is made again; without grass
+	// there is nothing to plant (Create_Grass_Resources makes it when grass comes back).
+	Destroy_Scatter();
+	if (GrassLayout != VK_NULL_HANDLE) {
+		Create_Scatter();
 	}
 	return true;
 }

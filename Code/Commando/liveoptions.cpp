@@ -95,6 +95,7 @@ namespace
 			{ "SharpenStrength",      &cUserOptions::SharpenStrength },
 			{ "ClarityStrength",      &cUserOptions::ClarityStrength },
 			{ "VolumetricFogQuality", &cUserOptions::VolumetricFogQuality },
+			{ "GroundClutterDensity", &cUserOptions::GroundClutterDensity },
 			{ "Upscaler",             &cUserOptions::Upscaler },
 			{ "RenderScalePercent",   &cUserOptions::RenderScalePercent },
 			{ "HDTextures",           &cUserOptions::HDTexturesOption },
@@ -165,6 +166,12 @@ bool LiveOptions::Set_Option (const char *ini_key, int value)
 	if (_stricmp (ini_key, "VolumetricFogQuality") == 0) {
 		cUserOptions::VolumetricFogQuality.Set (value);
 		Rhi_Set_Volumetric_Fog_Quality (value);
+		return true;
+	}
+	// Ground clutter density: re-plants while the clutter is on (REBUILD_SCATTER).
+	if (_stricmp (ini_key, "GroundClutterDensity") == 0) {
+		cUserOptions::GroundClutterDensity.Set (value <= 1 ? 1 : 2);
+		Rhi_Set_Ground_Clutter_Density (value);
 		return true;
 	}
 	if (_stricmp (ini_key, "Upscaler") == 0) {
