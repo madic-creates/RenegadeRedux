@@ -597,6 +597,19 @@ Findings:
 - `TerminateOnFirstHit` is not usable as is: capture diff against the committed query (`rrtest.py diff --noise`, two captures of the committed query as reference) shows the wrong surface on up to 0.52 % of the pixels (`spawn_e`, max 232/255; `spawn_n` and `spawn_s` similar, overviews 0.02 %), where the window holds two surfaces and the first hit found is not the drawn one.
 - So the TLAS is not where a large saving is. The only route to most of the 0.9 ms is to not trace at all: a visibility buffer from the raster (instance and primitive IDs per pixel) would leave about the 0.09 ms of the no-ray variant, but touches every FFP draw (follow-up td issue).
 
+## RT surface pass: visibility buffer evaluation (2026-12-27)
+
+Question: does the gain of dropping the `surface` ray (0.90 -> 0.09 ms native above) survive at DLSS render scale, where it matters for most players, before a visibility buffer is designed? Cross build of main 4df8724 with DLSS, `rrtest.py bench --seconds 30`, C&C_Field spawn, user settings (own INI), `--upscaler dlss --render-scale 0.67` (2293x960). The no-ray variant stores "nothing found" right before the ray query in `rt_surface.comp` (temporary, not committed). Runs `td-52ba3b_dlss_{ray,noray}{,2}` under `build/rrtest/`.
+
+| Run | `surface` | frame avg |
+|---|---:|---:|
+| Committed ray | 0.45 / 0.45 ms | 6.99 / 7.05 ms |
+| No ray | 0.04 / 0.04 ms | 5.03 / 5.08 ms |
+
+Findings:
+- The ray costs 0.41 ms at DLSS 67 %, 0.81 ms native: it scales with the pixel count (0.44 of the native pixels), so the saving halves but stays the largest single item of the pass. The frame drop of the no-ray run (2 ms) is not the saving: without surfaces the shadow, relight and indirect passes find nothing to do.
+- A visibility buffer would add a raster attachment and a per-pixel triangle test; estimated net about 0.25-0.3 ms at DLSS 67 % (about 4 % of this 7.0 ms frame), about 0.6 ms native, less where grass pixels keep their downward ray. Design and estimate: `docs/specs/rt-visibility-buffer.md`. Not built here: it touches every pipeline in the world rendering scope and the pipeline manifest; follow-up issue.
+
 ## Frame ring and staging buffer use (2026-12-25)
 
 Question: does any frame hit the mid-frame flush that `Allocate_Ring` (`vk_draw.cpp`) and `Allocate_Staging` (`vk_device.cpp`) do when the 64 MB per-frame ring or the 64 MB staging buffer is full? `Flush_And_Wait` submits the frame and waits on its fence, so the GPU drains and the CPU stalls; it would show up as a p99 spike. The `perf:` line now carries the peak use of both buffers and the number of such flushes per 300 frames (see "Reading the results"); `rrtest.py bench` reports the maximum peak and the summed flushes over all in-game lines.
