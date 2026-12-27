@@ -26,7 +26,7 @@
 **
 ** - BLASes are keyed by (vertex buffer, its version, index buffer, its version, draw range) and built
 **   once; static level geometry is drawn the same way every frame, so after the first frames nothing
-**   is rebuilt. Entries unused for RT_EVICT_FRAMES frames are freed.
+**   is rebuilt. Entries unused for a while (seconds, vk_rt_residency.h) are freed.
 ** - Dynamic vertex buffers (CPU-skinned characters) change every frame. A skin is named by its range of its
 **   container's index buffer (each skinned mesh instance owns one), not by where this frame put its vertices: its
 **   BLAS is built once (ALLOW_UPDATE) and refitted to the new pose every frame, with a full rebuild every
@@ -48,6 +48,7 @@
 #include "vk_rt_blas_batch.h"
 #include "vk_rt_skin_refit.h"
 #include "vk_rt_instance.h"
+#include "vk_rt_residency.h"
 #include "vk_rt_exposure.h"
 #include "vk_rt_targets.h"
 #include "vk_water_raster.h"
@@ -76,7 +77,6 @@ VkPipeline Rt_Compute_Pipeline(VkDevice device, VkPipelineLayout layout, const u
 
 namespace {
 
-const uint32_t RT_EVICT_FRAMES = 600;
 const uint32_t RT_SKIN_EVICT_FRAMES = 30;	// a refitted skin not drawn for this long is freed
 const VkDeviceSize RT_BLAS_SCRATCH_POOL = 16ull * 1024 * 1024;	// BLAS batch scratch up to this size is kept per frame slot
 // OPENW3D_RT_SKIN_REFIT=0: skins get a new BLAS every frame (the path before refitting). OPENW3D_RT_SKIN_REBUILD=n: full
@@ -84,7 +84,6 @@ const VkDeviceSize RT_BLAS_SCRATCH_POOL = 16ull * 1024 * 1024;	// BLAS batch scr
 const bool RtSkinRefit = !(getenv("OPENW3D_RT_SKIN_REFIT") && atoi(getenv("OPENW3D_RT_SKIN_REFIT")) == 0);
 const uint32_t RtSkinRebuildFrames = getenv("OPENW3D_RT_SKIN_REBUILD") ? uint32_t(std::max(1, atoi(getenv("OPENW3D_RT_SKIN_REBUILD")))) : 32u;
 const uint32_t RT_CUSTOM_SUNLIT = 2;		// drawn with the sun among its lights
-const uint32_t RT_PERSIST_FRAMES = 600;
 const uint32_t RT_REFLECT_WATER = 1;		// mirror-like: Fresnel blend towards the reflection
 const uint32_t RT_REFLECT_ENV = 2;		// environment-mapped (shiny): the reflection is added, like the env pass
 const uint32_t RT_REFLECT_GLOSSY = 3;	// material pass: metal / polished surfaces by texture name (RtMaterial.surface)
@@ -94,6 +93,9 @@ const uint32_t RT_SURFACE_METAL = 1, RT_SURFACE_POLISHED = 2, RT_SURFACE_GLASS =
 // per-draw copies of skinned meshes in Rt_Record_Draw, builds = step 1 of Rt_End_World (buffers, AS objects, recording)
 // plus freeing the slot's old AS objects at its start.
 const bool RtLogCpu = getenv("OPENW3D_RT_LOG") != nullptr;
+// How long prelit instances and unused static BLASes are kept: seconds, OPENW3D_RT_KEEP_SECONDS (vk_rt_residency.h).
+const RtKeepPolicy RtKeep = Rt_Keep_Policy(getenv("OPENW3D_RT_KEEP_SECONDS"));
+const std::chrono::steady_clock::time_point RtClockStart = std::chrono::steady_clock::now();
 double RtCpuCopyMs = 0.0;
 double RtCpuBuildMs = 0.0;
 
@@ -785,6 +787,7 @@ void Device::Destroy_Rt_Resources(void)
 	RtTransientKeys.clear();
 	RtPersistent.clear();
 	RtPersistentViews.clear();
+	RtEvictedKeys.clear();
 	RtFrameBaseKeys.clear();
 	RtEnvMarks.clear();
 	Destroy_Volumetric_Pipeline();
@@ -990,6 +993,9 @@ bool Device::Rt_Record_Draw(D3DPRIMITIVETYPE type, INT base_vertex, UINT min_ind
 			fresh.HasColor = has_color;
 			fresh.HasNormal = has_normal;
 			found = RtBlases.emplace(key, std::move(fresh)).first;
+			if (!transient && !RtEvictedKeys.empty() && RtEvictedKeys.erase(key) != 0) {
+				++RtRebuiltStatic;		// freed by the keep window, drawn again
+			}
 			if (skin) {
 				RtSkinKeys.insert(key);
 			} else if (transient) {
@@ -1004,6 +1010,7 @@ bool Device::Rt_Record_Draw(D3DPRIMITIVETYPE type, INT base_vertex, UINT min_ind
 		}
 	}
 	found->second.LastFrame = RtFrameCounter;
+	found->second.LastSeconds = RtFrameSeconds;
 
 	// Instance: the world transform. VkTransformMatrixKHR is 3x4 for column vectors; D3D's world
 	// matrix is for row vectors (p' = p W), so the instance matrix is the transpose of W's first 3 columns.
@@ -1170,6 +1177,7 @@ bool Device::Rt_Record_Draw(D3DPRIMITIVETYPE type, INT base_vertex, UINT min_ind
 		RtPersistentInstance &persistent = RtPersistent[instance_key];
 		persistent.Record = record;
 		persistent.LastFrame = RtFrameCounter;
+		persistent.LastSeconds = RtFrameSeconds;
 		if (view != VK_NULL_HANDLE) {
 			RtPersistentViews.insert(view);
 		}
@@ -1184,6 +1192,7 @@ bool Device::Rt_Record_Draw(D3DPRIMITIVETYPE type, INT base_vertex, UINT min_ind
 void Device::Rt_Begin_Frame(void)
 {
 	++RtFrameCounter;
+	RtFrameSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - RtClockStart).count();
 	RtFrameInstances.clear();
 	RtInstanceKeys.clear();
 	RtFrameBaseKeys.clear();
@@ -1265,8 +1274,14 @@ void Device::Rt_End_World(VkCommandBuffer cmd)
 			uint64_t ticks[2] = {};
 			if (vkGetQueryPoolResults(Dev, RtQueryPool, 2 * FrameIndex, 2, sizeof(ticks), ticks, sizeof(uint64_t), VK_QUERY_RESULT_64_BIT) == VK_SUCCESS &&
 				ticks[1] >= ticks[0]) {
-				RtGpuMsSum += double(ticks[1] - ticks[0]) * RtTimestampPeriod * 1e-6;
+				const double ms = double(ticks[1] - ticks[0]) * RtTimestampPeriod * 1e-6;
+				RtGpuMsSum += ms;
 				++RtGpuMsCount;
+				if (RtQueryStaticBuilds[FrameIndex]) {
+					RtBuildGpuMsSum += ms;
+					RtBuildGpuMsMax = std::max(RtBuildGpuMsMax, ms);
+					++RtBuildGpuFrames;
+				}
 			}
 		}
 		vkCmdResetQueryPool(cmd, RtQueryPool, 2 * FrameIndex, 2);
@@ -1622,7 +1637,7 @@ void Device::Rt_End_World(VkCommandBuffer cmd)
 	// 2. Instances of this frame plus the prelit ones drawn recently (BLASes that failed to build are skipped).
 	RtTlasValid = false;
 	for (auto it = RtPersistent.begin(); trace && it != RtPersistent.end();) {
-		if (RtFrameCounter - it->second.LastFrame > RT_PERSIST_FRAMES) {
+		if (Rt_Keep_Expired(RtKeep, RtKeepPressure, RtFrameCounter, it->second.LastFrame, RtFrameSeconds, it->second.LastSeconds)) {
 			it = RtPersistent.erase(it);
 			continue;
 		}
@@ -1632,6 +1647,7 @@ void Device::Rt_End_World(VkCommandBuffer cmd)
 			continue;
 		}
 		blas->second.LastFrame = std::max(blas->second.LastFrame, it->second.LastFrame);
+		blas->second.LastSeconds = std::max(blas->second.LastSeconds, it->second.LastSeconds);
 		RtFrameInstances.push_back(it->second.Record);
 		++RtStats.Persistent;
 		++it;
@@ -1766,21 +1782,72 @@ void Device::Rt_End_World(VkCommandBuffer cmd)
 	}
 
 	// 4. Evict geometry nobody drew for a while (another level, destroyed objects, relocked buffers).
+	// The window is in seconds (vk_rt_residency.h), the short one while a device-local heap is near its budget.
 	if ((RtFrameCounter & 63) == 0) {
 		Forget_Old_Geometry();
-		for (auto it = RtPersistent.begin(); !trace && it != RtPersistent.end();) {
-			it = RtFrameCounter - it->second.LastFrame > RT_PERSIST_FRAMES ? RtPersistent.erase(it) : std::next(it);	// (step 2 does it when tracing)
+		const VkPhysicalDeviceMemoryProperties *props = nullptr;
+		vmaGetMemoryProperties(Allocator, &props);
+		VmaBudget budgets[VK_MAX_MEMORY_HEAPS];
+		vmaGetHeapBudgets(Allocator, budgets);
+		bool pressure = false;
+		uint64_t vram_usage = 0, vram_budget = 0;
+		for (uint32_t h = 0; h < props->memoryHeapCount; ++h) {
+			if ((props->memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0) {
+				pressure = pressure || Rt_Keep_Pressure(budgets[h].usage, budgets[h].budget);
+				if (budgets[h].budget > vram_budget) {
+					vram_usage = budgets[h].usage;
+					vram_budget = budgets[h].budget;
+				}
+			}
+		}
+		if (pressure != RtKeepPressure) {
+			Log("RT keep: %s (VRAM %.0f of %.0f MB budget), window %.1f s%c", pressure ? "memory pressure" : "pressure gone",
+				double(vram_usage) / 1048576.0, double(vram_budget) / 1048576.0, Rt_Keep_Window(RtKeep, pressure), 10);
+			RtKeepPressure = pressure;
+		}
+		for (auto it = RtPersistent.begin(); !trace && it != RtPersistent.end();) {	// (step 2 does it when tracing)
+			it = Rt_Keep_Expired(RtKeep, RtKeepPressure, RtFrameCounter, it->second.LastFrame, RtFrameSeconds, it->second.LastSeconds) ? RtPersistent.erase(it) : std::next(it);
+		}
+		if (RtEvictedKeys.size() > 100000) {
+			RtEvictedKeys.clear();		// (only counts rebuilds)
 		}
 		for (auto it = RtBlases.begin(); it != RtBlases.end();) {
-			if (RtFrameCounter - it->second.LastFrame > RT_EVICT_FRAMES) {
+			if (Rt_Keep_Expired(RtKeep, RtKeepPressure, RtFrameCounter, it->second.LastFrame, RtFrameSeconds, it->second.LastSeconds)) {
 				if (it->second.Skin) {
 					RtSkinKeys.erase(it->first);
+				} else if (!it->second.Transient) {
+					++RtEvictedStatic;
+					RtEvictedKeys.insert(it->first);
 				}
 				Rt_Free_Blas(it->second, frame);
 				it = RtBlases.erase(it);
 			} else {
 				++it;
 			}
+		}
+		// Resident static BLAS memory and the eviction counts: every 30 s, every 10 s with OPENW3D_RT_LOG.
+		if (RtFrameSeconds - RtKeepLogSeconds >= (RtLogCpu ? 10.0 : 30.0)) {
+			RtKeepLogSeconds = RtFrameSeconds;
+			size_t resident = 0;
+			VkDeviceSize bytes = 0;
+			for (const auto &entry : RtBlases) {
+				if (!entry.second.Transient) {
+					++resident;
+					bytes += entry.second.Storage.Size + entry.second.Attributes.Size;
+				}
+			}
+			char window[32];
+			if (RtKeep.Frames) {
+				snprintf(window, sizeof(window), "%u frames", RT_KEEP_FRAMES);
+			} else {
+				snprintf(window, sizeof(window), "%.1f s", Rt_Keep_Window(RtKeep, RtKeepPressure));
+			}
+			Log("RT keep: frame %u, window %s, %zu static BLAS resident (%.1f MB), %zu prelit instances kept, %u static BLAS evicted, %u of them rebuilt (since start), VRAM %.0f of %.0f MB budget; RT GPU time of %u frames that built static BLASes: average %.3f, max %.3f ms%c",
+				RtFrameCounter, window, resident, double(bytes) / 1048576.0, RtPersistent.size(), RtEvictedStatic, RtRebuiltStatic,
+				double(vram_usage) / 1048576.0, double(vram_budget) / 1048576.0, RtBuildGpuFrames,
+				RtBuildGpuFrames > 0 ? RtBuildGpuMsSum / RtBuildGpuFrames : 0.0, RtBuildGpuMsMax, 10);
+			RtBuildGpuMsSum = RtBuildGpuMsMax = 0.0;
+			RtBuildGpuFrames = 0;
 		}
 	}
 
@@ -1856,6 +1923,7 @@ void Device::Rt_End_World(VkCommandBuffer cmd)
 	if (RtQueryPool != VK_NULL_HANDLE) {
 		vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, RtQueryPool, 2 * FrameIndex + 1);
 		RtQueryWritten[FrameIndex] = true;
+		RtQueryStaticBuilds[FrameIndex] = RtStats.BuiltBlases > RtStats.Dynamic;
 	}
 }
 

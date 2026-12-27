@@ -1623,6 +1623,19 @@ void RenderCaptureClass::Think(void)
 		{
 			const double wall = std::chrono::duration<double>(std::chrono::steady_clock::now() - PlayStart).count();
 			NetTest::Play_Step(wall, OutDir.c_str());
+			// OPENW3D_CAPTURE_PLAY_TURN=s (with --capture-views): the camera goes to the next view every s seconds of wall
+			// time and starts over after the last, a look around for the same seconds at any frame rate (RT keep window).
+			static const double turn = getenv("OPENW3D_CAPTURE_PLAY_TURN") ? atof(getenv("OPENW3D_CAPTURE_PLAY_TURN")) : 0.0;
+			if (turn > 0.0 && Views.size() > 1) {
+				static size_t shown = 0;
+				const size_t view = size_t(wall / turn) % Views.size();
+				if (view != shown) {
+					shown = view;
+					Matrix3D tm(true);
+					tm.Look_At(Views[view].Eye, Views[view].Target, 0.0f);
+					COMBAT_CAMERA->Set_Capture_Override(tm);
+				}
+			}
 			PlayGameSeconds += TimeManager::Get_Frame_Seconds();
 			Update_Test_Soldiers(TimeManager::Get_Frame_Seconds());
 			for (const int step = int(wall * 30.0); PlayBlastStep < step;) {

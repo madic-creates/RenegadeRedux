@@ -727,6 +727,7 @@ private:
 		VkDeviceAddress Address = 0;
 		uint32_t Triangles = 0;
 		uint32_t LastFrame = 0;
+		double LastSeconds = 0.0;	// RtFrameSeconds of LastFrame (vk_rt_residency.h)
 		bool Transient = false;		// dynamic vertex buffer: built for one frame only
 		bool Alpha = false;			// alpha-tested: not opaque (the any-hit test reads its UVs)
 		RtBuffer Attributes;		// positions, indices (uint32), UVs (float2), colours (D3DCOLOR): hit shading
@@ -802,6 +803,12 @@ private:
 	bool RtTlasValid = false;
 	bool RtIdleSkip = true;			// OPENW3D_RT_IDLE_SKIP=0: build the TLAS every frame, even when no pass traces
 	uint32_t RtFrameCounter = 0;
+	double RtFrameSeconds = 0.0;		// steady clock at Rt_Begin_Frame: how long the RT scene keeps geometry (vk_rt_residency.h)
+	bool RtKeepPressure = false;		// a device-local heap is near its budget: the short keep window
+	double RtKeepLogSeconds = 0.0;		// last "RT keep" log line
+	// Static BLASes freed by the keep window, and how many of them were drawn again and rebuilt (since the RT start).
+	uint32_t RtEvictedStatic = 0, RtRebuiltStatic = 0;
+	std::unordered_set<uint64_t> RtEvictedKeys;
 	VkDeviceSize RtScratchAlignment = 256;
 	uint64_t RtScratchBudget = 0;		// BLAS batch scratch per frame (vk_rt_blas_batch.h), 0 = unlimited; halved when a batch gets none
 	std::unordered_map<uint64_t, RtBlas> RtBlases;
@@ -1269,6 +1276,9 @@ private:
 	bool RtWorldReadable[FRAME_COUNT] = {};		// ... and in the slot's previous frame (the one Rt_Mark reads back)
 	VkQueryPool RtQueryPool = VK_NULL_HANDLE;	// GPU timestamps around the RT work, 2 per frame slot
 	bool RtQueryWritten[FRAME_COUNT] = {};
+	bool RtQueryStaticBuilds[FRAME_COUNT] = {};	// that frame built static BLASes ("RT keep" log: GPU time of build frames)
+	double RtBuildGpuMsSum = 0.0, RtBuildGpuMsMax = 0.0;
+	uint32_t RtBuildGpuFrames = 0;
 	float RtTimestampPeriod = 1.0f;		// ns per tick
 	double RtGpuMsSum = 0.0;
 	uint32_t RtGpuMsCount = 0;
@@ -1347,6 +1357,7 @@ private:
 	{
 		RtInstanceRecord Record;
 		uint32_t LastFrame = 0;
+		double LastSeconds = 0.0;
 	};
 	// Prelit (level) instances stay in the scene for a while after they were last drawn, so geometry
 	// outside the view (the roof overhead) still blocks the sun.
