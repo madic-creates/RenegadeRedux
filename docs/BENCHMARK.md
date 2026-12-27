@@ -1103,3 +1103,19 @@ With smooth silhouettes on, `Get_Welded_Normals` (vk_draw.cpp) rebuilt the welde
 - Welding only the lock's range halves the vertices (a lock holds about 2900 of the 5000); keeping the grouping of coincident vertices between frames (only checked, not hashed again) takes the rest of the gain: 64 soldiers -0.50 ms CPU (-53 %), 32 soldiers -0.24 ms. The frame barely moves because this machine is GPU-bound (fence wait 3.5-5.5 ms); on a weak CPU the saving counts in full. Per welded vertex now about 10.5 ns, so a CPU half as fast would spend about 0.9 ms at 64 soldiers instead of about 1.9 ms.
 - The 64-soldier "range only" run was noisy (p99 14.8 ms, another agent's build likely ran); its weld time is an upper bound.
 - Image: old path (`OPENW3D_PN_WELD_RANGE=0`) vs new on the still crowd view (32 soldiers, `--capture-preroll 30`) and over four frames of the moving sequence (`OPENW3D_CAPTURE_MODELS_AT="66 -48 128" OPENW3D_CAPTURE_SOLDIERS=32 OPENW3D_CAPTURE_MODELS_DIST=6 OPENW3D_CAPTURE_SEQUENCE="70 4 13"`): pixel-identical (max diff 0). Smooth silhouettes do show in that view (on vs off: 0.32 % of the pixels above 8/255, max diff 146), so the check covers them. Captures and reports: `~/renegade-captures/td-9f56cb/`.
+
+## RT render targets (2026-12-27)
+
+VRAM of the RT render targets from the new `RT targets` log line (VMA allocation sizes, MB = 2^20 bytes), cross build, all RT features on, volumetric fog and smoke on, `--upscaler none --render-scale 1`. "Before" is the same build with `OPENW3D_RT_TARGETS_KEEP=1` (the old behaviour). The 4K rows are not measured: the display is 3440x1440, so they are the 3440x1440 allocations scaled by the pixel count (x1.674).
+
+| case | resolution | before | after | saved |
+|---|---|---:|---:|---:|
+| all RT on | 3440x1440 | 604.7 | 574.5 | 30.2 (fog 80.6 -> 50.4: RtFogHalf at a quarter) |
+| all RT on | 3840x2160 (scaled) | 1012 | 962 | 50 |
+| GI and relighting off, bump maps on | 3440x1440 | 483.8 | 332.6 | 151.1 (RtFogHalf 30.2, relight light images 120.9 the detail pass never used) |
+| GI and relighting off, bump maps on | 3840x2160 (scaled) | 810 | 557 | 253 |
+
+- Breakdown at 3440x1440, all on: output+surface 120.9, shadows/AO 161.2, indirect 120.9, relight 120.9, histories 0 (native: no temporal upscaler), fog 50.4 MB.
+- **Freed on a toggle in game** (`rrtest.py live-check`, Islands, the INI's DLSS 67 %, 2293x960): GI 1 -> 0 309.4 -> 237.7 MB (indirect 53.8 and its history 17.9), relighting 1 -> 0 309.4 -> 237.7 MB (relight 53.8 and its history 17.9). At 3440x1440 native each of the two frees 120.9 MB (more than the 50 MB the issue's close rule asks for). The toggled picture matches a fresh start in both, Vulkan validation 0 errors. `live-check RayTracedGI 0 --from 1 --repeat 6`: the log alternates 309.4 / 237.7 MB, no leak.
+- Image check: `capture-set --only field effects` before vs after: all 17 views bit-identical (max diff 0, noise reference before vs before2); the smoke's half-resolution march forced with `OPENW3D_SMOKE_HALF_COVERAGE=0.001` (log: "half resolution"): 8 views bit-identical; GI and relighting off: 8 views bit-identical. Captures and reports in `~/renegade-captures/td-1a0ba1/`.
+- Frame time not measured: on the 16 GB reference card the targets never run out of memory, so the gain is bytes, not fps (the fog march writes the same texels as before).
