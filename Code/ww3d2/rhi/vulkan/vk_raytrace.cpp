@@ -2485,7 +2485,10 @@ void Device::Rt_Write_Materials(std::vector<RtInstanceRecord> &records, std::vec
 					l.color[0], l.color[1], l.color[2], l.atten_start, l.atten_end, l.spot_cos, 10);
 			}
 		}
-		if ((calls++ % 300) == 0 && emissive_dumps < 40) {
+		// OPENW3D_RT_LIGHTS_DUMP=<n> (n > 1): every n frames instead, up to 400 times (one per capture view).
+		static const int dump_period = std::max(atoi(getenv("OPENW3D_RT_LIGHTS_DUMP")), 0);
+		const unsigned period = dump_period > 1 ? unsigned(dump_period) : 300u, most = dump_period > 1 ? 400u : 40u;
+		if ((calls++ % period) == 0 && emissive_dumps < most) {
 			++emissive_dumps;
 			Log("RT lights dump: frame %u, %u dynamic, %u glowing surfaces (of %zu candidates); fog %d %.0f..%.0f m, medium %.4f/m to %.0f m, sun %d %.2f %.2f %.2f colour %.2f %.2f %.2f%c",
 				RtFrameCounter, RtFrameDynamicLights - RtStats.Emissive, RtStats.Emissive, RtEmissive.size(), int(RtFogValid), RtFogStart, RtFogEnd,
@@ -2493,6 +2496,42 @@ void Device::Rt_Write_Materials(std::vector<RtInstanceRecord> &records, std::vec
 			for (size_t i = extra.size() - RtStats.Emissive; i < extra.size(); ++i) {
 				const RtLight &l = extra[i];
 				Log("  glow at %.1f %.1f %.1f colour %.2f %.2f %.2f range %.1f%c", l.position[0], l.position[1], l.position[2], l.color[0], l.color[1], l.color[2], l.atten_end, 10);
+			}
+			// The ray traced instances whose world bounds come within 3 m of each dynamic light: what its shadow rays can
+			// hit near the lamp.
+			D3DMATRIX dump_view;
+			if (extra.size() > RtStats.Emissive && Rt_Invert(WorldView, dump_view)) {
+				Log("  eye %.1f %.1f %.1f%c", dump_view._41, dump_view._42, dump_view._43, 10);
+			}
+			for (size_t i = 0; i < extra.size() - RtStats.Emissive; ++i) {
+				const RtLight &l = extra[i];
+				Log("  dynamic at %.1f %.1f %.1f colour %.2f %.2f %.2f range %.1f..%.1f spot %.2f %.2f %.2f cos %.2f%c", l.position[0], l.position[1],
+					l.position[2], l.color[0], l.color[1], l.color[2], l.atten_start, l.atten_end, l.spot[0], l.spot[1], l.spot[2], l.spot_cos, 10);
+				for (const RtInstanceRecord &record : records) {
+					auto blas = RtBlases.find(record.Key);
+					if (blas == RtBlases.end()) {
+						continue;
+					}
+					float lo[3], hi[3];
+					for (int r = 0; r < 3; ++r) {
+						lo[r] = hi[r] = record.Transform.matrix[r][3];
+						for (int c = 0; c < 3; ++c) {
+							const float a = record.Transform.matrix[r][c] * blas->second.Lo[c], b = record.Transform.matrix[r][c] * blas->second.Hi[c];
+							lo[r] += std::min(a, b);
+							hi[r] += std::max(a, b);
+						}
+					}
+					float d2 = 0.0f;
+					for (int r = 0; r < 3; ++r) {
+						const float out = std::max(std::max(lo[r] - l.position[r], l.position[r] - hi[r]), 0.0f);
+						d2 += out * out;
+					}
+					if (d2 < 9.0f) {
+						Log("    instance %.1f %.1f %.1f .. %.1f %.1f %.1f, %u triangles, mask %u custom %u alpha %d skin %d transient %d object %p%c", lo[0],
+							lo[1], lo[2], hi[0], hi[1], hi[2], blas->second.Triangles, record.Mask, record.Custom, int(record.Alpha), int(blas->second.Skin),
+							int(blas->second.Transient), record.Object, 10);
+					}
+				}
 			}
 		}
 	}

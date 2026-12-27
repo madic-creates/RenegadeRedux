@@ -28,7 +28,8 @@ layout(push_constant) uniform Constants
 	vec4 eye;			// camera position (world), w = noise seed
 	vec4 render;		// width, height, jitter x, jitter y (render pixels)
 	vec4 sun;			// unused
-	vec4 params;		// x = strength, y = shadow rays per glowing surface: 0 four, 1 adaptive, 2 one (surface_visible)
+	vec4 params;		// x = strength, y = shadow rays per glowing surface: 0 four, 1 adaptive, 2 one (surface_visible),
+						// z = 1: no shadow rays (OPENW3D_RT_DYNLIGHT_SHADOWS=0)
 } pc;
 
 vec3 world_at(vec2 p, float depth)
@@ -41,6 +42,9 @@ vec3 world_at(vec2 p, float depth)
 
 bool blocked(vec3 origin, vec3 direction, float range)
 {
+	if (pc.params.z > 0.5) {
+		return false;		// OPENW3D_RT_DYNLIGHT_SHADOWS=0
+	}
 	rayQueryEXT q;
 	rayQueryInitializeEXT(q, scene, gl_RayFlagsTerminateOnFirstHitEXT, RT_CASTS, origin, 0.02, direction, range);
 	RT_PROCEED(q)

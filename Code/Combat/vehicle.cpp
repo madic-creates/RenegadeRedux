@@ -39,6 +39,7 @@
 **	Includes
 */
 #include "vehicle.h"
+#include "headlight_place.h"
 #include "animcontrol.h"
 #include "debug.h"
 #include "combat.h"
@@ -1498,7 +1499,34 @@ void	VehicleGameObj::Update_Headlight_Beam( RenderObjClass * model )
 	if ( strength <= 0.05f ) {
 		return;		// broad daylight: the beam wouldn't show
 	}
-	TransientLights::Add_Headlight( this, pos / float( lamps ) + forward * 0.15f, direction, Vector3( 1.0f, 0.93f, 0.78f ) * strength, 38.0f );
+	// Out of the vehicle's own meshes (headlight_place.h): a lamp inside the hull would shadow its whole beam.
+	Vector3 lamp = pos / float( lamps );
+	for ( int pass = 0; pass < 4; pass++ ) {
+		float moved = 0.0f;
+		for ( int i = 0; i < model->Get_Num_Sub_Objects(); i++ ) {
+			RenderObjClass * sub = model->Get_Sub_Object( i );
+			if ( sub == nullptr ) {
+				continue;
+			}
+			if ( sub->Class_ID() == RenderObjClass::CLASSID_MESH && !sub->Is_Hidden() ) {
+				Vector3 local_lamp, local_forward;
+				Matrix3D::Inverse_Transform_Vector( sub->Get_Transform(), lamp, &local_lamp );
+				Matrix3D::Inverse_Rotate_Vector( sub->Get_Transform(), forward, &local_forward );
+				AABoxClass box;
+				sub->Get_Obj_Space_Bounding_Box( box );
+				const float exit = Box_Exit_Distance( &local_lamp.X, &local_forward.X, &box.Center.X, &box.Extent.X );
+				if ( exit > 0.0f ) {
+					lamp += forward * exit;
+					moved += exit;
+				}
+			}
+			sub->Release_Ref();
+		}
+		if ( moved == 0.0f ) {
+			break;
+		}
+	}
+	TransientLights::Add_Headlight( this, lamp + forward * 0.15f, direction, Vector3( 1.0f, 0.93f, 0.78f ) * strength, 38.0f );
 }
 
 void	VehicleGameObj::Post_Think( void )

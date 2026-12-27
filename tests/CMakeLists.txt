@@ -329,6 +329,11 @@ w3d_add_test(combat_transient_lights_scale_tests
     SOURCES Combat/TransientLightsScaleTests.cpp)
 target_include_directories(combat_transient_lights_scale_tests PRIVATE "${code_dir}/Combat")
 
+# Headlight lamp moved out of its own vehicle, Code/Combat/vehicle.cpp (portable header).
+w3d_add_test(combat_headlight_place_tests
+    SOURCES Combat/HeadlightPlaceTests.cpp)
+target_include_directories(combat_headlight_place_tests PRIVATE "${code_dir}/Combat")
+
 # Debris chunk counts of Code/Combat/debrismgr.cpp (portable header).
 w3d_add_test(combat_debris_rules_tests
     SOURCES Combat/DebrisRulesTests.cpp)

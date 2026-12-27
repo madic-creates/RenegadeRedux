@@ -78,6 +78,9 @@ void Device::Rt_Dynamic_Light_Pass(VkCommandBuffer cmd)
 	const bool temporal = Temporal_Active();
 	constants.params[1] = float(int(Select_Light_Ray_Mode(forced_rays, temporal)));
 	constants.eye[3] = temporal ? float(RtFrameCounter & 1023) : 0.0f;
+	// OPENW3D_RT_DYNLIGHT_SHADOWS=0: no shadow rays for the dynamic lights (is a light lost to an occluder?).
+	static const char *const shadows = getenv("OPENW3D_RT_DYNLIGHT_SHADOWS");
+	constants.params[2] = shadows != nullptr && atoi(shadows) == 0 ? 1.0f : 0.0f;
 	GpuImage &relief = Rocks != nullptr && Object_Motion_Attached() ? ObjectMotion : DummyTexture;
 	if (Rt_In_Place()) {
 		Rt_Dispatch(cmd, RtDynLightInPlace, &constants, SceneColor, SceneColor, relief);
