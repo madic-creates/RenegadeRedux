@@ -497,6 +497,14 @@ static bool Pipeline_Prebuild_Trace_Enabled(void)
 	return value != nullptr && atoi(value) != 0;
 }
 
+// OPENW3D_PIPELINE_PREBUILD_ORDER=0 (test switch): prebuild the level's entries in build order, not by compile cost
+// (vkrhi::Order_By_Compile_Cost).
+static bool Pipeline_Prebuild_Order_Enabled(void)
+{
+	const char *value = getenv("OPENW3D_PIPELINE_PREBUILD_ORDER");
+	return value == nullptr || atoi(value) != 0;
+}
+
 // Prebuild workers: vkrhi::Prebuild_Thread_Count. OPENW3D_PIPELINE_PREBUILD_THREADS=<n> (test switch) sets the count, 1-16.
 static unsigned Pipeline_Prebuild_Threads(void)
 {
@@ -657,18 +665,23 @@ void Device::Start_Pipeline_Prebuild(void)
 		PrebuildList.clear();
 		return;
 	}
+	const unsigned count = std::min<unsigned>(Pipeline_Prebuild_Threads(), unsigned(PrebuildList.size()));
+	const bool by_cost = Pipeline_Prebuild_Order_Enabled();
+	if (by_cost) {
+		vkrhi::Order_By_Compile_Cost(PrebuildList, level_entries, count);	// long compiles of the level start sooner
+	}
 	PrebuildClaimed.Reset(PrebuildList);
 	PrebuildDrawWaits = PrebuildDrawTaken = 0;
 	PrebuildDrawWaitMs = 0.0;
 	PrebuildTrace = Pipeline_Prebuild_Trace_Enabled();
-	const unsigned count = std::min<unsigned>(Pipeline_Prebuild_Threads(), unsigned(PrebuildList.size()));
 	PrebuildNext = PrebuildBuilt = PrebuildFailed = 0;
 	PrebuildCpuUs = 0;
 	PrebuildCancel = false;
 	PrebuildRunning = count;
 	PrebuildStart = std::chrono::steady_clock::now();
-	Log("Pipeline prebuild: %zu manifest entries, %zu of them shipped for %s first, on %u threads (frame %llu)%c",
-		PrebuildList.size(), level_entries, PrebuildLevel.c_str(), count, (unsigned long long)FrameNumber, 10);
+	Log("Pipeline prebuild: %zu manifest entries, %zu of them shipped for %s first (%s), on %u threads (frame %llu)%c",
+		PrebuildList.size(), level_entries, PrebuildLevel.c_str(), by_cost ? "by compile cost" : "in build order", count,
+		(unsigned long long)FrameNumber, 10);
 	for (unsigned i = 0; i < count; ++i) {
 		PrebuildThreads.emplace_back(&Device::Prebuild_Worker, this);
 	}
@@ -1140,6 +1153,7 @@ VkResult Device::Build_Ffp_Pipeline(const vkrhi::FfpPipelineDesc &desc, VkPipeli
 	// Additive blends (DESTBLEND ONE, op ADD, SRCBLEND ONE or SRCALPHA) into the world image: glow overlays among them raise the
 	// share under them (ffp.frag ADD_SHARE, vk_rt_defaults.h Ao_Overlay_Weight). SRCALPHA becomes ONE with the shader
 	// multiplying by alpha, so the alpha is free for the weight.
+	// (The shader choice lives in vk_pipeline_manifest.h: the prebuild orders entries by it, Prebuild_Fragment_Variant.)
 	const int add_share = vkrhi::Ffp_Add_Share(desc);
 
 	VertexLayout vertex_layout = Decode_FVF(fvf);

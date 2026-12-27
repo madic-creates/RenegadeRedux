@@ -252,6 +252,127 @@ int main()
 		Expect(vkrhi::Ffp_Add_Share(add) == 0, "additive into another target: no share");
 	}
 
+	// Fragment variants: what the driver compiles the fragment stage from. Vertex layout, topology, depth target and
+	// the PN bit do not matter; the module, its specialization constants, the colour outputs and blending do.
+	vkrhi::FfpPipelineDesc lean = {};
+	lean.Fvf = 0x252;
+	lean.Stride = 0x2c;
+	lean.Type = 4;
+	lean.ColorWrite = 0xf;
+	lean.FillMode = 3;
+	lean.ColorFormat = 97;		// the HDR world image
+	lean.DepthFormat = 129;
+	lean.DepthStencil = 1;
+	lean.Flags = 0x1a01;		// lean, shadow maps, materials, detail, object motion
+	const vkrhi::PrebuildVariant lean_variant = vkrhi::Prebuild_Fragment_Variant(vkrhi::Ffp_Manifest_Entry(lean));
+	{
+		vkrhi::FfpPipelineDesc twin = lean;
+		twin.Fvf = 0x142;
+		twin.Stride = 0x18;
+		twin.Type = 5;
+		twin.DepthFormat = 126;
+		twin.DepthStencil = 0;
+		twin.FillMode = 2;
+		twin.Flags |= vkrhi::FFP_PN;
+		Expect(vkrhi::Prebuild_Fragment_Variant(vkrhi::Ffp_Manifest_Entry(twin)) == lean_variant,
+			"vertex layout, topology, depth target and PN bit share the fragment variant");
+	}
+	{
+		// Blend factors that give the same shader (no additive overlay into the world image) share it (Canyon's
+		// places 23 and 30: ZERO/SRCCOLOR and ONE/SRCCOLOR, 130 ms and 0 ms with one worker).
+		vkrhi::FfpPipelineDesc a = lean, b = lean;
+		a.Blend = b.Blend = 1;
+		a.SrcBlend = 1;
+		b.SrcBlend = 2;
+		a.DestBlend = b.DestBlend = 3;
+		a.BlendOp = b.BlendOp = 1;
+		Expect(vkrhi::Prebuild_Fragment_Variant(vkrhi::Ffp_Manifest_Entry(a))
+			== vkrhi::Prebuild_Fragment_Variant(vkrhi::Ffp_Manifest_Entry(b)), "blend factors alone share the variant");
+		Expect(!(vkrhi::Prebuild_Fragment_Variant(vkrhi::Ffp_Manifest_Entry(a)) == lean_variant),
+			"blending on is another variant (no emissive share)");
+		vkrhi::FfpPipelineDesc additive = a;
+		additive.SrcBlend = 2;
+		additive.DestBlend = 2;		// ONE/ONE add: the additive overlay share
+		Expect(!(vkrhi::Prebuild_Fragment_Variant(vkrhi::Ffp_Manifest_Entry(additive))
+			== vkrhi::Prebuild_Fragment_Variant(vkrhi::Ffp_Manifest_Entry(a))), "additive overlay is another variant");
+	}
+	{
+		const uint32_t other_flags[] = { vkrhi::FFP_ROCK, vkrhi::FFP_LEAN, vkrhi::FFP_SHADOW_MAPS, vkrhi::FFP_MATERIALS,
+			vkrhi::FFP_DETAIL, vkrhi::FFP_OBJECT_MOTION, vkrhi::FFP_WRITES_MOTION, 4u << vkrhi::FFP_REACTIVE_SHIFT,
+			vkrhi::FFP_PARTICLE_LIT };
+		for (uint32_t flag : other_flags) {
+			vkrhi::FfpPipelineDesc changed = lean;
+			changed.Flags ^= flag;
+			Expect(!(vkrhi::Prebuild_Fragment_Variant(vkrhi::Ffp_Manifest_Entry(changed)) == lean_variant),
+				"module, specialization and outputs make another variant");
+		}
+		vkrhi::FfpPipelineDesc format = lean;
+		format.ColorFormat = 44;
+		Expect(!(vkrhi::Prebuild_Fragment_Variant(vkrhi::Ffp_Manifest_Entry(format)) == lean_variant),
+			"colour format makes another variant");
+		vkrhi::FfpPipelineDesc mask = lean;
+		mask.ColorWrite = 0x7;
+		Expect(!(vkrhi::Prebuild_Fragment_Variant(vkrhi::Ffp_Manifest_Entry(mask)) == lean_variant),
+			"colour write mask makes another variant");
+	}
+	Expect(!(vkrhi::Prebuild_Fragment_Variant(Entry("grass", { 1u, 2u }))
+		== vkrhi::Prebuild_Fragment_Variant(Entry("grass", { 1u, 3u }))), "other kinds: each entry its own variant");
+
+	// Expected compile cost of a cold entry (td-1d70eb, NVIDIA): new rock, full and lean fragment variants, other kinds;
+	// an entry whose variant came earlier costs at most the vertex stage.
+	vkrhi::FfpPipelineDesc rock = lean, full = lean;
+	rock.Flags = (lean.Flags & ~vkrhi::FFP_LEAN) | vkrhi::FFP_ROCK;
+	full.Flags = lean.Flags & ~vkrhi::FFP_LEAN;
+	Expect(vkrhi::Prebuild_Cost_Ms(vkrhi::Ffp_Manifest_Entry(rock), true) == 440, "new rock variant ~440 ms");
+	Expect(vkrhi::Prebuild_Cost_Ms(vkrhi::Ffp_Manifest_Entry(full), true) == 330, "new full ffp variant ~330 ms");
+	Expect(vkrhi::Prebuild_Cost_Ms(vkrhi::Ffp_Manifest_Entry(lean), true) == 130, "new lean variant ~130 ms");
+	Expect(vkrhi::Prebuild_Cost_Ms(Entry("traces", { 97u, 37u, 0u, 0u }), true) == 40, "other kinds ~40 ms");
+	Expect(vkrhi::Prebuild_Cost_Ms(vkrhi::Ffp_Manifest_Entry(rock), false) == 10, "known variant ~10 ms");
+
+	// Ordering the level's block by cost: long new variants start earlier, by more places the more workers run at
+	// once; twins never before their variant; the rest of the list and a single worker keep the build order.
+	{
+		vkrhi::FfpPipelineDesc twin_of_lean = lean;
+		twin_of_lean.Flags |= vkrhi::FFP_PN;
+		vkrhi::FfpPipelineDesc base = lean;
+		base.Flags &= ~vkrhi::FFP_MATERIALS;							// another lean variant
+		auto twin_of_base = [&](uint32_t i) {
+			vkrhi::FfpPipelineDesc twin = base;
+			twin.Fvf = 0x100u + i;
+			return vkrhi::Ffp_Manifest_Entry(twin);
+		};
+		std::vector<vkrhi::PipelineManifestEntry> block;
+		block.push_back(vkrhi::Ffp_Manifest_Entry(base));				// 0
+		for (uint32_t i = 1; i < 12; ++i) {
+			block.push_back(twin_of_base(i));							// 1-11: its twins, cheap
+		}
+		block.push_back(vkrhi::Ffp_Manifest_Entry(lean));				// 12
+		block.push_back(vkrhi::Ffp_Manifest_Entry(twin_of_lean));		// 13: its twin
+		block.push_back(vkrhi::Ffp_Manifest_Entry(rock));				// 14
+		block.push_back(Entry("trees", { 1u }));						// 15: after the level block
+		block.push_back(vkrhi::Ffp_Manifest_Entry(full));				// 16: after the level block
+
+		std::vector<vkrhi::PipelineManifestEntry> one = block;
+		vkrhi::Order_By_Compile_Cost(one, 15, 1);
+		Expect(one == block, "one worker: build order kept");
+
+		// 4 workers: an entry moves 3 x 3 x cost / 400 places earlier: rock 9.9 (440 ms), lean 2.9, twins 0.2.
+		std::vector<vkrhi::PipelineManifestEntry> four = block;
+		vkrhi::Order_By_Compile_Cost(four, 15, 4);
+		const std::vector<vkrhi::PipelineManifestEntry> four_want = { block[0], block[1], block[2], block[3], block[4],
+			block[14], block[5], block[6], block[7], block[8], block[9], block[12], block[10], block[11], block[13],
+			block[15], block[16] };
+		Expect(four == four_want, "4 workers: rock nine places earlier, new lean variant two, twins in order after it");
+
+		std::vector<vkrhi::PipelineManifestEntry> eight = block;
+		vkrhi::Order_By_Compile_Cost(eight, 15, 8);
+		Expect(eight[0] == vkrhi::Ffp_Manifest_Entry(rock), "8 workers: rock first");
+
+		std::vector<vkrhi::PipelineManifestEntry> beyond = block;
+		vkrhi::Order_By_Compile_Cost(beyond, 99, 4);
+		Expect(beyond.size() == block.size(), "a level count past the end is clamped");
+	}
+
 	if (Failures != 0) {
 		std::cerr << Failures << " failure(s)\n";
 		return 1;

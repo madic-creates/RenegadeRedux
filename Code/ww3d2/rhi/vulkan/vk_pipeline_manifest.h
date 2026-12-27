@@ -419,4 +419,73 @@ inline int Ffp_Add_Share(const FfpPipelineDesc &desc)
 	return desc.SrcBlend == FFP_D3DBLEND_ONE ? 1 : (desc.SrcBlend == FFP_D3DBLEND_SRCALPHA ? 2 : 0);
 }
 
+/*
+** A pipeline's fragment variant: what the driver compiles its fragment stage from. NVIDIA keeps a compiled stage and
+** reuses it for later pipelines with the same one: such an entry costs 0-25 ms (the vertex stage at most), a new
+** variant ~130 ms lean, ~320-350 ms full ffp.frag, ~440 ms rock, cold (td-1d70eb). For FFP entries: the module, the
+** specialization constants, the colour outputs (format, write masks, motion and reactive attachments), blending on
+** and the pipeline layout (lit particles); vertex layout, topology, depth target and the PN bit do not count. Other
+** kinds are each their own variant. Only the NVIDIA behaviour is measured; elsewhere this only orders, it builds the
+** same pipelines.
+*/
+typedef std::pair<std::string, std::vector<uint32_t>> PrebuildVariant;
+
+inline PrebuildVariant Prebuild_Fragment_Variant(const PipelineManifestEntry &entry)
+{
+	FfpPipelineDesc desc = {};
+	if (!Ffp_From_Manifest_Entry(entry, desc)) {
+		return PrebuildVariant(entry.Kind, entry.Params);
+	}
+	const uint32_t module = (desc.Flags & FFP_ROCK) ? 2u : ((desc.Flags & FFP_LEAN) ? 1u : 0u);
+	const uint32_t specialization = desc.Flags & (FFP_SHADOW_MAPS | FFP_MATERIALS | FFP_DETAIL | FFP_PARTICLE_LIT);
+	const uint32_t outputs = desc.Flags & (FFP_OBJECT_MOTION | FFP_WRITES_MOTION | (7u << FFP_REACTIVE_SHIFT));
+	return PrebuildVariant("ffp", { module, specialization, outputs, desc.ColorFormat, desc.ColorWrite & 0xFu,
+		desc.Blend != 0 ? 1u : 0u, Ffp_Ao_Share(desc) ? 1u : 0u, uint32_t(Ffp_Add_Share(desc)) });
+}
+
+// Expected cold compile time in ms of an entry (td-1d70eb, NVIDIA): 'new_variant' if no entry before it in the build
+// order has its fragment variant.
+inline unsigned Prebuild_Cost_Ms(const PipelineManifestEntry &entry, bool new_variant)
+{
+	if (!new_variant) return 10;
+	FfpPipelineDesc desc = {};
+	if (!Ffp_From_Manifest_Entry(entry, desc)) return 40;	// grass, trees, traces, ...: 20-65 ms
+	if (desc.Flags & FFP_ROCK) return 440;
+	return (desc.Flags & FFP_LEAN) ? 130 : 330;
+}
+
+/*
+** Reorders the first 'count' entries of a prebuild list (the loading level's block, in the order its first frames
+** need them) so that long compiles start sooner: each entry moves (workers - 1) x its expected cost / 400 places
+** earlier (a rock pipeline ~10 places with 4 workers, a new lean variant 3, an entry whose variant came before it
+** ~0). A long compile started late is what keeps the first frame waiting (Canyon, 4 workers: two rock pipelines at
+** places 15 and 19 started at 295 and 498 ms, the first in-game frame at ~682 ms); moving entries further pulls
+** in entries the first frames do not need. The factor grows with the workers: with few of them the first frames
+** wait for the sum of the compiles anyway. Tuned by simulation over every map's shipped block with the costs above,
+** 1-8 workers: summed over the maps, the first half and the first two thirds of each block are done sooner than in
+** build order for every worker count; Canyon with 4 workers ~765 ms instead of ~903 for its first 31 entries. A twin stays after its variant, so it finds the variant compiled.
+*/
+inline void Order_By_Compile_Cost(std::vector<PipelineManifestEntry> &list, size_t count, unsigned workers)
+{
+	count = std::min(count, list.size());
+	if (workers < 2 || count < 2) {
+		return;
+	}
+	std::set<PrebuildVariant> seen;
+	std::vector<std::pair<int64_t, size_t>> keyed;	// (place x 400 - moved, place): stable for equal keys
+	keyed.reserve(count);
+	for (size_t i = 0; i < count; ++i) {
+		const bool new_variant = seen.insert(Prebuild_Fragment_Variant(list[i])).second;
+		const int64_t moved = int64_t(workers - 1) * 3 * Prebuild_Cost_Ms(list[i], new_variant);
+		keyed.emplace_back(int64_t(i) * 400 - moved, i);
+	}
+	std::sort(keyed.begin(), keyed.end());
+	std::vector<PipelineManifestEntry> ordered;
+	ordered.reserve(count);
+	for (const std::pair<int64_t, size_t> &item : keyed) {
+		ordered.push_back(list[item.second]);
+	}
+	std::copy(ordered.begin(), ordered.end(), list.begin());
+}
+
 } // namespace vkrhi
