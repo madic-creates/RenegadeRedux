@@ -627,6 +627,10 @@ public:
 
 	unsigned Get_Last_Visible_Frame() const { return LastVisibleFrame; }
 	void Set_Last_Visible_Frame(unsigned frame) { LastVisibleFrame=frame; }
+	// The scene render that last drew this object (PhysicsSceneClass::Get_Render_Number). Unlike LastVisibleFrame it
+	// also advances while the simulation stands still (the render capture harness renders views with time frozen).
+	unsigned Get_Last_Render_Frame() const { return LastRenderFrame; }
+	void Set_Last_Render_Frame(unsigned render) { LastRenderFrame=render; }
 
 protected:
 
@@ -719,6 +723,7 @@ protected:
 	**	The pscene uses this to figure out if the mesh is visible, to do some physics optimizations.
 	*/
 	unsigned LastVisibleFrame;
+	unsigned LastRenderFrame;
 
 	/*
 	** UMBRA Testing

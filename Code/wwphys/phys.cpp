@@ -118,6 +118,7 @@ PhysClass::PhysClass(void) :
 	InstanceID(0),
 	VisObjectID(0),
 	LastVisibleFrame(0),	// JANI TEMP TEST
+	LastRenderFrame(0),
 	SunStatusLastUpdated(0),
 	StaticLightingCache(nullptr)
 #if (UMBRASUPPORT)

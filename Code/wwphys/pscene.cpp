@@ -221,7 +221,8 @@ PhysicsSceneClass::PhysicsSceneClass(void) :
 	CameraShakeSystem(nullptr),
 	HighlightMaterialPass(nullptr),
 	UpdateOnlyVisibleObjects(false),
-	CurrentFrameNumber(0)
+	CurrentFrameNumber(0),
+	RenderNumber(0)
 {
 	WWASSERT_PRINT(TheScene == nullptr,"Only one instance of the PhysicsSceneClass is allowed.\r\n");
 	WWMEMLOG(MEM_PHYSICSDATA);
@@ -1364,6 +1365,7 @@ void PhysicsSceneClass::Log_LOD_Stats
 void PhysicsSceneClass::Customized_Render(RenderInfoClass & rinfo)
 {
 	WWPROFILE("PhysicsSceneClass::Render");
+	++RenderNumber;
 
 	/*
 	** Render the normal models
@@ -1569,6 +1571,7 @@ void PhysicsSceneClass::Render_Objects(
 	{
 		WWPROFILE("dynamic objects");
 		for (it.First(dyn_list); !it.Is_Done(); it.Next()) {
+			it.Peek_Obj()->Set_Last_Render_Frame(RenderNumber);
 			Render_Object(rinfo,it.Peek_Obj());
 		}
 	}

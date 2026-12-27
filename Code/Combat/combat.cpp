@@ -47,6 +47,7 @@
 #include "lightenvironment.h"
 #include "rhi/rhi.h"
 #include "level_render_name.h"
+#include "unit_shadow_reach.h"
 #include <vector>
 #include "damage.h"
 #include "ww3d.h"
@@ -912,6 +913,88 @@ void 	CombatManager::Think()
 }
 
 /*
+** Ray traced shadows of units the camera does not draw (unit_shadow_reach.h): the player's own body, hidden in first
+** person, and units off screen (or culled by the level's visibility) whose shadow can fall into the view. They are drawn
+** shadow only: in the TLAS for this frame, never on screen. Dazzles (headlight halos) are kept out, they would show.
+** OPENW3D_RT_OFFSCREEN_UNITS=0 leaves the off-screen units out.
+*/
+void CombatManager::Render_Shadow_Only_Units( const Vector3 * to_sun )
+{
+	static std::vector<RenderObjClass *> casters;
+	casters.clear();
+
+	SoldierGameObj * star = COMBAT_STAR;
+	if ( star != nullptr && star->Peek_Model() != nullptr && star->Get_Vehicle() == nullptr &&
+		 star->Peek_Model()->Is_Hidden() && !star->Is_Stealthed() &&
+		 ( CombatMode == COMBAT_MODE_FIRST_PERSON || CombatMode == COMBAT_MODE_SNIPING ) ) {
+		casters.push_back( star->Peek_Model() );
+	}
+
+	// OPENW3D_RT_OFFSCREEN_UNITS=0: only the units the camera draws, as before (A/B captures).
+	static const bool offscreen = getenv( "OPENW3D_RT_OFFSCREEN_UNITS" ) == nullptr || atoi( getenv( "OPENW3D_RT_OFFSCREEN_UNITS" ) ) != 0;
+	if ( to_sun != nullptr && offscreen ) {
+		const FrustumClass & frustum = MainCamera->Get_Frustum();
+		UnitShadowPlane planes[6];
+		for ( int i = 0; i < 6; i++ ) {
+			planes[i].N[0] = frustum.Planes[i].N.X;
+			planes[i].N[1] = frustum.Planes[i].N.Y;
+			planes[i].N[2] = frustum.Planes[i].N.Z;
+			planes[i].D = frustum.Planes[i].D;
+		}
+		const float sun[3] = { to_sun->X, to_sun->Y, to_sun->Z };
+		const unsigned render = COMBAT_SCENE->Get_Render_Number();
+		const Vector3 eye = MainCamera->Get_Position();
+		const float eye_pos[3] = { eye.X, eye.Y, eye.Z };
+		int units = 0, drawn = 0;
+		for ( SLNode<SmartGameObj> * node = GameObjManager::Get_Smart_Game_Obj_List()->Head(); node != nullptr; node = node->Next() ) {
+			SmartGameObj * obj = node->Data();
+			PhysClass * phys = obj != nullptr ? obj->Peek_Physical_Object() : nullptr;
+			RenderObjClass * model = phys != nullptr ? phys->Peek_Model() : nullptr;
+			if ( model == nullptr || !model->Is_In_Scene() || model->Is_Hidden() || obj->Is_Stealthed() ) {
+				continue;
+			}
+			++units;
+			if ( phys->Get_Last_Render_Frame() == render ) {
+				++drawn;
+				continue;
+			}
+			const SphereClass & sphere = model->Get_Bounding_Sphere();
+			const float centre[3] = { sphere.Center.X, sphere.Center.Y, sphere.Center.Z };
+			if ( Unit_Shadow_Near_Enough( eye_pos, centre, sphere.Radius ) && Unit_Shadow_May_Reach_View( planes, 6, centre, sphere.Radius, sun ) ) {
+				casters.push_back( model );
+			}
+		}
+		// OPENW3D_RT_OFFSCREEN_LOG=1: per frame the units, those the camera draws and those drawn shadow only, to
+		// _offscreen_units.log in the working directory (stderr does not reach the test tool's logs under Proton).
+		static FILE * log = getenv( "OPENW3D_RT_OFFSCREEN_LOG" ) != nullptr ? fopen( "_offscreen_units.log", "w" ) : nullptr;
+		if ( log != nullptr ) {
+			fprintf( log, "render %u units %d drawn %d shadow-only %d to-sun %.3f %.3f %.3f\n", render, units, drawn, int( casters.size() ), sun[0], sun[1], sun[2] );
+			fflush( log );
+		}
+	}
+
+	if ( casters.empty() ) {
+		return;
+	}
+	const bool dazzles = DazzleRenderObjClass::Is_Dazzle_Rendering_Enabled();
+	DazzleRenderObjClass::Enable_Dazzle_Rendering( false );
+	DX8Wrapper::Set_Trace_Mode( RhiTraceMode::SHADOW_ONLY );
+	RenderInfoClass rinfo( *MainCamera );
+	for ( RenderObjClass * model : casters ) {
+		const bool hidden = model->Is_Hidden() != 0;
+		if ( hidden ) {
+			model->Set_Hidden( false );
+		}
+		WW3D::Render( *model, rinfo );
+		if ( hidden ) {
+			model->Set_Hidden( true );
+		}
+	}
+	DX8Wrapper::Set_Trace_Mode( RhiTraceMode::NORMAL );
+	DazzleRenderObjClass::Enable_Dazzle_Rendering( dazzles );
+}
+
+/*
 **
 */
 void CombatManager::Render()
@@ -947,15 +1030,15 @@ void CombatManager::Render()
 			// scene renders: the first-person weapon is drawn with its own camera inside it.
 			MainCamera->Apply();
 			DX8Wrapper::Set_World_Camera_From_Current();
+			// The sun light's vector is the direction its light travels; shadows need the way to the sun.
+			Vector3 sun;
+			COMBAT_SCENE->Get_Sun_Light_Vector(&sun);
+			sun = -sun;
+			const bool has_sun = COMBAT_SCENE->Is_Sun_Light_Enabled() && sun.Length2() > 1e-6f;
+			if (has_sun) {
+				sun.Normalize();
+			}
 			{
-				// The sun light's vector is the direction its light travels; shadows need the way to the sun.
-				Vector3 sun;
-				COMBAT_SCENE->Get_Sun_Light_Vector(&sun);
-				sun = -sun;
-				const bool has_sun = COMBAT_SCENE->Is_Sun_Light_Enabled() && sun.Length2() > 1e-6f;
-				if (has_sun) {
-					sun.Normalize();
-				}
 				DX8Wrapper::Set_Sun_Light(has_sun ? &sun : nullptr);
 				LightClass *sun_light = COMBAT_SCENE->Get_Sun_Light();
 				Vector3 sun_color;
@@ -988,17 +1071,8 @@ void CombatManager::Render()
 			WW3D::Render(COMBAT_SCENE, MainCamera);
 			DX8MeshRendererClass::Set_View_Model( nullptr );
 
-			// The player's own body is hidden in first person: ray traced effects still get it, for its shadow.
-			SoldierGameObj * star = COMBAT_STAR;
-			if ( DX8Wrapper::Has_Ray_Traced_Shadows() && star != nullptr && star->Peek_Model() != nullptr && star->Get_Vehicle() == nullptr &&
-				 star->Peek_Model()->Is_Hidden() && !star->Is_Stealthed() &&
-				 ( CombatMode == COMBAT_MODE_FIRST_PERSON || CombatMode == COMBAT_MODE_SNIPING ) ) {
-				RenderInfoClass rinfo( *MainCamera );
-				star->Peek_Model()->Set_Hidden( false );
-				DX8Wrapper::Set_Trace_Mode( RhiTraceMode::SHADOW_ONLY );
-				WW3D::Render( *star->Peek_Model(), rinfo );
-				DX8Wrapper::Set_Trace_Mode( RhiTraceMode::NORMAL );
-				star->Peek_Model()->Set_Hidden( true );
+			if ( DX8Wrapper::Has_Ray_Traced_Shadows() ) {
+				Render_Shadow_Only_Units( has_sun ? &sun : nullptr );
 			}
 		}
 

@@ -332,6 +332,9 @@ private:
 	static	bool	AutosaveRequested;
 
 	static	void	Set_Combat_Mode( int mode );
+
+	// Units the main camera does not draw this frame but that cast ray traced shadows (unit_shadow_reach.h).
+	static	void	Render_Shadow_Only_Units( const Vector3 * to_sun );
 	static	void	Update_Combat_Mode( void );
 
 	/*

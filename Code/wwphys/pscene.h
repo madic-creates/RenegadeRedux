@@ -956,6 +956,8 @@ public:
 
 	void							Set_Update_Only_Visible_Objects(bool b) { UpdateOnlyVisibleObjects=b; }
 	bool							Get_Update_Only_Visible_Objects() { return UpdateOnlyVisibleObjects; }
+	// Counts the renders of the scene; the dynamic objects the last one drew carry it (PhysClass::Get_Last_Render_Frame).
+	unsigned						Get_Render_Number() const { return RenderNumber; }
 
 	/*
 	** Scene Class methods.  These should *only* be used when absolutely necessary since
@@ -1275,6 +1277,7 @@ protected:
 
 	bool							UpdateOnlyVisibleObjects;
 	unsigned						CurrentFrameNumber;
+	unsigned						RenderNumber;
 
 private:
 
