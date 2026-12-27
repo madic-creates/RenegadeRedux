@@ -2343,17 +2343,20 @@ const float *Device::Get_Welded_Normals(const Buffer &buffer, unsigned stride, s
 	cache.Id = buffer.Id;
 	cache.Version = buffer.Version;
 	cache.Stride = stride;
-	if (cache.Groups.size() > 64) {
-		cache.Groups.clear();
-	}
 	cache.First = range.First;
 	cache.Count = range.Count;
 	cache.Normals.resize(std::max<size_t>(range.Count, 1) * 4);
-	Weld_Normals(buffer.Data.data() + range.First * stride, range.Count, stride, cache.Normals.data(), WeldWork, range_on ? &cache.Groups[range.Count] : nullptr);
-	// Forget buffers not drawn for a while (their memory, and addresses that may be reused).
+	Weld_Normals(buffer.Data.data() + range.First * stride, range.Count, stride, cache.Normals.data(), WeldWork, range_on ? &Use_Weld_Groups(cache.Groups, range.Count, uint32_t(FrameNumber)) : nullptr);
+	// Forget buffers not drawn for a while (their memory, and addresses that may be reused), and groupings of vertex
+	// counts not welded for a while (the shared skin buffer is drawn every frame, its lock counts keep changing).
 	if ((FrameNumber & 255) == 0) {
 		for (auto it = Welds.begin(); it != Welds.end();) {
-			it = (uint32_t(FrameNumber) - it->second.LastFrame > 600 && &it->second != &cache) ? Welds.erase(it) : std::next(it);
+			if (uint32_t(FrameNumber) - it->second.LastFrame > 600 && &it->second != &cache) {
+				it = Welds.erase(it);
+			} else {
+				Prune_Weld_Groups(it->second.Groups, uint32_t(FrameNumber), WELD_GROUPS_KEPT_FRAMES);
+				++it;
+			}
 		}
 	}
 	if (Perf_Log_On()) {

@@ -106,6 +106,21 @@ int main()
 	// Another vertex count: rebuilt.
 	Expect(!vkrhi::Weld_Normals(moved.data(), 6, STRIDE, kept.data(), scratch, &groups), "other count rebuilds the grouping");
 
+	// Groupings kept per welded vertex count stay bounded (the shared skin buffer is drawn every frame, its lock counts
+	// change with the characters in view): those not used for a while are dropped, the ones in use survive.
+	vkrhi::KeptWeldGroupsByCount by_count;
+	for (size_t c = 1; c <= 100; ++c) {
+		vkrhi::Use_Weld_Groups(by_count, c, uint32_t(c)).Count = c;	// one new count per frame
+	}
+	vkrhi::Use_Weld_Groups(by_count, 7, 100);						// a count that repeats
+	Expect(by_count.size() <= vkrhi::WELD_GROUPS_KEPT_MAX, "kept groupings capped");
+	Expect(by_count.count(100) == 1 && by_count.count(7) == 1, "groupings in use survive the cap");
+	Expect(by_count[100].Groups.Count == 100, "surviving grouping kept its contents");
+	vkrhi::Prune_Weld_Groups(by_count, 100 + vkrhi::WELD_GROUPS_KEPT_FRAMES, vkrhi::WELD_GROUPS_KEPT_FRAMES);
+	Expect(by_count.size() == 2, "recent groupings survive the sweep");
+	vkrhi::Prune_Weld_Groups(by_count, 101 + vkrhi::WELD_GROUPS_KEPT_FRAMES, vkrhi::WELD_GROUPS_KEPT_FRAMES);
+	Expect(by_count.empty(), "groupings unused for a while are dropped");
+
 	// Degenerate normals: weight 0, zero normal.
 	std::vector<uint8_t> zero(2 * STRIDE, 0);
 	std::vector<float> out(2 * 4, 9.0f);

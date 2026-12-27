@@ -35,6 +35,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <unordered_map>
 #include <vector>
 
 namespace vkrhi {
@@ -187,6 +188,41 @@ inline bool Weld_Normals(const uint8_t *data, size_t count, unsigned stride, flo
 		o[3] = t * t * (3.0f - 2.0f * t);
 	}
 	return reused;
+}
+
+// The groupings kept for one buffer, by welded vertex count (the skins' locks move around the shared buffer, their
+// counts repeat each frame while the same skins are visible). The count changes with every set of characters in view
+// and every skin LOD switch, so the map is bounded: an entry not used for WELD_GROUPS_KEPT_FRAMES frames is dropped by
+// Prune_Weld_Groups, and a new entry beyond WELD_GROUPS_KEPT_MAX first drops all not used this frame or the last.
+struct KeptWeldGroups
+{
+	WeldGroups Groups;
+	uint32_t LastFrame = 0;
+};
+using KeptWeldGroupsByCount = std::unordered_map<size_t, KeptWeldGroups>;
+constexpr size_t WELD_GROUPS_KEPT_MAX = 16;
+constexpr uint32_t WELD_GROUPS_KEPT_FRAMES = 256;
+
+// Drops the groupings last used more than max_age frames before frame.
+inline void Prune_Weld_Groups(KeptWeldGroupsByCount &kept, uint32_t frame, uint32_t max_age)
+{
+	for (auto it = kept.begin(); it != kept.end();) {
+		it = (frame - it->second.LastFrame > max_age) ? kept.erase(it) : std::next(it);
+	}
+}
+
+// The grouping kept for count vertices (a new, empty one if none), marked used in frame.
+inline WeldGroups &Use_Weld_Groups(KeptWeldGroupsByCount &kept, size_t count, uint32_t frame)
+{
+	if (kept.size() >= WELD_GROUPS_KEPT_MAX && kept.find(count) == kept.end()) {
+		Prune_Weld_Groups(kept, frame, 1);
+		if (kept.size() >= WELD_GROUPS_KEPT_MAX) {
+			kept.clear();	// that many counts in two frames: not skins repeating, nothing worth keeping
+		}
+	}
+	KeptWeldGroups &entry = kept[count];
+	entry.LastFrame = frame;
+	return entry.Groups;
 }
 
 } // namespace vkrhi
