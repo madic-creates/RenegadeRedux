@@ -31,7 +31,7 @@ def chunk(typ, body, sub=False):
     return struct.pack('<II', typ, len(body) | (0x80000000 if sub else 0)) + body
 
 
-def mesh_bytes(name, pos, nrm, tris, uv=None, attr=0, dcg=None, per_tri_tex=False):
+def mesh_bytes(name, pos, nrm, tris, uv=None, attr=0, dcg=None, per_tri_tex=False, bones=None, container='BOX'):
     """A W3D mesh chunk as the exporter writes it: header, vertices, normals, triangles, shade indices,
     material info, one vertex material, one shader, one texture, one pass with one texture stage."""
     pos = np.asarray(pos, np.float32)
@@ -40,7 +40,7 @@ def mesh_bytes(name, pos, nrm, tris, uv=None, attr=0, dcg=None, per_tri_tex=Fals
     hdr = bytearray(116)
     struct.pack_into('<II', hdr, 0, 0x40002, attr)
     hdr[8:24] = name.encode().ljust(16, b'\0')
-    hdr[24:40] = b'BOX'.ljust(16, b'\0')
+    hdr[24:40] = container.encode().ljust(16, b'\0')
     struct.pack_into('<IIIII', hdr, 40, len(tris), len(pos), 1, 0, 0)
     lo, hi = pos.min(0), pos.max(0)
     struct.pack_into('<3f3f3ff', hdr, 76, *lo, *hi, *((lo + hi) / 2), float(np.linalg.norm(hi - lo) / 2))
@@ -60,7 +60,10 @@ def mesh_bytes(name, pos, nrm, tris, uv=None, attr=0, dcg=None, per_tri_tex=Fals
     if dcg is not None:
         mpass += chunk(0x3B, np.asarray(dcg, np.uint8).tobytes())
     mpass += chunk(0x48, stage, True)
-    body = (chunk(0x1F, bytes(hdr)) + chunk(0x02, pos.tobytes()) + chunk(0x03, nrm.tobytes())
+    infl = b''
+    if bones is not None:      # W3dVertInfStruct: uint16 bone, 6 bytes pad
+        infl = chunk(0x0E, b''.join(struct.pack('<H6x', b) for b in bones))
+    body = (chunk(0x1F, bytes(hdr)) + chunk(0x02, pos.tobytes()) + chunk(0x03, nrm.tobytes()) + infl
             + chunk(0x20, tri.tobytes()) + chunk(0x22, np.arange(len(pos), dtype='<u4').tobytes())
             + chunk(0x28, struct.pack('<IIII', 1, 1, 1, 2 if per_tri_tex else 1))
             + chunk(0x2A, vm, True) + chunk(0x29, bytes(16))
@@ -101,6 +104,71 @@ def cube(shared_normals=True):
         nrm.extend([fn / np.linalg.norm(fn)] * 4)
         tris.extend([(k, k + 1, k + 2), (k, k + 2, k + 3)])
     return np.array(pos), np.array(nrm), np.array(tris)
+
+
+def quat(axis, deg):
+    axis = np.asarray(axis, float) / np.linalg.norm(axis)
+    h = np.radians(deg) / 2
+    return np.append(axis * np.sin(h), np.cos(h))          # x, y, z, w as W3dQuaternionStruct
+
+
+def rot(q):
+    x, y, z, w = q
+    return np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+                     [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+                     [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
+
+
+def hierarchy(name, pivots):
+    """W3D hierarchy chunk; pivots: (name, parent index or -1, translation, quaternion) in file order."""
+    hdr = struct.pack('<I16sI3f', (4 << 16) | 1, name.encode(), len(pivots), 0, 0, 0)
+    body = b''.join(struct.pack('<16sI3f3f4f', n.encode(), p & 0xFFFFFFFF, *t, 0, 0, 0, *q) for n, p, t, q in pivots)
+    return chunk(0x100, chunk(0x101, hdr) + chunk(0x102, body), True)
+
+
+def folded_plate(fold_deg, n=3):
+    """Two flat n x n vertex grids sharing one row (the fold), bent by fold_deg, one vertex per position with an
+    averaged normal (the exporter's single smoothing group): like an angular armour plate."""
+    a = np.radians(fold_deg)
+    pos, idx = [], {}
+    for side in (0, 1):
+        for i in range(n):
+            for j in range(n):
+                if side == 1 and i == 0:
+                    idx[1, i, j] = idx[0, 0, j]
+                    continue
+                d = i / (n - 1)
+                p = [d, j / (n - 1), 0.0] if side == 0 else [-d * np.cos(a), j / (n - 1), d * np.sin(a)]
+                idx[side, i, j] = len(pos)
+                pos.append(p)
+    tris = []
+    for side in (0, 1):
+        for i in range(n - 1):
+            for j in range(n - 1):
+                q = [idx[side, i, j], idx[side, i + 1, j], idx[side, i + 1, j + 1], idx[side, i, j + 1]]
+                t = [(q[0], q[1], q[2]), (q[0], q[2], q[3])]
+                if side == 1:
+                    t = [(x, z, y) for x, y, z in t]
+                tris.extend(t)
+    pos, tris = np.array(pos), np.array(tris)
+    fn = np.cross(pos[tris[:, 1]] - pos[tris[:, 0]], pos[tris[:, 2]] - pos[tris[:, 0]])
+    nrm = np.zeros_like(pos)
+    for k in range(3):
+        np.add.at(nrm, tris[:, k], fn)
+    return pos, nrm / np.linalg.norm(nrm, axis=1, keepdims=True), tris
+
+
+def cylinder(sides, rings=3):
+    """Open prism with `sides` faces around and smooth normals (a tyre tread)."""
+    ang = 2 * np.pi * np.arange(sides) / sides
+    pos = np.array([[np.cos(t), np.sin(t), z] for z in np.linspace(0, 1, rings) for t in ang])
+    tris = []
+    for r in range(rings - 1):
+        for s in range(sides):
+            a, b = r * sides + s, r * sides + (s + 1) % sides
+            tris += [(a, b, b + sides), (a, b + sides, a + sides)]
+    nrm = pos * [1, 1, 0]
+    return pos, nrm / np.linalg.norm(nrm, axis=1, keepdims=True), np.array(tris)
 
 
 def read_mesh(sp, raw):
@@ -192,10 +260,10 @@ class SubdivProbeTests(unittest.TestCase):
         self.assertIn("collision", info["COLL"]["skipped"])
         self.assertEqual(info["COLL"]["tris_out"], info["COLL"]["tris_in"])
 
-    def hlod(self, names, bones):
+    def hlod(self, names, bones, htree='BOX'):
         sub = b''.join(chunk(0x704, struct.pack('<I', b) + n.encode().ljust(32, b'\0')) for n, b in zip(names, bones))
         arr = chunk(0x703, struct.pack('<If', len(names), 0.0)) + sub
-        hdr = struct.pack('<II', 0x10000, 1) + b'BOX'.ljust(16, b'\0') + b'BOX'.ljust(16, b'\0')
+        hdr = struct.pack('<II', 0x10000, 1) + b'BOX'.ljust(16, b'\0') + htree.encode().ljust(16, b'\0')
         return chunk(0x700, chunk(0x701, hdr) + chunk(0x702, arr, True), True)
 
     def test_split_collision_keeps_collision_mesh_and_adds_render_copy(self):
@@ -235,16 +303,107 @@ class SubdivProbeTests(unittest.TestCase):
         self.assertEqual(out, raw)
         self.assertIn("collision", info["HULL"]["skipped"])
 
-    def test_skinned_and_capped_meshes_skipped(self):
+    def test_capped_meshes_skipped(self):
         pos, nrm, tris = octahedron()
-        raw = mesh_bytes("SKIN", pos, nrm, tris, attr=0x20000)
-        out, info = self.run_file(raw, levels=1, crease_deg=35)
-        self.assertEqual(out, raw)
-        self.assertIn("skin", info["SKIN"]["skipped"])
         raw = mesh_bytes("BIG", pos, nrm, tris)
         out, info = self.run_file(raw, levels=2, crease_deg=35, max_tris=100)
         self.assertEqual(out, raw)
         self.assertIn("cap", info["BIG"]["skipped"])
+
+    def test_lone_fold_kept_hard(self):
+        # An armour plate folded by 25 degrees (under the 35 degree crease limit, one smoothing group): the fold
+        # has flat plates on both sides, so it stays a crease and every vertex stays on one of the two planes.
+        pos, nrm, tris = folded_plate(25)
+        raw = mesh_bytes("PLATE", pos, nrm, tris)
+        a = np.radians(25)
+
+        def off_planes(m):
+            p = m["pos"]
+            d0 = np.abs(p[:, 2])
+            d1 = np.abs(p @ np.array([np.sin(a), 0, np.cos(a)]))
+            return np.minimum(d0, d1).max()
+        for levels in (1, 2):
+            m = read_mesh(self.sp, self.run_file(raw, levels=levels, crease_deg=35)[0])
+            self.assertEqual(len(m["tris"]), len(tris) * 4 ** levels)
+            self.assertLess(off_planes(m), 1e-5, "the fold melted")
+        # Without the fold rule (ratio 0, the first probe's behaviour) the fold is rounded.
+        m = read_mesh(self.sp, self.run_file(raw, levels=1, crease_deg=35, fold_ratio=0)[0])
+        self.assertGreater(off_planes(m), 1e-3)
+
+    def test_ring_of_bends_rounds(self):
+        # An 11-sided tyre tread (bends of 32.7 degrees, every strip bent on both sides) still rounds.
+        pos, nrm, tris = cylinder(11)
+        raw = mesh_bytes("TYRE", pos, nrm, tris)
+
+        def spread(m):
+            p = m["pos"]
+            cen = p[m["tris"]].mean(1)
+            r = np.linalg.norm(np.vstack([p, cen])[:, :2], axis=1)
+            return r.max() / r.min()
+        before = spread(read_mesh(self.sp, raw))
+        m = read_mesh(self.sp, self.run_file(raw, levels=2, crease_deg=35)[0])
+        self.assertLess(spread(m) - 1, (before - 1) / 2)
+
+    def skin_file(self, with_hierarchy=True):
+        """Octahedron skinned to two bones; positions and normals stored in each vertex's bone space."""
+        pos, nrm, tris = octahedron()
+        q1, q2 = quat([0, 0, 1], 90), quat([1, 1, 0], 40)
+        t1, t2 = np.array([0, 0, 5.0]), np.array([1.0, -2, 0])
+        # The root's own transform is not used by the engine (the object's transform takes its place).
+        pivots = [("ROOTTRANSFORM", -1, [3, 3, 3], quat([0, 1, 0], 30)), ("B1", 0, t1, q1), ("B2", 1, t2, q2)]
+        w1 = (rot(q1), t1)
+        w2 = (rot(q1) @ rot(q2), rot(q1) @ t2 + t1)
+        world = {1: w1, 2: w2}
+        bones = np.where(pos[:, 0] > 0, 2, 1)
+        lp = np.array([world[b][0].T @ (p - world[b][1]) for p, b in zip(pos, bones)])
+        ln = np.array([world[b][0].T @ n for n, b in zip(nrm, bones)])
+        raw = mesh_bytes("SKIN", lp, ln, tris, attr=0x20000, bones=bones)
+        if with_hierarchy:
+            raw = hierarchy("SKEL", pivots) + raw + self.hlod(["BOX.SKIN"], [0], htree="SKEL")
+        return raw, world, (pos, nrm, tris)
+
+    def test_skinned_mesh_subdivided_in_bind_pose(self):
+        raw, world, (pos, nrm, tris) = self.skin_file()
+        out, info = self.run_file(raw, levels=1, crease_deg=80)
+        self.assertIsNone(info["SKIN"]["skipped"])
+        meshes = [out[o:o + 8 + s] for t, o, s in self.sp.chunks(out) if t == 0]
+        self.assertEqual(len(meshes), 1)
+        (root,) = self.sp.parse(meshes[0])
+        infl = next(n for n in root.kids if n.typ == 0x0E).data
+        m = self.sp.read_mesh(meshes[0])
+        self.assertEqual(len(infl), 8 * len(m["pos"]))
+        bones = np.frombuffer(infl, '<u2').reshape(-1, 4)[:, 0]
+        self.assertTrue(set(bones.tolist()) <= {1, 2})
+        self.assertTrue((np.frombuffer(infl, np.uint8).reshape(-1, 8)[:, 2:] == 0).all())
+        self.assertEqual(bones[:6].tolist(), np.where(pos[:, 0] > 0, 2, 1).tolist())
+        # In the bind pose the result is the rigid octahedron subdivided the same way.
+        model = np.array([world[b][0] @ p + world[b][1] for p, b in zip(m["pos"], bones)])
+        mn = np.array([world[b][0] @ n for n, b in zip(m["nrm"], bones)])
+        ref = read_mesh(self.sp, self.run_file(mesh_bytes("R", pos, nrm, tris), levels=1, crease_deg=80)[0])
+        np.testing.assert_allclose(model, ref["pos"], atol=1e-5)
+        np.testing.assert_allclose(mn, ref["nrm"], atol=1e-4)
+        np.testing.assert_array_equal(m["tris"], ref["tris"])
+
+    def test_main_finds_hierarchy_in_other_file(self):
+        # Characters keep their hierarchy in a file of its own; main reads it from any file it was given.
+        raw, _, _ = self.skin_file()
+        skel = next(raw[o:o + 8 + s] for t, o, s in self.sp.chunks(raw) if t == 0x100)
+        mesh = raw[len(skel):]
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "skel.w3d").write_bytes(skel)
+            (Path(tmp) / "char.w3d").write_bytes(mesh)
+            out = Path(tmp) / "out"
+            self.assertEqual(self.sp.main(["--files", str(Path(tmp) / "skel.w3d"), str(Path(tmp) / "char.w3d"),
+                                           "--out", str(out)]), 0)
+            rep = json.loads((out / "report.json").read_text())
+            self.assertIsNone(rep["meshes"]["char.w3d/SKIN"]["skipped"])
+            self.assertEqual(rep["fold_ratio"], 0.5)
+
+    def test_skinned_mesh_without_hierarchy_skipped(self):
+        raw, _, _ = self.skin_file(with_hierarchy=False)
+        out, info = self.run_file(raw, levels=1, crease_deg=35)
+        self.assertEqual(out, raw)
+        self.assertIn("hierarchy", info["SKIN"]["skipped"])
 
     def test_uv_seam_kept(self):
         # Two triangles sharing the edge (0,0,0)-(1,0,0) in space, each with its own vertices and UV island.

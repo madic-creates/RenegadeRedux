@@ -1064,6 +1064,23 @@ Can offline subdivision on the player's PC (spec `docs/specs/visual-geometry.md`
 - Not checked: a drive and collision play run with the staged vehicles (the bench above already runs at 20 fps or less, so it would not show normal handling); LOD switch popping; RT shadow and AO errors on the copies.
 - Copies: `~/renegade-captures/td-f9ded7/subdiv/` (`before/`, `full_loop_l2/`, `normal_l2/`, `pn/`, `terrain_split_broken/`, `rendiff/`, `bench/`, `report/` with the probe's `report.json` files).
 
+**Lone folds and skins (2026-12-27).** Two gaps of the first probe closed in the script (same exe `renegade_td-0ece2d.exe` and reference settings, level 2 normal-only with `--split-collision`, run `td-eeede5_fold_l2`):
+
+- Angular armour: the medium tank's cupola (turret) has folds of 25-33 degrees inside one smoothing group, the Humvee's tyre tread bends by 32.7 degrees: the angle cannot tell them apart. What does is the neighbourhood: a tread strip bends the same way on both of its sides, a turret plate has one fold and otherwise hard creases or nearly flat edges. `lone_folds` joins faces over edges bent less than 1 degree into plates and keeps a soft edge (1 degree up to `--crease-deg`) as a crease unless both plates have another soft edge bent at least `--fold-ratio` (0.5) times as much; it runs once on the input mesh and the halves of a kept fold stay creases at every level. On the five `geo_vehicles` models: tyres of LOD 0 and 1 keep no fold (they round as before), the medium tank cupola keeps 10 of its 16 soft edges, Humvee chassis 44 of 81, Mammoth chassis 59 of 139. `--fold-ratio 0` gives the first probe's result.
+- Skins (treads, suspension, gun belts): the engine stores a skin vertex in the space of its one bone (`MeshModelClass::get_deformed_vertices`, `W3dVertInfStruct`), so the script moves the vertices into model space with the bind pose of the hierarchy (from the same file, or the file the HLOD names, e.g. characters' `s_a_human`), subdivides there and moves every vertex back into its bone's space; a new vertex takes the bone of one end of its edge (one bone per vertex is all the engine can do, so influences are carried, not blended). Skins with weighted influences (BFME / TT layouts) or without a hierarchy are skipped. All 53 skins of the five models are now subdivided; of the character files (`c_*.w3d`) 726 meshes, 4 skipped for a missing hierarchy.
+
+| `geo_vehicles` view | vs before (`td-e63a1b_before2`): mean err / > 8/255 | vs first probe level 2 (`td-e63a1b_subdiv_n`) |
+|---|---:|---:|
+| medtnk turret | 0.83 / 2.7 % | 1.76 / 4.9 % |
+| humvee wheels | 2.51 / 8.2 % | 0.41 / 0.8 % |
+| mammoth | 1.85 / 5.7 % | 0.47 / 1.1 % |
+| apc | 0.37 / 1.0 % | 0.13 / 0.2 % |
+
+- Side-by-sides (`sidebyside/*_before_oldl2_fold.png`: before, first probe, now): the turret front's plates and the Mammoth's pod edges stay as angular as before, the Humvee and buggy tyres are as round as in the first probe. The treads under the pods show no gaps or torn faces in the bind pose of these views.
+- Generation for all 449 vehicle and prop files with `--split-collision`: 3477 meshes (205 more, the skins), 3.3 s / 6.8 s and 51 / 141 MB for level 1 / 2 (first probe 2.2 / 4.8 s, 49 / 135 MB).
+- Not measured: frame cost of the subdivided skins (16 times the triangles in the per-frame skin deformation and RT skin BLAS refits), and treads in motion (a new vertex on an edge between two bones moves rigidly with one of them).
+- Copies: `~/renegade-captures/td-eeede5/` (`before/`, `after/` with the probe's `report_l2.json`, `rendiff/`, `sidebyside/`).
+
 ## Geometry probe: scatter (2026-12-27)
 
 Phase 3 candidate 3, procedural rocks and rubble (`OPENW3D_GEO_SCATTER=1`, `docs/RHI_DESIGN.md` "Geometry probe: scatter"). Cross build of branch `td/td-ad2a66`, same machine and reference settings as the geometry baseline above, density default (4 per square metre on rock ground), `OPENW3D_GEO_SCATTER_LOG=1`. Benches 60 s, RT on; "off" rows are the same exe with `OPENW3D_GEO_SCATTER=0`. The dense place is the `geo_isl_gdi_wall_foot` view (GDI building wall foot on Islands, rubble band in view).

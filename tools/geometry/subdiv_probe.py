@@ -13,7 +13,9 @@ Per level each triangle becomes four (Loop subdivision):
   - positions are smoothed on the mesh welded by position, so vertices the exporter split at UV seams or
     smoothing groups get the same new position (no cracks);
   - sharp creases (edge midpoint, corner or crease-curve vertex rules) at edges whose dihedral angle exceeds
-    --crease-deg, at authored normal splits (smoothing groups), at open and non-manifold edges;
+    --crease-deg, at authored normal splits (smoothing groups), at open and non-manifold edges, and at lone folds
+    between flat plates (angular armour; lone_folds, --fold-ratio), found once on the input mesh and kept through
+    every level;
   - per-vertex arrays (UVs of every stage, vertex colours DCG/DIG/SCG) are interpolated on the unwelded mesh, so
     UV seams stay boundaries; per-vertex ids take an endpoint's id; per-triangle arrays (surface type, shader and
     texture ids) are carried to the four children;
@@ -21,8 +23,9 @@ Per level each triangle becomes four (Loop subdivision):
     classic Loop);
   - normals are recomputed, smooth inside each smoothing group.
 Skipped meshes (reason in report.json, bytes left unchanged): any collision flag in the mesh header (collision and
-hit tests stay as they are; with --split-collision such a mesh is kept hidden and gets a render-only copy instead), skinned meshes (their vertex influences would need interpolation: a follow-up),
-non-normal geometry types (camera aligned, boxes), chunks this probe does not understand, and meshes whose
+hit tests stay as they are; with --split-collision such a mesh is kept hidden and gets a render-only copy instead),
+skins whose hierarchy is not found or that use weighted influences (skins are subdivided in the bind pose; each
+new vertex follows the bone of one end of its edge), non-normal geometry types (camera aligned, boxes), chunks this probe does not understand, and meshes whose
 triangle count would exceed --max-tris. A file in which no mesh changed is not written.
 """
 import argparse
@@ -100,6 +103,7 @@ MATINFO, SHADERS, VMATS, TEXTURES, PASS, PS2_SHADERS, AABTREE = 0x28, 0x29, 0x2A
 VMAT_IDS, SHADER_IDS, DCG, DIG, SCG, STAGE, TEX_IDS, TEXCOORDS = 0x39, 0x3A, 0x3B, 0x3C, 0x3E, 0x48, 0x49, 0x4A
 MESH_KEEP = {USER_TEXT, MATINFO, SHADERS, VMATS, TEXTURES, PS2_SHADERS}
 FLAG_COLLISION_MASK = 0x00000FF0
+VERTEX_CHANNEL_SMOOTHSKIN, VERTEX_CHANNEL_SUPERSMOOTHSKIN = 0x80, 0x100
 FLAG_GEOMETRY_MASK = 0x00FF0000
 GEOMETRY_SKIN = 0x00020000
 TRI_DTYPE = np.dtype([('v', '<u4', 3), ('a', '<u4'), ('n', '<f4', 3), ('d', '<f4')])
@@ -171,31 +175,24 @@ def _face_normals(pos, tris):
     return np.cross(pos[tris[:, 1]] - pos[tris[:, 0]], pos[tris[:, 2]] - pos[tris[:, 0]])
 
 
-def subdivide(pos, nrm, tris, crease_deg, vert_avg=(), vert_first=(), normal_only=True):
-    """One Loop level. normal_only: a vertex only moves along its surface normal (the welded vertex's area-weighted
-    face normal; an edge point along the mean of its ends'), so flat regions keep their vertices exactly where the
-    texture maps them and only curved parts round; full Loop also slides vertices along the surface while UVs are
-    interpolated linearly, which makes textures swim on coarse meshes. pos/nrm (n,3), tris (t,3); vert_avg / vert_first: per-vertex arrays (first axis n) that are
-    averaged / take an endpoint's value at new edge vertices. Returns pos, nrm, tris, vert_avg, vert_first of the
-    result; child triangles 4i..4i+3 belong to triangle i."""
-    n, t = len(pos), len(tris)
+def _edges(pos, nrm, tris, crease_deg):
+    """Welded edge topology of a mesh and its creases: not exactly two faces, a dihedral angle above the limit,
+    or the two faces use different normals at the edge's ends (an authored smoothing-group split).
+
+    Tri-edge rows: edge j of triangle i runs tris[i,j] -> tris[i,(j+1)%3], opposite corner tris[i,(j+2)%3];
+    wid maps a row to its welded edge, r1/r2 are the two rows of the welded edges in `two`."""
     pid = _weld(pos)
     nrm = _canonical_normals(nrm, pid)
-    P = np.zeros((pid.max() + 1, 3))
-    P[pid] = pos
-    # Tri-edge rows: edge j of triangle i runs tris[i,j] -> tris[i,(j+1)%3], opposite corner tris[i,(j+2)%3].
     a = tris.reshape(-1)
     b = tris[:, [1, 2, 0]].reshape(-1)
     c = tris[:, [2, 0, 1]].reshape(-1)
-    face = np.repeat(np.arange(t), 3)
+    face = np.repeat(np.arange(len(tris)), 3)
     wa, wb = pid[a], pid[b]
     wkey = np.stack([np.minimum(wa, wb), np.maximum(wa, wb)], 1)
     wedges, wid = np.unique(wkey, axis=0, return_inverse=True)
     wid = wid.reshape(-1)
     ne = len(wedges)
     count = np.bincount(wid, minlength=ne)
-    # Crease: not exactly two faces, a dihedral angle above the limit, or the two faces use different normals
-    # at the edge's ends (an authored smoothing-group split).
     crease = count != 2
     fn = _face_normals(pos, tris)
     fn_unit = fn / np.maximum(np.linalg.norm(fn, axis=1, keepdims=True), 1e-30)
@@ -203,14 +200,90 @@ def subdivide(pos, nrm, tris, crease_deg, vert_avg=(), vert_first=(), normal_onl
     two = np.where(count == 2)[0]
     start = np.concatenate([[0], np.cumsum(count)[:-1]])
     r1, r2 = order[start[two]], order[start[two] + 1]
-    cos_lim = np.cos(np.radians(crease_deg))
-    dihedral = (fn_unit[face[r1]] * fn_unit[face[r2]]).sum(1) < cos_lim
+    cosang = np.clip((fn_unit[face[r1]] * fn_unit[face[r2]]).sum(1), -1, 1)
+    angle = np.full(ne, np.nan)
+    angle[two] = np.degrees(np.arccos(cosang))
+    dihedral = cosang < np.cos(np.radians(crease_deg))
     # Match the ends: row r2 may run the edge the other way round.
     same_dir = pid[a[r1]] == pid[a[r2]]
     r2_at_a = np.where(same_dir, a[r2], b[r2])
     r2_at_b = np.where(same_dir, b[r2], a[r2])
     split = (np.any(nrm[a[r1]] != nrm[r2_at_a], 1)) | (np.any(nrm[b[r1]] != nrm[r2_at_b], 1))
     crease[two] = dihedral | split
+    return dict(pid=pid, nrm=nrm, a=a, b=b, c=c, face=face, wedges=wedges, wid=wid, crease=crease, fn=fn,
+                two=two, r1=r1, r2=r2, angle=angle)
+
+
+def lone_folds(pos, nrm, tris, crease_deg, ratio=0.5, flat_deg=1.0):
+    """Edges bent less than crease_deg that are folds between flat plates (angular armour), not facets of a
+    round surface; returned as (k,2) vertex index pairs, to be kept as creases.
+
+    Faces joined by edges bent under flat_deg form plates. A soft edge (bent between flat_deg and the crease
+    limit, same smoothing group) between plates P and Q is a facet of a round surface when both P and Q have
+    another soft edge, to a plate other than Q resp. P, bent at least ratio times as much: a tyre tread strip
+    bends the same way on both sides, a sphere's triangle on all three. A turret front's cheek plate has the
+    fold to the front plate and otherwise only hard creases or nearly flat edges, so that fold stays hard.
+    ratio <= 0 turns the rule off."""
+    if ratio <= 0 or len(tris) == 0:
+        return np.zeros((0, 2), np.int64)
+    e = _edges(pos, nrm, tris, crease_deg)
+    two, r1, r2, face, ang = e["two"], e["r1"], e["r2"], e["face"], e["angle"]
+    soft_two = ~e["crease"][two]
+    f1, f2 = face[r1], face[r2]
+    # Plates: union-find over the faces through flat edges.
+    parent = np.arange(len(tris))
+
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+    flat = soft_two & (ang[two] < flat_deg)
+    for x, y in zip(f1[flat], f2[flat]):
+        rx, ry = find(x), find(y)
+        if rx != ry:
+            parent[rx] = ry
+    plate = np.array([find(x) for x in range(len(tris))])
+    bent = np.where(soft_two & ~flat)[0]          # indices into two
+    p1, p2 = plate[f1[bent]], plate[f2[bent]]
+    by_plate = {}
+    for k, x, y in zip(bent, p1, p2):
+        by_plate.setdefault(x, []).append((y, ang[two[k]]))
+        by_plate.setdefault(y, []).append((x, ang[two[k]]))
+
+    def supported(p, q, a):
+        return any(o != q and o != p and oa >= ratio * a for o, oa in by_plate[p])
+    out = []
+    for k, x, y in zip(bent, p1, p2):
+        if x == y:
+            continue
+        a = ang[two[k]]
+        if not (supported(x, y, a) and supported(y, x, a)):
+            out.append((e["a"][r1[k]], e["b"][r1[k]]))
+    return np.array(out, np.int64).reshape(-1, 2)
+
+
+def subdivide(pos, nrm, tris, crease_deg, vert_avg=(), vert_first=(), normal_only=True, hard=None):
+    """One Loop level. normal_only: a vertex only moves along its surface normal (the welded vertex's area-weighted
+    face normal; an edge point along the mean of its ends'), so flat regions keep their vertices exactly where the
+    texture maps them and only curved parts round; full Loop also slides vertices along the surface while UVs are
+    interpolated linearly, which makes textures swim on coarse meshes. pos/nrm (n,3), tris (t,3); vert_avg / vert_first: per-vertex arrays (first axis n) that are
+    averaged / take an endpoint's value at new edge vertices; hard: (k,2) vertex pairs of edges that are creases
+    in any case (lone_folds). Returns pos, nrm, tris, vert_avg, vert_first, hard of the result (hard: the halves
+    of the input's hard edges); child triangles 4i..4i+3 belong to triangle i."""
+    n, t = len(pos), len(tris)
+    e = _edges(pos, nrm, tris, crease_deg)
+    pid, nrm, a, b, c = e["pid"], e["nrm"], e["a"], e["b"], e["c"]
+    wedges, wid, crease, fn = e["wedges"], e["wid"], e["crease"], e["fn"]
+    ne = len(wedges)
+    P = np.zeros((pid.max() + 1, 3))
+    P[pid] = pos
+    is_hard = np.zeros(ne, bool)
+    if hard is not None and len(hard):
+        hk = np.stack([np.minimum(pid[hard[:, 0]], pid[hard[:, 1]]), np.maximum(pid[hard[:, 0]], pid[hard[:, 1]])], 1)
+        code = wedges[:, 0] * (len(P) + 1) + wedges[:, 1]
+        is_hard = np.isin(code, hk[:, 0] * (len(P) + 1) + hk[:, 1])
+        crease = crease | is_hard
     # Edge points.
     opp = np.zeros((ne, 3))
     np.add.at(opp, wid, P[pid[c]])
@@ -244,7 +317,6 @@ def subdivide(pos, nrm, tris, crease_deg, vert_avg=(), vert_first=(), normal_onl
         edge_pt = mid + ((edge_pt - mid) * en).sum(1, keepdims=True) * en
     # New vertices: one per unwelded edge (UV seams and smoothing groups keep their own copies).
     ukey = np.stack([np.minimum(a, b), np.maximum(a, b)], 1)
-    uedges, uid, ufirst = None, None, None
     uedges, ufirst, uid = np.unique(ukey, axis=0, return_index=True, return_inverse=True)
     uid = uid.reshape(-1)
     lo, hi = uedges[:, 0], uedges[:, 1]
@@ -254,12 +326,14 @@ def subdivide(pos, nrm, tris, crease_deg, vert_avg=(), vert_first=(), normal_onl
                            if np.issubdtype(x.dtype, np.integer) else ((x[lo] + x[hi]) / 2).astype(x.dtype)])
            for x in vert_avg]
     first = [np.concatenate([x, x[lo]]) for x in vert_first]
+    uh = np.where(is_hard[wid[ufirst]])[0]
+    new_hard = np.vstack([np.stack([lo[uh], n + uh], 1), np.stack([n + uh, hi[uh]], 1)])
     m = (n + uid).reshape(t, 3)          # midpoints of edges 0-1, 1-2, 2-0
     v0, v1, v2 = tris[:, 0], tris[:, 1], tris[:, 2]
     m01, m12, m20 = m[:, 0], m[:, 1], m[:, 2]
     new_tris = np.stack([np.stack([v0, m01, m20], 1), np.stack([m01, v1, m12], 1),
                          np.stack([m20, m12, v2], 1), np.stack([m01, m12, m20], 1)], 1).reshape(-1, 3)
-    return new_pos, new_nrm, new_tris, avg, first
+    return new_pos, new_nrm, new_tris, avg, first, new_hard
 
 
 def smooth_normals(pos, nrm, tris):
@@ -282,13 +356,17 @@ def smooth_normals(pos, nrm, tris):
 # -------------------------------------------------------------- mesh rewrite
 
 
-def _check_supported(root, nv, nt):
+def _check_supported(root, nv, nt, skin=False):
     """Raises Unsupported for chunks this probe cannot carry through a subdivision."""
     for n in root.kids:
         if n.typ in (HEADER3, VERTICES, NORMALS, TRIANGLES, SHADE, AABTREE) or n.typ in MESH_KEEP:
             continue
         if n.typ == INFLUENCES:
-            raise Unsupported("skinned (vertex influences)")
+            if not skin:
+                raise Unsupported("vertex influences on a mesh that is not a skin")
+            if len(n.data) != 8 * nv:
+                raise Unsupported("vertex influences size")
+            continue
         if n.typ == PASS or (n.typ in PRELIT and n.sub):
             continue
         raise Unsupported(f"unsupported chunk 0x{n.typ:X}")
@@ -317,8 +395,14 @@ def _check_supported(root, nv, nt):
                     raise Unsupported(f"unsupported prelit chunk 0x{k.typ:X}")
 
 
-def subdivide_mesh(raw, levels, crease_deg, max_tris, normal_only=True):
-    """Returns (bytes, info) for one mesh chunk; the input bytes unchanged when the mesh is skipped."""
+def subdivide_mesh(raw, levels, crease_deg, max_tris, normal_only=True, fold_ratio=0.5, bones=None):
+    """Returns (bytes, info) for one mesh chunk; the input bytes unchanged when the mesh is skipped.
+
+    bones: bind-pose bone transforms [(R 3x3, t 3)] of the mesh's hierarchy (bind_pose), needed for skins: their
+    vertices are stored in the space of their bone (MeshModelClass::get_deformed_vertices), so they are moved to
+    model space, subdivided there and moved back into the space of the bone each new vertex follows. The engine
+    links a vertex to exactly one bone (W3dVertInfStruct), so a new vertex takes the bone of one end of its edge,
+    like the other per-vertex ids."""
     m = read_mesh(raw)
     root = m["node"]
     nt, nv = len(m["tris"]), len(m["pos"])
@@ -332,18 +416,29 @@ def subdivide_mesh(raw, levels, crease_deg, max_tris, normal_only=True):
     if m["attr"] & FLAG_COLLISION_MASK:
         return skip(f"collision flags 0x{m['attr'] & FLAG_COLLISION_MASK:X}")
     geo = m["attr"] & FLAG_GEOMETRY_MASK
-    if geo == GEOMETRY_SKIN:
-        return skip("skinned (geometry type skin)")
-    if geo != 0:
+    skin = geo == GEOMETRY_SKIN
+    if geo != 0 and not skin:
         return skip(f"geometry type 0x{geo >> 16:X}")
     if nt == 0 or m["nrm"] is None or len(m["nrm"]) != nv:
         return skip("no triangles or normals")
     if nt * 4 ** levels > max_tris:
         return skip(f"triangle cap ({nt * 4 ** levels} > {max_tris})")
     try:
-        _check_supported(root, nv, nt)
+        _check_supported(root, nv, nt, skin)
     except Unsupported as e:
         return skip(str(e))
+    infl = next((n for n in root.kids if n.typ == INFLUENCES), None)
+    if skin:
+        channels, = struct.unpack_from('<I', next(n for n in root.kids if n.typ == HEADER3).data, 68)
+        if infl is None:
+            return skip("skin without vertex influences")
+        if channels & (VERTEX_CHANNEL_SMOOTHSKIN | VERTEX_CHANNEL_SUPERSMOOTHSKIN):
+            return skip("skin with weighted influences")
+        if bones is None:
+            return skip("skin: hierarchy not found")
+        bone = np.frombuffer(infl.data, '<u2').reshape(-1, 4)[:, 0]
+        if bone.max() >= len(bones):
+            return skip("skin: bone index outside the hierarchy")
 
     # Collect the per-vertex and per-triangle arrays of all passes (by node, to write them back).
     v_avg, v_first, t_rep = [], [], []
@@ -371,9 +466,22 @@ def subdivide_mesh(raw, levels, crease_deg, max_tris, normal_only=True):
     avg = [as_array(x) for x in v_avg]
     first = [as_array(x) for x in v_first]
     pos, nrm, tris = m["pos"], m["nrm"], m["tris"]
+    if skin:
+        R = np.array([r for r, _ in bones])
+        T = np.array([t for _, t in bones])
+        first.append(np.frombuffer(infl.data, np.uint8).reshape(-1, 8))
+        pos = np.einsum('nij,nj->ni', R[bone], pos) + T[bone]
+        nrm = np.einsum('nij,nj->ni', R[bone], nrm)
+    hard = lone_folds(pos, nrm, tris, crease_deg, fold_ratio)
     for _ in range(levels):
-        pos, nrm, tris, avg, first = subdivide(pos, nrm, tris, crease_deg, avg, first, normal_only)
+        pos, nrm, tris, avg, first, hard = subdivide(pos, nrm, tris, crease_deg, avg, first, normal_only, hard)
     nrm = smooth_normals(pos, nrm, tris)
+    if skin:
+        rec = first.pop()
+        infl.data = rec.tobytes()
+        bone = rec.view('<u2')[:, 0]
+        pos = np.einsum('nji,nj->ni', R[bone], pos - T[bone])
+        nrm = np.einsum('nji,nj->ni', R[bone], nrm)
     rep = 4 ** levels
     for node, arr in zip(v_avg, avg):
         node.data = (arr.astype('<f4') if node.typ == TEXCOORDS else arr.astype(np.uint8)).tobytes()
@@ -468,14 +576,80 @@ def _add_hlod_copies(raw, copies):
     return root.bytes()
 
 
-def process_w3d(raw, levels=1, crease_deg=35.0, max_tris=200000, split_collision=False, normal_only=True):
+HIERARCHY, HIERARCHY_HEADER, PIVOTS, HLOD_HEADER = 0x100, 0x101, 0x102, 0x701
+
+
+def _quat_matrix(x, y, z, w):
+    """Build_Matrix3D(Quaternion) of Code/WWMath/quat.cpp."""
+    return np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (z * x + y * w)],
+                     [2 * (x * y + z * w), 1 - 2 * (z * z + x * x), 2 * (y * z - x * w)],
+                     [2 * (z * x - y * w), 2 * (y * z + x * w), 1 - 2 * (y * y + x * x)]])
+
+
+def hierarchies(raw):
+    """{upper hierarchy name: [(R, t)] bind-pose transform per bone, in the model's space} of the hierarchies in
+    a .w3d file, bone indices as HTreeClass::read_pivots numbers them (pre-3.0 files get a root pivot in front).
+    As in HTreeClass::Base_Update the root is the model's own transform and every other bone is its parent's
+    transform times its base transform (translation, then rotation)."""
+    out = {}
+    for n in parse(raw):
+        if n.typ != HIERARCHY or not n.sub:
+            continue
+        kids = {k.typ: k for k in n.kids}
+        if HIERARCHY_HEADER not in kids or PIVOTS not in kids:
+            continue
+        h = kids[HIERARCHY_HEADER].data
+        version, = struct.unpack_from('<I', h)
+        name = cstr(h[4:20]).upper()
+        pre30 = version < (3 << 16)
+        world = [(np.eye(3), np.zeros(3))] if pre30 else []
+        data = kids[PIVOTS].data
+        for i in range(len(data) // 60):
+            parent, tx, ty, tz = struct.unpack_from('<I3f', data, i * 60 + 16)
+            q = struct.unpack_from('<4f', data, i * 60 + 44)
+            r, t = _quat_matrix(*q), np.array([tx, ty, tz])
+            if parent == 0xFFFFFFFF and not pre30:
+                world.append((np.eye(3), np.zeros(3)))   # the root pivot takes the object's transform (HTreeClass)
+                continue
+            p = parent + 1 if pre30 else parent
+            if p >= len(world):
+                break                 # parents come first in a valid file; leave a broken one unusable
+            pr, pt = world[p]
+            world.append((pr @ r, pr @ t + pt))
+        out[name] = world
+    return out
+
+
+def _hlod_hierarchy(raw):
+    """{upper HLOD name: upper hierarchy name} of the file's HLODs."""
+    out = {}
+    for n in parse(raw):
+        if n.typ == HLOD and n.sub:
+            h = next((k for k in n.kids if k.typ == HLOD_HEADER), None)
+            if h is not None and len(h.data) >= 40:
+                out[cstr(h.data[8:24]).upper()] = cstr(h.data[24:40]).upper()
+    return out
+
+
+def process_w3d(raw, levels=1, crease_deg=35.0, max_tris=200000, split_collision=False, normal_only=True,
+                fold_ratio=0.5, extra_hierarchies=None):
     """Subdivide every mesh chunk of a .w3d file; other chunks are copied. Returns (bytes, {mesh name: info}).
 
     split_collision: a render mesh that also carries collision flags (most vehicle hulls are projectile hit
     meshes) is kept byte for byte with only W3D_MESH_FLAG_HIDDEN added, so collision and hit tests see exactly
     the same mesh (MeshClass::Cast_* ignore the hidden flag), and a subdivided copy without collision flags is
     added next to it and to every HLOD level that used it, on the same bone. Only for meshes an HLOD of the
-    file refers to (otherwise the copy would never be instantiated)."""
+    file refers to (otherwise the copy would never be instantiated).
+
+    Skins use the hierarchy of the HLOD named like their container (or the hierarchy of that name), from this
+    file or from extra_hierarchies ({upper name: bones} of other files, see hierarchies())."""
+    htrees = dict(extra_hierarchies or {})
+    htrees.update(hierarchies(raw))
+    hlod_h = _hlod_hierarchy(raw)
+
+    def bones_of(container):
+        c = container.upper()
+        return htrees.get(hlod_h.get(c, c))
     refs = _hlod_refs(raw) if split_collision else set()
     taken = set()
     for t, o, s in chunks(raw):
@@ -493,7 +667,8 @@ def process_w3d(raw, levels=1, crease_deg=35.0, max_tris=200000, split_collision
                 new = _copy_name(name, taken)
             if new:
                 copy = _set_header(piece, attr=attr & ~FLAG_COLLISION_MASK, name=new)
-                done, info = subdivide_mesh(copy, levels, crease_deg, max_tris, normal_only)
+                done, info = subdivide_mesh(copy, levels, crease_deg, max_tris, normal_only, fold_ratio,
+                                            bones_of(m["container"]))
                 if info["skipped"] is None:
                     taken.add(new.upper())
                     copies[full] = new
@@ -502,7 +677,8 @@ def process_w3d(raw, levels=1, crease_deg=35.0, max_tris=200000, split_collision
                     out.append(done)
                     report[name] = info
                     continue
-            piece, info = subdivide_mesh(piece, levels, crease_deg, max_tris, normal_only)
+            piece, info = subdivide_mesh(piece, levels, crease_deg, max_tris, normal_only, fold_ratio,
+                                         bones_of(m["container"]))
             report[name] = info
         elif t == HLOD and copies:
             piece = _add_hlod_copies(piece, copies)
@@ -572,6 +748,9 @@ def main(argv=None):
     ap.add_argument('--full-loop', action='store_true',
                     help='classic Loop positions (vertices also slide along the surface; textures swim) instead of '
                          'moving vertices only along their normal')
+    ap.add_argument('--fold-ratio', type=float, default=0.5,
+                    help='keep folds between flat plates hard although they bend less than --crease-deg, unless both '
+                         'plates bend on by at least this share of the fold (round surface); 0 turns it off')
     ap.add_argument('--split-collision', action='store_true',
                     help='for render meshes with collision flags: keep the mesh (hidden, still colliding) and add a '
                          'subdivided render-only copy to the HLOD')
@@ -590,14 +769,25 @@ def main(argv=None):
         for f in args.files:
             with open(f, 'rb') as fh:
                 sources[os.path.basename(f).lower()] = fh.read()
+    # Skins need their hierarchy: from any of the files read, and with --game from the archives (the HLOD
+    # names it; characters keep theirs in a file of its own).
+    htrees = {}
+    for raw in sources.values():
+        htrees.update(hierarchies(raw))
+    if args.game:
+        wanted = {h for raw in sources.values() for h in _hlod_hierarchy(raw).values()} - set(htrees)
+        if wanted:
+            for raw in find_w3d(os.path.join(args.game, 'Data'), [h.lower() + '.w3d' for h in wanted]).values():
+                htrees.update(hierarchies(raw))
     os.makedirs(args.out, exist_ok=True)
     report = {"meshes": {}, "files": {}, "levels": args.levels, "crease_deg": args.crease_deg,
-              "split_collision": args.split_collision, "normal_only": not args.full_loop}
+              "fold_ratio": args.fold_ratio, "split_collision": args.split_collision,
+              "normal_only": not args.full_loop}
     total = 0
     for name in sorted(sources):
         raw = sources[name]
         out, info = process_w3d(raw, args.levels, args.crease_deg, args.max_tris, args.split_collision,
-                                not args.full_loop)
+                                not args.full_loop, args.fold_ratio, htrees)
         for mesh, i in info.items():
             report["meshes"][f"{name}/{mesh}"] = i
         changed = out != raw
