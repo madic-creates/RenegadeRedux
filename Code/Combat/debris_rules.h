@@ -77,7 +77,7 @@ inline int Debris_Count(bool vehicle_death, float damage_radius)
 ** Which pieces an explosion throws (W3D "container.mesh" names, all in always.dat). Vehicle deaths throw the small metal
 ** pieces of the vehicle death-explosion models. Every other explosion (grenades, rockets, shells, C4 hitting the ground
 ** or a building) throws rock pieces, never vehicle parts: the three rocks of the level 0 blockage, 0.5 - 1.2 m and
-** chunky as modelled, drawn DEBRIS_GROUND_CHUNK_SCALE times larger. They read as rock or concrete on any surface.
+** chunky as modelled, drawn DEBRIS_GROUND_CHUNK_SCALE times larger, and retextured after the ground (Debris_Ground below).
 ** The tank shell explosions' own pieces (AG_TSHELL_EX*.TSHELL_DEBRIS*) are flat flakes 2 - 7 cm thick that vanish edge on.
 */
 inline constexpr const char *DEBRIS_VEHICLE_PIECES[] =
@@ -133,4 +133,73 @@ inline DebrisPieceSet Debris_Pieces(bool vehicle_death)
 		return { DEBRIS_VEHICLE_PIECES, DEBRIS_NUM_VEHICLE_PIECES };
 	}
 	return { DEBRIS_GROUND_PIECES, DEBRIS_NUM_GROUND_PIECES };
+}
+
+/*
+** Surface-matched pieces for explosions that kill no vehicle: the same rock pieces, retextured after the ground the blast
+** hit (DebrisManager::On_Explosion casts a short ray down, then sideways for blasts against a wall). Natural ground
+** (dirt, grass, sand, mud, Tiberium field) throws brown earth clods, buildings (concrete, metal) throw grey concrete
+** slabs, rock and every other surface (snow, ice, the default surface, nothing found) keep the rock pieces' own texture.
+** The textures come from always.dat (lv8_dirt2, lv8_conc: the same 128 x 128 family as the rocks' lv8_rock, so the
+** rocks' mapping fits them).
+**
+** The surface numbers are W3D_SURFACE_TYPES of ww3d2/w3d_file.h (no game headers here: the tests use this file);
+** debrismgr.cpp checks them against the enum with static_assert.
+*/
+enum : int
+{
+	DEBRIS_SURFACE_NONE = -1,		// the ray hit nothing
+	DEBRIS_SURFACE_LIGHT_METAL = 0,
+	DEBRIS_SURFACE_HEAVY_METAL = 1,
+	DEBRIS_SURFACE_SAND = 3,
+	DEBRIS_SURFACE_DIRT = 4,
+	DEBRIS_SURFACE_MUD = 5,
+	DEBRIS_SURFACE_GRASS = 6,
+	DEBRIS_SURFACE_CONCRETE = 8,
+	DEBRIS_SURFACE_ROCK = 10,
+	DEBRIS_SURFACE_SNOW = 11,
+	DEBRIS_SURFACE_DEFAULT = 13,
+	DEBRIS_SURFACE_TIBERIUM_FIELD = 16,
+	DEBRIS_SURFACE_FOLIAGE_PERMEABLE = 17,
+	DEBRIS_SURFACE_UNDERWATER_DIRT = 30,
+	DEBRIS_SURFACE_UNDERWATER_TIBERIUM_DIRT = 31,
+};
+
+enum DebrisGround : int
+{
+	DEBRIS_GROUND_ROCK = 0,
+	DEBRIS_GROUND_DIRT,
+	DEBRIS_GROUND_CONCRETE,
+	DEBRIS_GROUND_COUNT
+};
+
+inline DebrisGround Debris_Ground(int surface_type)
+{
+	switch (surface_type) {
+		case DEBRIS_SURFACE_SAND:
+		case DEBRIS_SURFACE_DIRT:
+		case DEBRIS_SURFACE_MUD:
+		case DEBRIS_SURFACE_GRASS:
+		case DEBRIS_SURFACE_TIBERIUM_FIELD:
+		case DEBRIS_SURFACE_FOLIAGE_PERMEABLE:
+		case DEBRIS_SURFACE_UNDERWATER_DIRT:
+		case DEBRIS_SURFACE_UNDERWATER_TIBERIUM_DIRT:
+			return DEBRIS_GROUND_DIRT;
+		case DEBRIS_SURFACE_CONCRETE:
+		case DEBRIS_SURFACE_LIGHT_METAL:
+		case DEBRIS_SURFACE_HEAVY_METAL:
+			return DEBRIS_GROUND_CONCRETE;
+		default:
+			return DEBRIS_GROUND_ROCK;
+	}
+}
+
+// The texture the ground pieces get for this ground; nullptr: their own (lv8_rock).
+inline const char *Debris_Ground_Texture(DebrisGround ground)
+{
+	switch (ground) {
+		case DEBRIS_GROUND_DIRT:		return "lv8_dirt2.tga";
+		case DEBRIS_GROUND_CONCRETE:	return "lv8_conc.tga";
+		default:							return nullptr;
+	}
 }

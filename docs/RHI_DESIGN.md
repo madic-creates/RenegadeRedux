@@ -970,6 +970,19 @@ output, so the menu calls it "Internal HDR, bloom". RT water is on by default to
   did before). `DEBRIS_HEAVY_CHUNK_SCALE` (2.5) is gone. New capture hook `OPENW3D_CAPTURE_VEHICLE_KILL="frame"`: lethal
   damage to the `OPENW3D_CAPTURE_VEHICLE` test vehicle, for the vehicle-death case. Captures
   `~/renegade-captures/td-31ec1f/` (effects set before/after, vehicle kill after).
+  **Surface-matched pieces (2026-12-27):** the rock pieces of explosions that kill no vehicle now look like the ground
+  the blast tore up. `Ground_At` (`debrismgr.cpp`) casts the blast's ground-dust ray (0.6 m up to 2.5 m down, terrain
+  only), and if that finds nothing, four 1.5 m rays sideways and takes the nearest wall (a rocket against a building).
+  `Debris_Ground` (`debris_rules.h`) maps the surface: dirt, grass, sand, mud, Tiberium field and foliage throw brown
+  earth clods, concrete and metal (buildings) grey concrete slabs, rock, snow, ice, the default surface and nothing found
+  keep the rock look. Same three rock meshes, retextured with always.dat's `lv8_dirt2` / `lv8_conc` (the rocks' own
+  `lv8_rock` family, so their mapping fits); no dirt or concrete chunk mesh in always.dat reads better (the `DSP_*RUBBLE*`
+  heaps are 1-3 m piles with rebar). `MeshModelClass::Replace_Texture` is compiled out, so `Retexture` sets the material
+  description of the cached scaled copy, which is never drawn itself: a model with no renderer state needs nothing else.
+  One cached copy per ground (three per piece, made on first use), counts, launch and live cap unchanged; the extra cost
+  is up to five ray casts per heavy blast. Vehicle deaths are unchanged. `OPENW3D_DEBRIS_SURFACE=0` throws the plain
+  rocks everywhere (comparisons). Captures `~/renegade-captures/td-a94769/` (effects set: concrete at the road, earth with
+  the blasts moved to 57 -36).
 - **Ragdolls**: studied, not built. A full ragdoll needs a physics library (e.g. Jolt) and bone
   control through `HTreeClass::Capture_Bone`; estimated weeks of work and high risk.
 

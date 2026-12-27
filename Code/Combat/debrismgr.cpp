@@ -25,6 +25,10 @@
 #include "assetmgr.h"
 #include "rendobj.h"
 #include "mesh.h"
+#include "meshmdl.h"
+#include "texture.h"
+#include "physcoltest.h"
+#include "w3d_file.h"
 #include "gameobjmanager.h"
 #include "smartgameobj.h"
 #include "vehicle.h"
@@ -34,6 +38,14 @@
 #include <algorithm>
 #include <cstdlib>
 #include <vector>
+
+// debris_rules.h numbers the surfaces itself (its tests have no game headers).
+static_assert(DEBRIS_SURFACE_LIGHT_METAL == SURFACE_TYPE_LIGHT_METAL && DEBRIS_SURFACE_HEAVY_METAL == SURFACE_TYPE_HEAVY_METAL, "surface numbers");
+static_assert(DEBRIS_SURFACE_SAND == SURFACE_TYPE_SAND && DEBRIS_SURFACE_DIRT == SURFACE_TYPE_DIRT && DEBRIS_SURFACE_MUD == SURFACE_TYPE_MUD, "surface numbers");
+static_assert(DEBRIS_SURFACE_GRASS == SURFACE_TYPE_GRASS && DEBRIS_SURFACE_CONCRETE == SURFACE_TYPE_CONCRETE && DEBRIS_SURFACE_ROCK == SURFACE_TYPE_ROCK, "surface numbers");
+static_assert(DEBRIS_SURFACE_SNOW == SURFACE_TYPE_SNOW && DEBRIS_SURFACE_DEFAULT == SURFACE_TYPE_DEFAULT, "surface numbers");
+static_assert(DEBRIS_SURFACE_TIBERIUM_FIELD == SURFACE_TYPE_TIBERIUM_FIELD && DEBRIS_SURFACE_FOLIAGE_PERMEABLE == SURFACE_TYPE_FOLIAGE_PERMEABLE, "surface numbers");
+static_assert(DEBRIS_SURFACE_UNDERWATER_DIRT == SURFACE_TYPE_UNDERWATER_DIRT && DEBRIS_SURFACE_UNDERWATER_TIBERIUM_DIRT == SURFACE_TYPE_UNDERWATER_TIBERIUM_DIRT, "surface numbers");
 
 namespace
 {
@@ -47,25 +59,32 @@ namespace
 
 	/*
 	** The pieces (debris_rules.h): small metal pieces of the vehicle death-explosion models for vehicle deaths, rock
-	** pieces for every other explosion. A vehicle's death explosion loads its own container, so its pieces are normally
-	** there already when the debris is thrown; see Create_Chunk_Model.
+	** pieces for every other explosion, retextured after the ground the blast hit (dirt, concrete or the rocks' own).
+	** A vehicle's death explosion loads its own container, so its pieces are normally there already when the debris is
+	** thrown; see Create_Chunk_Model.
 	*/
 	struct PieceListClass
 	{
 		const DebrisPieceSet	Set;
 		const float				Scale;				// drawn size; pieces at another scale than 1 are made once and cloned
+		const char * const	Texture;				// nullptr: the pieces' own; else every piece is made once with it and cloned
 		std::vector<char>		Missing;
 		std::vector<RenderObjClass *> Scaled;		// kept for the life of the program
 
-		PieceListClass(bool vehicle_death, float scale) :
-			Set(Debris_Pieces(vehicle_death)), Scale(scale), Missing(size_t(Set.Count), 0), Scaled(size_t(Set.Count), nullptr) {}
+		PieceListClass(bool vehicle_death, float scale, const char *texture) :
+			Set(Debris_Pieces(vehicle_death)), Scale(scale), Texture(texture), Missing(size_t(Set.Count), 0), Scaled(size_t(Set.Count), nullptr) {}
 	};
 
-	PieceListClass & Piece_List(bool vehicle_death)
+	PieceListClass & Piece_List(bool vehicle_death, DebrisGround ground = DEBRIS_GROUND_ROCK)
 	{
-		static PieceListClass vehicle_pieces(true, 1.0f);
-		static PieceListClass ground_pieces(false, DEBRIS_GROUND_CHUNK_SCALE);
-		return vehicle_death ? vehicle_pieces : ground_pieces;
+		static PieceListClass vehicle_pieces(true, 1.0f, nullptr);
+		static PieceListClass rock_pieces(false, DEBRIS_GROUND_CHUNK_SCALE, Debris_Ground_Texture(DEBRIS_GROUND_ROCK));
+		static PieceListClass dirt_pieces(false, DEBRIS_GROUND_CHUNK_SCALE, Debris_Ground_Texture(DEBRIS_GROUND_DIRT));
+		static PieceListClass concrete_pieces(false, DEBRIS_GROUND_CHUNK_SCALE, Debris_Ground_Texture(DEBRIS_GROUND_CONCRETE));
+		if (vehicle_death) {
+			return vehicle_pieces;
+		}
+		return ground == DEBRIS_GROUND_DIRT ? dirt_pieces : ground == DEBRIS_GROUND_CONCRETE ? concrete_pieces : rock_pieces;
 	}
 
 	/*
@@ -95,10 +114,41 @@ namespace
 		return mesh;
 	}
 
-	// A listed piece; at a scale other than 1 from its cached scaled copy (made on first use, scaling copies the geometry).
+	/*
+	** Gives a mesh (not yet drawn) its own copy of the model with every first-stage texture replaced by 'texture'.
+	** MeshModelClass::Replace_Texture is compiled out, but a model that was never drawn has no renderer state to update,
+	** so setting the material description is enough. The copy shares nothing with the asset manager's prototype.
+	*/
+	void Retexture(MeshClass *mesh, WW3DAssetManager *assets, const char *texture)
+	{
+		TextureClass *tex = assets->Get_Texture(texture);
+		if (tex == nullptr) {
+			return;		// keep the piece's own texture
+		}
+		mesh->Make_Unique();
+		MeshModelClass *model = mesh->Get_Model();
+		if (model != nullptr) {
+			for (int pass = 0; pass < model->Get_Pass_Count(); ++pass) {
+				if (model->Has_Texture_Array(pass, 0)) {
+					for (int i = 0; i < model->Get_Polygon_Count(); ++i) {
+						if (model->Peek_Texture(i, pass, 0) != nullptr) {
+							model->Set_Texture(i, tex, pass, 0);
+						}
+					}
+				} else if (model->Peek_Single_Texture(pass, 0) != nullptr) {
+					model->Set_Single_Texture(tex, pass, 0);
+				}
+			}
+			model->Release_Ref();
+		}
+		tex->Release_Ref();
+	}
+
+	// A listed piece; at a scale other than 1 or with a texture of its own from its cached copy (made on first use,
+	// scaling copies the geometry, retexturing the materials).
 	RenderObjClass * Create_Listed_Chunk(WW3DAssetManager *assets, PieceListClass &list, int index)
 	{
-		if (list.Scale == 1.0f) {
+		if (list.Scale == 1.0f && list.Texture == nullptr) {
 			return Make_Debris_Mesh(assets->Create_Render_Obj(list.Set.Names[index]));
 		}
 		if (list.Scaled[index] == nullptr) {
@@ -106,7 +156,12 @@ namespace
 			if (proto == nullptr) {
 				return nullptr;
 			}
-			proto->Scale(list.Scale);
+			if (list.Scale != 1.0f) {
+				proto->Scale(list.Scale);
+			}
+			if (list.Texture != nullptr) {
+				Retexture(static_cast<MeshClass *>(proto), assets, list.Texture);
+			}
 			list.Scaled[index] = proto;
 		}
 		return list.Scaled[index]->Clone();
@@ -461,6 +516,50 @@ namespace
 		unsigned int Seed;
 	};
 
+	/*
+	** The ground an explosion that kills no vehicle tears up (debris_rules.h): the surface right below it (a short ray
+	** down, as the blast's ground dust), else the nearest wall beside it (a rocket against a building), else none.
+	*/
+	// OPENW3D_DEBRIS_SURFACE=0: every ground throws the plain rock pieces (comparing, captures).
+	bool Surface_Matching(void)
+	{
+		static const bool on = getenv("OPENW3D_DEBRIS_SURFACE") == nullptr || atoi(getenv("OPENW3D_DEBRIS_SURFACE")) != 0;
+		return on;
+	}
+
+	DebrisGround Ground_At(const Vector3 &pos)
+	{
+		PhysicsSceneClass *scene = PhysicsSceneClass::Get_Instance();
+		if (scene == nullptr || !Surface_Matching()) {
+			return DEBRIS_GROUND_ROCK;
+		}
+		auto cast = [scene](const Vector3 &from, const Vector3 &to, float *fraction) {
+			CastResultStruct result;
+			LineSegClass ray(from, to);
+			PhysRayCollisionTestClass test(ray, &result, TERRAIN_ONLY_COLLISION_GROUP, COLLISION_TYPE_PROJECTILE);
+			scene->Cast_Ray(test);
+			if (result.Fraction < 1.0f && !result.StartBad) {
+				*fraction = result.Fraction;
+				return int(result.SurfaceType);
+			}
+			return int(DEBRIS_SURFACE_NONE);
+		};
+		float fraction = 1.0f;
+		int surface = cast(pos + Vector3(0.0f, 0.0f, 0.6f), pos - Vector3(0.0f, 0.0f, 2.5f), &fraction);
+		if (surface == DEBRIS_SURFACE_NONE) {
+			const Vector3 sides[] = { Vector3(1.5f, 0, 0), Vector3(-1.5f, 0, 0), Vector3(0, 1.5f, 0), Vector3(0, -1.5f, 0) };
+			float best = 1.0f;
+			for (const Vector3 &side : sides) {
+				int found = cast(pos, pos + side, &fraction);
+				if (found != DEBRIS_SURFACE_NONE && fraction < best) {
+					best = fraction;
+					surface = found;
+				}
+			}
+		}
+		return Debris_Ground(surface);
+	}
+
 	bool Is_Vehicle_Explosion(int explosion_def_id)
 	{
 		return std::find(VehicleExplosions.begin(), VehicleExplosions.end(), explosion_def_id) != VehicleExplosions.end();
@@ -561,8 +660,9 @@ void DebrisManager::On_Explosion(int explosion_def_id, const Vector3 &pos, float
 			}
 		}
 	} else {
-		// Heavy explosions: a few rock pieces (never vehicle parts) launched hard enough to leave the fireball
-		// (debris_rules.h). OPENW3D_DEBRIS=2 throws 4 - 8 of them from any explosion, launched as before (tests).
+		// Heavy explosions: a few rock pieces (never vehicle parts), in the look of the ground they hit, launched hard
+		// enough to leave the fireball (debris_rules.h). OPENW3D_DEBRIS=2 throws 4 - 8 of them from any explosion,
+		// launched as before (tests).
 		if (EnvMode() == 2) {
 			scale = std::min(std::max(damage_radius / 5.0f, 0.6f), 1.5f);
 			count = std::min(std::max(int(damage_radius) + 2, 4), 8);
@@ -574,7 +674,8 @@ void DebrisManager::On_Explosion(int explosion_def_id, const Vector3 &pos, float
 		spread.Set(r, r, 1.0f);
 	}
 
-	Spawn_Chunks(pos, count, scale, base_velocity, spread, source_model, Piece_List(vehicle_death));
+	const DebrisGround ground = vehicle_death ? DEBRIS_GROUND_ROCK : Ground_At(pos);
+	Spawn_Chunks(pos, count, scale, base_velocity, spread, source_model, Piece_List(vehicle_death, ground));
 }
 
 void DebrisManager::Spawn(const Vector3 &pos, int count, float scale, const Vector3 &base_velocity, const Vector3 &spread)

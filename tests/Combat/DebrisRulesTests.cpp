@@ -90,6 +90,25 @@ int main()
 	// Rock pieces are 0.5 - 1.2 m as modelled: drawn larger so they read in a still, but no boulders (at most 2x).
 	Check(DEBRIS_GROUND_CHUNK_SCALE >= 1.0f && DEBRIS_GROUND_CHUNK_SCALE <= 2.0f, "1 <= DEBRIS_GROUND_CHUNK_SCALE <= 2");
 
+	// Surface-matched pieces: dirt from natural ground, concrete from buildings, rock otherwise (and with no surface).
+	Check(Debris_Ground(DEBRIS_SURFACE_DIRT) == DEBRIS_GROUND_DIRT, "dirt throws dirt");
+	Check(Debris_Ground(DEBRIS_SURFACE_GRASS) == DEBRIS_GROUND_DIRT, "grass throws dirt");
+	Check(Debris_Ground(DEBRIS_SURFACE_SAND) == DEBRIS_GROUND_DIRT, "sand throws dirt");
+	Check(Debris_Ground(DEBRIS_SURFACE_MUD) == DEBRIS_GROUND_DIRT, "mud throws dirt");
+	Check(Debris_Ground(DEBRIS_SURFACE_TIBERIUM_FIELD) == DEBRIS_GROUND_DIRT, "tiberium field throws dirt");
+	Check(Debris_Ground(DEBRIS_SURFACE_CONCRETE) == DEBRIS_GROUND_CONCRETE, "concrete throws concrete");
+	Check(Debris_Ground(DEBRIS_SURFACE_LIGHT_METAL) == DEBRIS_GROUND_CONCRETE, "light metal (buildings) throws concrete");
+	Check(Debris_Ground(DEBRIS_SURFACE_HEAVY_METAL) == DEBRIS_GROUND_CONCRETE, "heavy metal (buildings) throws concrete");
+	Check(Debris_Ground(DEBRIS_SURFACE_ROCK) == DEBRIS_GROUND_ROCK, "rock throws rock");
+	Check(Debris_Ground(DEBRIS_SURFACE_DEFAULT) == DEBRIS_GROUND_ROCK, "default surface throws rock (today's look)");
+	Check(Debris_Ground(DEBRIS_SURFACE_SNOW) == DEBRIS_GROUND_ROCK, "snow throws rock");
+	Check(Debris_Ground(DEBRIS_SURFACE_NONE) == DEBRIS_GROUND_ROCK, "no surface found throws rock");
+	Check(Debris_Ground(-5) == DEBRIS_GROUND_ROCK && Debris_Ground(1000) == DEBRIS_GROUND_ROCK, "out of range throws rock");
+	Check(Debris_Ground_Texture(DEBRIS_GROUND_ROCK) == nullptr, "rock keeps the pieces' own texture");
+	Check(Debris_Ground_Texture(DEBRIS_GROUND_DIRT) != nullptr && Debris_Ground_Texture(DEBRIS_GROUND_CONCRETE) != nullptr, "dirt and concrete swap the texture");
+	Check(std::string(Debris_Ground_Texture(DEBRIS_GROUND_DIRT)) != Debris_Ground_Texture(DEBRIS_GROUND_CONCRETE), "dirt and concrete look different");
+	Check(Debris_Ground_Texture(DEBRIS_GROUND_COUNT) == nullptr, "Debris_Ground_Texture(COUNT) == nullptr");
+
 	if (Failures == 0) {
 		std::cout << "DebrisRulesTests: all passed\n";
 	}
