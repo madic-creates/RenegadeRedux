@@ -157,6 +157,15 @@ inline float Blended_Spare(float color, float lit, float coverage)
 	return lit + (color - lit) * c;
 }
 
+// RT indirect light of a dynamic object (rt_gi_apply.comp, keep in step): colour + texture x (bounce - ambient term) x
+// strength ('delta'), dimmed at most to 'floor' x colour. Smoke and glass in front do not take the object's bounce: their
+// coverage keeps the colour (Blended_Spare). Without this, the negative night bounce of the C&C_Field refinery silo dimmed
+// the blast smoke in front of it into a dark silo shape.
+inline float Rt_Gi_Applied(float color, float delta, float floor, float coverage)
+{
+	return Blended_Spare(color, std::max(color + delta, color * floor), coverage);
+}
+
 // Other additive effects (explosions, muzzle flashes, tracers: every other additive draw, marked only without a reactive
 // mask and with an AO pass on; particle_params.w = 2) write the weight negated, so the same blend raises the alpha by it.
 // Over a surface without emissive light (alpha 1) the folded share (Ao_Share_From_Alpha) is then exactly the weight, as with

@@ -14,6 +14,7 @@ layout(set = 0, binding = 2, rgba16f) uniform writeonly image2D result;
 layout(set = 0, binding = 3) uniform sampler2D scene_color;
 layout(set = 0, binding = 4) uniform sampler2D indirect;
 layout(set = 0, binding = 5, rgba16f) uniform readonly image2D surface_texture;
+layout(set = 0, binding = 7) uniform sampler2D reactive;	// alpha: coverage of blended things in front (ffp.frag); 1x1: unknown
 
 layout(push_constant) uniform Constants
 {
@@ -45,6 +46,14 @@ void main()
 		return;
 	}
 	// The bounce may tint and dim, not swallow: a grey truck over dark grass went black and purple.
-	color.rgb = max(color.rgb + delta, color.rgb * (found && surface.a < 0.75 ? 0.1 : 0.65));		// (the held weapon: rt_gi.comp)
+	vec3 lit = max(color.rgb + delta, color.rgb * (found && surface.a < 0.75 ? 0.1 : 0.65));		// (the held weapon: rt_gi.comp)
+	// Smoke and glass in front do not take the object's bounce: their coverage keeps the colour (vk_rt_defaults.h
+	// Rt_Gi_Applied). Without this, the negative night bounce of the C&C_Field refinery silo behind blast smoke dimmed the
+	// smoke into a dark silo shape (39 of 255 against 53 for the smoke around it).
+	ivec2 covered = textureSize(reactive, 0);
+	if (covered.x > 1 && all(lessThan(p, covered))) {
+		lit = mix(lit, color.rgb, clamp(texelFetch(reactive, p, 0).a, 0.0, 1.0));
+	}
+	color.rgb = lit;
 	imageStore(result, p, color);
 }

@@ -184,6 +184,18 @@ int main()
 		Check(Blended_Spare(seen, seen * shadow, alpha) > 0.95f * seen, "dense smoke over a shadowed object: barely darkened");
 		Check(Blended_Spare(seen, seen * shadow, 0.0f) == seen * shadow, "nothing in front: shadowed as before");
 	}
+	// RT indirect light (rt_gi_apply.comp) of a dynamic object behind smoke: the bounce minus the ambient term is negative at
+	// night and dimmed the smoke in front of it into a dark shape (C&C_Field blasts, the refinery's silo: 39 of 255 against 53
+	// for the smoke around it). The covered share keeps its colour.
+	{
+		const float smoke = 0.2f, under = 0.47f, alpha = 0.9f, texture = 0.8f, gi = -0.3f;
+		const float seen = smoke * alpha + under * (1.0f - alpha);
+		Check(Rt_Gi_Applied(seen, texture * gi, 0.65f, 0.0f) == std::max(seen + texture * gi, seen * 0.65f), "nothing in front: the bounce as before");
+		Check(Rt_Gi_Applied(seen, texture * gi, 0.65f, 1.0f) == seen, "fully covered: kept");
+		Check(Rt_Gi_Applied(seen, texture * gi, 0.65f, alpha) > 0.95f * seen, "dense smoke over a dynamic object: barely dimmed");
+		Check(Rt_Gi_Applied(0.1f, -1.0f, 0.1f, 0.0f) == 0.1f * 0.1f, "the bounce dims to the floor, not to black");
+		Check(Rt_Gi_Applied(0.2f, 0.3f, 0.65f, 0.5f) > 0.2f && Rt_Gi_Applied(0.2f, 0.3f, 0.65f, 0.5f) < 0.5f, "a brightening bounce: half of it under half cover");
+	}
 	// Other additive effects (explosions, muzzle flashes): the alpha is raised by the weight instead of lowered. Over a
 	// surface without emissive light (alpha 1) AO spares them exactly as the reactive mask does, a self-lit screen keeps its
 	// share, and the bloom's glow weight (1 - alpha, clamped) never rises.
