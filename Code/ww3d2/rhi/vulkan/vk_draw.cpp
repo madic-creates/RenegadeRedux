@@ -41,6 +41,8 @@
 #include "ffp_lean_frag.h"
 #include "ffp_pn_tesc.h"
 #include "ffp_pn_tese.h"
+#include "ffp_disp_tesc.h"
+#include "ffp_disp_tese.h"
 #include "ffp_particle_vert.h"
 
 #include <algorithm>
@@ -778,7 +780,7 @@ bool Device::Create_Draw_Resources(void)
 		VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT | VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT, nullptr };
 	bindings[1] = { 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr };
 	bindings[2] = { 2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr };
-	bindings[3] = { 3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr };	// stage 0's normal map
+	bindings[3] = { 3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT, nullptr };	// stage 0's normal map (the rock relief: also ffp_disp.tese)
 	bindings[4] = { 4, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr };	// soft particles: depth copy
 	bindings[5] = { 5, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr };	// sun shadow map (vk_shadowmap.cpp)
 	bindings[6] = { 6, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr };			// its ShadowState
@@ -821,6 +823,23 @@ bool Device::Create_Draw_Resources(void)
 		module_info.codeSize = sizeof(ffp_pn_tese_spv);
 		module_info.pCode = ffp_pn_tese_spv;
 		vkCreateShaderModule(Dev, &module_info, nullptr, &PnEvalShader);
+	}
+	// Geometry probe 1: displaced rock (vk_displace.h), off unless OPENW3D_GEO_DISPLACE is set; never without tessellation.
+	Displace = vkrhi::Displace_Read(getenv("OPENW3D_GEO_DISPLACE"), getenv("OPENW3D_GEO_DISPLACE_CM"), getenv("OPENW3D_GEO_DISPLACE_PX"));
+	if (Displace.Mode > 0 && TessellationOn) {
+		module_info.codeSize = sizeof(ffp_disp_tesc_spv);
+		module_info.pCode = ffp_disp_tesc_spv;
+		vkCreateShaderModule(Dev, &module_info, nullptr, &DispControlShader);
+		module_info.codeSize = sizeof(ffp_disp_tese_spv);
+		module_info.pCode = ffp_disp_tese_spv;
+		vkCreateShaderModule(Dev, &module_info, nullptr, &DispEvalShader);
+	}
+	if (DispControlShader == VK_NULL_HANDLE || DispEvalShader == VK_NULL_HANDLE) {
+		Displace.Mode = 0;
+	}
+	if (Displace.Mode > 0) {
+		Log("Geometry probe: displaced rock on (mode %d, %.0f cm, %.0f px per segment, to %.0f m)%c", Displace.Mode, Displace.HeightMetres * 100.0f,
+			Displace.PixelsPerSegment, Displace.FarMetres, 10);
 	}
 	if (vkrhi::Smooth_Silhouettes_Failed(Enhancement_Wanted(RhiEnhancement::SMOOTH_SILHOUETTES), TessellationOn)) {
 		// Off for this run, so turning it on in the options reports it as failed (Apply_Options); the INI keeps the choice.
@@ -1009,6 +1028,9 @@ void Device::Destroy_Draw_Resources(void)
 	if (PnControlShader) vkDestroyShaderModule(Dev, PnControlShader, nullptr);
 	if (PnEvalShader) vkDestroyShaderModule(Dev, PnEvalShader, nullptr);
 	PnControlShader = PnEvalShader = VK_NULL_HANDLE;
+	if (DispControlShader) vkDestroyShaderModule(Dev, DispControlShader, nullptr);
+	if (DispEvalShader) vkDestroyShaderModule(Dev, DispEvalShader, nullptr);
+	DispControlShader = DispEvalShader = VK_NULL_HANDLE;
 	Welds.clear();
 	if (PipelineLayout) vkDestroyPipelineLayout(Dev, PipelineLayout, nullptr);
 	if (SetLayout) vkDestroyDescriptorSetLayout(Dev, SetLayout, nullptr);
@@ -1091,7 +1113,7 @@ VkPipeline Device::Get_Pipeline(D3DPRIMITIVETYPE type)
 		| (uint32_t(reactive) << vkrhi::FFP_REACTIVE_SHIFT) | (vertex_motion ? vkrhi::FFP_VERTEX_MOTION : 0)
 		| (PnDraw ? vkrhi::FFP_PN : 0) | (ParticleLitDraw ? vkrhi::FFP_PARTICLE_LIT : 0) | (RockDrawOn ? vkrhi::FFP_ROCK : 0)
 		| (lean ? vkrhi::FFP_LEAN : 0) | (ShadowMapsActive ? vkrhi::FFP_SHADOW_MAPS : 0)
-		| (MaterialsOn ? vkrhi::FFP_MATERIALS : 0) | (DetailOn ? vkrhi::FFP_DETAIL : 0);
+		| (MaterialsOn ? vkrhi::FFP_MATERIALS : 0) | (DetailOn ? vkrhi::FFP_DETAIL : 0) | (DisplaceDraw ? vkrhi::FFP_DISPLACE : 0);
 	const uint64_t key = vkrhi::Ffp_Pipeline_Key(desc);
 
 	auto found = Pipelines.find(key);
@@ -1145,9 +1167,11 @@ VkResult Device::Build_Ffp_Pipeline(const vkrhi::FfpPipelineDesc &desc, VkPipeli
 	const bool shadow_maps_on = (desc.Flags & vkrhi::FFP_SHADOW_MAPS) != 0;
 	const bool materials_on = (desc.Flags & vkrhi::FFP_MATERIALS) != 0;
 	const bool detail_on = (desc.Flags & vkrhi::FFP_DETAIL) != 0;
-	if (pn && PnControlShader == VK_NULL_HANDLE) {
-		return VK_ERROR_FEATURE_NOT_PRESENT;		// no tessellation this session (e.g. a manifest entry from a run with it)
+	const bool displace = (desc.Flags & vkrhi::FFP_DISPLACE) != 0;
+	if ((pn && PnControlShader == VK_NULL_HANDLE) || (displace && DispControlShader == VK_NULL_HANDLE)) {
+		return VK_ERROR_FEATURE_NOT_PRESENT;		// no tessellation (or no probe) this session (e.g. a manifest entry from a run with it)
 	}
+	const bool tessellated = pn || displace;
 	const VkShaderModule vertex_shader = particle_lit ? ParticleVertexShader : VertexShader;
 	const VkShaderModule fragment_shader = rock ? Rock_Shader() : (lean ? LeanFragmentShader : FragmentShader);
 	const VkPipelineLayout layout = particle_lit ? ParticlePipelineLayout : PipelineLayout;
@@ -1206,7 +1230,7 @@ VkResult Device::Build_Ffp_Pipeline(const vkrhi::FfpPipelineDesc &desc, VkPipeli
 	vertex_input.pVertexAttributeDescriptions = attributes.data();
 
 	VkPipelineInputAssemblyStateCreateInfo input_assembly = { VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO };
-	input_assembly.topology = pn ? VK_PRIMITIVE_TOPOLOGY_PATCH_LIST : Topology(D3DPRIMITIVETYPE(desc.Type));
+	input_assembly.topology = tessellated ? VK_PRIMITIVE_TOPOLOGY_PATCH_LIST : Topology(D3DPRIMITIVETYPE(desc.Type));
 	VkPipelineTessellationStateCreateInfo tessellation = { VK_STRUCTURE_TYPE_PIPELINE_TESSELLATION_STATE_CREATE_INFO };
 	tessellation.patchControlPoints = 3;
 
@@ -1294,6 +1318,18 @@ VkResult Device::Build_Ffp_Pipeline(const vkrhi::FfpPipelineDesc &desc, VkPipeli
 		fragment_shader, "main", (shadow_maps_on || materials_on || detail_on || ao_share || add_share != 0) ? &fragment_specialization : nullptr };
 	stages[2] = { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT, PnControlShader, "main", nullptr };
 	stages[3] = { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT, PnEvalShader, "main", nullptr };
+	// Displaced rock (geometry probe 1): its settings as specialization constants (ffp_disp.tesc 0-2, ffp_disp.tese 0-2).
+	const float control_constants[3] = { Displace.PixelsPerSegment, Displace.MaxLevel, Displace.FarMetres };
+	const float eval_constants[3] = { Displace.HeightMetres, Displace.FarMetres, Displace.PixelsPerSegment };
+	const VkSpecializationMapEntry float_entries[3] = { { 0, 0, sizeof(float) }, { 1, sizeof(float), sizeof(float) }, { 2, 2 * sizeof(float), sizeof(float) } };
+	const VkSpecializationInfo control_specialization = { 3, float_entries, sizeof(control_constants), control_constants };
+	const VkSpecializationInfo eval_specialization = { 3, float_entries, sizeof(eval_constants), eval_constants };
+	if (displace) {
+		stages[2].module = DispControlShader;
+		stages[2].pSpecializationInfo = &control_specialization;
+		stages[3].module = DispEvalShader;
+		stages[3].pSpecializationInfo = &eval_specialization;
+	}
 
 	VkPipelineRenderingCreateInfo rendering = { VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO };
 	const VkFormat color_formats[3] = { color_format, VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R8G8B8A8_UNORM };
@@ -1307,9 +1343,9 @@ VkResult Device::Build_Ffp_Pipeline(const vkrhi::FfpPipelineDesc &desc, VkPipeli
 	VkGraphicsPipelineCreateInfo info = { VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO };
 	info.pNext = &rendering;
 	info.flags = flags;
-	info.stageCount = pn ? 4 : 2;
+	info.stageCount = tessellated ? 4 : 2;
 	info.pStages = stages;
-	info.pTessellationState = pn ? &tessellation : nullptr;
+	info.pTessellationState = tessellated ? &tessellation : nullptr;
 	info.pVertexInputState = &vertex_input;
 	info.pInputAssemblyState = &input_assembly;
 	info.pViewportState = &viewport;
@@ -1615,6 +1651,12 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 
 	RockDrawData rock_data;
 	const bool rock = !Debug_Draw() && Rock_Draw(type, rock_data);
+	// Geometry probe 1: rock (and the soil blended over it, so it stays on it) tessellated and displaced; rock.glsl
+	// learns where (fall[1].w: the cut-off distance) and takes its parallax back there.
+	const bool displaced = vkrhi::Displace_Draw(Displace.Mode, DispControlShader != VK_NULL_HANDLE, rock) && RenderStates[D3DRS_FILLMODE] == D3DFILL_SOLID;
+	if (displaced) {
+		rock_data.Params[1][3] = Displace.FarMetres;
+	}
 
 	// The engine's sky: clouds, and the sun's disc with HDR (vk_weather.cpp).
 	const int sky_draw = Textures[0] != nullptr && Textures[0]->GetType() == D3DRTYPE_TEXTURE && !Debug_Draw() ?
@@ -1829,7 +1871,7 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 		PerfDraw.Add_Draw(uint64_t(vertex_bytes) + index_bytes + sizeof(DrawConstants) + (motion_ptr ? size_t(num_vertices) * 12 : 0) +
 			(welded_ptr ? size_t(num_vertices) * 16 : 0));
 		if (World_Redirect()) {
-			PerfDraw.Add_Triangles(Draw_Triangles(unsigned(type), prim_count), welded != nullptr);
+			PerfDraw.Add_Triangles(Draw_Triangles(unsigned(type), prim_count), welded != nullptr || displaced);
 		}
 	}
 
@@ -2138,6 +2180,7 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 	PnDraw = welded != nullptr;
 	ParticleLitDraw = particle_lit;
 	RockDrawOn = rock;
+	DisplaceDraw = displaced;
 	LeanDraw = c.fall[0].x == 0.0f && c.particle_params.x <= 0.0f && c.particle_params.z <= 0.0f;		// none of ffp.frag's special paths (LEAN)
 	VkPipeline pipeline = Get_Pipeline(type);
 	LeanDraw = false;
@@ -2145,6 +2188,7 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 	PnDraw = false;
 	ParticleLitDraw = false;
 	RockDrawOn = false;
+	DisplaceDraw = false;
 	if (pipeline == VK_NULL_HANDLE) {
 		++DrawSkips[2];
 		return D3D_OK;

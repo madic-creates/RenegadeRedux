@@ -27,6 +27,7 @@
 #include "vk_detail.h"
 #include "vk_water_raster.h"
 #include "vk_pipeline_manifest.h"
+#include "vk_displace.h"
 #include "vk_prebuild_claims.h"
 #include "vk_background_job.h"
 #include "vk_rt_defaults.h"
@@ -1483,6 +1484,11 @@ private:
 	bool SmoothSilhouettes = false;	// --smooth-silhouettes / OPENW3D_PN; never without TessellationOn
 	bool TessellationOn = false;	// tessellationShader enabled (vk_tessellation.h; OPENW3D_NO_TESSELLATION=1 simulates a GPU without it)
 	bool PnDraw = false;			// this draw is tessellated (Get_Pipeline key)
+	// Geometry probe 1 (experimental, vk_displace.h): displaced rock, OPENW3D_GEO_DISPLACE; modules only with it and TessellationOn.
+	vkrhi::DisplaceSettings Displace;
+	VkShaderModule DispControlShader = VK_NULL_HANDLE;	// ffp_disp.tesc / .tese
+	VkShaderModule DispEvalShader = VK_NULL_HANDLE;
+	bool DisplaceDraw = false;		// this draw is displaced rock (Get_Pipeline key)
 	// Welded normals per vertex buffer (object space xyz, w = smoothness weight), rebuilt when the
 	// buffer's version changes (skins: once per lock), over the buffer's last lock if the draw lies in it (vk_weld.h).
 	struct WeldCache { uint64_t Id = 0, Version = 0; unsigned Stride = 0; size_t First = 0, Count = 0; std::vector<float> Normals;
