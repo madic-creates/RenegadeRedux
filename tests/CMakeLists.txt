@@ -218,6 +218,13 @@ w3d_add_test(ww3d2_pipeline_manifest_tests
     SOURCES ww3d2/PipelineManifestTests.cpp)
 target_include_directories(ww3d2_pipeline_manifest_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan")
 
+# The shipped default pipeline manifest parses and covers the default settings' pipeline kinds.
+w3d_add_test(ww3d2_shipped_manifest_tests
+    SOURCES ww3d2/ShippedManifestTests.cpp)
+target_include_directories(ww3d2_shipped_manifest_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan")
+target_compile_definitions(ww3d2_shipped_manifest_tests PRIVATE
+    SHIPPED_MANIFEST_PATH="${PROJECT_SOURCE_DIR}/setup/installer/files/vk_pipeline_manifest_default.txt")
+
 w3d_add_test(ww3d2_prebuild_claims_tests
     SOURCES ww3d2/PrebuildClaimsTests.cpp)
 target_include_directories(ww3d2_prebuild_claims_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan")
