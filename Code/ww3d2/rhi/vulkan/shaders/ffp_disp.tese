@@ -106,7 +106,7 @@ void main()
 	out_motion = LERP(in_motion);
 	out_view_normal = LERP(in_view_normal);
 	vec4 rock_normal = LERP(in_rock_normal);
-	out_rock_normal = rock_normal;
+	rock_normal.w = 0.0;		// (rock.glsl: how far this place moved out, so the rock is mapped where it was)
 	vec3 position = LERP(in_view_position);
 
 	float distance = length(position);
@@ -120,8 +120,10 @@ void main()
 		float segment = distance * PIXELS_PER_SEGMENT / max(proj[1][1] * 0.5 * float(stage_misc[1].w), 1.0);
 		float lod = clamp(log2(max(segment * ROCK_TEXELS / ROCK_TILE, 1.0)), 0.0, 10.0);
 		float height = Rock_Relief_Height(world, n, lod);
-		position += n_view * (height * HEIGHT_METRES * fade);
+		rock_normal.w = height * HEIGHT_METRES * fade;
+		position += n_view * rock_normal.w;
 	}
+	out_rock_normal = rock_normal;
 	out_view_position = position;
 
 	vec4 clip = proj * vec4(position, 1.0);

@@ -150,11 +150,18 @@ float Rock_Layer_Edge(float alpha, float height)
 Rock Rock_Surface(vec2 uv)
 {
 	Rock rock;
-	vec3 world = (inverse_view * vec4(in_view_position, 1.0)).xyz;
+	// Displaced geometry (ffp_disp.tese): in_rock_normal.w is how far it moved out along the smooth normal. The rock is
+	// mapped and shaded at the undisplaced place: on the displaced micro-triangles the derivatives grow and the relief's
+	// mip with them, which blurred the cracks away; the relief normal shades the bumps the geometry now has.
+	vec3 surface = in_view_position;
+	if (in_rock_normal.w > 0.0 && dot(in_rock_normal.xyz, in_rock_normal.xyz) > 1e-8) {
+		surface -= normalize(in_rock_normal.xyz) * in_rock_normal.w;
+	}
+	vec3 world = (inverse_view * vec4(surface, 1.0)).xyz;
 	vec3 wx = dFdx(world), wy = dFdy(world);
 	vec2 ux = dFdx(uv), uy = dFdy(uv);
 	float lod_uv = textureQueryLod(tex0, uv).y;
-	vec3 to_eye = normalize((inverse_view * vec4(-in_view_position, 0.0)).xyz);
+	vec3 to_eye = normalize((inverse_view * vec4(-surface, 0.0)).xyz);
 	vec3 flat_normal = cross(wx, wy);
 	float length_2 = dot(flat_normal, flat_normal);
 	flat_normal = length_2 > 1e-24 ? flat_normal * inversesqrt(length_2) : to_eye;
@@ -166,7 +173,7 @@ Rock Rock_Surface(vec2 uv)
 	vec3 smoothed = (inverse_view * vec4(in_rock_normal.xyz, 0.0)).xyz;
 	length_2 = dot(smoothed, smoothed);
 	smoothed = length_2 > 1e-4 ? smoothed * inversesqrt(length_2) : n;
-	float distance = length(in_view_position);
+	float distance = length(surface);
 	bool cover = fall[0].x < -1.5;		// soil lying on rock: only where it ends
 	float depth = fall[0].w;
 
