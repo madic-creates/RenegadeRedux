@@ -59,6 +59,7 @@
 #include "translatedb.h"
 #include "rddesc.h"
 #include "win.h"
+#include "hdmesh.h"
 #include "hdtexture.h"
 #include "decalmsh.h"
 #include "rhi/rhi.h"
@@ -227,6 +228,7 @@ static const struct { int Id; RhiEnhancement Which; } VisualUpgradeChecks[] = {
 	{ IDC_DETAIL_TEXTURES_CHECK, RhiEnhancement::DETAIL_TEXTURES },
 	{ IDC_LENS_CHECK, RhiEnhancement::LENS },
 	{ IDC_SHARPEN_CHECK, RhiEnhancement::SHARPEN },
+	{ IDC_SMOOTH_VEHICLES_CHECK, RhiEnhancement::SMOOTH_VEHICLES },
 };
 
 // FOV (0 = original in its right proportions, 1 = original stretched from 4:3), HUD scale (percent, 0 = automatic) and frame limit (0 = off) choices.
@@ -1115,6 +1117,17 @@ DlgConfigVisualUpgradeTabClass::On_Init_Dialog (void)
 			any_forced = true;
 		}
 		Fill_Choice_Combo (clutter, ClutterChoices, level);
+	}
+	// Smooth vehicles: nothing to switch until the setup generated the models (the box keeps the INI value, unchanged on
+	// close); otherwise the note says that models loaded after a change get it, i.e. from the next map.
+	if (DialogControlClass *note = Get_Dlg_Item (IDC_SMOOTH_VEHICLES_NOTE)) {
+		note->Set_Text_Color (Vector3 (1.0F, 1.0F, 1.0F));
+		if (!HDMeshes::Is_Generated ()) {
+			if (DialogControlClass *check = Get_Dlg_Item (IDC_SMOOTH_VEHICLES_CHECK)) {
+				check->Enable (false);
+			}
+			note->Set_Text (Local_Text (U_CHAR("Not generated (setup option)")));
+		}
 	}
 	Show_Forced_Note (Get_Dlg_Item (IDC_FORCED_NOTE), any_forced);
 	ChildDialogClass::On_Init_Dialog ();

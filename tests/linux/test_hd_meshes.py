@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Unit tests for tools/geometry/subdiv_probe.py (offline subdivision probe, phase 3 of the visual upgrade).
+"""Unit tests for setup/hd/hd_meshes.py (smooth vehicle meshes of the HD generator, GEO-02; the subdivision probe it grew from).
 
-Synthetic meshes are built here; no game data is used. Run: python -I tests/linux/test_subdiv_probe.py
+Synthetic meshes are built here; no game data is used. Run: python -I tests/linux/test_hd_meshes.py
 """
 import importlib.util
 import json
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -20,9 +21,9 @@ except ImportError:         # the HD generator's own dependency (embedded in the
 
 
 def load():
-    spec = importlib.util.spec_from_file_location("subdiv_probe", ROOT / "tools" / "geometry" / "subdiv_probe.py")
+    spec = importlib.util.spec_from_file_location("hd_meshes", ROOT / "setup" / "hd" / "hd_meshes.py")
     mod = importlib.util.module_from_spec(spec)
-    sys.modules["subdiv_probe"] = mod
+    sys.modules["hd_meshes"] = mod
     spec.loader.exec_module(mod)
     return mod
 
@@ -31,7 +32,8 @@ def chunk(typ, body, sub=False):
     return struct.pack('<II', typ, len(body) | (0x80000000 if sub else 0)) + body
 
 
-def mesh_bytes(name, pos, nrm, tris, uv=None, attr=0, dcg=None, per_tri_tex=False, bones=None, container='BOX'):
+def mesh_bytes(name, pos, nrm, tris, uv=None, attr=0, dcg=None, per_tri_tex=False, bones=None, container='BOX',
+               shader=bytes(16)):
     """A W3D mesh chunk as the exporter writes it: header, vertices, normals, triangles, shade indices,
     material info, one vertex material, one shader, one texture, one pass with one texture stage."""
     pos = np.asarray(pos, np.float32)
@@ -66,7 +68,7 @@ def mesh_bytes(name, pos, nrm, tris, uv=None, attr=0, dcg=None, per_tri_tex=Fals
     body = (chunk(0x1F, bytes(hdr)) + chunk(0x02, pos.tobytes()) + chunk(0x03, nrm.tobytes()) + infl
             + chunk(0x20, tri.tobytes()) + chunk(0x22, np.arange(len(pos), dtype='<u4').tobytes())
             + chunk(0x28, struct.pack('<IIII', 1, 1, 1, 2 if per_tri_tex else 1))
-            + chunk(0x2A, vm, True) + chunk(0x29, bytes(16))
+            + chunk(0x2A, vm, True) + chunk(0x29, shader)
             + chunk(0x30, chunk(0x31, chunk(0x32, b'a.tga\0'), True) + chunk(0x31, chunk(0x32, b'b.tga\0'), True), True)
             + chunk(0x38, mpass, True))
     return chunk(0x00, body, True)
@@ -578,6 +580,267 @@ class SubdivProbeTests(unittest.TestCase):
             self.assertEqual(sorted(p.name for p in out.iterdir()), ["report.json", "veh_a.w3d"])
             self.assertEqual(rep["bytes"], (out / "veh_a.w3d").stat().st_size)
             self.assertIn("seconds", rep)
+
+
+# W3dShaderStruct: DepthCompare, DepthMask, ColorMask, DestBlend, FogFunc, PriGradient, SecGradient, SrcBlend, Texturing,
+# DetailColorFunc, DetailAlphaFunc, ShaderPreset, AlphaTest, PostDetailColorFunc, PostDetailAlphaFunc, pad.
+def shader_bytes(dest=0, src=1, alpha_test=0):
+    b = bytearray(16)
+    b[3], b[7], b[12] = dest, src, alpha_test
+    return bytes(b)
+
+
+ALPHA_BLEND = shader_bytes(dest=5, src=2)       # ONE_MINUS_SRC_ALPHA / SRC_ALPHA
+
+
+def mix_bytes(files):
+    """A MIX1 archive (Code/wwlib/mixfile.cpp) holding {name: bytes}."""
+    names = sorted(files)
+    data, infos, off = b'', [], 12
+    for n in names:
+        infos.append((0, off + len(data), len(files[n])))
+        data += files[n]
+    hoff = 12 + len(data)
+    table = struct.pack('<I', len(names)) + b''.join(struct.pack('<III', *i) for i in infos)
+    noff = hoff + len(table)
+    ntab = struct.pack('<I', len(names)) + b''.join(bytes([len(n) + 1]) + n.encode() + b'\0' for n in names)
+    return struct.pack('<4sII', b'MIX1', hoff, noff) + data + table + ntab
+
+
+def hlod_bytes(names, bones, htree='BOX'):
+    sub = b''.join(chunk(0x704, struct.pack('<I', b) + n.encode().ljust(32, b'\0')) for n, b in zip(names, bones))
+    arr = chunk(0x703, struct.pack('<If', len(names), 0.0)) + sub
+    hdr = struct.pack('<II', 0x10000, 1) + b'BOX'.ljust(16, b'\0') + htree.encode().ljust(16, b'\0')
+    return chunk(0x700, chunk(0x701, hdr) + chunk(0x702, arr, True), True)
+
+
+def fake_game(root, always=None, always2=None, maps=None):
+    """<root>/Data with always.dat (and Always2.dat / map archives) built from {name: bytes}."""
+    data = Path(root) / "Data"
+    data.mkdir(parents=True, exist_ok=True)
+    (data / "always.dat").write_bytes(mix_bytes(always or {}))
+    if always2 is not None:
+        (data / "Always2.dat").write_bytes(mix_bytes(always2))
+    for arc, files in (maps or {}).items():
+        (data / arc).write_bytes(mix_bytes(files))
+    return Path(root)
+
+
+@unittest.skipIf(np is None, "numpy not installed")
+class HDMeshesTests(unittest.TestCase):
+    """make(): the smooth vehicle meshes of the HD generator (GEO-02)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.hm = load()
+
+    def round_mesh(self, name="A", **kw):
+        pos, nrm, tris = octahedron()
+        return mesh_bytes(name, pos, nrm, tris, **kw)
+
+    def test_blended_mesh_skipped(self):
+        # A mesh the engine sorts (first pass blends, no alpha test) is written unchanged and reported "blended".
+        raw = self.round_mesh("GLASS", shader=ALPHA_BLEND)
+        out, info = self.hm.process_w3d(raw, levels=1, crease_deg=35, skip_blended=True)
+        self.assertEqual(out, raw)
+        self.assertEqual(info["GLASS"]["skipped"], "blended")
+        # Alpha tested (cutout) meshes are not sorted: subdivided.
+        raw = self.round_mesh("CUT", shader=shader_bytes(dest=5, src=2, alpha_test=1))
+        out, info = self.hm.process_w3d(raw, levels=1, crease_deg=35, skip_blended=True)
+        self.assertIsNone(info["CUT"]["skipped"])
+        # The probe's default keeps them (the measurements of td-415272 compare both).
+        raw = self.round_mesh("GLASS", shader=ALPHA_BLEND)
+        _, info = self.hm.process_w3d(raw, levels=1, crease_deg=35)
+        self.assertIsNone(info["GLASS"]["skipped"])
+        # Through make(): reported per file with its reason.
+        with tempfile.TemporaryDirectory() as tmp:
+            game = fake_game(tmp, always={"v_glass.w3d": raw, "v_a.w3d": self.round_mesh()})
+            rep = self.hm.make(str(game), str(game / "Data" / "HD" / "meshes"), 1)
+            self.assertEqual(rep["files"]["v_glass.w3d"]["skipped"], {"GLASS": "blended"})
+            self.assertFalse(rep["files"]["v_glass.w3d"]["written"])
+            self.assertEqual(rep["skipped"].get("blended"), 1)
+            self.assertFalse((game / "Data" / "HD" / "meshes" / "v_glass.w3d").exists())
+
+    def test_collision_meshes_byte_identical(self):
+        hull = self.round_mesh("HULL", attr=0x20)
+        coll = self.round_mesh("BOXCOLL", attr=0x10)
+        raw = hull + coll + self.round_mesh("WHEEL") + hlod_bytes(["BOX.HULL", "BOX.WHEEL"], [0, 1])
+        with tempfile.TemporaryDirectory() as tmp:
+            game = fake_game(tmp, always={"v_tank.w3d": raw})
+            out_dir = game / "Data" / "HD" / "meshes"
+            self.hm.make(str(game), str(out_dir), 1)
+            out = (out_dir / "v_tank.w3d").read_bytes()
+            meshes = {self.hm.read_mesh(out[o:o + 8 + s])["name"]: out[o:o + 8 + s]
+                      for t, o, s in self.hm.chunks(out) if t == 0}
+            for name, orig in (("HULL", hull), ("BOXCOLL", coll)):
+                m = self.hm.read_mesh(meshes[name])
+                self.assertTrue(m["attr"] & 0x1000 or name == "BOXCOLL", name)
+                self.assertEqual(m["attr"] & 0xFF0, self.hm.read_mesh(orig)["attr"] & 0xFF0)
+                a, b = bytearray(meshes[name]), bytearray(orig)
+                a[20:24] = b[20:24] = b'\0\0\0\0'          # the header's attributes (hidden flag)
+                self.assertEqual(a, b, name)
+            # The collision-only box is no render mesh of an HLOD: unchanged, and hidden only if it was.
+            self.assertEqual(meshes["BOXCOLL"], coll)
+            self.assertIn("HULL~S", meshes)                # the render copy of the hit mesh
+
+    def test_file_with_only_skipped_meshes_not_written(self):
+        raw = self.round_mesh("BOXCOLL", attr=0x10)
+        with tempfile.TemporaryDirectory() as tmp:
+            game = fake_game(tmp, always={"v_box.w3d": raw})
+            out_dir = game / "Data" / "HD" / "meshes"
+            rep = self.hm.make(str(game), str(out_dir), 1)
+            self.assertFalse((out_dir / "v_box.w3d").exists())
+            self.assertEqual(json.loads((out_dir / "meshes.json").read_text())["files"], [])
+            self.assertFalse(rep["files"]["v_box.w3d"]["written"])
+
+    def test_sources_vehicles_and_props_of_always_only(self):
+        r = self.round_mesh()
+        with tempfile.TemporaryDirectory() as tmp:
+            game = fake_game(tmp, always={"v_a.w3d": r, "dsp_b.w3d": r, "p_c.w3d": r, "w_rock1.w3d": r, "c_man.w3d": r,
+                                          "bld_x.w3d": r},
+                             always2={"v_d.w3d": r}, maps={"C&C_Field.mix": {"v_map.w3d": r}})
+            out_dir = game / "Data" / "HD" / "meshes"
+            rep = self.hm.make(str(game), str(out_dir), 1)
+            self.assertEqual(sorted(rep["files"]), ["dsp_b.w3d", "p_c.w3d", "v_a.w3d", "v_d.w3d", "w_rock1.w3d"])
+            self.assertEqual(sorted(p.name for p in out_dir.iterdir() if p.suffix == ".w3d"), sorted(rep["files"]))
+
+    def test_skins_only_in_vehicle_files(self):
+        sp_tests = SubdivProbeTests()
+        sp_tests.sp = self.hm
+        skin, _, _ = sp_tests.skin_file()
+        with tempfile.TemporaryDirectory() as tmp:
+            game = fake_game(tmp, always={"v_tank.w3d": skin, "dsp_flag.w3d": skin})
+            out_dir = game / "Data" / "HD" / "meshes"
+            rep = self.hm.make(str(game), str(out_dir), 1)
+            self.assertEqual(rep["files"]["v_tank.w3d"]["skipped"], {})
+            self.assertEqual(rep["files"]["dsp_flag.w3d"]["skipped"], {"SKIN": "skin"})
+            rep = self.hm.make(str(game), str(out_dir), 1, skins=False)
+            self.assertEqual(rep["files"]["v_tank.w3d"]["skipped"], {"SKIN": "skin"})
+            self.assertFalse(json.loads((out_dir / "meshes.json").read_text())["skins"])
+
+    def test_meshes_written_atomically(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            game = fake_game(tmp, always={"v_a.w3d": self.round_mesh()})
+            out_dir = game / "Data" / "HD" / "meshes"
+            real = self.hm._write_bytes
+
+            def broken(f, data):
+                f.write(data[:len(data) // 2])
+                raise OSError("disk full")
+            self.hm._write_bytes = broken
+            try:
+                with self.assertRaises(OSError):
+                    self.hm.make(str(game), str(out_dir), 1)
+            finally:
+                self.hm._write_bytes = real
+            left = sorted(p.name for p in out_dir.iterdir()) if out_dir.exists() else []
+            self.assertNotIn("v_a.w3d", left)
+            self.assertEqual([n for n in left if n != "meshes.json"], [], "no partial or temporary file")
+            if "meshes.json" in left:
+                self.assertEqual(json.loads((out_dir / "meshes.json").read_text())["files"], [])
+            # A rerun finishes the job (the interrupted run's name is the generator's own, not a foreign file).
+            self.hm.make(str(game), str(out_dir), 1)
+            self.assertTrue((out_dir / "v_a.w3d").exists())
+
+    def test_existing_foreign_file_kept(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            game = fake_game(tmp, always={"v_a.w3d": self.round_mesh(), "v_b.w3d": self.round_mesh("B")})
+            out_dir = game / "Data" / "HD" / "meshes"
+            out_dir.mkdir(parents=True)
+            (out_dir / "v_mine.w3d").write_bytes(b"player's own")
+            (out_dir / "v_b.w3d").write_bytes(b"player's own b")
+            rep = self.hm.make(str(game), str(out_dir), 1)
+            self.assertEqual((out_dir / "v_mine.w3d").read_bytes(), b"player's own")
+            self.assertEqual((out_dir / "v_b.w3d").read_bytes(), b"player's own b")
+            self.assertFalse(rep["files"]["v_b.w3d"]["written"])
+            self.assertEqual(rep["files"]["v_b.w3d"]["reason"], "foreign file")
+            index = json.loads((out_dir / "meshes.json").read_text())
+            self.assertEqual(index["files"], ["v_a.w3d"])
+            # A rerun at another level still leaves them alone and replaces its own file.
+            before = (out_dir / "v_a.w3d").read_bytes()
+            self.hm.make(str(game), str(out_dir), 2)
+            self.assertEqual((out_dir / "v_mine.w3d").read_bytes(), b"player's own")
+            self.assertEqual((out_dir / "v_b.w3d").read_bytes(), b"player's own b")
+            self.assertNotEqual((out_dir / "v_a.w3d").read_bytes(), before)
+
+    def test_meshes_json_lists_written_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            game = fake_game(tmp, always={"v_a.w3d": self.round_mesh(), "p_box.w3d": self.round_mesh("C", attr=0x10)})
+            out_dir = game / "Data" / "HD" / "meshes"
+            rep = self.hm.make(str(game), str(out_dir), 2)
+            index = json.loads((out_dir / "meshes.json").read_text())
+            self.assertEqual(index["files"], ["v_a.w3d"])
+            self.assertEqual(index["level"], 2)
+            self.assertTrue(index["skins"])
+            self.assertEqual(index["version"], self.hm.HD_VERSION)
+            self.assertNotIn("pending", index)
+            self.assertEqual(rep["bytes"], (out_dir / "v_a.w3d").stat().st_size)
+            self.assertIn("seconds", rep)
+            # A file the generator wrote before but no longer makes is removed (it is its own).
+            game2 = fake_game(tmp, always={"p_box.w3d": self.round_mesh("C", attr=0x10)})
+            self.hm.make(str(game2), str(out_dir), 1)
+            self.assertFalse((out_dir / "v_a.w3d").exists())
+            self.assertEqual(json.loads((out_dir / "meshes.json").read_text())["files"], [])
+
+    def test_progress_reported(self):
+        seen = []
+        with tempfile.TemporaryDirectory() as tmp:
+            game = fake_game(tmp, always={"v_a.w3d": self.round_mesh(), "v_b.w3d": self.round_mesh("B")})
+            self.hm.make(str(game), str(game / "Data" / "HD" / "meshes"), 1, progress=lambda d, t: seen.append((d, t)))
+        self.assertEqual(seen[-1], (2, 2))
+
+    def make_v4_install(self, game):
+        """A complete version 4 Data/HD (empty stand-ins for every file the setup checks)."""
+        recipe = json.loads((ROOT / "setup" / "hd" / "hd_recipe.json").read_text())
+        hd = game / "Data" / "HD"
+        (hd / "materials").mkdir(parents=True)
+        for stem in recipe["hd"]:
+            (hd / (stem + ".dds")).write_bytes(b"DDS old")
+        for stem in recipe["materials"]:
+            (hd / "materials" / (stem + "_mat.png")).write_bytes(b"PNG old")
+        for f in ("materials.txt", "materials.json"):
+            (hd / "materials" / f).write_text("old")
+        (hd / "version.txt").write_text("4\n")
+        (game / "Data" / "mgwep_ag_2.w3d").write_bytes(b"monitor")
+        return hd
+
+    def run_make_hd(self, *args):
+        return subprocess.run([sys.executable, "-I", str(ROOT / "setup" / "hd" / "make_hd.py"), *args],
+                              capture_output=True, text=True, timeout=300)
+
+    def test_v4_install_meshes_only(self):
+        # No upscaler and no texconv (not in the repo): a complete version 4 set needs neither for the meshes.
+        with tempfile.TemporaryDirectory() as tmp:
+            game = fake_game(Path(tmp) / "game", always={"v_a.w3d": self.round_mesh()})
+            hd = self.make_v4_install(game)
+            stamp = {p: (p.stat().st_mtime_ns, p.read_bytes()) for p in hd.rglob("*") if p.is_file() and p.name != "version.txt"}
+            r = self.run_make_hd("--game", str(game), "--meshes", "1")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertTrue((hd / "meshes" / "v_a.w3d").exists())
+            self.assertEqual(json.loads((hd / "meshes" / "meshes.json").read_text())["level"], 1)
+            self.assertEqual(int((hd / "version.txt").read_text()), self.hm.HD_VERSION)
+            for p, (mtime, data) in stamp.items():
+                self.assertEqual((p.stat().st_mtime_ns, p.read_bytes()), (mtime, data), str(p))
+            self.assertFalse((game / "_hd_work").exists())
+            # The setup's repair run of a version 4 set: no texture rewritten either.
+            (hd / "version.txt").write_text("4\n")
+            r = self.run_make_hd("--repair", str(hd), "--listed", "--meshes", "2")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual(json.loads((hd / "meshes" / "meshes.json").read_text())["level"], 2)
+            self.assertEqual(int((hd / "version.txt").read_text()), self.hm.HD_VERSION)
+            for p, (mtime, data) in stamp.items():
+                self.assertEqual((p.stat().st_mtime_ns, p.read_bytes()), (mtime, data), str(p))
+
+    def test_meshes_without_textures(self):
+        # The setup's mesh option without HD textures: only the meshes, no version stamp (that is the textures').
+        with tempfile.TemporaryDirectory() as tmp:
+            game = fake_game(Path(tmp) / "game", always={"v_a.w3d": self.round_mesh()})
+            r = self.run_make_hd("--game", str(game), "--no-textures", "--meshes", "1")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            hd = game / "Data" / "HD"
+            self.assertTrue((hd / "meshes" / "v_a.w3d").exists())
+            self.assertFalse((hd / "version.txt").exists())
+            self.assertEqual([p.name for p in hd.glob("*.dds")], [])
 
 
 if __name__ == "__main__":

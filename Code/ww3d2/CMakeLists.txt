@@ -18,6 +18,7 @@ set(WW3D2_SRC
     dazzle.cpp
     ddsfile.cpp
     hdtexture.cpp
+    hdmesh.cpp
     decalmsh.cpp
     decalsys.cpp
     distlod.cpp
@@ -125,6 +126,8 @@ set(WW3D2_SRC
     dazzle.h
     ddsfile.h
     hdtexture.h
+    hdmesh.h
+    hdmesh_index.h
     decalmsh.h
     decalsys.h
     distlod.h

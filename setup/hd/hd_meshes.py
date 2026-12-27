@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
-"""Offline subdivision probe for round meshes (visual upgrade phase 3, docs/plans/2026-12-27-visual-geometry-audit.md
-Task 5). Experimental: not part of setup/hd/make_hd.py.
+"""Smooth vehicle meshes for the HD generator (GEO-02, docs/plans/2026-12-27-visual-geometry-improvements.md Task 2):
+offline subdivision of the round parts of vehicles and props, made on the player's PC from the player's own files.
 
-Reads .w3d files from the player's archives (<game>/Data/*.mix|*.dat, read at run time; nothing goes into the
-repo) or from loose files, subdivides the render meshes and writes loose .w3d files plus report.json into --out.
-The output is staged into the game folder only for a capture run (rrtest capture --stage-dir).
+make() is what setup/hd/make_hd.py --meshes 1|2 runs: it reads the vehicle and prop models (v_*, dsp_*, p_*, w_rock*)
+from <game>/Data/always.dat and Always2.dat, subdivides their render meshes and writes the changed files to
+<game>/Data/HD/meshes/<file>.w3d plus meshes.json, the index the game reads (Code/ww3d2/hdmesh.h). Nothing of the
+game's data goes into the repo or the setup.
 
-  python -I tools/geometry/subdiv_probe.py --game "<game dir>" --out build/subdiv_probe --only "v_*.w3d,rock*.w3d"
-  python -I tools/geometry/subdiv_probe.py --files a.w3d b.w3d --out build/subdiv_probe --levels 2
+The command line is the subdivision probe this grew from (docs/geometry-audit.md), kept for measurements:
+
+  python -I setup/hd/hd_meshes.py --game "<game dir>" --out build/subdiv_probe --only "v_*.w3d,rock*.w3d"
+  python -I setup/hd/hd_meshes.py --files a.w3d b.w3d --out build/subdiv_probe --levels 2
 
 Per level each triangle becomes four (Loop subdivision):
   - positions are smoothed on the mesh welded by position, so vertices the exporter split at UV seams or
@@ -24,6 +27,8 @@ Per level each triangle becomes four (Loop subdivision):
   - normals are recomputed, smooth inside each smoothing group.
 Skipped meshes (reason in report.json, bytes left unchanged): any collision flag in the mesh header (collision and
 hit tests stay as they are; with --split-collision such a mesh is kept hidden and gets a render-only copy instead),
+meshes the engine sorts with --skip-blended (first pass blends without alpha test, or a static sort level: reason
+"blended"; make() always skips them, docs/BENCHMARK.md "Where the 48 ms went"),
 skins whose hierarchy is not found or that use weighted influences (skins are subdivided in the bind pose; only
 edges whose ends follow the same bone are split, since a new vertex can follow one bone only and would stretch an
 edge between two bones in motion: docs/BENCHMARK.md "Subdivided skins"; --no-skins leaves every skin as it is,
@@ -109,6 +114,8 @@ FLAG_COLLISION_MASK = 0x00000FF0
 VERTEX_CHANNEL_SMOOTHSKIN, VERTEX_CHANNEL_SUPERSMOOTHSKIN = 0x80, 0x100
 FLAG_GEOMETRY_MASK = 0x00FF0000
 GEOMETRY_SKIN = 0x00020000
+# W3dShaderStruct (16 bytes): DestBlend at byte 3, AlphaTest at byte 12; W3dMeshHeader3Struct SortLevel at byte 56.
+SHADER_SIZE, SHADER_DEST_BLEND, SHADER_ALPHA_TEST, HEADER_SORT_LEVEL = 16, 3, 12, 56
 TRI_DTYPE = np.dtype([('v', '<u4', 3), ('a', '<u4'), ('n', '<f4', 3), ('d', '<f4')])
 
 
@@ -443,7 +450,28 @@ def _check_supported(root, nv, nt, skin=False):
                     raise Unsupported(f"unsupported prelit chunk 0x{k.typ:X}")
 
 
-def subdivide_mesh(raw, levels, crease_deg, max_tris, normal_only=True, fold_ratio=0.5, bones=None, skins=True):
+def engine_sorts(root):
+    """Whether the engine draws this mesh sorted (MeshModelClass::read_shader_ids: a shader of the first pass blends,
+    i.e. its destination blend is not ZERO, without alpha test; or a static sort level in the header). Such meshes
+    go through SortingRendererClass, which splits a subdivided one into many small draws."""
+    hdr = next((n for n in root.kids if n.typ == HEADER3), None)
+    if hdr is not None and len(hdr.data) >= HEADER_SORT_LEVEL + 4 and struct.unpack_from('<i', hdr.data, HEADER_SORT_LEVEL)[0] != 0:
+        return True
+    sh = next((n for n in root.kids if n.typ == SHADERS), None)
+    first = next(_passes(root.kids), None)
+    if sh is None or first is None:
+        return False
+    ids = next((n for n in first.kids if n.typ == SHADER_IDS), None)
+    used = set(np.frombuffer(ids.data, '<u4').tolist()) if ids is not None else {0}
+    for i in used:
+        o = i * SHADER_SIZE
+        if o + SHADER_SIZE <= len(sh.data) and sh.data[o + SHADER_DEST_BLEND] != 0 and sh.data[o + SHADER_ALPHA_TEST] == 0:
+            return True
+    return False
+
+
+def subdivide_mesh(raw, levels, crease_deg, max_tris, normal_only=True, fold_ratio=0.5, bones=None, skins=True,
+                   skip_blended=False):
     """Returns (bytes, info) for one mesh chunk; the input bytes unchanged when the mesh is skipped.
 
     bones: bind-pose bone transforms [(R 3x3, t 3)] of the mesh's hierarchy (bind_pose), needed for skins: their
@@ -451,7 +479,8 @@ def subdivide_mesh(raw, levels, crease_deg, max_tris, normal_only=True, fold_rat
     model space, subdivided there and moved back into the space of the bone each new vertex follows. The engine
     links a vertex to exactly one bone (W3dVertInfStruct), so only edges whose ends share a bone get a new vertex
     (it takes that bone); edges between two bones stay as they are at every level, as in the original mesh.
-    skins=False leaves every skin as it is (reason "skin")."""
+    skins=False leaves every skin as it is (reason "skin"); skip_blended leaves meshes the engine sorts as they are
+    (reason "blended", engine_sorts)."""
     m = read_mesh(raw)
     root = m["node"]
     nt, nv = len(m["tris"]), len(m["pos"])
@@ -464,6 +493,8 @@ def subdivide_mesh(raw, levels, crease_deg, max_tris, normal_only=True, fold_rat
         return skip("levels 0")
     if m["attr"] & FLAG_COLLISION_MASK:
         return skip(f"collision flags 0x{m['attr'] & FLAG_COLLISION_MASK:X}")
+    if skip_blended and engine_sorts(root):
+        return skip("blended")
     geo = m["attr"] & FLAG_GEOMETRY_MASK
     skin = geo == GEOMETRY_SKIN
     if geo != 0 and not skin:
@@ -687,7 +718,7 @@ def _hlod_hierarchy(raw):
 
 
 def process_w3d(raw, levels=1, crease_deg=35.0, max_tris=200000, split_collision=False, normal_only=True,
-                fold_ratio=0.5, extra_hierarchies=None, skins=True):
+                fold_ratio=0.5, extra_hierarchies=None, skins=True, skip_blended=False):
     """Subdivide every mesh chunk of a .w3d file; other chunks are copied. Returns (bytes, {mesh name: info}).
 
     split_collision: a render mesh that also carries collision flags (most vehicle hulls are projectile hit
@@ -698,7 +729,7 @@ def process_w3d(raw, levels=1, crease_deg=35.0, max_tris=200000, split_collision
 
     Skins use the hierarchy of the HLOD named like their container (or the hierarchy of that name), from this
     file or from extra_hierarchies ({upper name: bones} of other files, see hierarchies()); skins=False skips
-    them."""
+    them; skip_blended leaves meshes the engine sorts as they are (engine_sorts)."""
     htrees = dict(extra_hierarchies or {})
     htrees.update(hierarchies(raw))
     hlod_h = _hlod_hierarchy(raw)
@@ -724,7 +755,7 @@ def process_w3d(raw, levels=1, crease_deg=35.0, max_tris=200000, split_collision
             if new:
                 copy = _set_header(piece, attr=attr & ~FLAG_COLLISION_MASK, name=new)
                 done, info = subdivide_mesh(copy, levels, crease_deg, max_tris, normal_only, fold_ratio,
-                                            bones_of(m["container"]), skins)
+                                            bones_of(m["container"]), skins, skip_blended)
                 if info["skipped"] is None:
                     taken.add(new.upper())
                     copies[full] = new
@@ -734,7 +765,7 @@ def process_w3d(raw, levels=1, crease_deg=35.0, max_tris=200000, split_collision
                     report[name] = info
                     continue
             piece, info = subdivide_mesh(piece, levels, crease_deg, max_tris, normal_only, fold_ratio,
-                                         bones_of(m["container"]), skins)
+                                         bones_of(m["container"]), skins, skip_blended)
             report[name] = info
         elif t == HLOD and copies:
             piece = _add_hlod_copies(piece, copies)
@@ -742,7 +773,7 @@ def process_w3d(raw, levels=1, crease_deg=35.0, max_tris=200000, split_collision
     return b''.join(out), report
 
 
-# -------------------------------------------------------------- archives (as setup/hd/make_hd.py)
+# -------------------------------------------------------------- archives (as make_hd.py)
 
 
 def mix_index(path):
@@ -763,10 +794,12 @@ def mix_index(path):
     return [(name, off, size) for (crc, off, size), name in zip(infos, names)]
 
 
-def find_w3d(data_dir, patterns):
+def find_w3d(data_dir, patterns, shared_only=False):
     """{lower name: bytes} of the .w3d files matching the patterns: always*.dat (the later one wins, like the
-    game), then the first map archive that has it. Loose files in Data are not read (they are the player's)."""
-    arcs = sorted((f for f in os.listdir(data_dir) if f.lower().endswith(('.mix', '.dat'))), key=str.lower)
+    game), then the first map archive that has it (not with shared_only). Loose files in Data are not read (they
+    are the player's)."""
+    arcs = sorted((f for f in os.listdir(data_dir) if f.lower().endswith(('.mix', '.dat'))
+                   and (not shared_only or f.lower().startswith('always'))), key=str.lower)
     arcs.sort(key=lambda f: 0 if f.lower().startswith('always') else 1)
     found, src = {}, {}
     for arc in arcs:
@@ -792,6 +825,139 @@ def find_w3d(data_dir, patterns):
     return found
 
 
+# -------------------------------------------------------------- make_hd.py --meshes
+
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'hd_version.txt')) as _f:
+    HD_VERSION = int(_f.read().split()[0])          # written into meshes.json
+
+# Vehicles and props of always.dat / Always2.dat (docs/geometry-audit.md finding 10); map archives are not read.
+SOURCES = ('v_*.w3d', 'dsp_*.w3d', 'p_*.w3d', 'w_rock*.w3d')
+# Skins are subdivided in the vehicle files only (treads and suspension checked in motion, td-3c2d18); the skins of
+# dsp_* (flags, windsocks, chains, Tiberium trees) were never checked in motion and keep their shape (td-12cdaa).
+SKIN_FILES = ('v_*.w3d',)
+INDEX = 'meshes.json'
+
+
+def _write_bytes(f, data):
+    f.write(data)
+
+
+def _write_atomic(path, data):
+    """Writes to <path>.tmp and renames it, so the game never sees a half-written file; nothing is left on failure."""
+    tmp = path + '.tmp'
+    try:
+        with open(tmp, 'wb') as f:
+            _write_bytes(f, data)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def read_index(out_dir):
+    """meshes.json of out_dir as a dict ({} when missing or unreadable)."""
+    try:
+        with open(os.path.join(out_dir, INDEX)) as f:
+            index = json.load(f)
+        return index if isinstance(index, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _write_index(out_dir, index):
+    path = os.path.join(out_dir, INDEX)
+    with open(path + '.tmp', 'w', newline='\n') as f:
+        json.dump(index, f, indent=1)
+        f.write('\n')
+    os.replace(path + '.tmp', path)
+
+
+def _reason_key(reason):
+    for key in ('collision', 'triangle cap', 'geometry type', 'skin with', 'skin:'):
+        if reason.startswith(key):
+            return key.rstrip(':')
+    return reason
+
+
+def make(game_dir, out_dir, level, skins=True, progress=None):
+    """Smooth vehicle meshes: subdivides the vehicle and prop models of <game_dir>/Data/always*.dat at level 1 or 2
+    (normal-only, collision meshes kept byte for byte and hidden with a render-only copy, sorted meshes skipped) and
+    writes each changed file to out_dir (temporary name, then renamed) and, last, out_dir/meshes.json:
+    {"version": <hd version>, "level": n, "skins": bool, "files": [written files]}; the game loads only those.
+
+    Files in out_dir that no meshes.json of this generator listed are the player's and never touched (reported
+    "foreign file"); the generator's own files that this run does not make again are removed. While a run is busy
+    meshes.json keeps the last run's "files" and adds "pending" (every name this run may write), so an interrupted
+    run's files are not taken for the player's by the next run.
+
+    skins: subdivide the skins of v_* files (the others' skins are always kept, reason "skin"). progress(done, total)
+    is called after each file. Returns the report: per file meshes changed, skipped {mesh: reason}, written, bytes;
+    skipped counts per reason; seconds; bytes."""
+    t0 = time.monotonic()
+    data_dir = os.path.join(game_dir, 'Data')
+    sources = find_w3d(data_dir, list(SOURCES), shared_only=True)
+    htrees = {}
+    for raw in sources.values():
+        htrees.update(hierarchies(raw))
+    wanted = {h for raw in sources.values() for h in _hlod_hierarchy(raw).values()} - set(htrees)
+    if wanted:
+        for raw in find_w3d(data_dir, [h.lower() + '.w3d' for h in wanted], shared_only=True).values():
+            htrees.update(hierarchies(raw))
+
+    os.makedirs(out_dir, exist_ok=True)
+    old = read_index(out_dir)
+    old_files = [str(n) for n in old.get('files', []) if isinstance(n, str)]
+    owned = {n.lower() for n in old_files} | {str(n).lower() for n in old.get('pending', []) if isinstance(n, str)}
+    present = {n.lower(): n for n in os.listdir(out_dir)}
+    foreign = {k for k in present if k not in owned and k != INDEX and not k.endswith('.tmp')}
+    for k in present:       # a temporary file of a run that was killed (not cleaned up by _write_atomic)
+        if k.endswith('.tmp') and k[:-4] in owned:
+            os.remove(os.path.join(out_dir, present[k]))
+    _write_index(out_dir, dict(old, files=old_files, pending=sorted(owned | (set(sources) - foreign))))
+
+    report = {"level": level, "skins": skins, "files": {}, "skipped": {}}
+    written, total = [], 0
+    names = sorted(sources)
+    for i, name in enumerate(names):
+        raw = sources[name]
+        entry = {"changed": 0, "skipped": {}, "written": False, "bytes": 0}
+        if name in foreign:
+            entry["reason"] = "foreign file"
+        else:
+            out, info = process_w3d(raw, level, split_collision=True, normal_only=True, extra_hierarchies=htrees,
+                                    skins=skins and any(fnmatch.fnmatch(name, p) for p in SKIN_FILES),
+                                    skip_blended=True)
+            for mesh, m in info.items():
+                if m["skipped"] is None:
+                    entry["changed"] += 1
+                else:
+                    entry["skipped"][mesh] = m["skipped"]
+                    key = _reason_key(m["skipped"])
+                    report["skipped"][key] = report["skipped"].get(key, 0) + 1
+            if out != raw:
+                _write_atomic(os.path.join(out_dir, name), out)
+                written.append(name)
+                entry["written"], entry["bytes"] = True, len(out)
+                total += len(out)
+        report["files"][name] = entry
+        if progress:
+            progress(i + 1, len(names))
+
+    for name in owned - set(written):
+        try:
+            os.remove(os.path.join(out_dir, present.get(name, name)))
+        except FileNotFoundError:
+            pass
+    _write_index(out_dir, {"version": HD_VERSION, "level": level, "skins": skins, "files": sorted(written)})
+    report["seconds"] = round(time.monotonic() - t0, 3)
+    report["bytes"] = total
+    report["meshes_changed"] = sum(e["changed"] for e in report["files"].values())
+    return report
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     ap.add_argument('--game', help='game folder (reads <game>/Data/*.mix|*.dat)')
@@ -813,6 +979,8 @@ def main(argv=None):
     sk = ap.add_mutually_exclusive_group()
     sk.add_argument('--no-skins', action='store_true',
                     help='leave skinned meshes (treads, characters) as they are (reason "skin")')
+    ap.add_argument('--skip-blended', action='store_true',
+                    help='leave meshes the engine sorts (blended first pass) as they are (reason "blended"), as make() does')
     sk.add_argument('--skins-only', metavar='PATTERNS',
                     help='subdivide skins only in files matching these comma-separated patterns (GEO-02: v_*); '
                          'skins of other files stay as they are (reason "skin")')
@@ -851,7 +1019,7 @@ def main(argv=None):
         raw = sources[name]
         skins = not args.no_skins and (skin_patterns is None or any(fnmatch.fnmatch(name, p) for p in skin_patterns))
         out, info = process_w3d(raw, args.levels, args.crease_deg, args.max_tris, args.split_collision,
-                                not args.full_loop, args.fold_ratio, htrees, skins)
+                                not args.full_loop, args.fold_ratio, htrees, skins, args.skip_blended)
         for mesh, i in info.items():
             report["meshes"][f"{name}/{mesh}"] = i
         changed = out != raw

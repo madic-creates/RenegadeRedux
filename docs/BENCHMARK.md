@@ -1093,6 +1093,7 @@ Running cost of the phase 3 geometry items against the budgets of `docs/specs/vi
 | Item | Toggle (default) | GPU ms worst / Islands / Field | CPU ms Islands | Total GPU / CPU | Date | Build |
 |---|---|---:|---:|---:|---|---|
 | Ground clutter | `GroundClutter` (on, density high) | 0.027 / 0.000 / 0.006 | 0.001 | 0.027 / 0.001 | 2026-12-27 | `7c04fca9` |
+| Smooth vehicles, level 2 | `SmoothVehicles` (on; setup option, level 1 default) | 0.031 / 0.000 / 0.003 | 0.003 | 0.058 / 0.004 | 2026-12-27 | `506ab452` |
 
 ## Ground clutter (GroundClutter) (2026-12-27)
 
@@ -1124,9 +1125,35 @@ GEO-01 (`docs/RHI_DESIGN.md` "Ground clutter"): the scatter probe as an option, 
 - Cost: on the GPU one multiply per blade vertex. CPU: one hash lookup per tuft at planting, and a pass over the grass cells near new walls when walls turn up after the grass (most walls come with the ground in the same frame, before planting starts). Not benched; a live GroundClutter Apply re-cuts all grass near walls in the frame after it.
 - Copies: `~/renegade-captures/td-31b5c8/` (`before/<rt|rt2|nort>`, `after/<rt|nort>`, `rendiff/<rt|nort>`, `side_by_side/`).
 
+## Smooth vehicles (SmoothVehicles) (2026-12-27)
+
+GEO-02 (`docs/RHI_DESIGN.md` "Smooth vehicles"): the subdivision probe as the HD generator's `make_hd.py --meshes 1|2` (`setup/hd/hd_meshes.py`) and the game option `SmoothVehicles`. Cross build of branch `td/td-986219` at `506ab452` (exe `renegade_td-986219.exe`), reference settings, benches 60 s, RT on; "off" rows are the same exe with `--smooth-vehicles off`, the files generated into the rrtest game folder with `--no-textures`. The worst-case place is the `geo_vehicles` row (five vehicle models from 16 m, `OPENW3D_RT_LOG=1`). Runs `td-986219_geo02_<veh|islands|field>_<off|l1|l2|l2_noskin>` under `build/rrtest/`.
+
+Generation (all 449 vehicle and prop files of `always.dat` / `Always2.dat`): level 1 2.9 s and 44 MB, level 2 5.5 s and 118 MB; 401 files written, 2493 meshes changed; skipped 427 meshes the engine sorts (`"blended"`), 383 collision-only meshes, 13 `dsp_*` skins. Fewer than the probe's 3477 meshes / 141 MB because sorted meshes are now left out.
+
+| Run | Frame avg / p99 | Fence wait | Draws | Triangles | CPU in draws | Copied | World raster (GPU) | RT CPU: skinned copies / BLAS |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| vehicles, off | 6.13 / 6.8 ms | 4.37 ms | 394 | 10433 | 0.621 ms | 1.3 MB | 0.987 ms | 0.018 / 0.034 ms |
+| vehicles, level 1 | 6.09 / 6.7 ms | 4.09 ms | 399 | 26044 | 0.706 ms | 1.9 MB | 1.001 ms | 0.027 / 0.037 ms |
+| vehicles, level 2 | 6.20 / 6.8 ms | 4.38 ms | 401 | 86469 | 0.700 ms | 4.0 MB | 1.018 ms | 0.040 / 0.037 ms |
+| vehicles, level 2 without skins | 6.13 / 6.7 ms | 4.09 ms | 398 | 73744 | 0.742 ms | 3.4 MB | 1.016 ms | 0.018 / 0.035 ms |
+| Islands `islands_beach_n`, off | 4.52 / 4.6 ms | 3.43 ms | 192 | 4281 | 0.337 ms | 0.6 MB | 0.571 ms | |
+| Islands, level 1 | 4.51 / 4.7 ms | 3.42 ms | 192 | 4479 | 0.335 ms | 0.6 MB | 0.570 ms | |
+| Islands, level 2 | 4.53 / 4.8 ms | 3.43 ms | 192 | 5271 | 0.340 ms | 0.6 MB | 0.571 ms | |
+| Field spawn, off | 6.28 / 6.6 ms | 5.09 ms | 229 | 5183 | 0.345 ms | 0.7 MB | 0.903 ms | |
+| Field, level 1 | 6.26 / 7.0 ms | 4.91 ms | 229 | 8276 | 0.381 ms | 0.8 MB | 0.900 ms | |
+| Field, level 2 | 6.27 / 7.2 ms | 5.07 ms | 230 | 20866 | 0.355 ms | 1.2 MB | 0.906 ms | |
+
+- Cost: level 2 at the vehicle row +0.031 ms world raster and +0.08 ms `CPU in draws` (8.3 times the triangles, 7 more draws: the render-only copies of the hit meshes); Islands +0.003 ms CPU, Field +0.003 ms GPU. Level 1 is within the noise everywhere. Without the sorted meshes the draw explosion of the probe (2071 draws at level 2) does not happen. Budget row above (level 2, the worse level).
+- Skins (Task 2 step 5): vehicle skins at level 2 cost 0.022 ms of RT CPU skinned copies and no BLAS time; `CPU in draws` is within run-to-run noise (0.700 with, 0.742 without). Mammoth driving (`td-986219_geo02_mammoth_motion_<off|l1|l2>`, the sequence of td-3c2d18): no stretching or gaps at the treads at either level (`sidebyside/zoom_mammoth_treads_seq5_off_l1_l2.png`). `skins=True` stays the default.
+- Captures (`capture-set td-986219_geo02_<before|nort_before|l1_after|l2_after|l1_nort_after|l2_nort_after>`, `--only geo_vehicles field islands`): every `geo_vehicles` view changes, RT and non-RT; Humvee wheels mean 2.25 (level 1) / 2.38 (level 2), 7.3 / 7.7 % of pixels over 8/255; Mammoth 1.70 / 1.85; medium tank turret 0.72 / 0.84 (non-RT 1.02). `OPENW3D_HD_MESHES_LOG`: all five models loaded their replacements. The Field and Islands views change by mean 0.01 to 0.16 over the baseline noise pair, but two runs of "off" of different exes and sessions (`diff-set geo_main_rt geo02_before`) differ by the same amount (up to 0.24), and the heatmaps show speckle on grass and ground, no vehicle or prop: run-to-run noise, not the meshes.
+- By eye (`sidebyside/*_off_l1_l2*.png`, top to bottom off / level 1 / level 2): the Humvee tyres are clearly round; the medium tank turret's plates stay angular with a softer front edge; textures are not smeared. The Nod buggy's tyres stay polygonal: their first pass blends, so the engine sorts them and the generator leaves them out (follow-up td-74b06e, now that td-9198a2 and td-b90689 fixed the sorting pool cost).
+- Not done: the play check (drive, shoot at wheels and turrets) and LOD popping (td-09a559).
+- Copies: `~/renegade-captures/td-986219/` (`gen/` generation logs and `meshes.json`, `before/`, `after/`, `rendiff/`, `bench/`, `motion/`, `sidebyside/`, `run_all.sh`).
+
 ## Geometry probe 2: offline subdivision of round meshes (2026-12-27)
 
-Can offline subdivision on the player's PC (spec `docs/specs/visual-geometry.md`, decision 5) add visible roundness? Probe script `tools/geometry/subdiv_probe.py` (Loop subdivision, creases at dihedral angles over `--crease-deg` 35 and at authored normal splits, UV seams kept, normals recomputed per smoothing group; reads the `.w3d` files from the player's archives at run time, writes loose files outside git), staged into the game folder only for the run with `rrtest.py capture|capture-set|bench --stage-dir`. Exe `renegade_td-0ece2d.exe` for before and after (the deployed main exe lacks the `geo_vehicles` model row), reference settings `--upscaler dlss --render-scale 0.67 --visual-defaults`. Runs `td-e63a1b_*` under `build/rrtest/`.
+Can offline subdivision on the player's PC (spec `docs/specs/visual-geometry.md`, decision 5) add visible roundness? Probe script `tools/geometry/subdiv_probe.py` (now `setup/hd/hd_meshes.py`; Loop subdivision, creases at dihedral angles over `--crease-deg` 35 and at authored normal splits, UV seams kept, normals recomputed per smoothing group; reads the `.w3d` files from the player's archives at run time, writes loose files outside git), staged into the game folder only for the run with `rrtest.py capture|capture-set|bench --stage-dir`. Exe `renegade_td-0ece2d.exe` for before and after (the deployed main exe lacks the `geo_vehicles` model row), reference settings `--upscaler dlss --render-scale 0.67 --visual-defaults`. Runs `td-e63a1b_*` under `build/rrtest/`.
 
 **Collision first:** of the 213 meshes of the five `geo_vehicles` models, 120 carry a collision flag (all `0x20`, projectile: every hull, turret, wheel and barrel of the visible LODs is also the mesh shots hit), 53 are skinned (treads, suspension) and 2 camera aligned (muzzle flashes). With the strict rule (collision meshes never replaced) only 38 small meshes change: logos, seats, wheel shadow quads. The probe therefore has `--split-collision`: the collision mesh stays byte for byte as it was, only `W3D_MESH_FLAG_HIDDEN` added (`MeshClass::Cast_*` ignore the hidden flag, so hit tests see the same mesh), and a subdivided render-only copy is added beside it to every HLOD level that used it, on the same bone. Map terrain cannot use this: staging Field's `mp_field.w3d` split this way (235 of 240 meshes collision, 6.3 MB) hid the whole level, since the level places its meshes by themselves and not through the file's HLOD (run `td-e63a1b_subdiv`, copied as evidence). Map rocks, building shells and pipes of the multiplayer maps are all in such terrain files, so this probe cannot touch them.
 

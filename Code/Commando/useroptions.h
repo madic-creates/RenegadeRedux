@@ -125,6 +125,7 @@ class cUserOptions
 		static cRegistryInt Lens;
 		static cRegistryInt Sharpen;
 		static cRegistryInt GroundClutter;			// phase 3 (rhi_enhancements.h GROUND_CLUTTER)
+		static cRegistryInt SmoothVehicles;			// phase 3 (rhi_enhancements.h SMOOTH_VEHICLES, hdmesh.h)
 		static cRegistryInt SharpenStrength;		// percent, CAS sharpness (0 = CAS off)
 		static cRegistryInt ClarityStrength;		// percent, Clarity local contrast (0 = off)
 		// The registry option of an enhancement table row (key and default from rhi_enhancements.h).

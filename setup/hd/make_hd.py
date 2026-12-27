@@ -1,13 +1,16 @@
 """Builds the HD textures, material maps and the Weapons Factory monitor repair from the player's own
 C&C Renegade files, on the player's PC.
 
-usage: python -I make_hd.py --game "<target folder>" [--progress <file>] [--only stem,stem] [--keep-work] [--force]
-       python -I make_hd.py --repair "<Data/HD folder>" [--listed] [--progress <file>]
+usage: python -I make_hd.py --game "<target folder>" [--meshes 0|1|2] [--no-textures] [--progress <file>] [--only stem,stem]
+                            [--keep-work] [--force]
+       python -I make_hd.py --repair "<Data/HD folder>" [--listed] [--meshes 0|1|2] [--progress <file>]
 
 Reads <game>/Data/*.mix|*.dat (always.dat, Always2.dat, maps) and writes
   <game>/Data/HD/<stem>.dds                 HD textures (1239)
   <game>/Data/HD/materials/<stem>_mat.png   material maps (1333) + materials.txt + materials.json
   <game>/Data/HD/detail/<name>.png          close-range detail tiles (6, procedural: build_detail.py; also without a GPU)
+  <game>/Data/HD/meshes/<file>.w3d          smooth vehicle and prop meshes, only with --meshes 1|2 (hd_meshes.py; level 1
+                                            or 2, no GPU needed) + meshes.json, the list the game loads
   <game>/Data/HD/version.txt                version of the generator (hd_version.txt), written last
   <game>/Data/mgwep_ag_2.w3d                repaired Weapons Factory monitor
 Work files go to <game>/_hd_work (deleted at the end; a rerun after an interruption continues there).
@@ -15,6 +18,11 @@ Work files go to <game>/_hd_work (deleted at the end; a rerun after an interrupt
 --repair makes only the smaller levels (mipmaps) of the textures with an alpha channel again: version 1 had black patches
 there. It takes seconds, needs no GPU and can be interrupted and repeated. It also makes the detail tiles if they are missing. --listed leaves files alone that this generator
 does not make. A run with --game does the same first if it finds textures of version 1; if the set is complete, that is all.
+
+--meshes 1|2 makes the smooth vehicle and prop meshes (the setup option "Smooth vehicle shapes", hd_meshes.py), with --game
+before anything else (no GPU needed; a failure costs only the meshes), with --repair after the repair. --no-textures (with
+--game) makes only them. Version 5 added only the meshes: textures of version 4 and later are current (TEXTURES_SAME_FROM),
+so a complete set of them gets the new version stamp (and the meshes when asked for), without texconv or the upscaler.
 
 Prints "PROGRESS <done> <total> <stage>" lines (also written to --progress <file>, last line only).
 Exit code 0: done. 2: no usable Vulkan GPU for the upscaler: the monitor repair is written, no HD
@@ -31,11 +39,12 @@ from PIL import Image, ImageFilter
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import build_detail, hd_fx, hd_materials, hd_mips, hd_monitor  # noqa: E402
+import build_detail, hd_fx, hd_materials, hd_meshes, hd_mips, hd_monitor  # noqa: E402
 
 with open(os.path.join(HERE, 'hd_version.txt')) as _f:
     _v = _f.read().split()
 VERSION, REPAIR_FROM = int(_v[0]), int(_v[2])       # textures of REPAIR_FROM .. VERSION - 1 need only a repair
+TEXTURES_SAME_FROM = 4          # textures of this version and later are the same as VERSION's (5 added only the meshes)
 
 SCALE = 4
 MAX_OUT = 2048
@@ -724,16 +733,49 @@ def repair(hd_dir, recipe, listed, prog):
     return count, failed
 
 
-def repair_set(hd_dir, recipe, listed, prog):
-    """Exit code. The stamp is for complete sets only: the setup takes a set with a stamp for complete."""
-    if not os.path.isdir(hd_dir) or not TEXCONV:
-        print('ERROR: no folder ' + hd_dir if TEXCONV else 'ERROR: texconv.exe not found next to make_hd.py', flush=True)
+def textures_current(hd_dir, recipe):
+    """Whether the textures in hd_dir are of a version whose textures are the same as this one's."""
+    return TEXTURES_SAME_FROM <= (made_version(hd_dir, recipe) or 0) <= VERSION
+
+
+def make_meshes(game, level, prog):
+    """Smooth vehicle meshes (hd_meshes.py) into <game>/Data/HD/meshes; True when done. No GPU needed. A failure costs
+    only the meshes: the game then loads the original models (an interrupted run leaves none it would load)."""
+    if not level:
+        return True
+
+    def progress(done, total):
+        prog.total = max(1, total)
+        prog.set(done, 'meshes')
+    try:
+        rep = hd_meshes.make(game, os.path.join(game, 'Data', 'HD', 'meshes'), level, progress=progress)
+    except Exception as e:      # noqa: BLE001
+        print('WARNING: smooth vehicle meshes not made:', type(e).__name__, e, flush=True)
+        return False
+    files = sum(1 for f in rep['files'].values() if f['written'])
+    skipped = ', '.join(f'{n} {k}' for k, n in sorted(rep['skipped'].items())) or 'none'
+    print(f'make_hd: smooth meshes level {level}: {files} files, {rep["meshes_changed"]} meshes changed, skipped: {skipped}; '
+          f'{rep["bytes"] / 1e6:.1f} MB, {rep["seconds"]:.1f} s', flush=True)
+    return True
+
+
+def repair_set(hd_dir, recipe, listed, prog, meshes=0):
+    """Exit code. The stamp is for complete sets only: the setup takes a set with a stamp for complete. Textures that are
+    current already (textures_current) are left as they are: only the detail tiles, the meshes and the stamp."""
+    if not os.path.isdir(hd_dir):
+        print('ERROR: no folder ' + hd_dir, flush=True)
+        return 1
+    current = textures_current(hd_dir, recipe)
+    if not current and not TEXCONV:
+        print('ERROR: texconv.exe not found next to make_hd.py', flush=True)
         return 1
     detail_tiles(hd_dir)
-    failed = repair(hd_dir, recipe, listed, prog)[1]
-    if failed:
-        print('ERROR: these HD textures could not be repaired and stay as they were:', ' '.join(failed), flush=True)
-        return 1
+    if not current:
+        failed = repair(hd_dir, recipe, listed, prog)[1]
+        if failed:
+            print('ERROR: these HD textures could not be repaired and stay as they were:', ' '.join(failed), flush=True)
+            return 1
+    make_meshes(os.path.dirname(os.path.dirname(os.path.abspath(hd_dir))), meshes, Progress(prog.path))
     if is_complete(hd_dir, recipe):
         write_version(hd_dir)
     return 0
@@ -751,20 +793,24 @@ def main():
     ap.add_argument('--only', help='comma separated stems (testing)')
     ap.add_argument('--keep-work', action='store_true')
     ap.add_argument('--force', action='store_true', help='start over (deletes the work folder)')
+    ap.add_argument('--meshes', type=int, choices=(0, 1, 2), default=0,
+                    help='smooth vehicle and prop meshes at subdivision level 1 or 2 (0: none, the default)')
+    ap.add_argument('--no-textures', action='store_true', help='with --game: only the meshes of --meshes')
     a = ap.parse_args()
     t0 = time.time()
     with open(os.path.join(HERE, 'hd_recipe.json')) as f:
         recipe = json.load(f)
     if a.repair:
-        return repair_set(os.path.abspath(a.repair), recipe, a.listed, Progress(a.progress))
+        return repair_set(os.path.abspath(a.repair), recipe, a.listed, Progress(a.progress), a.meshes)
     game = os.path.abspath(a.game)
     data = os.path.join(game, 'Data')
     if not os.path.exists(os.path.join(data, 'always.dat')):
         print('no Data/always.dat in', game, flush=True)
         return 1
-    if not TEXCONV:
-        print('texconv.exe not found next to make_hd.py', flush=True)
-        return 1
+    # The meshes first: they need no GPU, so players whose GPU cannot run the upscaler get them too.
+    meshes_ok = make_meshes(game, a.meshes, Progress(a.progress))
+    if a.no_textures:
+        return 0 if meshes_ok else 1
     only = set(s.strip().lower() for s in a.only.split(',')) if a.only else None
     hd = {k: v for k, v in recipe['hd'].items() if not only or k in only}
     mats = {k: v for k, v in recipe['materials'].items() if not only or k in only}
@@ -775,6 +821,14 @@ def main():
     hd_dir = os.path.join(data, 'HD')
     detail_tiles(hd_dir)                        # first: also players whose GPU cannot run the upscaler get them
     marker = os.path.join(work, 'version')      # the textures made with this work folder are of this version
+    if (not only and not a.force and not os.path.exists(marker) and textures_current(hd_dir, recipe)
+            and is_complete(hd_dir, recipe) and os.path.exists(os.path.join(data, 'mgwep_ag_2.w3d'))):
+        write_version(hd_dir)                   # e.g. a complete version 4 set: same textures, new stamp
+        print('make_hd: the HD textures are current; nothing else to make', flush=True)
+        return 0
+    if not TEXCONV:
+        print('texconv.exe not found next to make_hd.py', flush=True)
+        return 1
     if not only and not os.path.exists(marker) and REPAIR_FROM <= (made_version(hd_dir, recipe) or 0) < VERSION:
         complete = is_complete(hd_dir, recipe) and os.path.exists(os.path.join(data, 'mgwep_ag_2.w3d'))
         rc = repair_set(hd_dir, recipe, True, Progress(a.progress))

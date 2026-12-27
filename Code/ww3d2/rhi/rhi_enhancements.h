@@ -17,6 +17,10 @@ enum class RhiEnhancement {
 	// Visual upgrade phase 3 (docs/plans/2026-12-27-visual-geometry-improvements.md): rubble and small rocks at wall and
 	// cliff feet (vk_scatter.cpp); effective only with GRASS on (planting rides on the grass system's recorded draws).
 	GROUND_CLUTTER,
+	// Smooth vehicle and prop shapes (hdmesh.h): subdivided models the setup generated (setup/hd/hd_meshes.py), loaded in
+	// place of the archive's; nothing to do for the renderer. Applies to models loaded after a change, i.e. from the next
+	// map (models are freed at every level end).
+	SMOOTH_VEHICLES,
 	COUNT
 };
 
@@ -53,6 +57,7 @@ inline constexpr RhiEnhancementInfo RhiEnhancementTable[] = {
 	{ RhiEnhancement::LENS,                "Lens",              "--lens",               "OPENW3D_LENS",            false, false, false },
 	{ RhiEnhancement::SHARPEN,             "Sharpen",           "--sharpen",            "OPENW3D_SHARPEN",         true,  false, false },
 	{ RhiEnhancement::GROUND_CLUTTER,      "GroundClutter",     "--ground-clutter",     "OPENW3D_GROUND_CLUTTER",  true,  false, false },
+	{ RhiEnhancement::SMOOTH_VEHICLES,     "SmoothVehicles",    "--smooth-vehicles",    "OPENW3D_SMOOTH_VEHICLES", true,  false, false },
 };
 
 static_assert(sizeof(RhiEnhancementTable) / sizeof(RhiEnhancementTable[0]) == size_t(RhiEnhancement::COUNT),

@@ -71,4 +71,11 @@ namespace HDTextures
 
 	// Number of replacements found in the override folder.
 	unsigned Get_Count();
+
+	// The override folder (Data\HD unless --hd-textures-dir / OPENW3D_HD_TEXTURES_DIR); the smooth vehicle meshes live in
+	// its meshes subfolder (hdmesh.h).
+	std::string Get_Directory();
+
+	// --capture-map was given: regression captures, where generated replacements count as off unless switched on.
+	bool Is_Capture_Mode();
 }

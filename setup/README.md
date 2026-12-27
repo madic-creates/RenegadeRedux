@@ -13,6 +13,15 @@ a Renegade installation or of its archives.
   pipelines the game prebuilds at the first level load (see below)
 - `hd/`: `make_hd.py`, the HD texture generator (`python make_hd.py --game <game folder>`); `hd_recipe.json` holds only
   names and settings, no image data
+- `hd/hd_meshes.py`: smooth vehicle shapes (setup option "Smooth vehicle shapes", unchecked, level 1 or 2). `make_hd.py
+  --meshes 1|2` subdivides the round parts of the 449 vehicle and prop models (`v_*`, `dsp_*`, `p_*`, `w_rock*` of
+  `always.dat` / `Always2.dat`) and writes the files in which a mesh changed to `Data/HD/meshes/` plus `meshes.json`, the list
+  the game loads (game option Smooth vehicles, on by default, does nothing without the files). No GPU needed; on the
+  reference PC level 1 takes about 3 s and 44 MB (401 files), level 2 about 6 s and 118 MB. Collision and hit meshes stay
+  byte for byte (kept hidden, with a render-only copy); meshes the engine sorts (blended) and the skins of `dsp_*` files are
+  left as they are. Each file is written under a temporary name and renamed; files in `meshes/` that no `meshes.json` of the
+  generator listed are never touched, and the uninstaller removes only the listed ones. Without the HD textures the setup runs
+  `make_hd.py --game <folder> --no-textures --meshes n`.
 
 ## Update and uninstall
 
@@ -33,6 +42,9 @@ The setup recognises an installation by its uninstall entry in Windows or when i
 - **Version 2** (setup 0.2.0) makes the smaller levels of textures with an alpha channel itself (`hd/hd_mips.py`). Version 1
   left that to texconv, which turned colours black wherever alpha was 0, also on solid surfaces.
   `python make_hd.py --repair <Data/HD folder>` repairs the textures in any folder in a few seconds.
+- **Version 5** added only the meshes: textures of version 4 and later are current (`TEXTURES_SAME_FROM` in `make_hd.py`), so an
+  update of a complete version 4 set writes the new stamp (and the meshes when the option is ticked) without running texconv
+  or the upscaler.
 - The uninstaller removes the files on the lists and what the game writes (logs, thumbnails), and keeps the rest, unless the
   player chooses to delete everything. It does not follow links that lead out of the folder.
 

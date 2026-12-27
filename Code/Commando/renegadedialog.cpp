@@ -1695,7 +1695,8 @@ static const DialogResource dialog_IDD_CONFIG_ENHANCEMENTS = {
 // checkbox, so the menu never offers an option that does nothing yet. TechOptionsMenuClass adds this tab only
 // once one checkbox is visible. The two sharpening strength sliders sit under the Sharpening checkbox, across the
 // middle and right columns so the slider has room (rows 36 and 48).
-// Last row bottom 48 + 10 = 58, forced note 64..74, i.e. dialog y 59 + 74 = 133, far inside the 400x300 options screen
+// Smooth vehicle shapes (row 64) with its note beside it: "Not generated (setup option)" or when a change applies.
+// Last row bottom 64 + 10 = 74, forced note 76..86, i.e. dialog y 59 + 86 = 145, far inside the 400x300 options screen
 // and the tab control (59..255).
 static const DialogResourceControl controls_IDD_CONFIG_VISUAL_UPGRADE[] = {
 	{ CONTROL_BUTTON,     4,   0,  84,  10, IDC_FILMIC_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Filmic look") },
@@ -1717,11 +1718,14 @@ static const DialogResourceControl controls_IDD_CONFIG_VISUAL_UPGRADE[] = {
 	// Ground clutter (GroundClutter on/off and GroundClutterDensity in one combo: Off / Low / High).
 	{ CONTROL_STATIC,     4,  36,  84,  10, -1, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("Ground clutter") },
 	{ CONTROL_COMBOBOX,   4,  48,  80,  60, IDC_GROUND_CLUTTER_COMBO, WS_VISIBLE|WS_TABSTOP|WS_VSCROLL|CBS_DROPDOWNLIST|WS_CHILD, nullptr },
-	{ CONTROL_STATIC,     0,  64, 265,  10, IDC_FORCED_NOTE, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("Greyed out: set by the command line or an environment variable.") },
+	// Smooth vehicle shapes (SmoothVehicles, hdmesh.h): models the setup generated; the note says when a change applies.
+	{ CONTROL_BUTTON,     4,  64,  84,  10, IDC_SMOOTH_VEHICLES_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Smooth vehicles") },
+	{ CONTROL_STATIC,    92,  64, 172,  10, IDC_SMOOTH_VEHICLES_NOTE, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("Applies from the next map.") },
+	{ CONTROL_STATIC,     0,  76, 265,  10, IDC_FORCED_NOTE, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("Greyed out: set by the command line or an environment variable.") },
 };
 static const DialogResource dialog_IDD_CONFIG_VISUAL_UPGRADE = {
 	(int)RenegadeDialogID::IDD_CONFIG_VISUAL_UPGRADE,
-	  0,   0, 265,  87,
+	  0,   0, 265,  99,
 	U_CHAR("Visual upgrade"),
 	controls_IDD_CONFIG_VISUAL_UPGRADE, ARRAYSIZE(controls_IDD_CONFIG_VISUAL_UPGRADE)
 };

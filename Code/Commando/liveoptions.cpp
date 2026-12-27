@@ -5,6 +5,7 @@
 #include "datasafe.h"
 #include "decalmsh.h"
 #include "dx8wrapper.h"
+#include "hdmesh.h"
 #include "hdtexture.h"
 #include "localtext.h"
 #include "useroptions.h"
@@ -130,6 +131,9 @@ bool LiveOptions::Set_Option (const char *ini_key, int value)
 		if (_stricmp (info.ini_key, ini_key) == 0) {
 			cUserOptions::Enhancement_Option (info.which).Set (value != 0 ? 1 : 0);
 			Rhi_Set_Enhancement (info.which, value != 0);
+			if (info.which == RhiEnhancement::SMOOTH_VEHICLES) {
+				HDMeshes::Set_Enabled (value != 0);		// models loaded from now on, i.e. fully from the next map
+			}
 			return true;
 		}
 	}

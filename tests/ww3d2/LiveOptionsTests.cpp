@@ -103,6 +103,8 @@ int main()
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::GROUND_CLUTTER), true) == (REBUILD_FLAGS | REBUILD_SCATTER));
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::GROUND_CLUTTER), false) == (REBUILD_FLAGS | REBUILD_SCATTER));
 	CHECK((Live_Enhancement_Rebuild(RhiEnhancement::GROUND_CLUTTER) & (REBUILD_GRASS_TREES | REBUILD_TEXTURES | REBUILD_RELIGHT_PIPELINES)) == 0);
+	// Smooth vehicles: models the asset manager loads (hdmesh.h); the renderer rebuilds nothing.
+	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::SMOOTH_VEHICLES), true) == 0);
 	// Its density re-plants while it is on, and does nothing while it is off.
 	{
 		RhiOptionState low = a;

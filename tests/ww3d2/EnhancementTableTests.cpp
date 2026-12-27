@@ -88,14 +88,15 @@ int main()
 				CHECK(envs.insert(info.env).second);
 			}
 		}
-		CHECK(with_env == 22);
+		CHECK(with_env == 23);
 	}
 
 	// New rows of the visual upgrade, appended in this order.
 	CHECK(int(RhiEnhancement::FILMIC) == int(RhiEnhancement::GRASS) + 1);
 	CHECK(int(RhiEnhancement::SHARPEN) == int(RhiEnhancement::LENS) + 1);
 	CHECK(int(RhiEnhancement::GROUND_CLUTTER) == int(RhiEnhancement::SHARPEN) + 1);
-	CHECK(int(RhiEnhancement::GROUND_CLUTTER) + 1 == int(RhiEnhancement::COUNT));
+	CHECK(int(RhiEnhancement::SMOOTH_VEHICLES) == int(RhiEnhancement::GROUND_CLUTTER) + 1);
+	CHECK(int(RhiEnhancement::SMOOTH_VEHICLES) + 1 == int(RhiEnhancement::COUNT));
 	Check_Row(RhiEnhancement::FILMIC, "Filmic", "--filmic", true);
 	Check_Row(RhiEnhancement::CLOUDS, "Clouds", "--clouds", true);
 	Check_Row(RhiEnhancement::AERIAL_HAZE, "AerialHaze", "--aerial-haze", true);
@@ -109,6 +110,12 @@ int main()
 	Check_Row(RhiEnhancement::GROUND_CLUTTER, "GroundClutter", "--ground-clutter", true);
 	CHECK(Rhi_Enhancement_Info(RhiEnhancement::GROUND_CLUTTER).env != nullptr &&
 		std::strcmp(Rhi_Enhancement_Info(RhiEnhancement::GROUND_CLUTTER).env, "OPENW3D_GROUND_CLUTTER") == 0);
+	// Generated smooth vehicle and prop meshes (GEO-02): on by default, does nothing until the setup generated them. Not
+	// restart-only: models are freed at every level end, so a change applies from the next map (hdmesh.h).
+	Check_Row(RhiEnhancement::SMOOTH_VEHICLES, "SmoothVehicles", "--smooth-vehicles", true);
+	CHECK(Rhi_Enhancement_Info(RhiEnhancement::SMOOTH_VEHICLES).env != nullptr &&
+		std::strcmp(Rhi_Enhancement_Info(RhiEnhancement::SMOOTH_VEHICLES).env, "OPENW3D_SMOOTH_VEHICLES") == 0);
+	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::SMOOTH_VEHICLES).needs_ray_query);
 
 	// Flag lookup.
 	CHECK(Rhi_Enhancement_By_Flag("--ssao") != nullptr && Rhi_Enhancement_By_Flag("--ssao")->which == RhiEnhancement::SCREEN_SPACE_AO);

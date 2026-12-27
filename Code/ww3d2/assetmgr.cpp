@@ -111,6 +111,7 @@
 #include "texture.h"
 #include "wwprofile.h"
 #include "assetstatus.h"
+#include "hdmesh.h"
 
 #include <filesystem>
 
@@ -517,6 +518,24 @@ void WW3DAssetManager::Release_Unused_Assets(void)
 bool WW3DAssetManager::Load_3D_Assets( const char * filename )
 {
 	bool result = false;
+
+	// Smooth vehicle meshes (hdmesh.h): a generated copy in the HD folder replaces the archive's model when the option
+	// is on. Should it fail to load, the original loads as before.
+	std::string hd_path;
+	if ( HDMeshes::Find( filename, &hd_path ) ) {
+		static RawFileFactoryClass hd_mesh_files;
+		FileClass * hd_file = hd_mesh_files.Get_File( hd_path.c_str() );
+		if ( hd_file ) {
+			if ( hd_file->Is_Available() ) {
+				result = WW3DAssetManager::Load_3D_Assets( *hd_file );
+			}
+			hd_mesh_files.Return_File( hd_file );
+		}
+		if ( result ) {
+			return true;
+		}
+		WWDEBUG_SAY(( "HD mesh %s did not load, using the original\n", hd_path.c_str() ));
+	}
 
 	FileClass * file = _TheFileFactory->Get_File( filename );
 	if ( file ) {

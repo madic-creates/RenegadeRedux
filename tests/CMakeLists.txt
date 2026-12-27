@@ -272,8 +272,8 @@ if(Python3_Interpreter_FOUND)
     endif()
     # setup/hd/build_detail.py (numpy, as the HD generator; skipped where numpy is missing).
     add_test(NAME build_detail_tests COMMAND Python3::Interpreter -I "${CMAKE_CURRENT_SOURCE_DIR}/linux/test_build_detail.py")
-    # tools/geometry/subdiv_probe.py (numpy; skipped where numpy is missing).
-    add_test(NAME subdiv_probe_tests COMMAND Python3::Interpreter -I "${CMAKE_CURRENT_SOURCE_DIR}/linux/test_subdiv_probe.py")
+    # setup/hd/hd_meshes.py (smooth vehicle meshes; numpy, skipped where numpy is missing).
+    add_test(NAME hd_meshes_tests COMMAND Python3::Interpreter -I "${CMAKE_CURRENT_SOURCE_DIR}/linux/test_hd_meshes.py")
 endif()
 
 w3d_add_test(ww3d2_shadow_map_tests
@@ -347,3 +347,8 @@ target_include_directories(combat_level_render_name_tests PRIVATE "${code_dir}/C
 w3d_add_test(ww3d2_sorting_run_tests
     SOURCES ww3d2/SortingRunTests.cpp)
 target_include_directories(ww3d2_sorting_run_tests PRIVATE "${code_dir}/ww3d2")
+
+# Smooth vehicle meshes: meshes.json index and lookup (hdmesh_index.h, portable).
+w3d_add_test(ww3d2_hd_mesh_tests
+    SOURCES ww3d2/HDMeshTests.cpp)
+target_include_directories(ww3d2_hd_mesh_tests PRIVATE "${code_dir}/ww3d2")

@@ -3,9 +3,10 @@
 ; The setup contains no file from Renegade; the original files are copied from the player's install.
 ;
 ; Silent use:  OpenW3D-Setup.exe /VERYSILENT /SUPPRESSMSGBOXES [/DIR="D:\Games\OpenW3D"] [/LANG=en|de]
-;                 [/SOURCE="D:\...\Command & Conquer Renegade"] [/MERGETASKS="!hd,!desktopicon,dlss,fsr"]
+;                 [/SOURCE="D:\...\Command & Conquer Renegade"] [/MERGETASKS="!hd,!desktopicon,dlss,fsr,meshes\level2"]
 ;   /DIR = a folder with OpenW3D Renegade in it, or no /DIR and one is installed: updates it. Otherwise: new installation.
-;   dlss / fsr are off unless given; giving them counts as accepting the NVIDIA / AMD licence.
+;   dlss / fsr are off unless given; giving them counts as accepting the NVIDIA / AMD licence. meshes (smooth vehicle
+;   shapes, level 1; meshes\level2 for level 2) is off unless given.
 ; Silent uninstall: unins000.exe /VERYSILENT /SUPPRESSMSGBOXES   keeps savegames and settings; /DELETEALL deletes the folder.
 ;
 ; Update: the program files (tools\files.txt of the installed version, files-0.1.0.txt for 0.1.0, plus the new list) are
@@ -24,6 +25,9 @@
 #define RefAlwaysSize "578539390"
 #define RefAlways2Sha "6cec7388c51b5b8591d8aa0cce974243621701990576574eda28dcd03c5e1611"
 #define HDNeedMB "2500"
+; Smooth vehicle shapes (make_hd.py --meshes): about 51 / 141 MB for the 449 vehicle and prop files (docs/BENCHMARK.md).
+#define MeshesL1NeedMB "60"
+#define MeshesL2NeedMB "150"
 #define BaseNeedMB "450"
 #ifndef SourceURL
   #define SourceURL "https://github.com/Falkenbach636/RenegadeRedux"
@@ -79,6 +83,10 @@ Name: "de"; MessagesFile: "compiler:Languages\German.isl"
 Name: "hd"; Description: "{cm:TaskHD}"; Check: OfferHD
 Name: "dlss"; Description: "{cm:TaskDlss}"; Flags: unchecked; Check: OfferDlss
 Name: "fsr"; Description: "{cm:TaskFsr}"; Flags: unchecked; Check: OfferFsr
+; Smooth vehicle shapes: the HD tools generate them from the player's files (no GPU needed), so always offered.
+Name: "meshes"; Description: "{cm:TaskMeshes}"; Flags: unchecked
+Name: "meshes\level1"; Description: "{cm:TaskMeshesL1}"; Flags: exclusive
+Name: "meshes\level2"; Description: "{cm:TaskMeshesL2}"; Flags: exclusive unchecked
 Name: "desktopicon"; Description: "{cm:TaskIcon}"
 
 [Files]
@@ -513,6 +521,27 @@ begin
   if WithHD then Result := Result + {#HDNeedMB};
 end;
 
+{ Smooth vehicle shapes: the --meshes level the player picked, '' without the option. }
+function MeshLevel: String;
+begin
+  Result := '';
+  if WizardIsTaskSelected('meshes') then
+    if WizardIsTaskSelected('meshes\level2') then Result := '2' else Result := '1';
+end;
+
+function MeshesMB: Int64;
+begin
+  if MeshLevel = '2' then Result := {#MeshesL2NeedMB}
+  else if MeshLevel = '1' then Result := {#MeshesL1NeedMB}
+  else Result := 0;
+end;
+
+function MeshArgs: String;
+begin
+  Result := '';
+  if MeshLevel <> '' then Result := ' --meshes ' + MeshLevel;
+end;
+
 function FreeMB(T: String): Int64;
 var
   Free, Total: Int64;
@@ -920,7 +949,7 @@ procedure SetTaskDefaults;
 var
   T, S: String;
 begin
-  T := 'hd,!dlss,!fsr,desktopicon';
+  T := 'hd,!dlss,!fsr,!meshes,desktopicon';
   S := '';
   if IsUpd then
   begin
@@ -937,7 +966,7 @@ begin
   TaskInfo.Caption := S;
   if TasksFor = UpdVer + '|' + WizardDirValue then Exit;    { the player has been here and may have changed them }
   TasksFor := UpdVer + '|' + WizardDirValue;
-  if ExpandConstant('{param:TASKS|-}') <> '-' then T := '!hd,!dlss,!fsr,!desktopicon,' + ExpandConstant('{param:TASKS|}');
+  if ExpandConstant('{param:TASKS|-}') <> '-' then T := '!hd,!dlss,!fsr,!meshes,!desktopicon,' + ExpandConstant('{param:TASKS|}');
   T := T + ',' + ExpandConstant('{param:MERGETASKS|}');
   Log('Options: ' + T);
   SelectTasks(T);
@@ -1079,9 +1108,14 @@ begin
     Result := Err;
     Exit;
   end;
-  if WizardIsTaskSelected('hd') and (FreeMB(WizardDirValue) >= 0) and (FreeMB(WizardDirValue) < NeedMB(True)) then
+  if WizardIsTaskSelected('hd') and (FreeMB(WizardDirValue) >= 0) and (FreeMB(WizardDirValue) < NeedMB(True) + MeshesMB) then
   begin
-    Result := FmtMessage(CustomMessage('NoSpaceHD'), [IntToStr(NeedMB(True)), IntToStr(FreeMB(WizardDirValue))]);
+    Result := FmtMessage(CustomMessage('NoSpaceHD'), [IntToStr(NeedMB(True) + MeshesMB), IntToStr(FreeMB(WizardDirValue))]);
+    Exit;
+  end;
+  if (MeshesMB > 0) and (FreeMB(WizardDirValue) >= 0) and (FreeMB(WizardDirValue) < NeedMB(False) + MeshesMB) then
+  begin
+    Result := FmtMessage(CustomMessage('NoSpaceMeshes'), [IntToStr(NeedMB(False) + MeshesMB), IntToStr(FreeMB(WizardDirValue))]);
     Exit;
   end;
   Log('Source: ' + SrcPath);
@@ -1127,7 +1161,9 @@ begin
     Total := StrToIntDef(B, 0);
     if Total > 0 then
     begin
-      if L = 'repair' then L := CustomMessage('HDRepairStep') else L := FmtMessage(CustomMessage('HDStep'), [L]);
+      if L = 'repair' then L := CustomMessage('HDRepairStep')
+      else if L = 'meshes' then L := CustomMessage('MeshesStep')
+      else L := FmtMessage(CustomMessage('HDStep'), [L]);
       HDPage.SetText(L, FmtMessage(CustomMessage('HDCount'), [IntToStr(Done), IntToStr(Total)]));
       HDPage.SetProgress(Done, Total);
     end;
@@ -1198,7 +1234,7 @@ begin
   LogFile := D + 'tools\hd\make_hd.log';
   Old := (IsUpd and (HDState = stOther)) or DirExists(D + OldHDName);
   if Old then MoveHD(D, False);
-  if RunHD('--game "' + RemoveBackslash(D) + '"', 'HDDesc') then
+  if RunHD('--game "' + RemoveBackslash(D) + '"' + MeshArgs, 'HDDesc') then
   begin
     DelTree(D + OldHDName, True, True, True);
     if not Old then SetIniString('Options', 'HDTextures', '1', Ini);    { the player asked for them just now }
@@ -1228,8 +1264,46 @@ var
 begin
   D := ExpandConstant('{app}\');
   HDLastErr := '';
-  if not RunHD('--repair "' + D + 'Data\HD" --listed', 'HDRepairDesc') then
+  if not RunHD('--repair "' + D + 'Data\HD" --listed' + MeshArgs, 'HDRepairDesc') then
     SuppressibleMsgBox(FmtMessage(CustomMessage('HDRepairFailed'), [HDLastErr, D + 'tools\hd\make_hd.log']), mbInformation, MB_OK, IDOK);
+end;
+
+{ Smooth vehicle shapes without an HD texture run (MakeHD and RepairHD make them along with the textures). A failure costs
+  only them: an interrupted run leaves no file the game would load. }
+procedure MakeMeshes;
+var
+  D: String;
+begin
+  D := ExpandConstant('{app}\');
+  HDLastErr := '';
+  if not RunHD('--game "' + RemoveBackslash(D) + '" --no-textures' + MeshArgs, 'MeshesDesc') then
+    SuppressibleMsgBox(FmtMessage(CustomMessage('MeshesFailed'), [HDLastErr, D + 'tools\hd\make_hd.log']), mbInformation, MB_OK, IDOK);
+end;
+
+{ The generated meshes: only the files meshes.json names (json.dump with indent=1 puts each on a line of its own), then
+  the index itself. Files of the player's in the folder stay. }
+procedure DeleteMeshes(const App: String);
+var
+  L: TArrayOfString;
+  I: Integer;
+  S, D: String;
+begin
+  D := AddBackslash(App) + 'Data\HD\meshes\';
+  if LoadStringsFromFile(D + 'meshes.json', L) then
+    for I := 0 to GetArrayLength(L) - 1 do
+    begin
+      S := Trim(L[I]);
+      if (S <> '') and (S[Length(S)] = ',') then S := Copy(S, 1, Length(S) - 1);
+      S := RemoveQuotes(S);
+      if (Lowercase(ExtractFileExt(S)) = '.w3d') and (Pos('\', S) = 0) and (Pos('/', S) = 0) and (Pos('"', S) = 0) then
+      begin
+        DeleteFile(D + S);
+        DeleteFile(D + S + '.tmp');
+      end;
+    end;
+  DeleteFile(D + 'meshes.json');
+  DeleteFile(D + 'meshes.json.tmp');
+  RemoveDir(D);
 end;
 
 { ---------- optional vendor downloads (DLSS, FSR) ---------- }
@@ -1371,6 +1445,8 @@ begin
   end
   else if not HadIni then
     SetIniString('Options', 'HDTextures', '0', Ini);
+  { The HD runs above made the meshes too; otherwise a run of their own. }
+  if (MeshLevel <> '') and not WizardIsTaskSelected('hd') and not (IsUpd and HDRepair) then MakeMeshes;
 end;
 
 { ---------- uninstall ---------- }
@@ -1448,6 +1524,7 @@ var
   F: String;
 begin
   DeleteListed(App, UnHD);
+  DeleteMeshes(App);
   L := TStringList.Create;
   L.CommaText := 'Data\HD\version.txt,nvngx_dlss.dll,nvngx_dlss.license.txt,sl.dlss.dll,amd_fidelityfx_loader_vk.dll,' +
     'amd_fidelityfx_upscaler_vk.dll,AMD-FidelityFX-license.txt,tools\hd\make_hd.log,_logfile.txt,_asserts.txt,_except.txt,' +

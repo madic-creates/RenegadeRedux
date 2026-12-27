@@ -210,6 +210,17 @@ unsigned HDTextures::Get_Max_Size()
 	return MaxSize;
 }
 
+std::string HDTextures::Get_Directory()
+{
+	Read_Environment();
+	return Directory;
+}
+
+bool HDTextures::Is_Capture_Mode()
+{
+	return CaptureMode;
+}
+
 unsigned HDTextures::Get_Count()
 {
 	Ensure_Index();

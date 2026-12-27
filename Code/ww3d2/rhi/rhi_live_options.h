@@ -87,6 +87,8 @@ constexpr uint32_t Live_Enhancement_Rebuild(RhiEnhancement which)
 		case RhiEnhancement::DETAIL_TEXTURES:    return REBUILD_FLAGS;
 		// The scatter state is made again from the next draws (the grass is placed again with it, as for a new level).
 		case RhiEnhancement::GROUND_CLUTTER:     return REBUILD_SCATTER;
+		// Generated models the asset manager loads (hdmesh.h): nothing for the renderer; applies from the next map.
+		case RhiEnhancement::SMOOTH_VEHICLES:    return 0;
 		default:                                 return 0;
 	}
 }

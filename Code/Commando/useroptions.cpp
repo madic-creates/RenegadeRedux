@@ -28,6 +28,7 @@
 #include "language.h"
 
 #include "_globals.h"
+#include "hdmesh.h"
 #include "hdtexture.h"
 #include "wwdebug.h"
 #include "player.h"
@@ -134,6 +135,7 @@ cRegistryInt cUserOptions::DetailTextures(						APPLICATION_SUB_KEY_NAME_OPTIONS
 cRegistryInt cUserOptions::Lens(									APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(LENS));
 cRegistryInt cUserOptions::Sharpen(								APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(SHARPEN));
 cRegistryInt cUserOptions::GroundClutter(							APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(GROUND_CLUTTER));
+cRegistryInt cUserOptions::SmoothVehicles(							APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(SMOOTH_VEHICLES));
 cRegistryInt cUserOptions::SharpenStrength(						APPLICATION_SUB_KEY_NAME_OPTIONS,	"SharpenStrength",					DEFAULT_SHARPEN_STRENGTH);
 cRegistryInt cUserOptions::ClarityStrength(						APPLICATION_SUB_KEY_NAME_OPTIONS,	"ClarityStrength",					DEFAULT_CLARITY_STRENGTH);
 cRegistryInt cUserOptions::FieldOfView(							APPLICATION_SUB_KEY_NAME_OPTIONS,	"FieldOfView",							0);
@@ -167,7 +169,7 @@ cRegistryInt &cUserOptions::Enhancement_Option(RhiEnhancement which)
 		&BumpMaps, &SmoothSilhouettes, &SoftParticles, &VolumetricFog, &DynamicLights, &Hdr, &EmissiveLights, &Water,
 		&MotionBlur, &DepthOfField, &VolumetricSmoke, &Grass,
 		&Filmic, &Clouds, &AerialHaze, &ShadowMaps, &ScreenSpaceAO, &Materials, &DetailTextures, &Lens,
-		&Sharpen, &GroundClutter,
+		&Sharpen, &GroundClutter, &SmoothVehicles,
 	};
 	static_assert(sizeof(options) / sizeof(options[0]) == size_t(RhiEnhancement::COUNT), "one option per enhancement");
 	return *options[int(which)];
@@ -684,6 +686,20 @@ cUserOptions::ParseResult cUserOptions::Parse_Command_Line(int argc, char *argv[
 
 		retcode = ParseResult::FAILURE;
 		break;
+	}
+
+	// Smooth vehicle meshes (hdmesh.h) are read by the asset manager, not the device. A flag or OPENW3D_SMOOTH_VEHICLES is
+	// an explicit value (the variable wins, as for the other enhancements); the INI value or --visual-defaults is a
+	// default, which capture runs count as off.
+	{
+		const RhiEnhancementInfo &info = Rhi_Enhancement_Info(RhiEnhancement::SMOOTH_VEHICLES);
+		const char *env = getenv(info.env);
+		const bool on = Env_Switch_On(env != nullptr && env[0] != 0 ? env : nullptr, Rhi_Get_Enhancement(RhiEnhancement::SMOOTH_VEHICLES));
+		if (Is_Forced(info.ini_key)) {
+			HDMeshes::Set_Enabled(on);
+		} else {
+			HDMeshes::Set_Default_Enabled(on);
+		}
 	}
 
 	// Return true if command line options scanned OK.
