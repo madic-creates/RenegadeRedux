@@ -11,7 +11,7 @@
 namespace vkrhi {
 
 constexpr float SCATTER_MIN_UP = 0.72f;			// ground: normal.z at least this (about 44 degrees); steeper carries nothing
-constexpr float SCATTER_WALL_UP = 0.35f;		// walls: normal.z below this (and above -this: not a ceiling)
+constexpr float SCATTER_WALL_UP = 0.6f;		// walls: |normal.z| below this (leaning walls of Nod buildings too)
 constexpr float SCATTER_WALL_BAND = 1.5f;		// metres from a wall in which rubble lies
 
 inline uint32_t Scatter_Next(uint32_t &state)

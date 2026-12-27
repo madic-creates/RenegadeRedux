@@ -102,8 +102,8 @@ void main()
 	uint seed = hash(in_random.y * 2654435761u ^ floatBitsToUint(in_position.x) ^ (floatBitsToUint(in_position.y) * 3u));
 	float r = h01(seed);
 	// Mostly small ones, now and then a bigger one.
-	float size = shape.x * (box ? mix(0.06, 0.22, r * r) : mix(0.035, 0.19, r * r * r)) * grow;
-	vec3 scale = size * vec3(0.8 + 0.5 * h01(seed + 11u), 0.6 + 0.5 * h01(seed + 12u), box ? 0.30 + 0.45 * h01(seed + 13u) : 0.38 + 0.30 * h01(seed + 13u));
+	float size = shape.x * (box ? mix(0.09, 0.34, r * r) : mix(0.05, 0.27, r * r)) * grow;
+	vec3 scale = size * vec3(0.8 + 0.5 * h01(seed + 11u), 0.6 + 0.5 * h01(seed + 12u), box ? 0.40 + 0.50 * h01(seed + 13u) : 0.45 + 0.35 * h01(seed + 13u));
 
 	// Frame on the ground: up along its normal, a random turn about it, rubble tilted a little.
 	vec3 n = normalize(in_normal.xyz);

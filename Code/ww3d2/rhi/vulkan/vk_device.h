@@ -60,6 +60,7 @@ struct RockState;		// vk_rocks.cpp
 struct ScatterState;	// vk_scatter.cpp
 struct ScatterSurface;
 struct ScatterItem;
+struct ScatterGround;
 struct RockKind { bool Rock = false; float Bedded = 0.0f, Depth = 0.0f, Snow = 0.0f; };	// what a picture of rock shows (by its name)
 bool Rock_Kind(const std::string &name, RockKind &kind);
 // A static level draw's triangle in world space, and whether a point lies just below a triangle (vk_grass.cpp).
@@ -1146,6 +1147,11 @@ private:
 	void Scatter_Add_Walls(const GrassDraw &draw);
 	bool Scatter_Plant_Surface(ScatterSurface &surface, const GrassDraw &draw);
 	void Scatter_Store(std::vector<ScatterItem> &items, uint32_t random);
+	void Scatter_Add_Ground(const ScatterGround &ground);
+	void Scatter_Near_Walls(const float *p, uint32_t first, std::vector<uint32_t> &out);
+	uint32_t Scatter_Band(const ScatterGround &g, const std::vector<uint32_t> &walls, uint32_t &random, std::vector<ScatterItem> &out);
+	void Scatter_Emit(const ScatterGround &g, const float *point, const float *b, int kind, const uint8_t *wall_color, uint32_t &random,
+		std::vector<ScatterItem> &out);
 	bool Scatter_Plant(void);
 	void Scatter_Before_Pass(VkCommandBuffer cmd);
 	void Scatter_Draw(VkCommandBuffer cmd, VkPipeline pipeline, VkDeviceSize frame_offset, VkDeviceSize frame_size, const float eye[3], const D3DMATRIX &v, const D3DMATRIX &proj);
