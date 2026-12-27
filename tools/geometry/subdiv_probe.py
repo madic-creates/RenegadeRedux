@@ -611,7 +611,8 @@ def hierarchies(raw):
             if parent == 0xFFFFFFFF and not pre30:
                 world.append((np.eye(3), np.zeros(3)))   # the root pivot takes the object's transform (HTreeClass)
                 continue
-            p = parent + 1 if pre30 else parent
+            # read_pivots adds 1 to a pre-3.0 parent index in an int, so a top level pivot's -1 hangs on the root
+            p = (parent + 1) & 0xFFFFFFFF if pre30 else parent
             if p >= len(world):
                 break                 # parents come first in a valid file; leave a broken one unusable
             pr, pt = world[p]

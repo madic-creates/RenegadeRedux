@@ -119,9 +119,9 @@ def rot(q):
                      [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
 
 
-def hierarchy(name, pivots):
+def hierarchy(name, pivots, version=(4 << 16) | 1):
     """W3D hierarchy chunk; pivots: (name, parent index or -1, translation, quaternion) in file order."""
-    hdr = struct.pack('<I16sI3f', (4 << 16) | 1, name.encode(), len(pivots), 0, 0, 0)
+    hdr = struct.pack('<I16sI3f', version, name.encode(), len(pivots), 0, 0, 0)
     body = b''.join(struct.pack('<16sI3f3f4f', n.encode(), p & 0xFFFFFFFF, *t, 0, 0, 0, *q) for n, p, t, q in pivots)
     return chunk(0x100, chunk(0x101, hdr) + chunk(0x102, body), True)
 
@@ -383,6 +383,19 @@ class SubdivProbeTests(unittest.TestCase):
         np.testing.assert_allclose(model, ref["pos"], atol=1e-5)
         np.testing.assert_allclose(mn, ref["nrm"], atol=1e-4)
         np.testing.assert_array_equal(m["tris"], ref["tris"])
+
+    def test_pre30_hierarchy_top_pivots_hang_on_added_root(self):
+        # Pre-3.0 files have no root pivot: read_pivots puts one in front and adds 1 to every parent index,
+        # so a top level pivot's -1 becomes the root 0 (several top level pivots are allowed).
+        q1, q2 = quat([0, 0, 1], 90), quat([1, 1, 0], 40)
+        t1, t2, t3 = np.array([0, 0, 5.0]), np.array([1.0, -2, 0]), np.array([4.0, 0, 1])
+        pivots = [("A", -1, t1, q1), ("B", 0, t2, q2), ("C", -1, t3, q2)]
+        bones = self.sp.hierarchies(hierarchy("OLD", pivots, version=(2 << 16)))["OLD"]
+        self.assertEqual(len(bones), 4)
+        want = [(np.eye(3), np.zeros(3)), (rot(q1), t1), (rot(q1) @ rot(q2), rot(q1) @ t2 + t1), (rot(q2), t3)]
+        for (r, t), (wr, wt) in zip(bones, want):
+            np.testing.assert_allclose(r, wr, atol=1e-6)
+            np.testing.assert_allclose(t, wt, atol=1e-6)
 
     def test_main_finds_hierarchy_in_other_file(self):
         # Characters keep their hierarchy in a file of its own; main reads it from any file it was given.
