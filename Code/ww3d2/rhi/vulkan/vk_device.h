@@ -34,6 +34,7 @@
 #include "vk_filmic.h"
 #include "vk_rt_skin_refit.h"
 #include "vk_rt_residency.h"
+#include "vk_rt_mover.h"
 #include "vk_scatter_place.h"
 
 #include <chrono>
@@ -1418,6 +1419,9 @@ private:
 	// Prelit (level) instances stay in the scene for a while after they were last drawn, so geometry
 	// outside the view (the roof overhead) still blocks the sun.
 	std::unordered_map<uint64_t, RtPersistentInstance> RtPersistent;
+	// Per BLAS key of kept instances: whether the geometry moves (vk_rt_mover.h); a mover is not kept.
+	std::unordered_map<uint64_t, RtMoverState> RtMovers;
+	uint32_t RtMovingGeometries = 0;	// of them moving (OPENW3D_RT_LOG keep line)
 	int RtShadowDebug = 0;			// OPENW3D_RT_SHADOW_DEBUG=1: show the shadow pass's classification
 	RhiDrawLighting DrawLighting = RhiDrawLighting::UNKNOWN;
 	RhiTraceMode TraceMode = RhiTraceMode::NORMAL;

@@ -786,6 +786,8 @@ void Device::Destroy_Rt_Resources(void)
 	RtTransientKeys.clear();
 	RtPersistent.clear();
 	RtPersistentViews.clear();
+	RtMovers.clear();
+	RtMovingGeometries = 0;
 	RtEvictedKeys.clear();
 	RtFrameBaseKeys.clear();
 	RtEnvMarks.clear();
@@ -1182,7 +1184,36 @@ bool Device::Rt_Record_Draw(D3DPRIMITIVETYPE type, INT base_vertex, UINT min_ind
 		}
 	}
 	// Prelit and level geometry is kept after it leaves the view (vk_rt_instance.h).
-	if (Rt_Instance_Persists(transient, alpha, DrawLighting == RhiDrawLighting::BAKED, DrawLevel)) {
+	bool persists = Rt_Instance_Persists(transient, alpha, DrawLighting == RhiDrawLighting::BAKED, DrawLevel);
+	if (persists && RtPersistent.find(instance_key) == RtPersistent.end()) {
+		// A new placement: a geometry that gets one near its last on many frames in a row moves (a prelit door or
+		// elevator), and its kept placements would leave ghost shadows for the keep window (vk_rt_mover.h).
+		RtMoverState &mover = RtMovers[key];
+		const bool was_moving = mover.Moving;
+		const RtBlas &blas = found->second;
+		float centre[3], reach = 0.0f;
+		for (int k = 0; k < 3; ++k) {
+			const float c[3] = { 0.5f * (blas.Lo[0] + blas.Hi[0]), 0.5f * (blas.Lo[1] + blas.Hi[1]), 0.5f * (blas.Lo[2] + blas.Hi[2]) };
+			centre[k] = c[0] * w.m[0][k] + c[1] * w.m[1][k] + c[2] * w.m[2][k] + w.m[3][k];
+			const float half = 0.5f * (blas.Hi[k] - blas.Lo[k]);
+			const float scale = std::sqrt(w.m[k][0] * w.m[k][0] + w.m[k][1] * w.m[k][1] + w.m[k][2] * w.m[k][2]);
+			reach += half * half * scale * scale;
+		}
+		reach = std::sqrt(reach);
+		if (Rt_Mover_New_Placement(mover, RtFrameCounter, centre, reach)) {
+			persists = false;
+			if (!was_moving) {
+				++RtMovingGeometries;
+				for (auto it = RtPersistent.begin(); it != RtPersistent.end();) {	// its trail so far
+					it = it->second.Record.Key == key ? RtPersistent.erase(it) : std::next(it);
+				}
+			}
+		}
+	} else if (persists) {
+		const auto mover = RtMovers.find(key);
+		persists = mover == RtMovers.end() || !mover->second.Moving;
+	}
+	if (persists) {
 		RtPersistentInstance &persistent = RtPersistent[instance_key];
 		persistent.Record = record;
 		persistent.LastFrame = RtFrameCounter;
@@ -1818,6 +1849,11 @@ void Device::Rt_End_World(VkCommandBuffer cmd)
 		for (auto it = RtPersistent.begin(); !trace && it != RtPersistent.end();) {	// (step 2 does it when tracing)
 			it = Rt_Keep_Expired(RtKeep, RtKeepPressure, RtFrameCounter, it->second.LastFrame, RtFrameSeconds, it->second.LastSeconds) ? RtPersistent.erase(it) : std::next(it);
 		}
+		if (RtMovers.size() > 8192) {	// geometries whose run is over start a fresh one just as well
+			for (auto it = RtMovers.begin(); it != RtMovers.end();) {
+				it = !it->second.Moving && RtFrameCounter - it->second.LastNewPlace > uint32_t(RT_MOVING_RUN) ? RtMovers.erase(it) : std::next(it);
+			}
+		}
 		if (RtEvictedKeys.size() > 100000) {
 			RtEvictedKeys.clear();		// (only counts rebuilds)
 		}
@@ -1852,8 +1888,8 @@ void Device::Rt_End_World(VkCommandBuffer cmd)
 			} else {
 				snprintf(window, sizeof(window), "%.1f s", Rt_Keep_Window(RtKeep, RtKeepPressure));
 			}
-			Log("RT keep: frame %u, window %s, %zu static BLAS resident (%.1f MB), %zu prelit instances kept, %u static BLAS evicted, %u of them rebuilt (since start), VRAM %.0f of %.0f MB budget; RT GPU time of %u frames that built static BLASes: average %.3f, max %.3f ms%c",
-				RtFrameCounter, window, resident, double(bytes) / 1048576.0, RtPersistent.size(), RtEvictedStatic, RtRebuiltStatic,
+			Log("RT keep: frame %u, window %s, %zu static BLAS resident (%.1f MB), %zu prelit instances kept, %u moving geometries not kept, %u static BLAS evicted, %u of them rebuilt (since start), VRAM %.0f of %.0f MB budget; RT GPU time of %u frames that built static BLASes: average %.3f, max %.3f ms%c",
+				RtFrameCounter, window, resident, double(bytes) / 1048576.0, RtPersistent.size(), RtMovingGeometries, RtEvictedStatic, RtRebuiltStatic,
 				double(vram_usage) / 1048576.0, double(vram_budget) / 1048576.0, RtBuildGpuFrames,
 				RtBuildGpuFrames > 0 ? RtBuildGpuMsSum / RtBuildGpuFrames : 0.0, RtBuildGpuMsMax, 10);
 			RtBuildGpuMsSum = RtBuildGpuMsMax = 0.0;
