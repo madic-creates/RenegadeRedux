@@ -38,7 +38,11 @@
 **   - Ground lit at run time (C&C_Glacier_Flying has no prelit level geometry): with the probe on, Grass_Record_Draw
 **     records such level draws too (GrassDraw::Lit, no grass on them); their light is the fixed function light of the
 **     draw's lamps and material at each corner (Grass_Draw_Lighting, Scatter_Corner_Light), captured while the ground
-**     is still to be planted; a picture blended over such ground (ice over snowy rock) tints the instances by its alpha.
+**     is still to be planted.
+**   - Pictures blended over the ground (sand or gravel painted over soil on Islands and Field, ice over snowy rock on
+**     C&C_Glacier_Flying): the topmost SCATTER_MAX_LAYERS later passes over the same triangles tint the instances
+**     toward their picture's mean by their vertex alpha (baked colour on prelit ground), one over the other. Grass and
+**     tiberium layers do not (Scatter_Layer_Colours).
 **   - Scatter_Draw: all instances live in one write-once buffer, in cells of SCATTER_CELL metres per kind; the cells
 **     in view go into one indirect draw per kind (two draws a frame), inside the grass pass (same attachments: the
 **     height above the ground lets the ray traced lighting light them like the ground below).
@@ -167,8 +171,12 @@ bool Scatter_Normals_Face_Up(const uint8_t *const vertex_of[3], const Draw &draw
 
 }
 struct ScatterPicture { unsigned W = 0, H = 0; std::vector<uint32_t> Argb; float Mean[3] = { 0.5f, 0.5f, 0.5f }; };
-// A ground triangle, for bands; Top: a picture blended over it (ground lit at run time only), TopAlpha its corners' alpha.
-struct ScatterGround { float P[9], N[3], Uv[6], Light[9]; const ScatterPicture *Pic; const ScatterPicture *Top; float TopAlpha[3]; };
+// A ground triangle, for bands; Top: the pictures blended over it (Tops of them, in drawing order), TopAlpha their
+// corners' alpha.
+struct ScatterGround
+{
+	float P[9], N[3], Uv[6], Light[9]; const ScatterPicture *Pic; int Tops; const float *Top[SCATTER_MAX_LAYERS]; float TopAlpha[SCATTER_MAX_LAYERS][3];
+};
 // The band at the foot of walls that turned up after the ground there was planted: walls First.. of one draw.
 // A large ground triangle can pause in the middle (Cursor, Walls: its band in steps, ScatterCursor).
 struct ScatterBand
@@ -652,9 +660,7 @@ uint32_t Device::Scatter_Emit(const ScatterGround &g, const float *point, const 
 		color[1] = 0.5f * color[1] + 0.5f * float((c >> 8) & 0xFF) / 255.0f;
 		color[2] = 0.5f * color[2] + 0.5f * float(c & 0xFF) / 255.0f;
 	}
-	if (g.Top != nullptr) {
-		Scatter_Blend_Layer(color, g.Top->Mean, g.TopAlpha, b);
-	}
+	Scatter_Blend_Layers(color, g.Top, g.TopAlpha, g.Tops, b);
 	float wall[3] = {};
 	if (wall_color != nullptr) {		// rubble: what fell from the wall, lying on this ground
 		for (int c = 0; c < 3; ++c) {
@@ -683,7 +689,7 @@ uint32_t Device::Scatter_Emit(const ScatterGround &g, const float *point, const 
 }
 
 // Scatters one ground draw, in steps within the frame's planting budget; true once complete.
-bool Device::Scatter_Plant_Surface(ScatterSurface &surface, const GrassDraw &draw, const GrassDraw *top)
+bool Device::Scatter_Plant_Surface(ScatterSurface &surface, const GrassDraw &draw, const GrassDraw *const tops[], int top_count)
 {
 	ScatterState &s = *Scatter;
 	const auto start = std::chrono::steady_clock::now();
@@ -694,7 +700,10 @@ bool Device::Scatter_Plant_Surface(ScatterSurface &surface, const GrassDraw &dra
 	}
 	const int surface_kind = Detail_Surface_For_Name(draw.Ground->Name.c_str());
 	const bool snow = surface_kind == DETAIL_SURFACE_SNOW || surface_kind == DETAIL_SURFACE_ICE || draw.Ground->Rock.Snow > 0.0f;
-	const ScatterState::Picture *top_picture = top != nullptr ? &Scatter_Picture(s, top->Ground) : nullptr;
+	const float *top_colour[SCATTER_MAX_LAYERS] = {};
+	for (int i = 0; i < top_count; ++i) {
+		top_colour[i] = Scatter_Picture(s, tops[i]->Ground).Mean;
+	}
 	const float base_density = s.Density * Scatter_Ground_Density(draw.Ground->Rock.Rock, snow, draw.Type >= 0);
 	const ScatterState::Picture &picture = Scatter_Picture(s, draw.Ground);
 	const uint8_t *vertices = draw.Vertices->Data.data() + size_t(draw.FirstVertex) * draw.Stride;
@@ -755,18 +764,24 @@ bool Device::Scatter_Plant_Surface(ScatterSurface &surface, const GrassDraw &dra
 				}
 			}
 			g.Pic = &picture;
-			g.Top = top_picture;
-			for (int k = 0; k < 3; ++k) {
-				g.TopAlpha[k] = 0.0f;
-			}
-			if (top != nullptr && top->VertexColorOffset != 0 && t < top->IndexCount / 3) {
-				float q[9];
-				const uint8_t *corner[3];
-				Grass_Triangle(top->Vertices->Data.data() + size_t(top->FirstVertex) * top->Stride,
-					top->Indices->Data.data() + size_t(top->StartIndex) * (top->Wide ? 4 : 2), top->Wide, top->Stride, top->NumVertices,
-					top->MinIndex, top->World, t, q, corner);
+			g.Tops = top_count;
+			for (int i = 0; i < top_count; ++i) {
+				const GrassDraw &top = *tops[i];
+				g.Top[i] = top_colour[i];
+				// Without a vertex colour the layer's coverage comes from its picture's alpha: left out (no tint).
+				const uint32_t alpha_offset = Scatter_Layer_Alpha_Offset(top.Lit, top.VertexColorOffset, top.ColorOffset);
 				for (int k = 0; k < 3; ++k) {
-					g.TopAlpha[k] = float(corner[k][top->VertexColorOffset + 3]) / 255.0f;
+					g.TopAlpha[i][k] = 0.0f;
+				}
+				if (alpha_offset != 0 && t < top.IndexCount / 3) {
+					float q[9];
+					const uint8_t *corner[3];
+					Grass_Triangle(top.Vertices->Data.data() + size_t(top.FirstVertex) * top.Stride,
+						top.Indices->Data.data() + size_t(top.StartIndex) * (top.Wide ? 4 : 2), top.Wide, top.Stride, top.NumVertices,
+						top.MinIndex, top.World, t, q, corner);
+					for (int k = 0; k < 3; ++k) {
+						g.TopAlpha[i][k] = float(corner[k][alpha_offset + 3]) / 255.0f;
+					}
 				}
 			}
 			Scatter_Add_Ground(g);		// for walls that turn up later
@@ -805,9 +820,12 @@ bool Device::Scatter_Plant_Surface(ScatterSurface &surface, const GrassDraw &dra
 		for (const ScatterItem &item : surface.Items) {
 			++kinds[item.Kind];
 		}
+		std::string under;
+		for (int i = 0; i < top_count; ++i) {
+			under += (i == 0 ? " under " : ", ") + tops[i]->Ground->Name;
+		}
 		Log("Scatter: %s%s%s planted in %.2f ms: %zu rocks, %zu rubble (%zu instances in all, %zu walls)%c", draw.Ground->Name.c_str(),
-			top != nullptr ? " under " : (draw.Lit ? " (lit)" : ""), top != nullptr ? top->Ground->Name.c_str() : "", surface.Ms,
-			kinds[0], kinds[1], s.Used, s.Walls.size(), 10);
+			draw.Lit ? " (lit)" : "", under.c_str(), surface.Ms, kinds[0], kinds[1], s.Used, s.Walls.size(), 10);
 	}
 	Scatter_Store(surface.Items, random);
 	std::vector<ScatterItem>().swap(surface.Items);
@@ -956,15 +974,22 @@ bool Device::Scatter_Plant(void)
 		if (!Grass_Plant_May_Start(s.Spent, budget)) {
 			break;		// on in the next frame
 		}
-		// Ground lit at run time: the last picture blended over it colours the instances (ice over snowy rock). Such a
-		// layer is a later pass over the same vertices with its own copy of the indices (so not the same Key).
-		const GrassDraw *top = nullptr;
-		for (size_t m = i + 1; draw.Lit && m < GrassDraws.size(); ++m) {
-			if (Scatter_Same_Triangles(draw, GrassDraws[m])) {
-				top = &GrassDraws[m];
+		// The pictures blended over it colour the instances: sand or gravel painted over soil (Islands, Field), ice over
+		// snowy rock (C&C_Glacier_Flying). Such a layer is a later pass over the same vertices, with the same indices or
+		// its own copy of them (then not the same Key). Not grass or tiberium layers (Scatter_Layer_Colours).
+		size_t picked[SCATTER_MAX_LAYERS];
+		int top_count = 0;
+		for (size_t m = i + 1; m < GrassDraws.size(); ++m) {
+			const GrassDraw &layer = GrassDraws[m];
+			if (Scatter_Layer_Colours(layer.Type, layer.Ground != nullptr && layer.Ground->Tiberium) && Scatter_Same_Triangles(draw, layer)) {
+				Scatter_Keep_Layer(picked, top_count, m);
 			}
 		}
-		Scatter_Plant_Surface(surface, draw, top);
+		const GrassDraw *tops[SCATTER_MAX_LAYERS] = {};
+		for (int k = 0; k < top_count; ++k) {
+			tops[k] = &GrassDraws[picked[k]];
+		}
+		Scatter_Plant_Surface(surface, draw, tops, top_count);
 	}
 	return !s.Cells.empty();
 }

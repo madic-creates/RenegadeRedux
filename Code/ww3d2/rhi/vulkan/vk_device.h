@@ -1175,7 +1175,7 @@ private:
 	void Destroy_Scatter(void);
 	void Scatter_Clear(void);
 	void Scatter_Add_Walls(const GrassDraw &draw);
-	bool Scatter_Plant_Surface(ScatterSurface &surface, const GrassDraw &draw, const GrassDraw *top);
+	bool Scatter_Plant_Surface(ScatterSurface &surface, const GrassDraw &draw, const GrassDraw *const tops[], int top_count);
 	void Scatter_Store(std::vector<ScatterItem> &items, uint32_t random);
 	void Scatter_Add_Ground(const ScatterGround &ground);
 	void Scatter_Near_Walls(const float *p, uint32_t first, std::vector<uint32_t> &out);

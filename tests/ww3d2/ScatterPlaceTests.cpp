@@ -322,6 +322,40 @@ int main()
 		Scatter_Blend_Layer(color, top, alpha, middle);
 		Check(std::fabs(color[1] - (0.4f + 0.25f * 0.3f)) < 1e-5f, "layer: alpha interpolated over the triangle");
 	}
+	// Pictures blended over prelit ground (Islands, Field): several layers in drawing order, the later over the earlier;
+	// grass and tiberium layers do not colour the rocks; only the topmost SCATTER_MAX_LAYERS count.
+	{
+		const float base[3] = { 0.4f, 0.4f, 0.4f }, sand[3] = { 0.8f, 0.7f, 0.5f }, rock[3] = { 0.3f, 0.3f, 0.3f };
+		const float *tops[2] = { sand, rock };
+		const float alphas[2][3] = { { 1, 1, 1 }, { 0.5f, 0.5f, 0.5f } };
+		const float b[3] = { 0.2f, 0.3f, 0.5f };
+		float color[3];
+		memcpy(color, base, sizeof(color));
+		Scatter_Blend_Layers(color, tops, alphas, 2, b);
+		Check(std::fabs(color[0] - 0.55f) < 1e-5f && std::fabs(color[2] - 0.4f) < 1e-5f, "layers: the later one blended over the earlier");
+		memcpy(color, base, sizeof(color));
+		Scatter_Blend_Layers(color, tops, alphas, 0, b);
+		Check(color[0] == 0.4f && color[1] == 0.4f && color[2] == 0.4f, "no layers: the ground's colour");
+
+		Check(Scatter_Layer_Colours(-1, false), "a picture layer colours the rocks");
+		Check(!Scatter_Layer_Colours(0, false), "a grass layer does not");
+		Check(!Scatter_Layer_Colours(-1, true), "a tiberium layer does not");
+
+		size_t picked[SCATTER_MAX_LAYERS];
+		int count = 0;
+		for (size_t layer : { 4u, 7u, 9u }) {
+			Scatter_Keep_Layer(picked, count, layer);
+		}
+		Check(SCATTER_MAX_LAYERS == 2 && count == 2 && picked[0] == 7u && picked[1] == 9u, "layers: the topmost two kept, in drawing order");
+		count = 0;
+		Scatter_Keep_Layer(picked, count, 3u);
+		Check(count == 1 && picked[0] == 3u, "layers: a single one kept");
+
+		// The blend weight: a prelit draw's baked vertex colour, or a lit draw's own vertex colour.
+		Check(Scatter_Layer_Alpha_Offset(false, 0, 24) == 24, "prelit layer: alpha from the baked colour");
+		Check(Scatter_Layer_Alpha_Offset(true, 28, 0) == 28, "lit layer: alpha from its vertex colour");
+		Check(Scatter_Layer_Alpha_Offset(false, 0, 0) == 0, "no vertex colour: no alpha");
+	}
 	// Colour. The vertex colour is a D3DCOLOR, stored B, G, R, A in memory: the light comes out in R, G, B order.
 	{
 		const uint8_t warm[4] = { 51, 153, 255, 7 };		// blue 0.2, green 0.6, red 1.0

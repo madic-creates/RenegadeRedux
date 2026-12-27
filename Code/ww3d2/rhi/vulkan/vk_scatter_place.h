@@ -319,6 +319,42 @@ inline void Scatter_Blend_Layer(float color[3], const float top[3], const float 
 	}
 }
 
+// Pictures blended over the ground, prelit (Islands, Field: sand, rock or gravel painted over soil) or lit at run time:
+// at most the topmost SCATTER_MAX_LAYERS passes over the same triangles colour the instances, each over the one below.
+const int SCATTER_MAX_LAYERS = 2;
+
+inline void Scatter_Blend_Layers(float color[3], const float *const tops[], const float alphas[][3], int count, const float b[3])
+{
+	for (int i = 0; i < count; ++i) {
+		Scatter_Blend_Layer(color, tops[i], alphas[i], b);
+	}
+}
+
+// Grass and tiberium layers have their own look on top (tufts, crystals); rocks between them keep the ground's colour.
+inline bool Scatter_Layer_Colours(int grass_type, bool tiberium)
+{
+	return grass_type < 0 && !tiberium;
+}
+
+// Adds 'layer' (in drawing order) to 'picked', keeping the topmost SCATTER_MAX_LAYERS in drawing order.
+inline void Scatter_Keep_Layer(size_t picked[SCATTER_MAX_LAYERS], int &count, size_t layer)
+{
+	if (count == SCATTER_MAX_LAYERS) {
+		for (int i = 1; i < SCATTER_MAX_LAYERS; ++i) {
+			picked[i - 1] = picked[i];
+		}
+		--count;
+	}
+	picked[count++] = layer;
+}
+
+// Where a layer's blend weight (vertex alpha) lies in its vertex: a prelit draw's baked colour, a lit draw's own vertex
+// colour (GrassDraw::ColorOffset is 0 for those). 0: none.
+inline uint32_t Scatter_Layer_Alpha_Offset(bool lit, uint32_t vertex_color_offset, uint32_t color_offset)
+{
+	return lit ? vertex_color_offset : color_offset;
+}
+
 // Ground lit at run time instead of prelit (all of C&C_Glacier_Flying's level geometry): the lamps and material of its
 // draw, as the fixed function pipeline lights it, so an instance gets the light of the ground under it.
 struct ScatterLamp
