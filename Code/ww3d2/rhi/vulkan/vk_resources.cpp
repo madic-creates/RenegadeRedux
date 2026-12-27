@@ -886,6 +886,8 @@ HRESULT Buffer::Lock(UINT offset, UINT size, void **data)
 		return D3DERR_INVALIDCALL;
 	}
 	++Version;
+	LockBegin = offset;
+	LockEnd = size != 0 ? size_t(offset) + size : Data.size();
 	*data = Data.data() + offset;
 	return D3D_OK;
 }

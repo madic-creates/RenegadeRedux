@@ -20,6 +20,7 @@
 
 #include "vk_common.h"
 #include "vk_draw_perf.h"
+#include "vk_weld.h"
 #include "vk_static_buffer.h"
 #include "vk_draw_state.h"
 #include "vk_soft_particles.h"
@@ -201,6 +202,7 @@ public:
 	HRESULT Unlock(void) { return D3D_OK; }
 	std::vector<uint8_t> Data;
 	uint64_t Version = 0;	// bumped on every lock (GPU copy refreshed when it changes)
+	size_t LockBegin = 0, LockEnd = 0;	// byte range of the last lock (smooth silhouettes weld only that: vk_weld.h)
 	const uint64_t Id;		// unique per buffer (caches keyed by address must not outlive it)
 	static inline uint64_t NextId = 0;
 };
@@ -1437,10 +1439,12 @@ private:
 	bool SmoothSilhouettes = false;	// --smooth-silhouettes / OPENW3D_PN
 	bool PnDraw = false;			// this draw is tessellated (Get_Pipeline key)
 	// Welded normals per vertex buffer (object space xyz, w = smoothness weight), rebuilt when the
-	// buffer's version changes (skins: once per frame).
-	struct WeldCache { uint64_t Id = 0, Version = 0; unsigned Stride = 0; std::vector<float> Normals; uint32_t LastFrame = 0; };
+	// buffer's version changes (skins: once per lock), over the buffer's last lock if the draw lies in it (vk_weld.h).
+	struct WeldCache { uint64_t Id = 0, Version = 0; unsigned Stride = 0; size_t First = 0, Count = 0; std::vector<float> Normals; uint32_t LastFrame = 0; };
 	std::unordered_map<const Buffer *, WeldCache> Welds;
-	const float *Get_Welded_Normals(const Buffer &buffer, unsigned stride);
+	WeldScratch WeldWork;
+	// The welded normals of the draw's vertices from first_vertex (num_vertices of them).
+	const float *Get_Welded_Normals(const Buffer &buffer, unsigned stride, size_t first_vertex, size_t num_vertices);
 	VkPipelineCache PipelineCache = VK_NULL_HANDLE;
 	unsigned PipelineBuilds = 0;		// graphics pipelines created this session
 	double PipelineBuildMs = 0.0;		// time spent creating them

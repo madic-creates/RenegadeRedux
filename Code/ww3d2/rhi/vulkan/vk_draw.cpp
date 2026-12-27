@@ -1779,7 +1779,7 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 		!(Textures[0] != nullptr && Textures[0]->GetType() == D3DRTYPE_TEXTURE && (static_cast<Texture *>(Textures[0])->Water ||
 			(static_cast<Texture *>(Textures[0])->Crystal && static_cast<Texture *>(Textures[0])->Name.compare(0, 8, "tiber_03") != 0 && GrassOn)))) {
 		// (crystals keep their edges; not "tiber_03", whose second, mirroring pass would no longer lie on it)
-		welded = Get_Welded_Normals(Stream->Storage, StreamStride);
+		welded = Get_Welded_Normals(Stream->Storage, StreamStride, vertex_begin / StreamStride, num_vertices);
 	}
 
 	// Per-vertex motion covering this draw's vertices (skins)
@@ -1801,7 +1801,7 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 	const double copy_start = perf_timer.Perf ? Perf_Now() : 0.0;
 	if (welded_ptr) {
 		memcpy(welded_ptr, rock ? Rock_Normals(vertex_begin, num_vertices, min_index, index_begin, index_size, index_count) :
-			welded + (vertex_begin / StreamStride) * 4, size_t(num_vertices) * 16);
+			welded, size_t(num_vertices) * 16);
 	}
 	if (motion_ptr) {
 		memcpy(motion_ptr, VertexMotion.data() + (first_vertex - VertexMotionFirst) * 3, size_t(num_vertices) * 12);
@@ -2321,102 +2321,30 @@ void Device::Fall_Draw_Spray(void)
 }
 
 /*
-** Smooth silhouettes: per vertex, the normals of all vertices at the same position averaged (the
-** "welded" normal), and a weight that fades from 1 (all normals within ~20 degrees: a smooth surface)
-** to 0 (spread beyond ~50 degrees: a hard corner, whose edges stay straight). Both sides of any edge
-** see the same welded normals and weights, so the PN patches meet without cracks.
+** Smooth silhouettes: the welded normals and smoothness weights of a draw's vertices (vk_weld.h). Welded per buffer
+** version over the buffer's last lock when the draw lies in it (the skins' shared dynamic buffer: once per lock, over
+** what that lock wrote), else over the whole buffer. OPENW3D_PN_WELD_RANGE=0 always welds the whole buffer (the
+** behaviour before 2026-12-27, for comparisons).
 */
-const float *Device::Get_Welded_Normals(const Buffer &buffer, unsigned stride)
+const float *Device::Get_Welded_Normals(const Buffer &buffer, unsigned stride, size_t first_vertex, size_t num_vertices)
 {
+	static const bool range_on = getenv("OPENW3D_PN_WELD_RANGE") == nullptr || atoi(getenv("OPENW3D_PN_WELD_RANGE")) != 0;
 	WeldCache &cache = Welds[&buffer];
 	cache.LastFrame = uint32_t(FrameNumber);
-	if (cache.Id == buffer.Id && cache.Version == buffer.Version && cache.Stride == stride && !cache.Normals.empty()) {
-		return cache.Normals.data();
+	if (cache.Id == buffer.Id && cache.Version == buffer.Version && cache.Stride == stride && !cache.Normals.empty() &&
+		first_vertex >= cache.First && first_vertex + num_vertices <= cache.First + cache.Count) {
+		return cache.Normals.data() + (first_vertex - cache.First) * 4;
 	}
 	const double weld_start = Perf_Log_On() ? Perf_Now() : 0.0;
+	const WeldRange range = range_on ? Weld_Range(buffer.LockBegin, buffer.LockEnd, buffer.Data.size(), stride, first_vertex, num_vertices) :
+		WeldRange{ 0, buffer.Data.size() / stride };
 	cache.Id = buffer.Id;
 	cache.Version = buffer.Version;
 	cache.Stride = stride;
-	const size_t count = buffer.Data.size() / stride;
-	cache.Normals.assign(count * 4, 0.0f);
-	if (count == 0) {
-		return cache.Normals.data();
-	}
-	// Open-addressing table: position bits -> group.
-	size_t table_size = 1;
-	while (table_size < count * 2) {
-		table_size <<= 1;
-	}
-	std::vector<uint32_t> table(table_size, UINT32_MAX);
-	std::vector<uint32_t> group_of(count);
-	std::vector<float> sums;		// per group: normal sum xyz, member count
-	std::vector<uint32_t> first;	// per group: first vertex (position key)
-	sums.reserve(count);
-	const uint8_t *data = buffer.Data.data();
-	auto position = [&](size_t v) { return reinterpret_cast<const uint32_t *>(data + v * stride); };
-	auto normal = [&](size_t v) { return reinterpret_cast<const float *>(data + v * stride + 12); };
-	for (size_t v = 0; v < count; ++v) {
-		const uint32_t *p = position(v);
-		uint64_t h = (uint64_t(p[0]) * 0x9E3779B97F4A7C15ull) ^ (uint64_t(p[1]) * 0xC2B2AE3D27D4EB4Full) ^ (uint64_t(p[2]) * 0x165667B19E3779F9ull);
-		h ^= h >> 29;
-		size_t slot = size_t(h) & (table_size - 1);
-		uint32_t group;
-		for (;;) {
-			const uint32_t g = table[slot];
-			if (g == UINT32_MAX) {
-				group = uint32_t(first.size());
-				table[slot] = group;
-				first.push_back(uint32_t(v));
-				sums.insert(sums.end(), { 0.0f, 0.0f, 0.0f, 0.0f });
-				break;
-			}
-			const uint32_t *q = position(first[g]);
-			if (q[0] == p[0] && q[1] == p[1] && q[2] == p[2]) {
-				group = g;
-				break;
-			}
-			slot = (slot + 1) & (table_size - 1);
-		}
-		group_of[v] = group;
-		const float *n = normal(v);
-		const float len = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
-		if (len > 1e-6f) {
-			sums[group * 4 + 0] += n[0] / len;
-			sums[group * 4 + 1] += n[1] / len;
-			sums[group * 4 + 2] += n[2] / len;
-		}
-		sums[group * 4 + 3] += 1.0f;
-	}
-	// Average directions, then the smallest agreement of any member with it.
-	const size_t groups = first.size();
-	std::vector<float> agreement(groups, 1.0f);
-	for (size_t g = 0; g < groups; ++g) {
-		float *s = &sums[g * 4];
-		const float len = std::sqrt(s[0] * s[0] + s[1] * s[1] + s[2] * s[2]);
-		if (len > 1e-6f) {
-			s[0] /= len; s[1] /= len; s[2] /= len;
-		} else {
-			s[0] = s[1] = s[2] = 0.0f;
-			agreement[g] = 0.0f;
-		}
-	}
-	for (size_t v = 0; v < count; ++v) {
-		const float *s = &sums[group_of[v] * 4];
-		const float *n = normal(v);
-		const float len = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
-		const float d = len > 1e-6f ? (n[0] * s[0] + n[1] * s[1] + n[2] * s[2]) / len : 0.0f;
-		agreement[group_of[v]] = std::min(agreement[group_of[v]], d);
-	}
-	const float hard = 0.643f, soft = 0.940f;		// cos 50, cos 20 degrees
-	for (size_t v = 0; v < count; ++v) {
-		const uint32_t g = group_of[v];
-		const float t = std::min(std::max((agreement[g] - hard) / (soft - hard), 0.0f), 1.0f);
-		float *out = &cache.Normals[v * 4];
-		out[0] = sums[g * 4 + 0];
-		out[1] = sums[g * 4 + 1];
-		out[2] = sums[g * 4 + 2];
-		out[3] = t * t * (3.0f - 2.0f * t);
-	}
+	cache.First = range.First;
+	cache.Count = range.Count;
+	cache.Normals.resize(std::max<size_t>(range.Count, 1) * 4);
+	Weld_Normals(buffer.Data.data() + range.First * stride, range.Count, stride, cache.Normals.data(), WeldWork);
 	// Forget buffers not drawn for a while (their memory, and addresses that may be reused).
 	if ((FrameNumber & 255) == 0) {
 		for (auto it = Welds.begin(); it != Welds.end();) {
@@ -2424,9 +2352,9 @@ const float *Device::Get_Welded_Normals(const Buffer &buffer, unsigned stride)
 		}
 	}
 	if (Perf_Log_On()) {
-		PerfDraw.Add_Weld(count, Perf_Now() - weld_start);
+		PerfDraw.Add_Weld(range.Count, Perf_Now() - weld_start);
 	}
-	return cache.Normals.data();
+	return cache.Normals.data() + (first_vertex - cache.First) * 4;
 }
 
 /*
