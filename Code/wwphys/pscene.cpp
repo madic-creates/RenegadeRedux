@@ -117,6 +117,8 @@
 #include "physresourcemgr.h"
 #include "phys3.h"
 #include "lod_budget.h"
+#include "hlod.h"
+#include <unordered_map>
 
 #include "umbrasupport.h"
 #include <algorithm>
@@ -1244,7 +1246,7 @@ void PhysicsSceneClass::Optimize_LODs
 	PredictiveLODOptimizerClass::Optimize_LODs(static_budget);
 
 	const float optimize_ms = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - start).count();
-	Log_LOD_Stats(dyn_objs, static_objs, static_ws_meshes, dynamic_budget, static_budget, optimize_ms);
+	Log_LOD_Stats(camera, dyn_objs, static_objs, static_ws_meshes, dynamic_budget, static_budget, optimize_ms);
 }
 
 
@@ -1258,6 +1260,7 @@ void PhysicsSceneClass::Optimize_LODs
  *=============================================================================================*/
 void PhysicsSceneClass::Log_LOD_Stats
 (
+	CameraClass & camera,
 	RefPhysListClass * dyn_objs,
 	RefPhysListClass * static_objs,
 	RefPhysListClass * static_ws_meshes,
@@ -1266,8 +1269,8 @@ void PhysicsSceneClass::Log_LOD_Stats
 	float optimize_ms
 )
 {
-	static const char * env = getenv("OPENW3D_LOD_LOG");
-	if (env == nullptr || atoi(env) == 0) {
+	static const int level = Lod_Log_Level_From_Text(getenv("OPENW3D_LOD_LOG"));
+	if (level == 0) {
 		return;
 	}
 	static FILE * file = fopen("_lod.log", "w");
@@ -1277,9 +1280,40 @@ void PhysicsSceneClass::Log_LOD_Stats
 
 	LodStats dyn, stat;
 	RefPhysListIterator it(dyn_objs);
+	// Level 2: the LOD of every dynamic object with several LODs on each camera move, and each LOD change (keyed by
+	// object address: a diagnostic, entries of removed objects stay).
+	static std::unordered_map<const RenderObjClass *, int> last_level;
+	static Vector3 last_camera(0, 0, 0);
+	const bool camera_moved = level >= 2 && (camera.Get_Position() - last_camera).Length() > 1.0f;
+	if (camera_moved) {
+		last_camera = camera.Get_Position();
+		fprintf(file, "camera: frame %u at %.1f %.1f %.1f\n", CurrentFrameNumber, last_camera.X, last_camera.Y, last_camera.Z);
+	}
 	for (it.First(); !it.Is_Done(); it.Next()) {
 		RenderObjClass * model = it.Peek_Obj()->Peek_Model();
 		dyn.Add(model->Get_LOD_Level(), model->Get_LOD_Count(), model->Get_Cost());
+		if (level < 2 || model->Get_LOD_Count() < 2) {
+			continue;
+		}
+		auto found = last_level.find(model);
+		const bool changed = found == last_level.end() || found->second != model->Get_LOD_Level();
+		if (changed || camera_moved) {
+			last_level[model] = model->Get_LOD_Level();
+			const float dist = (model->Get_Bounding_Sphere().Center - camera.Get_Position()).Length();
+			fprintf(file, "%s frame %u '%s' level %d of %d dist %.1f screen %.6f cost %.0f",
+				changed ? "lod-change:" : "  lod:", CurrentFrameNumber, model->Get_Name() != nullptr ? model->Get_Name() : "",
+				model->Get_LOD_Level(), model->Get_LOD_Count(), dist, model->Get_Screen_Size(camera), model->Get_Cost());
+			if (changed && model->Class_ID() == RenderObjClass::CLASSID_HLOD) {
+				const HLodClass * hlod = static_cast<const HLodClass *>(model);
+				for (int l = 0; l < hlod->Get_LOD_Count(); l++) {
+					fprintf(file, " | lod%d max-screen %g", l, hlod->Get_Max_Screen_Size(l));
+				}
+			}
+			fprintf(file, "\n");
+		}
+	}
+	if (level >= 2) {
+		fflush(file);
 	}
 	for (it.First(static_objs); !it.Is_Done(); it.Next()) {
 		RenderObjClass * model = it.Peek_Obj()->Peek_Model();

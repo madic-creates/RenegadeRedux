@@ -48,6 +48,16 @@ int main()
 	Check(Near(Lod_Budget_Scale_From_Text("0.001"), 0.01f), "clamped low");
 	Check(Near(Lod_Budget_Scale_From_Text("1000"), 100.0f), "clamped high");
 
+	// OPENW3D_LOD_LOG: unset or unusable is off (0), 1 the averages, 2 also every LOD change and the LOD state per camera move.
+	Check(Lod_Log_Level_From_Text(nullptr) == 0, "log unset");
+	Check(Lod_Log_Level_From_Text("") == 0, "log empty");
+	Check(Lod_Log_Level_From_Text("x") == 0, "log unusable");
+	Check(Lod_Log_Level_From_Text("0") == 0, "log off");
+	Check(Lod_Log_Level_From_Text("1") == 1, "log averages");
+	Check(Lod_Log_Level_From_Text("2") == 2, "log changes");
+	Check(Lod_Log_Level_From_Text("7") == 2, "log clamped high");
+	Check(Lod_Log_Level_From_Text("-3") == 0, "log clamped low");
+
 	// LOD statistics: an object counts as reduced when it has more than one LOD and is not at its top one.
 	LodStats stats;
 	stats.Add(0, 1, 50.0f);		// single LOD mesh

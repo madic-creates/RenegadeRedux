@@ -50,6 +50,19 @@ inline float Lod_Budget_Scale_From_Text(const char *text)
 	return value;
 }
 
+// OPENW3D_LOD_LOG: 0 off (unset or unusable), 1 the averages every 300 frames, 2 also each LOD change of a dynamic
+// object with several LODs and, on each camera move, their LOD level, distance and screen size. Clamped to 0..2.
+inline int Lod_Log_Level_From_Text(const char *text)
+{
+	if (text == nullptr || *text == 0) {
+		return 0;
+	}
+	const int level = atoi(text);
+	if (level < 0) return 0;
+	if (level > 2) return 2;
+	return level;
+}
+
 // LOD state of the objects of one Optimize_LODs pass (OPENW3D_LOD_LOG).
 struct LodStats
 {
