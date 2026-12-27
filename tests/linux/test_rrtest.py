@@ -899,6 +899,68 @@ class VisualSetTests(unittest.TestCase):
         self.assertTrue(captured["staged"])
         self.assertFalse((cfg.game_dir / "rrtest_views_b1.txt").exists())
 
+    def stage_src(self, names=("veh_a.w3d", "rock_b.w3d")):
+        src = self.root / "stage"
+        src.mkdir()
+        for n in names:
+            (src / n).write_bytes(b"w3d " + n.encode())
+        return src
+
+    def test_staged_meshes_removed_after_failed_run(self):
+        cfg = FakeCfg(self.root)
+        (cfg.game_dir / "Data").mkdir()
+        own = cfg.game_dir / "Data" / "player_own.w3d"
+        own.write_bytes(b"mine")
+        src = self.stage_src()
+        seen = {}
+
+        def run(cfg_, exe_name, game_args, extra_env, out_dir, timeout, wrapper=None):
+            seen["files"] = sorted(p.name for p in (cfg_.game_dir / "Data").iterdir())
+            raise rr.ToolError("game did not exit")
+        rr.run_game = run
+        with self.assertRaises(rr.ToolError):
+            rr.cmd_capture(cfg, capture_args("st1", stage_dir=str(src)))
+        self.assertEqual(seen["files"], ["player_own.w3d", "rock_b.w3d", "veh_a.w3d"])
+        self.assertEqual(sorted(p.name for p in (cfg.game_dir / "Data").iterdir()), ["player_own.w3d"])
+        self.assertEqual(own.read_bytes(), b"mine")
+
+    def test_stage_dir_refuses_existing_file(self):
+        cfg = FakeCfg(self.root)
+        (cfg.game_dir / "Data").mkdir()
+        own = cfg.game_dir / "Data" / "rock_b.w3d"
+        own.write_bytes(b"mine")
+        src = self.stage_src()
+        rr.run_game = self.fake_run_game()
+        with self.assertRaises(rr.ToolError):
+            rr.cmd_capture(cfg, capture_args("st2", stage_dir=str(src)))
+        self.assertEqual(self.runs, [])
+        self.assertEqual(own.read_bytes(), b"mine")
+        self.assertFalse((cfg.game_dir / "Data" / "veh_a.w3d").exists())
+
+    def test_stage_dir_capture_set_and_bench(self):
+        cfg = FakeCfg(self.root)
+        (cfg.game_dir / "Data").mkdir()
+        src = self.stage_src()
+        manifest = self.write_manifest(["islands", "field"])
+        ok_run = self.fake_run_game()
+        staged = []
+
+        def run(cfg_, *a, **kw):
+            staged.append((cfg_.game_dir / "Data" / "veh_a.w3d").exists())
+            if "--capture-play" in a[1]:
+                a[3].mkdir(parents=True, exist_ok=True)
+                (a[3] / "play.log").write_text("\n".join(play_line(i, 0.01) for i in range(200)) + "\n")
+                return 0
+            return ok_run(cfg_, *a, **kw)
+        rr.run_game = run
+        self.assertEqual(rr.cmd_capture_set(cfg, capture_args("st3", set=str(manifest), only=None, stage_dir=str(src))), 0)
+        self.assertEqual(rr.cmd_bench(cfg, capture_args("st4", seconds=5, skip=10, no_retry=True, stage_dir=str(src))), 0)
+        self.assertEqual(staged, [True, True, True])
+        self.assertEqual(list((cfg.game_dir / "Data").iterdir()), [])
+        parser = rr.build_parser()
+        for cmd in (["capture", "x"], ["capture-set", "x"], ["bench", "x"]):
+            self.assertEqual(parser.parse_args(cmd + ["--stage-dir", "d"]).stage_dir, "d")
+
     def test_capture_set_continues_after_failed_entry(self):
         cfg = FakeCfg(self.root)
         manifest = self.write_manifest(["islands", "field", "snow"])

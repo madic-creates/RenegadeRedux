@@ -1286,6 +1286,42 @@ def _unstage(cfg: Config, name: str | None):
             pass
 
 
+def stage_data_files(cfg: Config, stage_dir) -> list[Path]:
+    """Copy the loose files of stage_dir (e.g. generated .w3d meshes) into <game_dir>/Data for one run and return
+    the copies; the caller removes them with unstage_data_files. A file that already exists in Data is refused
+    before anything is copied, so the player's own loose files are never overwritten or removed."""
+    src = Path(stage_dir)
+    if not src.is_dir():
+        raise ToolError(f"--stage-dir {src}: no such folder")
+    files = sorted(p for p in src.iterdir() if p.is_file())
+    if not files:
+        raise ToolError(f"--stage-dir {src}: no files to stage")
+    data = cfg.game_dir / "Data"
+    lower = {p.name.lower() for p in data.iterdir()} if data.is_dir() else set()
+    clash = [p.name for p in files if p.name.lower() in lower]
+    if clash:
+        raise ToolError(f"--stage-dir: {', '.join(clash)} already in {data}; refusing to overwrite the game's files")
+    data.mkdir(exist_ok=True)
+    staged = []
+    try:
+        for p in files:
+            dst = data / p.name
+            shutil.copyfile(p, dst)
+            staged.append(dst)
+    except BaseException:
+        unstage_data_files(staged)
+        raise
+    return staged
+
+
+def unstage_data_files(staged):
+    for p in staged or ():
+        try:
+            p.unlink()
+        except FileNotFoundError:
+            pass
+
+
 def cmd_bench(cfg: Config, args) -> int:
     cfg.require_game()
     exe_name = args.exe or cfg.exe_name
@@ -1296,8 +1332,11 @@ def cmd_bench(cfg: Config, args) -> int:
     out = _results_path(cfg, args.name, args.force)
     attempts = 0
     staged = None
+    data_files = []
     with cfg.lock(f"bench {args.name}"):
         try:
+            if getattr(args, "stage_dir", None):
+                data_files = stage_data_files(cfg, args.stage_dir)
             if getattr(args, "views", None):
                 staged = stage_views_file(cfg, Path(args.views), args.name)
                 game_args += ["--capture-views", staged]
@@ -1311,6 +1350,7 @@ def cmd_bench(cfg: Config, args) -> int:
                 shutil.rmtree(out)
         finally:
             _unstage(cfg, staged)
+            unstage_data_files(data_files)
     summary = {**_game_meta(cfg, args, exe_name, env, game_args), "seconds": args.seconds, "attempts": attempts,
                "exit_code": code, **summary}
     (out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
@@ -1326,8 +1366,11 @@ def run_capture(cfg: Config, args, out: Path, label: str, map_name: str, env: di
     exe_name = args.exe or cfg.exe_name
     game_args = ["--capture-map", map_name, "--capture-out", "{out}"]
     staged = None
+    data_files = []
     with cfg.lock(f"capture {label}"):
         try:
+            if getattr(args, "stage_dir", None):
+                data_files = stage_data_files(cfg, args.stage_dir)
             if views is not None:
                 staged = stage_views_file(cfg, views, stage_name)
                 game_args += ["--capture-views", staged]
@@ -1335,9 +1378,12 @@ def run_capture(cfg: Config, args, out: Path, label: str, map_name: str, env: di
             code = run_game(cfg, exe_name, game_args, env, out, timeout=600, wrapper=args.wrapper)
         finally:
             _unstage(cfg, staged)
+            unstage_data_files(data_files)
     meta = {**_game_meta(cfg, args, exe_name, env, game_args), "name": label, "map": map_name, "exit_code": code}
     if views is not None:
         meta["views_file"] = str(views)
+    if getattr(args, "stage_dir", None):
+        meta["stage_dir"] = str(args.stage_dir)
     (out / "summary.json").write_text(json.dumps(meta, indent=2) + "\n")
     capture_txt = out / "capture.txt"
     ok = capture_txt.exists() and "result OK" in capture_txt.read_text(errors="replace")
@@ -2205,6 +2251,11 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--exe", help="exe name in the game folder (default: renegade_xwin.exe for the main tree, renegade_<worktree>.exe otherwise)")
         p.set_defaults(func=func)
 
+    def stage_opt(p):
+        p.add_argument("--stage-dir", metavar="DIR",
+                       help="copy the loose files of DIR (e.g. generated .w3d meshes) into <game>/Data for the run "
+                            "and remove them afterwards, also on error; a file already in Data is refused")
+
     def game_opts(p):
         p.add_argument("name", help="run name, stored as <results>/<name> (prefix it with your issue id)")
         p.add_argument("--env", action="append", default=[], metavar="K=V", help="extra environment for the game (repeatable)")
@@ -2214,6 +2265,7 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--wrapper", metavar="CMD",
                        help="command put before `proton run ...` like a Steam launch-option wrapper "
                             "(shell-split, e.g. a bgmod path); stored in summary.json")
+        stage_opt(p)
 
     p = sub.add_parser("bench", help="timed capture-play run with JSON summary; game args after --",
                        description="Runs --max-fps 0 --reflex off --capture-play <seconds> with "
@@ -2247,6 +2299,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--exe", help="deployed exe to start (default: this tree's; renegade.exe starts the installed release)")
     p.add_argument("--force", action="store_true", help="overwrite an existing run of that name")
     p.add_argument("--wrapper", metavar="CMD", help="command put before `proton run ...` (see capture)")
+    stage_opt(p)
     p.set_defaults(func=cmd_capture_set, map=None)
 
     p = sub.add_parser("diff", help="image diff of two captures (rendiff.py plus max pixel diff)",
