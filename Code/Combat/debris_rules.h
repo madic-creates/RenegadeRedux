@@ -39,11 +39,10 @@ constexpr float DEBRIS_HEAVY_STEP = 1.5f;
 constexpr int DEBRIS_HEAVY_MIN = 4;
 constexpr int DEBRIS_HEAVY_MAX = 8;
 
-// Other explosions throw no wreck of their own, so the chunks must be big and fast enough to read in a still: the
-// pieces (0.3 - 1.5 m as modelled) are drawn DEBRIS_HEAVY_CHUNK_SCALE times larger, and the launch speed (outward
-// 3 - 8 m/s, upward 5 - 10 m/s at 1.0) is multiplied by Debris_Heavy_Launch, so they leave the fireball, rise above it
-// and land a few metres outside it, where they show against terrain and sky.
-constexpr float DEBRIS_HEAVY_CHUNK_SCALE = 2.5f;
+// Other explosions throw no wreck of their own, so the chunks must be big and fast enough to read in a still: the rock
+// pieces are drawn DEBRIS_GROUND_CHUNK_SCALE times larger (below), and the launch speed (outward 3 - 8 m/s, upward
+// 5 - 10 m/s at 1.0) is multiplied by Debris_Heavy_Launch, so they leave the fireball, rise above it and land a few
+// metres outside it, where they show against terrain and sky.
 constexpr float DEBRIS_HEAVY_LAUNCH_MIN = 1.5f;		// up to 6 m
 constexpr float DEBRIS_HEAVY_LAUNCH_MAX = 2.0f;		// from 8 m on
 constexpr float DEBRIS_HEAVY_LAUNCH_PER_M = 0.25f;
@@ -72,4 +71,66 @@ inline int Debris_Count(bool vehicle_death, float damage_radius)
 		return DEBRIS_HEAVY_MAX;
 	}
 	return DEBRIS_HEAVY_MIN + int(steps);
+}
+
+/*
+** Which pieces an explosion throws (W3D "container.mesh" names, all in always.dat). Vehicle deaths throw the small metal
+** pieces of the vehicle death-explosion models. Every other explosion (grenades, rockets, shells, C4 hitting the ground
+** or a building) throws rock pieces, never vehicle parts: the three rocks of the level 0 blockage, 0.5 - 1.2 m and
+** chunky as modelled, drawn DEBRIS_GROUND_CHUNK_SCALE times larger. They read as rock or concrete on any surface.
+** The tank shell explosions' own pieces (AG_TSHELL_EX*.TSHELL_DEBRIS*) are flat flakes 2 - 7 cm thick that vanish edge on.
+*/
+inline constexpr const char *DEBRIS_VEHICLE_PIECES[] =
+{
+	"AG_MAMMOTH_EXP1.MAM_DEBRIS09",
+	"AG_MAMMOTH_EXP1.MAM_DEBRIS10",
+	"AG_MAMMOTH_EXP1.MAM_DEBRIS11",
+	"AG_MAMMOTH_EXP1.MAM_DEBRIS12",
+	"AG_HUMVEE_EXP1.HUMV_DEBRIS01",
+	"AG_HUMVEE_EXP1.HUMV_DEBRIS03",
+	"AG_HUMVEE_EXP1.HUMV_DEBRIS05",
+	"AG_HUMVEE_EXP1.HUMV_DEBRIS06",
+	"AG_N_BUGGY_EXP1.BUG_DEBRIS1",
+	"AG_N_BUGGY_EXP1.BUG_DEBRIS5",
+	"AG_N_BUGGY_EXP1.BUG_DEBRIS7",
+	"AG_ARTLRY_EXP1.ARTLRY_DEBRIS02",
+	"AG_ARTLRY_EXP1.ARTLRY_DEBRIS04",
+	"AG_GDI_MRLS.MRLS_DEBRIS07",
+	"AG_GDI_MRLS.MRLS_DEBRIS09",
+	"AG_GDI_MRLS.MRLS_DEBRIS10",
+	"AG_STEALTH_EXP1.STELTH_DEBRIS04",
+	"AG_STEALTH_EXP1.STELTH_DEBRIS06",
+	"AG_FLAMTNK_EXP1.TREAD_DEBRIS01",
+	"AG_FLAMTNK_EXP1.FLMTNK_DEBRIS40",
+	"AG_LTANK_EXP1.NODTNK_DEBRIS02",
+	"AG_N_HVSTR_EXP1.N_HVST_DEBRIS01",
+	"AG_N_HVSTR_EXP1.N_HVST_DEBRIS02",
+	"AG_G_HVSTR_EXP1.N_HVST_DEBRIS01",
+	"AG_G_HVSTR_EXP1.N_HVST_DEBRIS02",
+	"AG_N_TRUCK_EXP1.TRUCK_DEBRIS05",
+};
+inline constexpr int DEBRIS_NUM_VEHICLE_PIECES = int(sizeof(DEBRIS_VEHICLE_PIECES) / sizeof(DEBRIS_VEHICLE_PIECES[0]));
+
+inline constexpr const char *DEBRIS_GROUND_PIECES[] =
+{
+	"AG_L0_BLOCKAGE1.LEV_0_ROCK01",
+	"AG_L0_BLOCKAGE1.LEV_0_ROCK02",
+	"AG_L0_BLOCKAGE1.LEV_0_ROCK03",
+};
+inline constexpr int DEBRIS_NUM_GROUND_PIECES = int(sizeof(DEBRIS_GROUND_PIECES) / sizeof(DEBRIS_GROUND_PIECES[0]));
+
+constexpr float DEBRIS_GROUND_CHUNK_SCALE = 1.5f;		// 0.8 - 1.9 m drawn
+
+struct DebrisPieceSet
+{
+	const char * const *Names;
+	int Count;
+};
+
+inline DebrisPieceSet Debris_Pieces(bool vehicle_death)
+{
+	if (vehicle_death) {
+		return { DEBRIS_VEHICLE_PIECES, DEBRIS_NUM_VEHICLE_PIECES };
+	}
+	return { DEBRIS_GROUND_PIECES, DEBRIS_NUM_GROUND_PIECES };
 }

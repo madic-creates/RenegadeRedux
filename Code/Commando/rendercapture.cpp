@@ -1332,6 +1332,16 @@ void RenderCaptureClass::Think(void)
 								(COMBAT_STAR != nullptr ? " star alive" : " star gone"));
 						}
 					}
+					// OPENW3D_CAPTURE_VEHICLE_KILL="frame": lethal damage to the test vehicle (OPENW3D_CAPTURE_VEHICLE) at that
+					// frame, so it dies with its own death explosion (vehicle debris tests).
+					if (const char *vkill = getenv("OPENW3D_CAPTURE_VEHICLE_KILL")) {
+						int at = 0;
+						if (sscanf(vkill, "%d", &at) == 1 && StateFrames == at && TestVehicleRef.Get_Ptr() != nullptr && TestVehicle != nullptr) {
+							OffenseObjectClass offense(100000.0f, ArmorWarheadManager::Get_Warhead_Type("Death"), nullptr);
+							TestVehicle->Apply_Damage_Extended(offense);
+							Manifest.push_back(std::string("vehicle kill at ") + std::to_string(StateFrames));
+						}
+					}
 					if (StateFrames >= start + taken * step) {
 						char name[32];
 						snprintf(name, sizeof(name), "seq_%03d.tga", taken);

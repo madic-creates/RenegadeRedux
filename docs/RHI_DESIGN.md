@@ -959,6 +959,17 @@ output, so the menu calls it "Internal HDR, bloom". RT water is on by default to
   first time in a session, as with `OPENW3D_DEBRIS=2`, which keeps its plain 4-8 pieces at the old size and speed).
   In the `effects` capture the pieces show in full frames, above and beside the fireball. Still client-side
   only, rand() stream guarded, never networked or saved. Captures `~/renegade-captures/td-7445aa/`.
+  **Rock pieces from other explosions (2026-12-27):** heavy explosions that kill no vehicle threw the vehicle pieces too,
+  so every rocket, shell or C4 blast flung tank panels around (user report). Each kind of explosion now has its own
+  piece set (`Debris_Pieces`, `Combat/debris_rules.h`): vehicle deaths keep the vehicle pieces (and the dying vehicle's
+  own small meshes); other explosions throw the three rocks of always.dat's level 0 blockage (`AG_L0_BLOCKAGE1.LEV_0_ROCK01`
+  to `03`, 0.5-1.2 m and chunky, 24 triangles each) drawn 1.5 times larger (`DEBRIS_GROUND_CHUNK_SCALE`), which read as
+  rock or concrete on any surface. The tank shell explosions' own pieces (`AG_TSHELL_EX*.TSHELL_DEBRIS*`) were looked at
+  and left out: flat flakes 2-7 cm thick that vanish edge on. Counts, launch speeds and the live cap are unchanged, so
+  the cost is the same (the rock container loads once per session on the first heavy blast, as the vehicle containers
+  did before). `DEBRIS_HEAVY_CHUNK_SCALE` (2.5) is gone. New capture hook `OPENW3D_CAPTURE_VEHICLE_KILL="frame"`: lethal
+  damage to the `OPENW3D_CAPTURE_VEHICLE` test vehicle, for the vehicle-death case. Captures
+  `~/renegade-captures/td-31ec1f/` (effects set before/after, vehicle kill after).
 - **Ragdolls**: studied, not built. A full ragdoll needs a physics library (e.g. Jolt) and bone
   control through `HTreeClass::Capture_Bone`; estimated weeks of work and high risk.
 
@@ -1146,7 +1157,7 @@ the other passes); `OPENW3D_FIRE=0` turns all of it off, `OPENW3D_FIRE_SHIMMER` 
   their brightest.
 - **Capture test hooks for menus and audio:** `OPENW3D_CAPTURE_SAVE=<file in Data/save>` loads a savegame as the
   Load Game menu does; `OPENW3D_CAPTURE_OPEN_MENU="frame enc|obj|map|veh|bld|chr"` opens an in-game menu (`veh`/`bld`/`chr`: that EVA Data Link tab, all entries revealed; `OPENW3D_CAPTURE_EVA_ENTRY=n` shows entry n);
-  `OPENW3D_CAPTURE_MENU_KEY="frame vk"` posts WM_KEYDOWN/UP to the window; `OPENW3D_CAPTURE_KILL="frame [warhead]"` kills the player (death camera, default warhead `Death`). Sequence lines in capture.txt
+  `OPENW3D_CAPTURE_MENU_KEY="frame vk"` posts WM_KEYDOWN/UP to the window; `OPENW3D_CAPTURE_KILL="frame [warhead]"` kills the player (death camera, default warhead `Death`). `OPENW3D_CAPTURE_VEHICLE_KILL="frame"` destroys the `OPENW3D_CAPTURE_VEHICLE` test vehicle (vehicle debris). Sequence lines in capture.txt
   also report dialogs, the sound page, used 2D/3D handles and the OpenAL sources (`WWAudioClass::Debug_Describe`).
 - **Menu diagnostics:** `_menu.log` next to the game (at most 4000 lines per run): menus opened and closed,
   Escape key messages (with the auto-repeat flag), mouse button changes while a menu is open, focus changes.

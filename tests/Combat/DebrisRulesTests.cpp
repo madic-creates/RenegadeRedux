@@ -4,6 +4,8 @@
 #include "debris_rules.h"
 
 #include <cmath>
+#include <cstring>
+#include <string>
 #include <iostream>
 
 namespace {
@@ -44,7 +46,6 @@ int main()
 	Check(Debris_Count(false, -1.0f) == 0, "Debris_Count(false, -1) == 0");
 
 	// Heavy explosions: chunks scaled up and launched hard enough to leave the fireball and read in a still.
-	Check(DEBRIS_HEAVY_CHUNK_SCALE >= 1.5f && DEBRIS_HEAVY_CHUNK_SCALE <= 3.0f, "1.5 <= DEBRIS_HEAVY_CHUNK_SCALE <= 3");
 	Check(Debris_Heavy_Launch(DEBRIS_HEAVY_RADIUS) == DEBRIS_HEAVY_LAUNCH_MIN, "Debris_Heavy_Launch(threshold) == min");
 	Check(Debris_Heavy_Launch(1000.0f) == DEBRIS_HEAVY_LAUNCH_MAX, "Debris_Heavy_Launch(1000) == max");
 	Check(DEBRIS_HEAVY_LAUNCH_MIN >= 1.2f, "heavy launch at least 1.2 (clears the fireball)");
@@ -67,6 +68,27 @@ int main()
 	// Live cap: positive and unchanged.
 	Check(DEBRIS_MAX_LIVE > 0, "DEBRIS_MAX_LIVE > 0");
 	Check(DEBRIS_MAX_LIVE == 32, "DEBRIS_MAX_LIVE is 32 (as before)");
+
+	// Piece sets: vehicle deaths throw vehicle parts, every other explosion throws rock pieces, never vehicle parts.
+	const DebrisPieceSet vehicle_set = Debris_Pieces(true);
+	const DebrisPieceSet ground_set = Debris_Pieces(false);
+	Check(vehicle_set.Names == DEBRIS_VEHICLE_PIECES && vehicle_set.Count == DEBRIS_NUM_VEHICLE_PIECES, "vehicle deaths use the vehicle pieces");
+	Check(ground_set.Names == DEBRIS_GROUND_PIECES && ground_set.Count == DEBRIS_NUM_GROUND_PIECES, "other explosions use the ground pieces");
+	Check(ground_set.Count > 0 && vehicle_set.Count > 0, "both piece sets are filled");
+	auto container = [](const char *name) { return std::string(name, std::strchr(name, '.') ? std::strchr(name, '.') - name : std::strlen(name)); };
+	for (int g = 0; g < ground_set.Count; g++) {
+		const char *piece = ground_set.Names[g];
+		Check(std::strchr(piece, '.') != nullptr, "ground piece is a container.mesh name");
+		for (int v = 0; v < vehicle_set.Count; v++) {
+			Check(container(piece) != container(vehicle_set.Names[v]), "no ground piece comes from a vehicle death explosion");
+		}
+		static const char * const vehicle_words[] = { "HUMV", "MAM", "BUG", "TNK", "TANK", "HVST", "TRUCK", "MRLS", "ARTLRY", "STELTH", "TREAD", "WHEEL", "HULL", "TURRET", "CHASSIS" };
+		for (const char *word : vehicle_words) {
+			Check(std::strstr(piece, word) == nullptr, "ground piece names no vehicle part");
+		}
+	}
+	// Rock pieces are 0.5 - 1.2 m as modelled: drawn larger so they read in a still, but no boulders (at most 2x).
+	Check(DEBRIS_GROUND_CHUNK_SCALE >= 1.0f && DEBRIS_GROUND_CHUNK_SCALE <= 2.0f, "1 <= DEBRIS_GROUND_CHUNK_SCALE <= 2");
 
 	if (Failures == 0) {
 		std::cout << "DebrisRulesTests: all passed\n";

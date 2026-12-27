@@ -19,8 +19,8 @@
 /*
 ** Cosmetic physics debris (not in the original game). When a vehicle is destroyed a few small
 ** metal chunks fly out of its death explosion, tumble, bounce off the terrain and sink away after
-** some seconds; heavy explosions (artillery, C4, large shells) throw 4 - 8 larger chunks too
-** (debris_rules.h). The chunks are local rigid bodies only: never network objects, never saved, and
+** some seconds; other heavy explosions (artillery, C4, large shells) throw 4 - 8 rock pieces, never
+** vehicle parts (debris_rules.h). The chunks are local rigid bodies only: never network objects, never saved, and
 ** in a collision group that touches terrain and static geometry only, so they cannot affect
 ** gameplay or multiplayer sync. Each machine makes its own.
 **
@@ -45,7 +45,7 @@ namespace DebrisManager
 	// Called for every explosion on every machine, at the end of ExplosionManager::Create_Explosion_At.
 	void On_Explosion(int explosion_def_id, const Vector3 &pos, float damage_radius);
 
-	// Throws 'count' chunks from 'pos'. 'scale' scales the impulses (1 = a typical vehicle).
+	// Throws 'count' rock pieces from 'pos'. 'scale' scales the impulses (1 = a typical vehicle).
 	void Spawn(const Vector3 &pos, int count, float scale, const Vector3 &base_velocity, const Vector3 &spread);
 
 	int Get_Live_Count(void);
