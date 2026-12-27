@@ -558,7 +558,7 @@ Breakdown at 3440x1440 with temporary shader variants (not committed):
 | Ray starts at the depth minus the tolerance | 1.08 ms |
 | Ray within depth ± tolerance (committed) | 1.00 / 0.99 ms |
 
-So about 0.9 ms is the ray query itself and alpha tests of foliage cost nothing here; skipping the way from the eye and stopping at the tolerance (the only hits `rt_surface.comp` takes) saves 0.15 ms. The remaining 0.77 ms of traversal over a window of 4 % of the distance suggests the cost is in the TLAS (many overlapping level instances) rather than in ray length; not measured yet (follow-up td issue).
+So about 0.9 ms is the ray query itself and alpha tests of foliage cost nothing here; skipping the way from the eye and stopping at the tolerance (the only hits `rt_surface.comp` takes) saves 0.15 ms. The remaining 0.77 ms of traversal over a window of 4 % of the distance suggested the cost is in the TLAS (many overlapping level instances) rather than in ray length; measured in the next section: it is mostly not.
 
 | Run | Frame | p99 | `surface` |
 |---|---:|---:|---:|
@@ -569,6 +569,33 @@ So about 0.9 ms is the ray query itself and alpha tests of foliage cost nothing 
 
 - The first DLSS pair ran with the new build in a slower state of every pass (`scene` 0.27, `lights` 0.55 ms against 0.22 / 0.50), so the second pair (old and new back to back) is the one to read: -0.07 ms. Frame times drift between runs; compare the pass.
 - Image check (`rrtest.py diff --noise`, two captures of the old build as reference): within noise except two static spawn views. `spawn_w` changes on the floor at the bottom right next to the held weapon (max 23/255, mean 0.005): an object of the scene in front of the floor that the picture does not show (the player's body or the weapon's scene copy) used to stop the ray before the depth, so the floor there had no surface and no surface detail; now it has. `spawn_n` has single scattered pixels (max 20/255, mean 0.001).
+
+## RT surface pass: where the ray's cost goes (2026-12-27)
+
+Question: is the rest of the `surface` ray (about 0.9 ms native at 3440x1440 after the depth-window trim above) TLAS traversal over many overlapping level instances, so that merging static level meshes into fewer instances would pay? Cross build of main 7a42bf4, `rrtest.py bench --seconds 30`, C&C_Field spawn, native, own INI with `--rt-shadows off --rt-ao off --rt-reflections off --rt-gi off --rt-relight off` (only lights and relight detail need the surface). Variants of the ray query in `rt_surface.comp` through a temporary specialization constant (not committed). Run names `td-f38b0c_*` under `build/rrtest/`.
+
+The scene at the spawn (`OPENW3D_RT_DUMP_FRAME=1500`, world boxes from the dumped BLAS bounds and transforms): 152 instances with 4835 triangles in all. 47 static level instances (mask 1, 1135 triangles, identity transforms) with huge sparse boxes (19 triangles over 226 x 144 x 27 m, 23 over 214 x 111 x 27 m, ...), 96 dynamically lit objects (mask 2, 2016 triangles, all boxes under 7 m: props, fences, units), 3 shadow-only (the player's body) and 6 view model instances. At each box's centre 6 boxes overlap (median, at most 10).
+
+| Variant of the query | `surface` |
+|---|---:|
+| Committed (closest hit within depth ± tolerance, alpha tests) | 1.00 / 1.00 ms |
+| No ray at all | 0.09 ms |
+| Ray mask 0x80 (no instance has it: the TLAS is walked, every instance culled) | 0.32 ms |
+| Ray mask 1 (static level only) | 0.62 / 0.62 ms |
+| `RT_SEEN` without the view model (mask 8) | 0.97 ms |
+| `RT_SEEN` without dynamically lit objects (mask 2) | 0.65 ms |
+| Segment of ± 1 mm around the depth instead of ± tolerance | 0.90 ms |
+| Opaque flag, single `rayQueryProceedEXT`, no alpha code in the shader | 1.00 ms |
+| Opaque plus `TerminateOnFirstHit` | 0.81 ms |
+| Committed plus `TerminateOnFirstHit` | 0.81 ms |
+
+Findings:
+- The TLAS walk itself costs about 0.23 ms (mask 0x80 against no ray). The other 0.68 ms is descending into the instances a ray does reach and finding its hit there. About 5 G rays/s for the whole query, a plausible rate for this GPU (RTX 5060 Ti), so the ray is not doing anything unusual.
+- Ray length does not matter any more (± 1 mm: -0.10 ms), and neither do alpha tests or the shader's register use (opaque variant without the alpha code: same 1.00 ms).
+- The masks split the cost by what the pixels show, not by how much the instances overlap: leaving out the small dynamically lit objects saves 0.35 ms because those pixels then miss (no BLAS descent, no material read), not because their boxes overlap much (all under 7 m).
+- Overlap within the window does cost something: `TerminateOnFirstHit` saves 0.19 ms, the upper bound for searching further candidates after the first hit. Merging the 47 static level instances into one BLAS would take back only part of that (the dynamic objects stay separate instances), estimated under 0.1 ms native and half that at DLSS 67 %. Not done.
+- `TerminateOnFirstHit` is not usable as is: capture diff against the committed query (`rrtest.py diff --noise`, two captures of the committed query as reference) shows the wrong surface on up to 0.52 % of the pixels (`spawn_e`, max 232/255; `spawn_n` and `spawn_s` similar, overviews 0.02 %), where the window holds two surfaces and the first hit found is not the drawn one.
+- So the TLAS is not where a large saving is. The only route to most of the 0.9 ms is to not trace at all: a visibility buffer from the raster (instance and primitive IDs per pixel) would leave about the 0.09 ms of the no-ray variant, but touches every FFP draw (follow-up td issue).
 
 ## Frame ring and staging buffer use (2026-12-25)
 
