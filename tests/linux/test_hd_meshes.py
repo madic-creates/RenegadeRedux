@@ -751,7 +751,9 @@ class HDMeshesTests(unittest.TestCase):
             self.assertEqual(sorted(rep["files"]), ["dsp_b.w3d", "p_c.w3d", "v_a.w3d", "v_d.w3d", "w_rock1.w3d"])
             self.assertEqual(sorted(p.name for p in out_dir.iterdir() if p.suffix == ".w3d"), sorted(rep["files"]))
 
-    def test_skins_only_in_vehicle_files(self):
+    def test_skins_in_vehicle_and_prop_files(self):
+        # Vehicle skins (treads) and prop skins (flags, windsocks, chains, Tiberium trees) were checked in motion
+        # (td-3c2d18, td-55603c); skins=False keeps every skin.
         sp_tests = SubdivProbeTests()
         sp_tests.sp = self.hm
         skin, _, _ = sp_tests.skin_file()
@@ -760,9 +762,10 @@ class HDMeshesTests(unittest.TestCase):
             out_dir = game / "Data" / "HD" / "meshes"
             rep = self.hm.make(str(game), str(out_dir), 1)
             self.assertEqual(rep["files"]["v_tank.w3d"]["skipped"], {})
-            self.assertEqual(rep["files"]["dsp_flag.w3d"]["skipped"], {"SKIN": "skin"})
+            self.assertEqual(rep["files"]["dsp_flag.w3d"]["skipped"], {})
             rep = self.hm.make(str(game), str(out_dir), 1, skins=False)
             self.assertEqual(rep["files"]["v_tank.w3d"]["skipped"], {"SKIN": "skin"})
+            self.assertEqual(rep["files"]["dsp_flag.w3d"]["skipped"], {"SKIN": "skin"})
             self.assertFalse(json.loads((out_dir / "meshes.json").read_text())["skins"])
 
     def test_meshes_written_atomically(self):

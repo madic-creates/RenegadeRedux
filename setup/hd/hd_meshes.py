@@ -33,7 +33,7 @@ blend (blended_share: tyres with a blended hub decal are subdivided),
 skins whose hierarchy is not found or that use weighted influences (skins are subdivided in the bind pose; only
 edges whose ends follow the same bone are split, since a new vertex can follow one bone only and would stretch an
 edge between two bones in motion: docs/BENCHMARK.md "Subdivided skins"; --no-skins leaves every skin as it is,
---skins-only v_* subdivides skins only in the vehicle files, as GEO-02 ships it),
+--skins-only v_*,dsp_* subdivides skins only in the vehicle and prop files, as GEO-02 ships it),
 non-normal geometry types (camera aligned, boxes), chunks this probe does not understand, and meshes whose
 triangle count would exceed --max-tris. A file in which no mesh changed is not written.
 """
@@ -843,9 +843,10 @@ with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'hd_version.t
 
 # Vehicles and props of always.dat / Always2.dat (docs/geometry-audit.md finding 10); map archives are not read.
 SOURCES = ('v_*.w3d', 'dsp_*.w3d', 'p_*.w3d', 'w_rock*.w3d')
-# Skins are subdivided in the vehicle files only (treads and suspension checked in motion, td-3c2d18); the skins of
-# dsp_* (flags, windsocks, chains, Tiberium trees) were never checked in motion and keep their shape (td-12cdaa).
-SKIN_FILES = ('v_*.w3d',)
+# Skins subdivided by make(): vehicles (treads and suspension, checked in motion in td-3c2d18) and props (flags,
+# windsocks, swinging chains, Tiberium trees, checked in motion in td-55603c). Only single-bone edges are split, so
+# nothing stretches; the other source files have no skins.
+SKIN_FILES = ('v_*.w3d', 'dsp_*.w3d')
 INDEX = 'meshes.json'
 
 
@@ -904,7 +905,7 @@ def make(game_dir, out_dir, level, skins=True, progress=None):
     meshes.json keeps the last run's "files" and adds "pending" (every name this run may write), so an interrupted
     run's files are not taken for the player's by the next run.
 
-    skins: subdivide the skins of v_* files (the others' skins are always kept, reason "skin"). progress(done, total)
+    skins: subdivide the skins of v_* and dsp_* files (any other file's skins are kept, reason "skin"). progress(done, total)
     is called after each file. Returns the report: per file meshes changed, skipped {mesh: reason}, written, bytes;
     skipped counts per reason; seconds; bytes."""
     t0 = time.monotonic()
@@ -994,7 +995,7 @@ def main(argv=None):
                     help='leave meshes the engine sorts (blended first pass) as they are unless at most half of their '
                          'triangles blend (reason "blended"), as make() does')
     sk.add_argument('--skins-only', metavar='PATTERNS',
-                    help='subdivide skins only in files matching these comma-separated patterns (GEO-02: v_*); '
+                    help='subdivide skins only in files matching these comma-separated patterns (GEO-02: v_*,dsp_*); '
                          'skins of other files stay as they are (reason "skin")')
     args = ap.parse_args(argv)
     if bool(args.game) == bool(args.files):
