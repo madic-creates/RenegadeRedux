@@ -767,6 +767,40 @@ Findings:
 - So the skipped `vkCmdSet*` calls were cheap; the 1.03 ms section of the previous findings is presumably dominated by what remains per draw: the 5-write `vkCmdPushDescriptorSetKHR`, the vertex binds and `vkCmdDrawIndexed` (each draw's constants and vertices sit at new ring offsets; not timed separately).
 - Images: `capture-set` of base, branch and a second base run; `diff-set` base vs branch is within the base-vs-base noise in every view (interior and snow mostly bit-identical; the views marked over noise differ by grain on rocks and effects with the same max diff as the noise run, no missing or broken geometry). Validation layer not checked (not installed for Proton here).
 
+## Draw path: getenv in Get_Sampler (2026-12-27)
+
+Question (follow-up of the redundant state skip): is the per-draw push descriptor worth replacing by constants in a dynamic-offset UBO or push constants and vertex data at stride-aligned ring offsets? First a prototype measurement with temporary section timers (not committed) around each part of the descriptor and draw code at the end of `DrawIndexedPrimitive`. Cross build of main aaaa9689, `rrtest.py bench --seconds 45 -- --draw-distance 150 --reflex off --upscaler dlss --render-scale 0.67` (2293x960 -> 3440x1440), own INI; the INI now has RT features on, so the frame is 8.2 ms and not comparable with the 4.2 ms of the sections above. Runs `td-1c3a78_*` under `build/rrtest/`.
+
+Section timers, per frame at the Field spawn (about 250 draws; the timers add their own cost):
+
+| Section | Before | After the fix |
+|---|---:|---:|
+| Dynamic state (pipeline bind, viewport, raster, depth, stencil, blend) | 0.05 ms | 0.06 ms |
+| Building the descriptor infos | 1.2-1.4 ms | 0.38 ms |
+| of that: `Get_Sampler` | 1.37-1.51 ms (with its calls outside this section) | 0.28 ms |
+| of that: `World_Redirect() && Temporal_Active()` in `Get_Sampler` | 1.23-1.35 ms | 0.08 ms |
+| `vkCmdPushDescriptorSetKHR` | 0.04 ms | 0.05 ms |
+| `vkCmdBindVertexBuffers` (+ the skipped index bind) | 0.02 ms | 0.03 ms |
+| `vkCmdDrawIndexed` | 0.02 ms | 0.03 ms |
+
+Findings:
+- The push, the binds and the draw together cost about 0.1 ms per frame (0.4 us per draw): the descriptor rework of the question could save at most that, so it is not done.
+- The time was in `getenv`: `Get_Sampler` (up to five calls per draw) checks `Temporal_Active()`, which asks `Rhi_Get_Upscaler()`, which read `OPENW3D_UPSCALER` from the environment on every call. Under Proton the environment has a few hundred entries and each lookup cost about 1 us. Other `Temporal_Active()` and render scale calls in the draw path did the same.
+- Fix: `OPENW3D_UPSCALER` and `OPENW3D_RENDER_SCALE` are read once (`RhiEnvOnce`, `rhi_env_once.h`, used in `rhi.cpp`); the game never changes its own environment. `OPENW3D_MOTION_LOG`, read per moving object draw, is cached the same way.
+
+Clean benches without the section timers, two runs each, base = the same tree with main's `rhi.cpp` and `vk_upscale.cpp`:
+
+| Run | Frame avg / p99 | Fence wait | Draws | CPU in draws |
+|---|---:|---:|---:|---:|
+| Field, base | 8.23 / 9.6 ms | 4.04 ms | 250 | 3.062 ms |
+| Field, base, second run | 8.22 / 8.7 ms | 4.48 ms | 251 | 2.771 ms |
+| Field, env read once | 8.18 / 8.8 ms | 6.51 ms | 251 | 0.631 ms |
+| Field, env read once, second run | 8.22 / 9.5 ms | 6.52 ms | 250 | 0.635 ms |
+
+- CPU in draws drops from 2.8-3.1 ms to 0.63 ms per frame (-78 %, about 2.5 us per draw instead of 11-12). This frame is GPU-bound, so the frame time does not change; the saved time shows up as fence wait (+2.0-2.5 ms). On a CPU-bound machine (a slower CPU, RT off, a low render scale) it is frame time.
+- Images: not captured; the change returns the same values as before (the environment is read once instead of every time), so the output is the same by construction.
+- Native Windows: the UCRT's `getenv` also takes a lock and scans the environment, but a much shorter one than Proton's, so the saving there is presumably smaller (not measured).
+
 ## Visual upgrade baseline (2026-12-25)
 
 The look and cost that every visual upgrade (`docs/specs/visual-upgrade.md`) is measured against. Cross build of main `167d0651`, started by `rrtest.py` directly through Proton (no Steam, no bgmod), RTX 5060 Ti, 3440x1440 borderless, `--upscaler dlss --render-scale 0.67` (2293x960 -> 3440x1440), Reflex off, the player's `openw3d.ini`: bump maps, smooth silhouettes, soft particles, volumetric smoke, HD textures, dynamic and emissive lights, grass and HDR on; volumetric fog, water, motion blur, depth of field and every `RayTraced*` feature off.
