@@ -15,7 +15,7 @@ namespace vkrhi {
 struct DisplaceSettings
 {
 	int Mode = 0;					// 0 off, 1 rock, 2 rock plus terrain and walls (not built in this probe)
-	float HeightMetres = 0.35f;		// full relief height (0..1 of the relief map over this)
+	float HeightMetres = 0.70f;		// full relief height (0..1 of the relief map over this); 35 cm was hardly visible
 	float PixelsPerSegment = 6.0f;	// target on-screen length of a tessellated segment
 	float MaxLevel = 32.0f;			// most segments per edge
 	float FarMetres = 40.0f;		// from here on rock stays one triangle and undisplaced

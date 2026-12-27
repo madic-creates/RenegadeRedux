@@ -10,7 +10,7 @@
 
 #include "ffp_common.glsl"
 
-layout(constant_id = 0) const float HEIGHT_METRES = 0.35;
+layout(constant_id = 0) const float HEIGHT_METRES = 0.70;
 layout(constant_id = 1) const float FAR_METRES = 40.0;
 layout(constant_id = 2) const float PIXELS_PER_SEGMENT = 6.0;
 
