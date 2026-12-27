@@ -33,8 +33,10 @@
 #include "vk_rt_defaults.h"
 #include "vk_filmic.h"
 #include "vk_rt_skin_refit.h"
+#include "vk_scatter_place.h"
 
 #include <chrono>
+#include <memory>
 #include <atomic>
 #include <mutex>
 #include <string>
@@ -940,6 +942,12 @@ bool Smoke_Half_Resolution(const float *eye, float &fire, float &smoke);
 		uint32_t Stride, FirstVertex, NumVertices, MinIndex, StartIndex, IndexCount;
 		uint32_t ColorOffset, UvOffset;		// 0: none
 		D3DMATRIX World;
+		// Lit at run time, not prelit (only recorded with the scatter probe on, for C&C_Glacier_Flying): grows no grass;
+		// scatter takes the light of the ground from its lamps and material (vk_scatter_place.h Scatter_Lit_Light).
+		bool Lit = false;
+		uint32_t NormalOffset = 0;		// 0: none (then the triangle's normal)
+		uint32_t VertexColorOffset = 0;	// 0: none; its vertex colour (material colours, a blended layer's alpha)
+		std::shared_ptr<const ScatterLighting> Lighting;	// captured while scatter still plants it
 	};
 public:
 	struct GrassTuft			// grass.vert, tiberium.vert inputs
@@ -1116,6 +1124,7 @@ private:
 	float GrassTime = -100.0f, GrassTimePrevious = 0.0f;
 	uint64_t GrassTimeFrame = ~0ull;
 	D3DMATRIX GrassProjection = {};
+	uint64_t GrassStateFrame = ~0ull;	// the frame a grass draw set GrassProjection and the fog (else a lit ground draw for scatter)
 	D3DVIEWPORT9 GrassViewport = {};
 	DWORD GrassFogColor = 0;
 	float GrassFog[4] = {};
@@ -1148,7 +1157,7 @@ private:
 	void Destroy_Scatter(void);
 	void Scatter_Clear(void);
 	void Scatter_Add_Walls(const GrassDraw &draw);
-	bool Scatter_Plant_Surface(ScatterSurface &surface, const GrassDraw &draw);
+	bool Scatter_Plant_Surface(ScatterSurface &surface, const GrassDraw &draw, const GrassDraw *top);
 	void Scatter_Store(std::vector<ScatterItem> &items, uint32_t random);
 	void Scatter_Add_Ground(const ScatterGround &ground);
 	void Scatter_Near_Walls(const float *p, uint32_t first, std::vector<uint32_t> &out);
@@ -1157,6 +1166,8 @@ private:
 	uint32_t Scatter_Emit(const ScatterGround &g, const float *point, const float *b, int kind, const uint8_t *wall_color, uint32_t &random,
 		std::vector<ScatterItem> &out);
 	bool Scatter_Plant(void);
+	bool Scatter_Needs_Light(uint64_t key) const;
+	std::shared_ptr<const ScatterLighting> Grass_Draw_Lighting(void) const;
 	void Scatter_Before_Pass(VkCommandBuffer cmd);
 	void Scatter_Draw(VkCommandBuffer cmd, VkPipeline pipeline, VkDeviceSize frame_offset, VkDeviceSize frame_size, const float eye[3], const D3DMATRIX &v, const D3DMATRIX &proj);
 

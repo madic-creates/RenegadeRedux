@@ -182,4 +182,89 @@ inline uint32_t Scatter_Triangle(const float *t, float density, uint32_t &random
 	return Scatter_Triangle_Step(t, density, random, cursor, UINT32_MAX, emit, min_up);
 }
 
+// Instances per square metre by ground class, relative to OPENW3D_GEO_SCATTER_DENSITY: rock ground the most; snow and
+// ice more than soil, because snow maps (C&C_Glacier_Flying) have little rock ground that is flat enough and the
+// colour of the picture under them makes the instances read as ice chunks and snow clods; grass grows its own.
+constexpr float SCATTER_DENSITY_ROCK_GROUND = 1.0f;
+constexpr float SCATTER_DENSITY_SNOW = 0.25f;
+constexpr float SCATTER_DENSITY_SOIL = 0.12f;
+
+// 'snow_or_ice': snow or ice pictures, and rock with snow on it (RockKind::Snow), whose snow buries the pebbles.
+inline float Scatter_Ground_Density(bool rock, bool snow_or_ice, bool grass)
+{
+	return grass ? 0.0f : snow_or_ice ? SCATTER_DENSITY_SNOW : rock ? SCATTER_DENSITY_ROCK_GROUND : SCATTER_DENSITY_SOIL;
+}
+
+// The visible side of a flat triangle from its corners' unit normals (three after another): up for ground, down for a
+// cave roof or the underside of an overhang, which is flat too.
+inline bool Scatter_Normals_Face_Up(const float normals[9])
+{
+	return normals[2] + normals[5] + normals[8] > 0.0f;
+}
+
+// A picture blended over the ground (C&C_Glacier_Flying: ice over snowy rock): 'color' goes to the top picture's colour
+// by the layer's alpha at the point (corner alphas weighted by the barycentric 'b').
+inline void Scatter_Blend_Layer(float color[3], const float top[3], const float alpha[3], const float b[3])
+{
+	const float a = std::min(std::max(b[0] * alpha[0] + b[1] * alpha[1] + b[2] * alpha[2], 0.0f), 1.0f);
+	for (int c = 0; c < 3; ++c) {
+		color[c] += (top[c] - color[c]) * a;
+	}
+}
+
+// Ground lit at run time instead of prelit (all of C&C_Glacier_Flying's level geometry): the lamps and material of its
+// draw, as the fixed function pipeline lights it, so an instance gets the light of the ground under it.
+struct ScatterLamp
+{
+	bool Directional = false;
+	float Diffuse[3] = {}, Ambient[3] = {};
+	float Direction[3] = { 0.0f, 0.0f, -1.0f };		// directional: where it shines to
+	float Position[3] = {};							// point and spot (spots without their cone)
+	float Range = 0.0f;
+	float Attenuation[3] = { 1.0f, 0.0f, 0.0f };	// 1 / (a0 + a1 d + a2 d^2)
+};
+
+struct ScatterLighting
+{
+	float Ambient[3] = {};		// D3DRS_AMBIENT
+	float MaterialAmbient[3] = { 1.0f, 1.0f, 1.0f }, MaterialDiffuse[3] = { 1.0f, 1.0f, 1.0f }, MaterialEmissive[3] = {};
+	int Lamps = 0;
+	ScatterLamp Lamp[8];
+	// The material's ambient or diffuse colour comes from the vertex colour (D3DRS_*MATERIALSOURCE): the caller puts it
+	// into MaterialAmbient / MaterialDiffuse per vertex.
+	bool AmbientFromVertex = false, DiffuseFromVertex = false;
+};
+
+// The light at 'point' with unit normal 'n': emissive, plus the material's ambient times the global and the lamps'
+// ambient, plus its diffuse times each lamp's diffuse by the angle (point lamps faded by distance, none beyond their
+// range), each channel clamped to 1 as a vertex colour is.
+inline void Scatter_Lit_Light(const ScatterLighting &l, const float point[3], const float n[3], float out[3])
+{
+	float ambient[3] = { l.Ambient[0], l.Ambient[1], l.Ambient[2] }, diffuse[3] = {};
+	for (int i = 0; i < l.Lamps && i < 8; ++i) {
+		const ScatterLamp &lamp = l.Lamp[i];
+		float to[3], fade = 1.0f;
+		if (lamp.Directional) {
+			for (int c = 0; c < 3; ++c) to[c] = -lamp.Direction[c];
+		} else {
+			for (int c = 0; c < 3; ++c) to[c] = lamp.Position[c] - point[c];
+			const float d = std::sqrt(to[0] * to[0] + to[1] * to[1] + to[2] * to[2]);
+			if (d > lamp.Range) {
+				continue;
+			}
+			const float a = lamp.Attenuation[0] + lamp.Attenuation[1] * d + lamp.Attenuation[2] * d * d;
+			fade = a > 1e-6f ? 1.0f / a : 0.0f;
+		}
+		const float length = std::sqrt(to[0] * to[0] + to[1] * to[1] + to[2] * to[2]);
+		const float facing = length > 1e-6f ? std::max((to[0] * n[0] + to[1] * n[1] + to[2] * n[2]) / length, 0.0f) : 1.0f;
+		for (int c = 0; c < 3; ++c) {
+			ambient[c] += lamp.Ambient[c] * fade;
+			diffuse[c] += lamp.Diffuse[c] * facing * fade;
+		}
+	}
+	for (int c = 0; c < 3; ++c) {
+		out[c] = std::min(std::max(l.MaterialEmissive[c] + l.MaterialAmbient[c] * ambient[c] + l.MaterialDiffuse[c] * diffuse[c], 0.0f), 1.0f);
+	}
+}
+
 } // namespace vkrhi

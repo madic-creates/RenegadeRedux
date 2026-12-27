@@ -1128,6 +1128,20 @@ Finding (4) above fixed: planting now pauses inside a ground triangle too (`Scat
 - A first attempt counted only candidates and walls and stepped 512 candidates at a time: the dense place still had one 2.03 ms frame, the base scatter of a large `snd.tga` surface (19 338 rocks, 8.8 ms in all) under many floors and roads. Counting the cover tests and the 64-candidate step fixed it.
 - One dense run had a frame p99 of 9.7 ms with slow frames spread over the whole minute, long after planting ended; the rerun had 7.0 ms (probe: 6.6 ms). Machine noise from other jobs, not planting.
 
+### Snow map: ground lit at run time (2026-12-27)
+
+Finding (c) above: C&C_Glacier_Flying had no scatter because none of its level geometry is prelit (`docs/RHI_DESIGN.md` "Geometry probe: scatter", last item), not because of its picture names. Cross build of branch `td/td-d01a8c`, reference settings; before is the same exe with `OPENW3D_GEO_SCATTER=0` (bit-identical to the probe-off run of the build before the fix on all 16 views). Runs `td-d01a8c_*` under `build/rrtest/`.
+
+| Run (Glacier, camera at `snow_ground_closeup`, RT on, 60 s) | Frame avg / p99 | Fence wait | Draws | CPU in draws | World raster (GPU) | Scatter drawn / draws | Scatter CPU | Scatter GPU |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| on | 5.47 / 5.6 ms | 4.17 ms | 250 | 0.440 ms | 1.01 ms | 4799 / 2 | 0.013 ms | 0.026 ms |
+| off | 5.41 / 6.0 ms | 4.20 ms | 251 | 0.402 ms | 0.98 ms | | | |
+
+- 100 719 instances on the map (3.2 MB of the shared buffer), planted over 326 frames at the 1 ms budget (median 1.00 ms, max 1.23 ms). `CPU in draws` is 0.04 ms higher with the probe on (one run each, not checked against a noise pair): every lit level draw is now recorded for scatter, and its lamps are copied while its ground is still to be planted.
+- Captures (`td-d01a8c_after_rt` / `_after_nort` against `td-d01a8c_s0_rt` / `_s0_nort`, entries `snow` and `geo_snow`): every view changes (mean up to 1.8, `geo_snow_pillar`; `snow_gdi_ref` 1.2, `snow_ground_closeup` 0.9). By eye: ice-coloured chunks on the cave floor and piles at the foot of ice pillars and cliffs, rubble at the GDI building feet, clearly visible in the side-by-sides; a few chunks remain on a ledge high on one cave wall in `geo_snow_pillar`.
+- What it took: (1) recording dynamically lit level draws with the probe on, lit by their lamps and material per corner; (2) the snowy rock `l02_mnt02` is most of the map's ground and was rock ground (4 per square metre): 525 000 instances hit the 600 000 cap, so snow, ice and snow-covered rock got their own class (0.25 of the density); (3) the visible ice is a picture blended over `l02_mnt02`, so the chunks were rock grey until they took the blended picture's colour by its alpha; (4) on the larger `l02_mnt02` surface 119 000 of 141 000 instances were on cave roofs (flat, either winding counts as ground): flat triangles whose vertex normals point down now get none.
+- Copies: `~/renegade-captures/td-d01a8c/` (`before/<rt|nort>`, `after/<rt|nort>`, `rendiff/<rt|nort>` with `rendiff_<rt|nort>.txt`, `side_by_side/<rt|nort>_<view>.png`, `bench/` with both runs and the views file).
+
 ## Geometry probe 1: displaced rock (2026-12-27)
 
 Phase 3 candidate 1, tessellation with displacement (`OPENW3D_GEO_DISPLACE=1`, `docs/RHI_DESIGN.md` "Geometry probe: displaced rock"). Cross build of branch `td/td-cc54b1`, same machine as the geometry baseline above. **Reference settings plus `--bump-maps on`:** the rock relief the displacement reads is part of Bump maps, off at code defaults, so `--visual-defaults` alone has no rock draws and the `geo_base_*` sets have no rock relief. Before and after are therefore this branch's own sets, the same exe without and with the env variable: `td-cc54b1_bump_rt` (and `_rt_noise`, `_nort`) against `td-cc54b1_disp_rt` / `_disp_nort`, entries `geo_islands`, `geo_field`, `geo_snow`, `islands`, `field`, `snow`, height 70 cm (`OPENW3D_GEO_DISPLACE_CM=70`, now the default), 6 px per segment.

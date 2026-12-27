@@ -440,7 +440,10 @@ void Device::Grass_Record_Draw(UINT first_vertex, UINT num_vertices, UINT min_in
 		return;
 	}
 	const bool baked = RenderStates[D3DRS_LIGHTING] == 0 && DrawLighting == RhiDrawLighting::BAKED;
-	if (!baked && !static_cast<Texture *>(Textures[0])->Tiberium) {
+	// Level geometry lit at run time (all of C&C_Glacier_Flying): ground and walls for scatter only, so without the
+	// probe the grass sees what it always saw.
+	const bool lit = !baked && Scatter != nullptr && DrawLevel && RenderStates[D3DRS_LIGHTING] != 0 && DrawLighting == RhiDrawLighting::DYNAMIC;
+	if (!baked && !lit && !static_cast<Texture *>(Textures[0])->Tiberium) {
 		return;
 	}
 	const bool blend = RenderStates[D3DRS_ALPHABLENDENABLE] != 0;
@@ -460,7 +463,7 @@ void Device::Grass_Record_Draw(UINT first_vertex, UINT num_vertices, UINT min_in
 	const uint32_t uv_count = (FVF & D3DFVF_TEXCOUNT_MASK) >> D3DFVF_TEXCOUNT_SHIFT;
 	draw.UvOffset = (tci >> 16) == 0 && (tci & 0xFFFF) < uv_count && (FVF >> 16) == 0 ? offset + (tci & 0xFFFF) * 8 : 0;
 	Texture *texture = static_cast<Texture *>(Textures[0]);
-	const GrassType *type = draw.UvOffset != 0 ? Grass_Type(texture->Name) : nullptr;
+	const GrassType *type = draw.UvOffset != 0 && (!lit || texture->Tiberium) ? Grass_Type(texture->Name) : nullptr;
 	draw.Type = type != nullptr ? int(type - GRASS_TYPES) : -1;
 	const D3DMATRIX &w = Transforms[D3DTS_WORLD];
 	draw.Shape = (Stream->Storage.Id * 0x9E3779B97F4A7C15ull) ^ (uint64_t(start_index) << 32) ^ index_count;
@@ -480,8 +483,20 @@ void Device::Grass_Record_Draw(UINT first_vertex, UINT num_vertices, UINT min_in
 	draw.StartIndex = start_index;
 	draw.IndexCount = index_count;
 	draw.World = w;
+	if (lit && draw.Type < 0) {
+		draw.Lit = true;
+		draw.NormalOffset = (FVF & D3DFVF_NORMAL) ? 12 : 0;
+		draw.VertexColorOffset = (FVF & D3DFVF_DIFFUSE) ? 12 + ((FVF & D3DFVF_NORMAL) ? 12 : 0) + ((FVF & D3DFVF_PSIZE) ? 4 : 0) : 0;
+		if (!blend && draw.UvOffset != 0 && Scatter_Needs_Light(draw.Key)) {
+			draw.Lighting = Grass_Draw_Lighting();
+		}
+	}
 	GrassDraws.push_back(draw);
-	if (draw.Type >= 0) {
+	// Scatter draws with the grass's projection and fog: from a lit ground draw when the frame has no grass.
+	if (draw.Type >= 0 || (draw.Lit && GrassStateFrame != FrameNumber)) {
+		if (draw.Type >= 0) {
+			GrassStateFrame = FrameNumber;
+		}
 		GrassProjection = Transforms[D3DTS_PROJECTION];
 		GrassViewport = Effective_Viewport();
 		GrassFogColor = RenderStates[D3DRS_FOGCOLOR];
@@ -1001,7 +1016,7 @@ void Device::Tib_Find_Soils(void)
 			}
 			for (size_t i = 0; i < GrassDraws.size() && !points.empty(); ++i) {
 				const GrassDraw &draw = GrassDraws[i];
-				if (draw.Blend || draw.UvOffset == 0 || draw.Ground->Tiberium || draw.Ground->Concrete || draw.Ground->Water) {
+				if (draw.Blend || draw.Lit || draw.UvOffset == 0 || draw.Ground->Tiberium || draw.Ground->Concrete || draw.Ground->Water) {
 					continue;
 				}
 				const uint8_t *vertices = draw.Vertices->Data.data() + size_t(draw.FirstVertex) * draw.Stride;

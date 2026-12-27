@@ -29,7 +29,11 @@
 **     on rock ground, a few on soil, more in the band at the foot of a cliff; rubble in the band at the foot of a wall
 **     (vk_scatter_place.h), coloured from the wall's picture. Not under floors and roads (the grass cover). The colour
 **     is the picture under them (a small CPU copy, Scatter_Picture) times the ground's baked light, so the draw needs
-**     no texture.
+**     no texture. Snow and ice ground gets more than soil (vk_scatter_place.h Scatter_Ground_Density).
+**   - Ground lit at run time (C&C_Glacier_Flying has no prelit level geometry): with the probe on, Grass_Record_Draw
+**     records such level draws too (GrassDraw::Lit, no grass on them); their light is the fixed function light of the
+**     draw's lamps and material at each corner (Grass_Draw_Lighting, Scatter_Corner_Light), captured while the ground
+**     is still to be planted; a picture blended over such ground (ice over snowy rock) tints the instances by its alpha.
 **   - Scatter_Draw: all instances live in one write-once buffer, in cells of SCATTER_CELL metres per kind; the cells
 **     in view go into one indirect draw per kind (two draws a frame), inside the grass pass (same attachments: the
 **     height above the ground lets the ray traced lighting light them like the ground below).
@@ -61,9 +65,7 @@ const double SCATTER_PLANT_BUDGET_MS = 1.0;		// per frame (OPENW3D_GEO_SCATTER_P
 // cover cell (work counted after the step), which can be many.
 const uint32_t SCATTER_CANDIDATE_STEP = 64;
 
-// Instances per square metre, relative to OPENW3D_GEO_SCATTER_DENSITY.
-const float DENSITY_ROCK_GROUND = 1.0f;
-const float DENSITY_SOIL = 0.12f;
+// Instances per square metre, relative to OPENW3D_GEO_SCATTER_DENSITY (ground classes: vk_scatter_place.h).
 const float DENSITY_CLIFF_FOOT = 3.0f;
 const float DENSITY_WALL_FOOT = 5.0f;
 
@@ -92,11 +94,76 @@ void Scatter_Cells_Around(const float *p, Visit visit)
 }
 
 
+// A blended pass over the same triangles as 'base': the same vertices and world, index for index the same triangles.
+template <typename Draw>
+bool Scatter_Same_Triangles(const Draw &base, const Draw &layer)
+{
+	if (!layer.Blend || layer.Ground == nullptr || layer.Vertices != base.Vertices || layer.FirstVertex != base.FirstVertex ||
+		layer.NumVertices != base.NumVertices || layer.MinIndex != base.MinIndex || layer.IndexCount != base.IndexCount ||
+		layer.Wide != base.Wide || layer.Indices != base.Indices || memcmp(&layer.World, &base.World, sizeof(base.World)) != 0) {
+		return false;
+	}
+	const size_t size = layer.Wide ? 4 : 2;
+	return layer.StartIndex == base.StartIndex ||
+		memcmp(base.Indices->Data.data() + size_t(base.StartIndex) * size, layer.Indices->Data.data() + size_t(layer.StartIndex) * size, size_t(base.IndexCount) * size) == 0;
+}
+
 }
 
 struct ScatterItem { Device::GrassTuft Tuft; int Kind; };
+
+namespace {
+
+// The light of a ground corner lit at run time (GrassDraw::Lighting): its normal (or the triangle's, 'n') turned by the
+// draw's world transform, its vertex colour as the material's where the material takes it.
+template <typename Draw>
+void Scatter_Corner_Light(const Draw &draw, const uint8_t *vertex, const float *point, const float *n, float out[3])
+{
+	ScatterLighting lighting = *draw.Lighting;
+	float normal[3] = { n[0], n[1], n[2] };
+	if (draw.NormalOffset != 0) {
+		float local[3];
+		memcpy(local, vertex + draw.NormalOffset, sizeof(local));
+		const D3DMATRIX &w = draw.World;
+		for (int c = 0; c < 3; ++c) {
+			normal[c] = local[0] * w.m[0][c] + local[1] * w.m[1][c] + local[2] * w.m[2][c];
+		}
+		const float length = std::sqrt(normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]);
+		if (length > 1e-6f && std::isfinite(length)) {
+			for (float &c : normal) c /= length;
+		} else {
+			memcpy(normal, n, sizeof(normal));
+		}
+	}
+	if (draw.VertexColorOffset != 0 && (lighting.AmbientFromVertex || lighting.DiffuseFromVertex)) {
+		const uint8_t *bgra = vertex + draw.VertexColorOffset;		// D3DCOLOR in memory: blue, green, red, alpha
+		const float rgb[3] = { float(bgra[2]) / 255.0f, float(bgra[1]) / 255.0f, float(bgra[0]) / 255.0f };
+		if (lighting.AmbientFromVertex) memcpy(lighting.MaterialAmbient, rgb, sizeof(rgb));
+		if (lighting.DiffuseFromVertex) memcpy(lighting.MaterialDiffuse, rgb, sizeof(rgb));
+	}
+	Scatter_Lit_Light(lighting, point, normal, out);
+}
+
+// The corners' normals of a ground triangle with vertex normals, turned by the draw's world transform: facing up?
+template <typename Draw>
+bool Scatter_Normals_Face_Up(const uint8_t *const vertex_of[3], const Draw &draw)
+{
+	float normals[9];
+	const D3DMATRIX &w = draw.World;
+	for (int k = 0; k < 3; ++k) {
+		float local[3];
+		memcpy(local, vertex_of[k] + draw.NormalOffset, sizeof(local));
+		normals[k * 3] = local[0] * w.m[0][0] + local[1] * w.m[1][0] + local[2] * w.m[2][0];
+		normals[k * 3 + 1] = local[0] * w.m[0][1] + local[1] * w.m[1][1] + local[2] * w.m[2][1];
+		normals[k * 3 + 2] = local[0] * w.m[0][2] + local[1] * w.m[1][2] + local[2] * w.m[2][2];
+	}
+	return vkrhi::Scatter_Normals_Face_Up(normals);
+}
+
+}
 struct ScatterPicture { unsigned W = 0, H = 0; std::vector<uint32_t> Argb; float Mean[3] = { 0.5f, 0.5f, 0.5f }; };
-struct ScatterGround { float P[9], N[3], Uv[6], Light[9]; const ScatterPicture *Pic; };	// a ground triangle, for bands
+// A ground triangle, for bands; Top: a picture blended over it (ground lit at run time only), TopAlpha its corners' alpha.
+struct ScatterGround { float P[9], N[3], Uv[6], Light[9]; const ScatterPicture *Pic; const ScatterPicture *Top; float TopAlpha[3]; };
 // The band at the foot of walls that turned up after the ground there was planted: walls First.. of one draw.
 // A large ground triangle can pause in the middle (Cursor, Walls: its band in steps, ScatterCursor).
 struct ScatterBand
@@ -238,6 +305,56 @@ void Device::Destroy_Scatter(void)
 	}
 	delete Scatter;
 	Scatter = nullptr;
+}
+
+// Is this ground draw still to be planted (its light is captured while it is)?
+bool Device::Scatter_Needs_Light(uint64_t key) const
+{
+	if (Scatter == nullptr) {
+		return false;
+	}
+	const auto surface = Scatter->Surfaces.find(key);
+	return surface == Scatter->Surfaces.end() || !surface->second.Done;
+}
+
+// The lamps and material of the current draw, for ground lit at run time (Scatter_Corner_Light).
+std::shared_ptr<const ScatterLighting> Device::Grass_Draw_Lighting(void) const
+{
+	auto lighting = std::make_shared<ScatterLighting>();
+	const DWORD global = RenderStates[D3DRS_AMBIENT];
+	lighting->Ambient[0] = float((global >> 16) & 0xFF) / 255.0f;
+	lighting->Ambient[1] = float((global >> 8) & 0xFF) / 255.0f;
+	lighting->Ambient[2] = float(global & 0xFF) / 255.0f;
+	const float ambient[3] = { Material.Ambient.r, Material.Ambient.g, Material.Ambient.b };
+	const float diffuse[3] = { Material.Diffuse.r, Material.Diffuse.g, Material.Diffuse.b };
+	const float emissive[3] = { Material.Emissive.r, Material.Emissive.g, Material.Emissive.b };
+	memcpy(lighting->MaterialAmbient, ambient, sizeof(ambient));
+	memcpy(lighting->MaterialDiffuse, diffuse, sizeof(diffuse));
+	memcpy(lighting->MaterialEmissive, emissive, sizeof(emissive));
+	const bool vertex_colors = RenderStates[D3DRS_COLORVERTEX] != 0;
+	lighting->AmbientFromVertex = vertex_colors && RenderStates[D3DRS_AMBIENTMATERIALSOURCE] == D3DMCS_COLOR1;
+	lighting->DiffuseFromVertex = vertex_colors && RenderStates[D3DRS_DIFFUSEMATERIALSOURCE] == D3DMCS_COLOR1;
+	for (int i = 0; i < 8; ++i) {
+		if (!LightEnabled[i]) {
+			continue;
+		}
+		const D3DLIGHT9 &light = Lights[i];
+		ScatterLamp &lamp = lighting->Lamp[lighting->Lamps++];
+		lamp.Directional = light.Type == D3DLIGHT_DIRECTIONAL;
+		const float lamp_diffuse[3] = { light.Diffuse.r, light.Diffuse.g, light.Diffuse.b };
+		const float lamp_ambient[3] = { light.Ambient.r, light.Ambient.g, light.Ambient.b };
+		const float direction[3] = { light.Direction.x, light.Direction.y, light.Direction.z };
+		const float position[3] = { light.Position.x, light.Position.y, light.Position.z };
+		memcpy(lamp.Diffuse, lamp_diffuse, sizeof(lamp_diffuse));
+		memcpy(lamp.Ambient, lamp_ambient, sizeof(lamp_ambient));
+		memcpy(lamp.Direction, direction, sizeof(direction));
+		memcpy(lamp.Position, position, sizeof(position));
+		lamp.Range = light.Range;
+		lamp.Attenuation[0] = light.Attenuation0;
+		lamp.Attenuation[1] = light.Attenuation1;
+		lamp.Attenuation[2] = light.Attenuation2;
+	}
+	return lighting;
 }
 
 // Steep triangles of a static draw seen for the first time: walls (rubble at their foot) and cliffs (rocks).
@@ -413,6 +530,9 @@ uint32_t Device::Scatter_Emit(const ScatterGround &g, const float *point, const 
 		color[1] = 0.5f * color[1] + 0.5f * float((c >> 8) & 0xFF) / 255.0f;
 		color[2] = 0.5f * color[2] + 0.5f * float(c & 0xFF) / 255.0f;
 	}
+	if (g.Top != nullptr) {
+		Scatter_Blend_Layer(color, g.Top->Mean, g.TopAlpha, b);
+	}
 	if (wall_color != nullptr) {		// rubble: what fell from the wall, lying on this ground
 		for (int c = 0; c < 3; ++c) {
 			color[c] = 0.7f * float(wall_color[c]) / 255.0f + 0.3f * color[c];
@@ -438,7 +558,7 @@ uint32_t Device::Scatter_Emit(const ScatterGround &g, const float *point, const 
 }
 
 // Scatters one ground draw, in steps within the frame's planting budget; true once complete.
-bool Device::Scatter_Plant_Surface(ScatterSurface &surface, const GrassDraw &draw)
+bool Device::Scatter_Plant_Surface(ScatterSurface &surface, const GrassDraw &draw, const GrassDraw *top)
 {
 	ScatterState &s = *Scatter;
 	const auto start = std::chrono::steady_clock::now();
@@ -447,9 +567,10 @@ bool Device::Scatter_Plant_Surface(ScatterSurface &surface, const GrassDraw &dra
 	if (surface.Random == 0) {
 		surface.Random = uint32_t(draw.Key ^ (draw.Key >> 32)) | 1u;
 	}
-	const bool rock_ground = draw.Ground->Rock.Rock;
-	const bool grass = draw.Type >= 0;
-	const float base_density = s.Density * (grass ? 0.0f : rock_ground ? DENSITY_ROCK_GROUND : DENSITY_SOIL);
+	const int surface_kind = Detail_Surface_For_Name(draw.Ground->Name.c_str());
+	const bool snow = surface_kind == DETAIL_SURFACE_SNOW || surface_kind == DETAIL_SURFACE_ICE || draw.Ground->Rock.Snow > 0.0f;
+	const ScatterState::Picture *top_picture = top != nullptr ? &Scatter_Picture(s, top->Ground) : nullptr;
+	const float base_density = s.Density * Scatter_Ground_Density(draw.Ground->Rock.Rock, snow, draw.Type >= 0);
 	const ScatterState::Picture &picture = Scatter_Picture(s, draw.Ground);
 	const uint8_t *vertices = draw.Vertices->Data.data() + size_t(draw.FirstVertex) * draw.Stride;
 	const uint8_t *indices = draw.Indices->Data.data() + size_t(draw.StartIndex) * (draw.Wide ? 4 : 2);
@@ -484,6 +605,10 @@ bool Device::Scatter_Plant_Surface(ScatterSurface &surface, const GrassDraw &dra
 				++t;
 				continue;
 			}
+			if (draw.Lit && draw.NormalOffset != 0 && !Scatter_Normals_Face_Up(vertex_of, draw)) {
+				++t;		// a cave roof
+				continue;
+			}
 			if (n[2] < 0.0f) {
 				for (float &c : n) c = -c;
 			}
@@ -494,11 +619,29 @@ bool Device::Scatter_Plant_Surface(ScatterSurface &surface, const GrassDraw &dra
 				const float *corner_uv = reinterpret_cast<const float *>(vertex_of[k] + draw.UvOffset);
 				g.Uv[k * 2] = corner_uv[0];
 				g.Uv[k * 2 + 1] = corner_uv[1];
+				if (draw.Lighting != nullptr) {
+					Scatter_Corner_Light(draw, vertex_of[k], p + k * 3, n, g.Light + k * 3);
+					continue;
+				}
 				for (int c = 0; c < 3; ++c) {
 					g.Light[k * 3 + c] = draw.ColorOffset != 0 ? float(vertex_of[k][draw.ColorOffset + c]) / 255.0f : 1.0f;
 				}
 			}
 			g.Pic = &picture;
+			g.Top = top_picture;
+			for (int k = 0; k < 3; ++k) {
+				g.TopAlpha[k] = 0.0f;
+			}
+			if (top != nullptr && top->VertexColorOffset != 0 && t < top->IndexCount / 3) {
+				float q[9];
+				const uint8_t *corner[3];
+				Grass_Triangle(top->Vertices->Data.data() + size_t(top->FirstVertex) * top->Stride,
+					top->Indices->Data.data() + size_t(top->StartIndex) * (top->Wide ? 4 : 2), top->Wide, top->Stride, top->NumVertices,
+					top->MinIndex, top->World, t, q, corner);
+				for (int k = 0; k < 3; ++k) {
+					g.TopAlpha[k] = float(corner[k][top->VertexColorOffset + 3]) / 255.0f;
+				}
+			}
 			Scatter_Add_Ground(g);		// for walls that turn up later
 			Scatter_Near_Walls(p, 0, surface.Walls);
 			surface.Base = ScatterCursor();
@@ -535,7 +678,8 @@ bool Device::Scatter_Plant_Surface(ScatterSurface &surface, const GrassDraw &dra
 		for (const ScatterItem &item : surface.Items) {
 			++kinds[item.Kind];
 		}
-		Log("Scatter: %s planted in %.2f ms: %zu rocks, %zu rubble (%zu instances in all, %zu walls)%c", draw.Ground->Name.c_str(), surface.Ms,
+		Log("Scatter: %s%s%s planted in %.2f ms: %zu rocks, %zu rubble (%zu instances in all, %zu walls)%c", draw.Ground->Name.c_str(),
+			top != nullptr ? " under " : (draw.Lit ? " (lit)" : ""), top != nullptr ? top->Ground->Name.c_str() : "", surface.Ms,
 			kinds[0], kinds[1], s.Used, s.Walls.size(), 10);
 	}
 	Scatter_Store(surface.Items, random);
@@ -672,9 +816,10 @@ bool Device::Scatter_Plant(void)
 		Scatter_Store(band.Items, band.Random);
 		s.Bands.erase(s.Bands.begin());
 	}
-	for (const GrassDraw &draw : GrassDraws) {
+	for (size_t i = 0; i < GrassDraws.size(); ++i) {
+		const GrassDraw &draw = GrassDraws[i];
 		if (draw.Blend || draw.UvOffset == 0 || draw.Ground == nullptr || draw.Ground->Tiberium ||
-			!(draw.Ground->Detail > 0.0f || draw.Type >= 0) || s.Used >= SCATTER_MAX_INSTANCES) {
+			!(draw.Ground->Detail > 0.0f || draw.Type >= 0) || s.Used >= SCATTER_MAX_INSTANCES || (draw.Lit && draw.Lighting == nullptr)) {
 			continue;
 		}
 		ScatterSurface &surface = s.Surfaces[draw.Key];
@@ -684,7 +829,15 @@ bool Device::Scatter_Plant(void)
 		if (!Grass_Plant_May_Start(s.Spent, budget)) {
 			break;		// on in the next frame
 		}
-		Scatter_Plant_Surface(surface, draw);
+		// Ground lit at run time: the last picture blended over it colours the instances (ice over snowy rock). Such a
+		// layer is a later pass over the same vertices with its own copy of the indices (so not the same Key).
+		const GrassDraw *top = nullptr;
+		for (size_t m = i + 1; draw.Lit && m < GrassDraws.size(); ++m) {
+			if (Scatter_Same_Triangles(draw, GrassDraws[m])) {
+				top = &GrassDraws[m];
+			}
+		}
+		Scatter_Plant_Surface(surface, draw, top);
 	}
 	return !s.Cells.empty();
 }

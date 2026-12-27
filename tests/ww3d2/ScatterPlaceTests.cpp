@@ -4,6 +4,7 @@
 #include "vk_scatter_place.h"
 
 #include <cmath>
+#include <cstring>
 #include <iostream>
 #include <vector>
 
@@ -133,6 +134,97 @@ int main()
 		}
 		Check(Scatter_Step_Candidates(512, 1) == 512 && Scatter_Step_Candidates(512, 8) == 64 && Scatter_Step_Candidates(512, 4000) == 1 &&
 			Scatter_Step_Candidates(512, 0) == 512, "candidates per step by their weight");
+	}
+
+	// Ground lit at run time (C&C_Glacier_Flying: no prelit level geometry): the light at a ground point as the fixed
+	// function pipeline gives it, material colours times the global ambient, each lamp's ambient and its diffuse by the
+	// angle, point lamps faded by distance and cut at their range, the sum clamped to 1.
+	{
+		auto near = [](const float *a, float r, float g, float b) {
+			return std::fabs(a[0] - r) < 1e-3f && std::fabs(a[1] - g) < 1e-3f && std::fabs(a[2] - b) < 1e-3f;
+		};
+		ScatterLighting lit;
+		lit.Ambient[0] = 0.2f; lit.Ambient[1] = 0.2f; lit.Ambient[2] = 0.3f;
+		const float up[3] = { 0, 0, 1 }, at[3] = { 0, 0, 0 };
+		float light[3];
+		Scatter_Lit_Light(lit, at, up, light);
+		Check(near(light, 0.2f, 0.2f, 0.3f), "lit ground: no lamps, the global ambient");
+
+		ScatterLamp &sun = lit.Lamp[lit.Lamps++];
+		sun.Directional = true;
+		sun.Direction[0] = 0; sun.Direction[1] = 0; sun.Direction[2] = -1;		// shining straight down
+		sun.Diffuse[0] = 0.5f; sun.Diffuse[1] = 0.4f; sun.Diffuse[2] = 0.3f;
+		sun.Ambient[0] = 0.1f; sun.Ambient[1] = 0.1f; sun.Ambient[2] = 0.1f;
+		Scatter_Lit_Light(lit, at, up, light);
+		Check(near(light, 0.8f, 0.7f, 0.7f), "lit ground: a sun overhead adds its diffuse and ambient");
+		const float down[3] = { 0, 0, -1 };
+		Scatter_Lit_Light(lit, at, down, light);
+		Check(near(light, 0.3f, 0.3f, 0.4f), "lit ground: facing away from the sun, ambient only");
+		const float tilted[3] = { 0.70710678f, 0, 0.70710678f };
+		Scatter_Lit_Light(lit, at, tilted, light);
+		Check(near(light, 0.3f + 0.5f * 0.70710678f, 0.3f + 0.4f * 0.70710678f, 0.4f + 0.3f * 0.70710678f), "lit ground: diffuse by the angle");
+
+		// Material colours: ambient light times the material's ambient, diffuse light times its diffuse.
+		ScatterLighting tinted = lit;
+		tinted.MaterialAmbient[0] = 0.5f; tinted.MaterialAmbient[1] = 1.0f; tinted.MaterialAmbient[2] = 1.0f;
+		tinted.MaterialDiffuse[0] = 1.0f; tinted.MaterialDiffuse[1] = 0.5f; tinted.MaterialDiffuse[2] = 1.0f;
+		Scatter_Lit_Light(tinted, at, up, light);
+		Check(near(light, 0.15f + 0.5f, 0.3f + 0.2f, 0.4f + 0.3f), "lit ground: material ambient and diffuse colours");
+
+		// A point lamp 2 m above with attenuation 1 / (1 + 0.5 d): half its diffuse at 2 m; nothing beyond its range.
+		ScatterLighting lamp_only;
+		ScatterLamp &lamp = lamp_only.Lamp[lamp_only.Lamps++];
+		lamp.Position[0] = 0; lamp.Position[1] = 0; lamp.Position[2] = 2;
+		lamp.Diffuse[0] = 1.0f; lamp.Diffuse[1] = 1.0f; lamp.Diffuse[2] = 1.0f;
+		lamp.Attenuation[0] = 1.0f; lamp.Attenuation[1] = 0.5f; lamp.Attenuation[2] = 0.0f;
+		lamp.Range = 10.0f;
+		Scatter_Lit_Light(lamp_only, at, up, light);
+		Check(near(light, 0.5f, 0.5f, 0.5f), "lit ground: point lamp faded by distance");
+		lamp.Range = 1.5f;
+		Scatter_Lit_Light(lamp_only, at, up, light);
+		Check(near(light, 0.0f, 0.0f, 0.0f), "lit ground: point lamp out of range");
+
+		// Several bright lamps: clamped to 1 as the vertex colour is.
+		ScatterLighting bright = lit;
+		bright.Lamp[bright.Lamps++] = sun;
+		bright.Lamp[bright.Lamps++] = sun;
+		Scatter_Lit_Light(bright, at, up, light);
+		Check(near(light, 1.0f, 1.0f, 1.0f), "lit ground: clamped to 1");
+	}
+
+	// Ground classes: rock ground gets the most, snow and ice more than soil (snow-covered maps have little else to
+	// carry scatter), grass none of its own.
+	Check(Scatter_Ground_Density(true, false, false) == SCATTER_DENSITY_ROCK_GROUND, "rock ground density");
+	Check(Scatter_Ground_Density(false, true, false) == SCATTER_DENSITY_SNOW, "snow and ice ground density");
+	Check(Scatter_Ground_Density(false, false, false) == SCATTER_DENSITY_SOIL, "soil density");
+	Check(Scatter_Ground_Density(true, true, false) == SCATTER_DENSITY_SNOW, "snow-covered rock: snow (it buries the pebbles)");
+	Check(Scatter_Ground_Density(false, true, true) == 0.0f && Scatter_Ground_Density(true, false, true) == 0.0f, "grass: none of its own");
+	Check(SCATTER_DENSITY_SOIL < SCATTER_DENSITY_SNOW && SCATTER_DENSITY_SNOW < SCATTER_DENSITY_ROCK_GROUND, "snow between soil and rock");
+
+	// Ground with vertex normals (lit at run time): a cave roof is flat too, but its normals point down; nothing on it.
+	{
+		const float up_n[9] = { 0, 0, 1, 0.1f, 0, 0.99f, 0, 0.1f, 0.99f }, down_n[9] = { 0, 0, -1, 0.1f, 0, -0.99f, 0, 0, -1 };
+		const float mixed[9] = { 0, 0, 1, 0, 0, 1, 0, 0, -1 };
+		Check(Scatter_Normals_Face_Up(up_n), "vertex normals up: ground");
+		Check(!Scatter_Normals_Face_Up(down_n), "vertex normals down: a roof");
+		Check(Scatter_Normals_Face_Up(mixed), "mostly up: ground");
+	}
+
+	// A picture blended over the ground (C&C_Glacier_Flying: ice over snowy rock): the colour goes to the top picture's
+	// by the layer's alpha at the point.
+	{
+		const float base[3] = { 0.4f, 0.4f, 0.4f }, top[3] = { 0.6f, 0.7f, 0.8f }, alpha[3] = { 1.0f, 0.0f, 0.5f };
+		float color[3];
+		const float corner0[3] = { 1, 0, 0 }, corner1[3] = { 0, 1, 0 }, middle[3] = { 0, 0.5f, 0.5f };
+		memcpy(color, base, sizeof(color));
+		Scatter_Blend_Layer(color, top, alpha, corner0);
+		Check(std::fabs(color[0] - 0.6f) < 1e-5f && std::fabs(color[2] - 0.8f) < 1e-5f, "layer: opaque corner takes the top picture");
+		memcpy(color, base, sizeof(color));
+		Scatter_Blend_Layer(color, top, alpha, corner1);
+		Check(std::fabs(color[0] - 0.4f) < 1e-5f && std::fabs(color[2] - 0.4f) < 1e-5f, "layer: clear corner keeps the ground");
+		memcpy(color, base, sizeof(color));
+		Scatter_Blend_Layer(color, top, alpha, middle);
+		Check(std::fabs(color[1] - (0.4f + 0.25f * 0.3f)) < 1e-5f, "layer: alpha interpolated over the triangle");
 	}
 
 	if (Failures == 0) {
