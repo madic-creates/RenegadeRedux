@@ -1097,6 +1097,12 @@ VkPipeline Device::Get_Pipeline(D3DPRIMITIVETYPE type)
 	return pipeline;
 }
 
+// vk_pipeline_manifest.h decides the FFP fragment shader's specialization from these values without the headers.
+static_assert(uint32_t(VK_FORMAT_R16G16B16A16_SFLOAT) == vkrhi::FFP_FORMAT_HDR_WORLD, "HDR world format");
+static_assert(uint32_t(D3DBLEND_ONE) == vkrhi::FFP_D3DBLEND_ONE && uint32_t(D3DBLEND_SRCALPHA) == vkrhi::FFP_D3DBLEND_SRCALPHA, "D3DBLEND");
+static_assert(uint32_t(D3DBLENDOP_SUBTRACT) == vkrhi::FFP_D3DBLENDOP_SUBTRACT && uint32_t(D3DBLENDOP_REVSUBTRACT) == 3
+	&& uint32_t(D3DBLENDOP_MIN) == 4 && uint32_t(D3DBLENDOP_MAX) == vkrhi::FFP_D3DBLENDOP_MAX, "D3DBLENDOP: the non-ADD ops are 2-5");
+
 // Builds the FFP pipeline 'desc' describes. Reads only handles made at device creation or by an options rebuild (which
 // waits for the prebuild first), so the prebuild workers call it too ('timed' false: they keep their own counts).
 VkResult Device::Build_Ffp_Pipeline(const vkrhi::FfpPipelineDesc &desc, VkPipelineCache cache, VkPipelineCreateFlags flags,
@@ -1130,13 +1136,11 @@ VkResult Device::Build_Ffp_Pipeline(const vkrhi::FfpPipelineDesc &desc, VkPipeli
 	// draws write it, blended draws keep what is under them. Nothing in the game blends with the destination alpha, and only
 	// the world image is a float target. Taken from the desc alone, so pipeline manifests stay valid.
 	const bool hdr_world = color_format == VK_FORMAT_R16G16B16A16_SFLOAT;
-	const bool ao_share = hdr_world && !blend;
+	const bool ao_share = vkrhi::Ffp_Ao_Share(desc);
 	// Additive blends (DESTBLEND ONE, op ADD, SRCBLEND ONE or SRCALPHA) into the world image: glow overlays among them raise the
 	// share under them (ffp.frag ADD_SHARE, vk_rt_defaults.h Ao_Overlay_Weight). SRCALPHA becomes ONE with the shader
 	// multiplying by alpha, so the alpha is free for the weight.
-	const bool additive_op = Blend_Op(blend_op) == VK_BLEND_OP_ADD;
-	const int add_share = !hdr_world || !blend || dest_blend != D3DBLEND_ONE || !additive_op ? 0 :
-		src_blend == D3DBLEND_ONE ? 1 : (src_blend == D3DBLEND_SRCALPHA ? 2 : 0);
+	const int add_share = vkrhi::Ffp_Add_Share(desc);
 
 	VertexLayout vertex_layout = Decode_FVF(fvf);
 	VkVertexInputBindingDescription vertex_bindings[4] = {

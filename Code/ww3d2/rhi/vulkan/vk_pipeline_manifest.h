@@ -393,4 +393,30 @@ inline bool Ffp_From_Manifest_Entry(const PipelineManifestEntry &entry, FfpPipel
 	return true;
 }
 
+// The values of the Vulkan and D3D9 enums the FFP desc holds that the shader choice below reads (this header includes
+// neither; vk_draw.cpp checks them with static_asserts).
+enum : uint32_t {
+	FFP_FORMAT_HDR_WORLD = 97,		// VK_FORMAT_R16G16B16A16_SFLOAT, only the HDR world image
+	FFP_D3DBLEND_ONE = 2,
+	FFP_D3DBLEND_SRCALPHA = 5,
+	FFP_D3DBLENDOP_SUBTRACT = 2,	// SUBTRACT, REVSUBTRACT, MIN and MAX are 2-5; anything else blends with ADD
+	FFP_D3DBLENDOP_MAX = 5,
+};
+
+// ffp.frag AO_SHARE: opaque draws into the HDR world image write 1 - the emissive share into its alpha.
+inline bool Ffp_Ao_Share(const FfpPipelineDesc &desc)
+{
+	return desc.ColorFormat == FFP_FORMAT_HDR_WORLD && desc.Blend == 0;
+}
+
+// ffp.frag ADD_SHARE: additive blends (DESTBLEND ONE, op ADD, SRCBLEND ONE = 1 or SRCALPHA = 2) into the world image.
+inline int Ffp_Add_Share(const FfpPipelineDesc &desc)
+{
+	const bool additive_op = desc.BlendOp < FFP_D3DBLENDOP_SUBTRACT || desc.BlendOp > FFP_D3DBLENDOP_MAX;
+	if (desc.ColorFormat != FFP_FORMAT_HDR_WORLD || desc.Blend == 0 || desc.DestBlend != FFP_D3DBLEND_ONE || !additive_op) {
+		return 0;
+	}
+	return desc.SrcBlend == FFP_D3DBLEND_ONE ? 1 : (desc.SrcBlend == FFP_D3DBLEND_SRCALPHA ? 2 : 0);
+}
+
 } // namespace vkrhi

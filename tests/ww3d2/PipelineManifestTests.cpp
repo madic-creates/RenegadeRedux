@@ -223,6 +223,35 @@ int main()
 	Expect(vkrhi::Prebuild_Thread_Count(16) == 8, "16 threads: eight workers");
 	Expect(vkrhi::Prebuild_Thread_Count(32) == 8, "32 threads: capped at eight");
 
+	// The emissive share specializations of ffp.frag, from the desc alone: opaque draws into the HDR world image write
+	// the share (AO_SHARE); additive blends into it (DESTBLEND ONE, op ADD, SRCBLEND ONE = 1 or SRCALPHA = 2) raise it.
+	{
+		vkrhi::FfpPipelineDesc world = {};
+		world.ColorFormat = 97;
+		Expect(vkrhi::Ffp_Ao_Share(world) && vkrhi::Ffp_Add_Share(world) == 0, "opaque world draw writes the share");
+		vkrhi::FfpPipelineDesc ldr = world;
+		ldr.ColorFormat = 44;
+		Expect(!vkrhi::Ffp_Ao_Share(ldr), "other targets have no share");
+		vkrhi::FfpPipelineDesc add = world;
+		add.Blend = 1;
+		add.SrcBlend = 2;
+		add.DestBlend = 2;
+		add.BlendOp = 1;
+		Expect(!vkrhi::Ffp_Ao_Share(add) && vkrhi::Ffp_Add_Share(add) == 1, "ONE/ONE add raises the share");
+		add.SrcBlend = 5;
+		Expect(vkrhi::Ffp_Add_Share(add) == 2, "SRCALPHA/ONE add raises it weighted by alpha");
+		add.BlendOp = 0;
+		Expect(vkrhi::Ffp_Add_Share(add) == 2, "an unset op blends with ADD");
+		add.BlendOp = 4;
+		Expect(vkrhi::Ffp_Add_Share(add) == 0, "MIN is no additive blend");
+		add.BlendOp = 1;
+		add.DestBlend = 6;
+		Expect(vkrhi::Ffp_Add_Share(add) == 0, "INVSRCALPHA destination is no additive blend");
+		add.DestBlend = 2;
+		add.ColorFormat = 44;
+		Expect(vkrhi::Ffp_Add_Share(add) == 0, "additive into another target: no share");
+	}
+
 	if (Failures != 0) {
 		std::cerr << Failures << " failure(s)\n";
 		return 1;
