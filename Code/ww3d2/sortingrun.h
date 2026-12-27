@@ -45,6 +45,22 @@ inline bool Sorting_Order_Independent(bool replaces_color, bool writes_depth, bo
 	return replaces_color && writes_depth && depth_less;
 }
 
+// Which nodes are drawn ahead of the sort: order-independent candidates whose vertices ([begin, end) of each node's
+// source vertices) no earlier node that stays in the sort uses. Passes of one mesh are adjacent nodes in pass order and
+// lie at the same depth, so an opaque pass over an earlier blended pass of the same vertices keeps its place behind it.
+inline void Sorting_Hoistable(const bool *candidate, const unsigned long long *begin, const unsigned long long *end,
+	unsigned int node_count, bool *hoist)
+{
+	for (unsigned int n = 0; n < node_count; ++n) {
+		hoist[n] = candidate[n];
+		for (unsigned int m = 0; hoist[n] && m < n; ++m) {
+			if (!hoist[m] && begin[m] < end[n] && begin[n] < end[m]) {
+				hoist[n] = false;
+			}
+		}
+	}
+}
+
 // The pool's triangles (node_of[t]: mesh of triangle t, grouped by mesh in mesh order) in drawing order: order[] lists
 // first the triangles of order-independent meshes, in their own order, then the rest, which are to be depth sorted.
 // Returns the count of the first part.

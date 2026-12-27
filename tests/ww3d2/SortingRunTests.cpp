@@ -161,6 +161,31 @@ int main()
 			b.Runs[1].Node == 3 && b.Runs[1].StartTri == 3 && b.Runs[1].TriCount == 1);
 	}
 
+	// An order-independent pass over an earlier sorted pass of the same vertices (the buggy's tyre: blended pass 0,
+	// opaque pass 1) keeps its place: both passes' triangles lie at the same depth, and drawing the opaque one first
+	// would reverse the pass order. Meshes whose vertices no earlier sorted node uses are drawn first.
+	{
+		const bool candidate[5] = { false, true, true, true, true };
+		const unsigned long long begin[5] = { 100, 150, 300, 120, 400 };
+		const unsigned long long end[5] = { 200, 160, 350, 130, 450 };
+		bool hoist[5];
+		Sorting_Hoistable(candidate, begin, end, 5, hoist);
+		Check("blended node stays", !hoist[0]);
+		Check("pass over an earlier sorted node stays", !hoist[1] && !hoist[3]);
+		Check("separate vertices hoisted", hoist[2] && hoist[4]);
+	}
+	// A sorted node after an order-independent one does not hold it back (the opaque pass comes first anyway), and
+	// a node kept in place holds back the later passes over it.
+	{
+		const bool candidate[3] = { true, false, true };
+		const unsigned long long begin[3] = { 0, 0, 0 };
+		const unsigned long long end[3] = { 10, 10, 10 };
+		bool hoist[3];
+		Sorting_Hoistable(candidate, begin, end, 3, hoist);
+		Check("first pass hoisted", hoist[0]);
+		Check("pass after a sorted pass stays", !hoist[1] && !hoist[2]);
+	}
+
 	// Nothing order-independent: the order is unchanged.
 	{
 		const unsigned int node_of[3] = { 0, 1, 1 };

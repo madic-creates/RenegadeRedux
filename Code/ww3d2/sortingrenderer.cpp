@@ -26,6 +26,7 @@
 #include <d3d9.h>
 #include "statistics.h"
 #include <wwprofile.h>
+#include <cstdint>
 #include <cstdlib>
 
 // r = a * b for D3D (row-vector) matrices; replaces D3DXMATRIX::operator*.
@@ -423,6 +424,9 @@ static unsigned node_vertex_counts[MAX_OVERLAPPING_NODES];
 static SortingRunBuilder run_builder;
 // Meshes drawn ahead of the depth sort (sortingrun.h), and the drawing order with their depths.
 static bool node_order_independent[MAX_OVERLAPPING_NODES];
+static bool node_hoisted[MAX_OVERLAPPING_NODES];
+static unsigned long long node_vertex_begin[MAX_OVERLAPPING_NODES];
+static unsigned long long node_vertex_end[MAX_OVERLAPPING_NODES];
 static std::vector<unsigned int> hoist_order;
 static std::vector<float> hoist_z;
 
@@ -572,8 +576,8 @@ void SortingRendererClass::Flush_Sorting_Pool()
 		}
 	}
 
-	// Meshes whose pixels do not depend on the drawing order (opaque polygons or passes of a sorted mesh) are drawn first,
-	// one draw each; only the rest is depth sorted (sortingrun.h). OPENW3D_SORT_HOIST=0 sorts them all (the behaviour
+	// Meshes whose pixels do not depend on the drawing order (opaque polygons or passes of a sorted mesh, unless they lie
+	// over an earlier sorted pass) are drawn first, one draw each; only the rest is depth sorted (sortingrun.h). OPENW3D_SORT_HOIST=0 sorts them all (the behaviour
 	// before 2026-12-27, for comparisons).
 	static const bool hoist=getenv("OPENW3D_SORT_HOIST")==nullptr || atoi(getenv("OPENW3D_SORT_HOIST"))!=0;
 	for (node_id=0;node_id<overlapping_node_count;++node_id) {
@@ -583,8 +587,12 @@ void SortingRendererClass::Flush_Sorting_Pool()
 			shader.Get_Src_Blend_Func()==ShaderClass::SRCBLEND_ONE && shader.Get_Dst_Blend_Func()==ShaderClass::DSTBLEND_ZERO,
 			shader.Get_Depth_Mask()==ShaderClass::DEPTH_WRITE_ENABLE,
 			compare==ShaderClass::PASS_LESS || compare==ShaderClass::PASS_LEQUAL);
+		node_vertex_begin[node_id]=reinterpret_cast<uintptr_t>(node_src_verts[node_id]);
+		node_vertex_end[node_id]=reinterpret_cast<uintptr_t>(node_src_verts[node_id]+node_vertex_counts[node_id]);
 	}
-	const unsigned hoisted=Sorting_Hoist_Order(node_id_array_ptr,overlapping_polygon_count,node_order_independent,hoist_order);
+	// An opaque pass over an earlier sorted pass of the same vertices keeps its place behind it.
+	Sorting_Hoistable(node_order_independent,node_vertex_begin,node_vertex_end,overlapping_node_count,node_hoisted);
+	const unsigned hoisted=Sorting_Hoist_Order(node_id_array_ptr,overlapping_polygon_count,node_hoisted,hoist_order);
 
 	TempIndexStruct* tis=Get_Temp_Index_Array(overlapping_polygon_count);
 	hoist_z.resize(overlapping_polygon_count);
