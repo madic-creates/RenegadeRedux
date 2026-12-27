@@ -17,6 +17,7 @@
 */
 
 #include <algorithm>
+#include <cfloat>
 #include "dlgconfigvideotab.h"
 #include "rendercapture.h"
 #include "nettest.h"
@@ -541,9 +542,39 @@ static void Spawn_Test_Models(void)
 		tm.Rotate_Z(facing + yaw);
 		tm.Set_Translation(at);
 		model->Set_Transform(tm);
+		// The lowest point of its visible meshes on the ground: a bare model's origin is not the bottom of its wheels
+		// or tracks, which a game object's physics would lift (tracked tanks sank into the ground). Helper boxes
+		// (WORLDBOX, BOUNDINGBOX), blob shadows and muzzle flashes do not count.
+		model->Update_Sub_Object_Transforms();
+		float lowest = FLT_MAX;
+		for (int s = 0; s < model->Get_Num_Sub_Objects(); ++s) {
+			RenderObjClass *sub = model->Get_Sub_Object(s);
+			const char *sub_name = sub->Get_Name();
+			if (sub->Class_ID() == RenderObjClass::CLASSID_MESH && !strstr(sub_name, "BOX") &&
+				!strstr(sub_name, "SHAD") && !strstr(sub_name, "MUZZLEFLASH") && !strstr(sub_name, "MZ")) {
+				const AABoxClass &box = sub->Get_Bounding_Box();
+				lowest = std::min(lowest, box.Center.Z - box.Extent.Z);
+			}
+			sub->Release_Ref();
+		}
+		if (lowest != FLT_MAX) {
+			at.Z += at.Z - lowest;
+			tm.Set_Translation(at);
+			model->Set_Transform(tm);
+		}
+		// Muzzle flash meshes stay hidden as on a game object (PhysicalGameObj::Hide_Muzzle_Flashes).
+		for (int s = 0; s < model->Get_Num_Sub_Objects(); ++s) {
+			RenderObjClass *sub = model->Get_Sub_Object(s);
+			if (strstr(sub->Get_Name(), "MUZZLEFLASH") || strstr(sub->Get_Name(), "MZ")) {
+				sub->Set_Hidden(true);
+			}
+			sub->Release_Ref();
+		}
 		COMBAT_SCENE->Add_Render_Object(model);
 		model->Release_Ref();
-		Manifest.push_back("model " + names[i]);
+		char where[160];
+		snprintf(where, sizeof(where), " at %.2f %.2f %.2f", at.X, at.Y, at.Z);
+		Manifest.push_back("model " + names[i] + where);
 	}
 	// OPENW3D_CAPTURE_SOLDIERS="<count> [preset|-] [spacing]": a crowd of soldier game objects (the player's own preset for
 	// "-" or none) in rows of 8, spacing (2) m apart, the first row OPENW3D_CAPTURE_MODELS_DIST m in front of the camera,
@@ -1421,6 +1452,11 @@ void RenderCaptureClass::Think(void)
 				}
 			}
 			static const int effect_frames = getenv("OPENW3D_CAPTURE_EFFECTS_FRAMES") ? atoi(getenv("OPENW3D_CAPTURE_EFFECTS_FRAMES")) : 45;
+			// OPENW3D_CAPTURE_MODELS_AT takes two calls of Spawn_Test_Models (move the player, then the models once the
+			// camera has followed), so an extra first call here: models with a views file (the geo_vehicles entry).
+			if (StateFrames == SettleFrames - effect_frames - 20) {
+				Spawn_Test_Models();
+			}
 			if (StateFrames == SettleFrames - effect_frames) {
 				Spawn_Test_Effects();
 			}

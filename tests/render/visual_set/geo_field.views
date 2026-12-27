@@ -1,0 +1,18 @@
+# Visual test set views: name eye_x eye_y eye_z target_x target_y target_z (rendercapture.cpp --capture-views).
+# C&C_Field geometry close-ups (docs/specs/visual-geometry.md). The map renders as night (daylight 0.98).
+# The rocky hill west of the AGT from about 5 m, filling the frame.
+geo_fld_rock_close 14 -76 1.5 4 -74 3
+# GDI refinery corner and the grassy rock face beside it from 2 to 3 m, lit by a lamp.
+geo_fld_rock_lamp 40 -4 2 30 -10 5
+# Terrain bumps of the gravel at a grazing angle, the refinery and barracks behind.
+geo_fld_bumps 60 -40 0.8 30 -10 0
+# GDI refinery: sloped front, its round pipe and the wall foot on the gravel.
+geo_fld_ref_pipe 44 -32 1.2 36 -22 0.2
+# Weapons factory: wall corner and the round rails along it.
+geo_fld_wf 84 -86 2 74 -76 3
+# AGT: tower corners and base, the round silo and pipes behind it.
+geo_fld_agt 18 -78 1.5 26 -63 6
+# The silo (round tank) beyond a wall foot with a door.
+geo_fld_silo 26 -74 2 36 -64 3
+# Obelisk silhouette against the night sky, from its foot.
+geo_fld_obelisk -50 34 1.5 -58 43 20

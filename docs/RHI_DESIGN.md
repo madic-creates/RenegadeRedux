@@ -1272,6 +1272,12 @@ the other passes); `OPENW3D_FIRE=0` turns all of it off, `OPENW3D_FIRE_SHIMMER` 
   loads, with the file or archive it came from.
 - **Capture test hook** `OPENW3D_CAPTURE_MODELS=<model>[,...]`: bare models in a row in front of the
   camera (`_DIST`, `_SPACING`, `_YAW`); `OPENW3D_CAPTURE_MODELS_AT="x y deg"` moves the player there first.
+  Each model stands with the lowest point of its visible meshes on the ground (helper boxes, blob shadows and
+  muzzle flashes left out), its muzzle flash meshes hidden as on a game object, and the manifest gives its
+  position (`model <name> at x y z`). Since 2026-12-27 `_AT` also works with a views file outside sequence mode
+  (an extra first call 20 frames before the models; before, the player moved and no model came). The camera keeps
+  the spawn heading, so the `deg` of `_AT` does not turn the row; the row of the `geo_vehicles` set entry is placed
+  with the heading the camera has there (west).
 - **Sounds after a menu** (2026-12-10): a menu pauses the level's sounds (handles freed) and resumes them;
   resume now allocates a handle only for sounds that had one when paused. Before, every inaudible
   (distance-culled) sound got one, all 16 2D and 3D OpenAL sources were taken by silent sounds, and no

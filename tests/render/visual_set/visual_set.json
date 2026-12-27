@@ -28,6 +28,19 @@
      },
      "note": "Islands in rain: wet ground and puddles; wet ground needs the Water option (off by code default), so the entry turns it on; some views repeat islands.views for dry/wet side by sides"},
     {"key": "waterfall", "map": "C&C_Field.mix", "views": "waterfall.views",
-     "note": "the Field waterfall: sheet streaks and foam, ragged sides, the soft fade where rocks cut through the sheet and the mist at its foot (both read the scene depth through Behind() in ffp.frag)"}
+     "note": "the Field waterfall: sheet streaks and foam, ragged sides, the soft fade where rocks cut through the sheet and the mist at its foot (both read the scene depth through Behind() in ffp.frag)"},
+    {"key": "geo_islands", "map": "C&C_Islands.mix", "views": "geo_islands.views",
+     "note": "geometry close-ups (visual-geometry spec): rock faces from 2 to 4 m, a rock ridge against the sky, rock meeting grass, GDI and Nod building corners and wall feet, the weapons factory's round rails"},
+    {"key": "geo_field", "map": "C&C_Field.mix", "views": "geo_field.views",
+     "note": "geometry close-ups at night: rock faces, gravel bumps at a grazing angle, refinery pipe, silo, weapons factory and AGT corners, the Obelisk silhouette, wall feet"},
+    {"key": "geo_snow", "map": "C&C_Glacier_Flying.mix", "views": "geo_snow.views",
+     "note": "geometry close-ups in the ice cave: cave wall and an ice pillar close, overhang edges against the roof holes, ice ground and an ice slope at grazing angles, ice spires"},
+    {"key": "geo_vehicles", "map": "C&C_Field.mix", "views": "geo_vehicles.views",
+     "env": {
+       "OPENW3D_CAPTURE_MODELS": "v_gdi_medtnk,v_gdi_mammth,v_gdi_humvee,v_nod_buggy,v_gdi_apc",
+       "OPENW3D_CAPTURE_MODELS_AT": "60 -51 180",
+       "OPENW3D_CAPTURE_MODELS_SPACING": "10.5"
+     },
+     "note": "bare vehicle models in a row on open ground by the GDI refinery (x 48, y -72 to -30): close views of wheels, turrets, barrels and hull curves, and the row from 16 m. Needs the harness fix of 2026-12-27 (models with a views file and MODELS_AT, lowest visible mesh on the ground, muzzle flashes hidden)"}
   ]
 }

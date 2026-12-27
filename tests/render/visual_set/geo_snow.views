@@ -1,0 +1,16 @@
+# Visual test set views: name eye_x eye_y eye_z target_x target_y target_z (rendercapture.cpp --capture-views).
+# C&C_Glacier_Flying geometry close-ups (docs/specs/visual-geometry.md): ice cave walls, overhang edges, ice at grazing angles.
+# An ice cave wall from about 2 m, filling the frame.
+geo_snow_wall_close 64 -106 1.5 72 -122 4
+# A lit ice pillar where it meets the ground, close.
+geo_snow_pillar -6 104 1.8 -24 108 3
+# The overhang edge against the light holes in the cave roof.
+geo_snow_overhang_edge 55 -70 1.5 60 -40 25
+# Cave roof and wall over the GDI refinery, looking up.
+geo_snow_ceiling 40 -100 1.5 30 -120 20
+# Ice ground at a grazing angle between two cave walls.
+geo_snow_ground_graze 60 -100 0.8 90 -110 2
+# An ice slope at a grazing angle from 2 m.
+geo_snow_ice_slope -10 100 2 -30 100 4
+# Ice spires and the cave wall beyond, at mid distance.
+geo_snow_spires 70 -70 2 60 -30 3

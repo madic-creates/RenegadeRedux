@@ -1,0 +1,18 @@
+# Visual test set views: name eye_x eye_y eye_z target_x target_y target_z (rendercapture.cpp --capture-views).
+# C&C_Field: bare vehicle models in a row at x 48 (OPENW3D_CAPTURE_MODELS, see visual_set.json): medium tank y -72,
+# mammoth tank -61.5, humvee -51, Nod buggy -40.5, APC -30, side on to a camera looking west. Night map: the row stands
+# in the light of the refinery lamps.
+# The row from about 16 m (the medium tank is cut at the left edge).
+geo_veh_row 64 -51 3.5 48 -51 1
+# Humvee: wheels and gun mount from 3 m.
+geo_veh_humvee_wheels 51 -52 0.8 48 -51 0.6
+# Medium tank: turret and barrel from above the hull.
+geo_veh_medtnk_turret 51 -70.5 3.2 48 -72 2.2
+# Medium tank: the barrel to its muzzle and the hull front.
+geo_veh_medtnk_barrel 52 -78 2.4 48 -75 2.2
+# Mammoth tank: twin barrels, turret and the track boxes.
+geo_veh_mammoth 55.5 -60 3.5 48 -61.5 1.6
+# Nod buggy: wheels and suspension from 4 m.
+geo_veh_buggy 52 -39 1.0 48 -40.5 0.6
+# APC: hull curves and tracks from the side.
+geo_veh_apc 55 -28 2.2 48 -30 1.2

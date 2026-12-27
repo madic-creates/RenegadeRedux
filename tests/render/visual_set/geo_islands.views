@@ -1,0 +1,21 @@
+# Visual test set views: name eye_x eye_y eye_z target_x target_y target_z (rendercapture.cpp --capture-views).
+# C&C_Islands geometry close-ups (docs/specs/visual-geometry.md): rock faces, rock silhouettes, rock meeting grass,
+# GDI and Nod building corners and wall feet, the weapons factory's round rails.
+# A rock face from 2 to 3 m (same eye as islands_cliff_rock in islands.views), filling the frame.
+geo_isl_rock_close -35 -105 8 -35 -56 8
+# A sea rock from about 4 m, its whole flank and the waterline.
+geo_isl_rock_sea -35 -46 3 -35 -38 4
+# The ridge of the twin sea rocks against the sky, from low over the water.
+geo_isl_rock_sky -35 -64 1 -35 -50 14
+# A rock standing in the grass near the spawn: where the grass meets the rock foot, a grass-topped cliff behind.
+geo_isl_rock_grass 22 -126 1.2 14 -114 0.3
+# GDI refinery: the corner of the sloped tower and its wall, close.
+geo_isl_gdi_corner -80 64 2 -88 68 3
+# GDI refinery: the wall foot where it meets the grass (where debris would lie).
+geo_isl_gdi_wall_foot -82 62 1.2 -88 68 0.2
+# Nod refinery: building corners and the sloped tower edge.
+geo_isl_nod_corner -88 -180 3 -100 -191 4
+# Nod refinery: wall foot in the grass, from 1 m.
+geo_isl_nod_wall_foot -92 -184 1.2 -98 -189 0.2
+# GDI weapons factory: the round rails along its side wall (the pipe-like prop of this map).
+geo_isl_wf_rails -58 12 3 -70 18 4
