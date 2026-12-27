@@ -184,6 +184,11 @@ constexpr Grade SUNSET_GRADE = { 1.0f, 1.35f, 0.75f, { 0.98f, 1.0f, 1.02f }, 0.0
 constexpr Grade NIGHT_GRADE = { 1.0f, 1.30f, 0.76f, { 0.94f, 1.0f, 1.07f }, 0.035f };	// cooler, deep-not-crushed
 // Snow: more contrast than this clips the bright snow ground and loses its detail.
 constexpr Grade COOL_GRADE = { 1.0f, 1.25f, 0.78f, { 0.96f, 1.0f, 1.04f }, 0.025f };
+// Snow missions (M02): the content lights the snow with a peach sun (0.93 0.81 0.54) under a lilac sky, so sunlit snow
+// showed pink and snow in shade magenta (both already in the 2002 picture), and the default grade's contrast pushed the
+// bright snow towards white. Less exposure and the lowest contrast Check_Strong allows keep the snow's detail; a clearly
+// cool balance (less red, more blue) turns the sunlit snow near white and the shade a cool blue instead of magenta.
+constexpr Grade SNOW_GRADE = { 0.92f, 1.20f, 0.75f, { 0.86f, 1.0f, 1.06f }, 0.025f };
 
 // The grade on one display colour (0..1 after the curve), as hdr_tonemap.comp applies it: saturation towards luma,
 // contrast around GRADE_PIVOT, white balance, black floor.
@@ -212,6 +217,7 @@ inline constexpr GradeEntry LevelGrades[] = {
 	{ "C&C_City.mix", NIGHT_GRADE },
 	{ "C&C_City_Flying.mix", NIGHT_GRADE },
 	{ "C&C_Glacier_Flying.mix", COOL_GRADE },
+	{ "M02.mix", SNOW_GRADE },
 };
 
 namespace filmic_detail {

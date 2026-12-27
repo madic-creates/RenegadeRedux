@@ -151,7 +151,7 @@ int main()
 	Check(Level_Grade("C&C_Field.mix").black_floor > Level_Grade("unknown.mix").black_floor, "Field's blacks are lifted, not crushed");
 
 	// Readability floor for every grade.
-	for (const char *map : { "unknown.mix", "C&C_Islands.mix", "C&C_Field.mix", "C&C_City.mix", "C&C_City_Flying.mix", "C&C_Glacier_Flying.mix" }) {
+	for (const char *map : { "unknown.mix", "C&C_Islands.mix", "C&C_Field.mix", "C&C_City.mix", "C&C_City_Flying.mix", "C&C_Glacier_Flying.mix", "M02.mix" }) {
 		Check_Readable(map);
 	}
 	for (const GradeEntry &entry : LevelGrades) {
@@ -177,6 +177,23 @@ int main()
 		Check(grass[1] - grass[2] < 0.56f - 0.20f, "Islands: the lime grass loses chroma");
 	}
 
+	// Snow missions (M02): the content lights the snow with a peach sun and a lilac sky, so sunlit snow came out pink and
+	// shaded snow magenta, and the default contrast pushed the bright snow towards white. Captured values (td-ccdffb,
+	// all enhancements off): sunlit snow (0.78, 0.64, 0.56), snow in shade (0.57, 0.52, 0.60).
+	{
+		const Grade snow = Level_Grade("M02.mix");
+		Check(!Same(snow, Level_Grade("unknown.mix")), "M02 has its own grade");
+		Check(Same(snow, SNOW_GRADE), "M02 gets the snow grade");
+		Check(snow.exposure < 1.0f, "snow grade: exposure below 1 (the snow is not blown out)");
+		float sunlit[3] = { 0.78f, 0.64f, 0.56f };
+		float shade[3] = { 0.57f, 0.52f, 0.60f };
+		Apply_Grade(sunlit, snow);
+		Apply_Grade(shade, snow);
+		Check(sunlit[0] - sunlit[2] < 0.08f, "snow grade: sunlit snow is near white, not pink (r - b < 0.08)");
+		Check(sunlit[1] >= 0.92f * sunlit[0], "snow grade: sunlit snow keeps green with red (no pink)");
+		Check(shade[0] <= shade[1] && shade[1] <= shade[2], "snow grade: shaded snow is cool blue, not magenta (r <= g <= b)");
+	}
+
 	// White blend: nothing below 1, more the further above, never more than 0.6 (the shader's cap); weaker than before (0.5).
 	Check(White_Blend(1.0f, HDR_WHITE_BLEND) == 0.0f, "White_Blend(1) == 0");
 	Check(White_Blend(0.5f, HDR_WHITE_BLEND) == 0.0f, "White_Blend(0.5) == 0");
@@ -190,7 +207,7 @@ int main()
 	const Rgb core = { FIRE_CORE_MAX * FIRE_CORE_TINT[0], FIRE_CORE_MAX * FIRE_CORE_TINT[1], FIRE_CORE_MAX * FIRE_CORE_TINT[2] };
 	for (float bloom : { 0.0f, 0.4f, 0.8f }) {
 		const Rgb glow = { core.r * bloom, core.g * bloom, core.b * bloom };
-		for (const Grade &grade : { DEFAULT_GRADE, SUNSET_GRADE, NIGHT_GRADE, COOL_GRADE }) {
+		for (const Grade &grade : { DEFAULT_GRADE, SUNSET_GRADE, NIGHT_GRADE, COOL_GRADE, SNOW_GRADE }) {
 			const Rgb shown = Tone_Map(core, glow, HDR_WHITE_BLEND, false, grade);
 			if (!(shown.r - shown.b > 0.15f)) {
 				std::cerr << "FAIL: fire core with bloom x" << bloom << " shows as " << shown.r << " " << shown.g << " " << shown.b
@@ -217,6 +234,13 @@ int main()
 			// Cream, not white (the smoke itself is pale; the old pass gave 1, 1, 1).
 			Check(shown.r - shown.b > 0.1f, "bright smoke under bloom keeps its colour (no white disc)");
 		}
+		// The snow grade's cool balance takes warmth out of everything on purpose (the content's light is peach), so the
+		// smoke is measured against what the grade alone leaves of it: the white mixes must not bleach that away.
+		const Rgb snow_shown = Tone_Map(smoke, glow, HDR_WHITE_BLEND, false, SNOW_GRADE);
+		const Rgb snow_graded = Tone_Map(smoke, glow, 0.0f, false, SNOW_GRADE);
+		Check(snow_shown.r - snow_shown.b > 0.05f, "bright smoke under bloom keeps its colour with the snow grade");
+		Check(snow_shown.r - snow_shown.b >= 0.7f * (snow_graded.r - snow_graded.b),
+			"bright smoke under bloom keeps most of the colour the snow grade leaves it");
 		const Rgb old_shown = Tone_Map(smoke, glow, HDR_WHITE_BLEND_OLD, true, SUNSET_GRADE);
 		Check(old_shown.r - old_shown.b <= 0.15f, "the old pass bleaches bright smoke under bloom (the test can tell)");
 	}
