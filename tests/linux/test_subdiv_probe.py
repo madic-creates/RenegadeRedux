@@ -376,13 +376,67 @@ class SubdivProbeTests(unittest.TestCase):
         self.assertTrue(set(bones.tolist()) <= {1, 2})
         self.assertTrue((np.frombuffer(infl, np.uint8).reshape(-1, 8)[:, 2:] == 0).all())
         self.assertEqual(bones[:6].tolist(), np.where(pos[:, 0] > 0, 2, 1).tolist())
-        # In the bind pose the result is the rigid octahedron subdivided the same way.
+        # In the bind pose the result is the rigid octahedron subdivided the same way, with only single-bone
+        # edges split (split_ids: the bones of the input vertices).
         model = np.array([world[b][0] @ p + world[b][1] for p, b in zip(m["pos"], bones)])
         mn = np.array([world[b][0] @ n for n, b in zip(m["nrm"], bones)])
-        ref = read_mesh(self.sp, self.run_file(mesh_bytes("R", pos, nrm, tris), levels=1, crease_deg=80)[0])
-        np.testing.assert_allclose(model, ref["pos"], atol=1e-5)
-        np.testing.assert_allclose(mn, ref["nrm"], atol=1e-4)
-        np.testing.assert_array_equal(m["tris"], ref["tris"])
+        rp, rn, rt, _, _, _, _ = self.sp.subdivide(pos, nrm, tris, 80, normal_only=True,
+                                                   split_ids=np.where(pos[:, 0] > 0, 2, 1))
+        rn = self.sp.smooth_normals(rp, rn, rt)
+        np.testing.assert_allclose(model, rp, atol=1e-5)
+        np.testing.assert_allclose(mn, rn, atol=1e-4)
+        np.testing.assert_array_equal(m["tris"], rt)
+
+    def test_skin_two_bone_edges_not_split(self):
+        # Each new vertex follows one bone, so a midpoint of an edge between two bones would stretch in motion:
+        # only edges whose ends share a bone are split, at every level, and every new vertex takes that bone.
+        raw, world, (pos, nrm, tris) = self.skin_file()
+        in_bones = np.where(pos[:, 0] > 0, 2, 1)
+        for levels in (1, 2):
+            out, info = self.run_file(raw, levels=levels, crease_deg=80)
+            self.assertIsNone(info["SKIN"]["skipped"])
+            mesh = next(out[o:o + 8 + s] for t, o, s in self.sp.chunks(out) if t == 0)
+            (root,) = self.sp.parse(mesh)
+            bones = np.frombuffer(next(n for n in root.kids if n.typ == 0x0E).data, '<u2').reshape(-1, 4)[:, 0]
+            m = self.sp.read_mesh(mesh)
+            out_edges = {frozenset((int(i), int(j))) for t in m["tris"]
+                         for i, j in ((t[0], t[1]), (t[1], t[2]), (t[2], t[0]))}
+            # Every input edge between two bones is still one edge of the result (input vertices keep their
+            # indices; no new vertex on such an edge). A new vertex may join a vertex of the other bone only across
+            # a triangle (a fan, which does not stretch).
+            for t in tris:
+                for i, j in ((t[0], t[1]), (t[1], t[2]), (t[2], t[0])):
+                    if in_bones[i] != in_bones[j]:
+                        self.assertIn(frozenset((int(i), int(j))), out_edges)
+            self.assertEqual(info["SKIN"]["tris_out"], len(m["tris"]))
+            self.assertGreater(len(m["tris"]), len(tris))
+            self.assertLess(len(m["tris"]), len(tris) * 4 ** levels)
+            self.assertEqual(bones[:6].tolist(), in_bones.tolist())
+
+    def test_partial_split_has_no_t_junctions(self):
+        # Edges that are not split leave no T-junction: every welded edge of the result has exactly two faces on a
+        # closed mesh, triangles keep their winding, and per-triangle arrays follow their parent triangle.
+        pos, nrm, tris = octahedron()
+        ids = np.where(pos[:, 0] > 0, 2, 1)
+        p2, n2, t2, _, _, _, parent = self.sp.subdivide(pos, nrm, tris, 80, split_ids=ids)
+        pid = self.sp._weld(p2)
+        e = np.sort(np.stack([pid[t2].reshape(-1), pid[t2[:, [1, 2, 0]]].reshape(-1)], 1), 1)
+        _, count = np.unique(e, axis=0, return_counts=True)
+        self.assertTrue((count == 2).all())
+        self.assertEqual(len(parent), len(t2))
+        fn = self.sp._face_normals(p2, t2)
+        pn = self.sp._face_normals(pos, tris)[parent]
+        self.assertTrue(((fn * pn).sum(1) > 0).all())
+        # Hard edges: a split one comes back as its two halves, an unsplit one as it is.
+        hard = np.array([[0, 2], [2, 4]])            # 0-2 joins two ids (not split), 2-4 one id (split)
+        _, _, _, _, _, h2, _ = self.sp.subdivide(pos, nrm, tris, 80, hard=hard, split_ids=ids)
+        hs = {frozenset(map(int, x)) for x in h2}
+        self.assertIn(frozenset((0, 2)), hs)
+        self.assertEqual(len(hs), 3)
+        self.assertNotIn(frozenset((2, 4)), hs)
+        # All split (no ids): children 4i..4i+3 as before.
+        _, _, t4, _, _, _, parent4 = self.sp.subdivide(pos, nrm, tris, 80)
+        self.assertEqual(parent4.tolist(), np.repeat(np.arange(len(tris)), 4).tolist())
 
     def test_pre30_hierarchy_top_pivots_hang_on_added_root(self):
         # Pre-3.0 files have no root pivot: read_pivots puts one in front and adds 1 to every parent index,
@@ -420,7 +474,7 @@ class SubdivProbeTests(unittest.TestCase):
         nrm = np.tile([0, 0, 1.0], (6, 1))
         tris = np.array([[0, 1, 2], [3, 5, 4]])
         ids = np.array([1, 2, 1, 2, 1, 2], np.uint32)
-        p2, _, _, _, (ids2,), _ = self.sp.subdivide(pos, nrm, tris, 35.0, (), [ids])
+        p2, _, _, _, (ids2,), _, _ = self.sp.subdivide(pos, nrm, tris, 35.0, (), [ids])
         key = [tuple(np.round(p, 5)) for p in p2]
         by_spot = {}
         for k, i in zip(key, ids2.tolist()):

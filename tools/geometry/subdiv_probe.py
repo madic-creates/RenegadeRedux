@@ -24,9 +24,10 @@ Per level each triangle becomes four (Loop subdivision):
   - normals are recomputed, smooth inside each smoothing group.
 Skipped meshes (reason in report.json, bytes left unchanged): any collision flag in the mesh header (collision and
 hit tests stay as they are; with --split-collision such a mesh is kept hidden and gets a render-only copy instead),
-skins whose hierarchy is not found or that use weighted influences (skins are subdivided in the bind pose; each
-new vertex follows the bone of one end of its edge, so two-bone edges stretch in motion: docs/BENCHMARK.md
-"Subdivided skins"; --no-skins leaves every skin as it is), non-normal geometry types (camera aligned, boxes), chunks this probe does not understand, and meshes whose
+skins whose hierarchy is not found or that use weighted influences (skins are subdivided in the bind pose; only
+edges whose ends follow the same bone are split, since a new vertex can follow one bone only and would stretch an
+edge between two bones in motion: docs/BENCHMARK.md "Subdivided skins"; --no-skins leaves every skin as it is),
+non-normal geometry types (camera aligned, boxes), chunks this probe does not understand, and meshes whose
 triangle count would exceed --max-tris. A file in which no mesh changed is not written.
 """
 import argparse
@@ -264,14 +265,17 @@ def lone_folds(pos, nrm, tris, crease_deg, ratio=0.5, flat_deg=1.0):
     return np.array(out, np.int64).reshape(-1, 2)
 
 
-def subdivide(pos, nrm, tris, crease_deg, vert_avg=(), vert_first=(), normal_only=True, hard=None):
+def subdivide(pos, nrm, tris, crease_deg, vert_avg=(), vert_first=(), normal_only=True, hard=None, split_ids=None):
     """One Loop level. normal_only: a vertex only moves along its surface normal (the welded vertex's area-weighted
     face normal; an edge point along the mean of its ends'), so flat regions keep their vertices exactly where the
     texture maps them and only curved parts round; full Loop also slides vertices along the surface while UVs are
     interpolated linearly, which makes textures swim on coarse meshes. pos/nrm (n,3), tris (t,3); vert_avg / vert_first: per-vertex arrays (first axis n) that are
     averaged / take an endpoint's value at new edge vertices; hard: (k,2) vertex pairs of edges that are creases
-    in any case (lone_folds). Returns pos, nrm, tris, vert_avg, vert_first, hard of the result (hard: the halves
-    of the input's hard edges); child triangles 4i..4i+3 belong to triangle i."""
+    in any case (lone_folds). split_ids: per-vertex ids (a skin's bones); when given, only edges whose ends have
+    the same id (on every copy of the welded edge) get a new vertex, and triangles with one or two split edges
+    become two or three (no T-junctions). Returns pos, nrm, tris, vert_avg, vert_first, hard of the result (hard:
+    the halves of the input's split hard edges, the unsplit ones as they are) and parent, the input triangle of
+    each child triangle (children of one triangle are consecutive; with every edge split 4i..4i+3)."""
     n, t = len(pos), len(tris)
     e = _edges(pos, nrm, tris, crease_deg)
     pid, nrm, a, b, c = e["pid"], e["nrm"], e["a"], e["b"], e["c"]
@@ -316,12 +320,21 @@ def subdivide(pos, nrm, tris, crease_deg, vert_avg=(), vert_first=(), normal_onl
         en /= np.maximum(np.linalg.norm(en, axis=1, keepdims=True), 1e-30)
         mid = ends / 2
         edge_pt = mid + ((edge_pt - mid) * en).sum(1, keepdims=True) * en
-    # New vertices: one per unwelded edge (UV seams and smoothing groups keep their own copies).
+    # Edges that get a new vertex: all, or with split_ids only welded edges whose every copy joins equal ids.
+    split_w = np.ones(ne, bool)
+    if split_ids is not None:
+        split_ids = np.asarray(split_ids)
+        np.logical_and.at(split_w, wid, split_ids[a] == split_ids[b])
+    # New vertices: one per split unwelded edge (UV seams and smoothing groups keep their own copies).
     ukey = np.stack([np.minimum(a, b), np.maximum(a, b)], 1)
     uedges, ufirst, uid = np.unique(ukey, axis=0, return_index=True, return_inverse=True)
     uid = uid.reshape(-1)
-    lo, hi = uedges[:, 0], uedges[:, 1]
-    new_pos = np.vstack([vert_pt[pid], edge_pt[wid[ufirst]]])
+    split_u = split_w[wid[ufirst]]
+    new_index = np.full(len(uedges), -1, np.int64)
+    new_index[split_u] = n + np.arange(split_u.sum())
+    lo, hi = uedges[split_u, 0], uedges[split_u, 1]
+    ufw = wid[ufirst][split_u]
+    new_pos = np.vstack([vert_pt[pid], edge_pt[ufw]])
     new_nrm = np.vstack([nrm, (nrm[lo] + nrm[hi]) / 2])
     avg = [np.concatenate([x, ((x[lo].astype(np.float64) + x[hi]) / 2).round().astype(x.dtype)
                            if np.issubdtype(x.dtype, np.integer) else ((x[lo] + x[hi]) / 2).astype(x.dtype)])
@@ -331,14 +344,43 @@ def subdivide(pos, nrm, tris, crease_deg, vert_avg=(), vert_first=(), normal_onl
     # share one spot, must follow the same end or they pull apart when the bones move.
     take = np.where(pid[lo] <= pid[hi], lo, hi)
     first = [np.concatenate([x, x[take]]) for x in vert_first]
-    uh = np.where(is_hard[wid[ufirst]])[0]
-    new_hard = np.vstack([np.stack([lo[uh], n + uh], 1), np.stack([n + uh, hi[uh]], 1)])
-    m = (n + uid).reshape(t, 3)          # midpoints of edges 0-1, 1-2, 2-0
-    v0, v1, v2 = tris[:, 0], tris[:, 1], tris[:, 2]
-    m01, m12, m20 = m[:, 0], m[:, 1], m[:, 2]
-    new_tris = np.stack([np.stack([v0, m01, m20], 1), np.stack([m01, v1, m12], 1),
-                         np.stack([m20, m12, v2], 1), np.stack([m01, m12, m20], 1)], 1).reshape(-1, 3)
-    return new_pos, new_nrm, new_tris, avg, first, new_hard
+    hard_u = is_hard[wid[ufirst]]
+    uh = np.where(hard_u[split_u])[0]
+    mid_h = n + uh
+    keep_h = uedges[hard_u & ~split_u]
+    new_hard = np.vstack([np.stack([lo[uh], mid_h], 1), np.stack([mid_h, hi[uh]], 1), keep_h]).astype(np.int64)
+    # Child triangles. m: new vertex of edges 0-1, 1-2, 2-0 (-1: not split); each triangle is turned so that its
+    # split edges come first (one split: edge 0-1; two: edges 0-1 and 1-2), which keeps the winding.
+    m = new_index[uid].reshape(t, 3)
+    s_mask = m >= 0
+    cnt = s_mask.sum(1)
+    pattern = s_mask[:, 0] * 1 + s_mask[:, 1] * 2 + s_mask[:, 2] * 4
+    # Rotation r: corner j of the turned triangle is corner (j + r) % 3 of the input.
+    rot = np.zeros(t, np.int64)
+    rot[pattern == 2], rot[pattern == 4] = 1, 2                  # one split edge: 1-2 resp. 2-0 to the front
+    rot[pattern == 6], rot[pattern == 5] = 1, 2                  # two split edges: unsplit 0-1 resp. 1-2 to the back
+    idx = (np.arange(3)[None, :] + rot[:, None]) % 3
+    tv = np.take_along_axis(tris, idx, 1)
+    tm = np.take_along_axis(m, idx, 1)
+    v0, v1, v2 = tv[:, 0], tv[:, 1], tv[:, 2]
+    m01, m12, m20 = tm[:, 0], tm[:, 1], tm[:, 2]
+    ti = np.arange(t)
+    parts, parents = [], []
+
+    def add(sel, *kids):
+        for k in kids:
+            parts.append(np.stack(k, 1)[sel])
+            parents.append(ti[sel])
+    s0, s1, s2, s3 = cnt == 0, cnt == 1, cnt == 2, cnt == 3
+    add(s0, (v0, v1, v2))
+    add(s1, (v0, m01, v2), (m01, v1, v2))
+    add(s2, (m01, v1, m12), (v0, m01, m12), (v0, m12, v2))
+    add(s3, (v0, m01, m20), (m01, v1, m12), (m20, m12, v2), (m01, m12, m20))
+    parent = np.concatenate(parents)
+    order = np.argsort(parent, kind='stable')
+    new_tris = np.concatenate(parts)[order]
+    parent = parent[order]
+    return new_pos, new_nrm, new_tris, avg, first, new_hard, parent
 
 
 def smooth_normals(pos, nrm, tris):
@@ -406,8 +448,9 @@ def subdivide_mesh(raw, levels, crease_deg, max_tris, normal_only=True, fold_rat
     bones: bind-pose bone transforms [(R 3x3, t 3)] of the mesh's hierarchy (bind_pose), needed for skins: their
     vertices are stored in the space of their bone (MeshModelClass::get_deformed_vertices), so they are moved to
     model space, subdivided there and moved back into the space of the bone each new vertex follows. The engine
-    links a vertex to exactly one bone (W3dVertInfStruct), so a new vertex takes the bone of one end of its edge,
-    like the other per-vertex ids. skins=False leaves every skin as it is (reason "skin")."""
+    links a vertex to exactly one bone (W3dVertInfStruct), so only edges whose ends share a bone get a new vertex
+    (it takes that bone); edges between two bones stay as they are at every level, as in the original mesh.
+    skins=False leaves every skin as it is (reason "skin")."""
     m = read_mesh(raw)
     root = m["node"]
     nt, nv = len(m["tris"]), len(m["pos"])
@@ -480,8 +523,12 @@ def subdivide_mesh(raw, levels, crease_deg, max_tris, normal_only=True, fold_rat
         pos = np.einsum('nij,nj->ni', R[bone], pos) + T[bone]
         nrm = np.einsum('nij,nj->ni', R[bone], nrm)
     hard = lone_folds(pos, nrm, tris, crease_deg, fold_ratio)
+    orig = np.arange(nt)
     for _ in range(levels):
-        pos, nrm, tris, avg, first, hard = subdivide(pos, nrm, tris, crease_deg, avg, first, normal_only, hard)
+        ids = np.ascontiguousarray(first[-1]).view('<u2')[:, 0] if skin else None
+        pos, nrm, tris, avg, first, hard, parent = subdivide(pos, nrm, tris, crease_deg, avg, first, normal_only,
+                                                             hard, ids)
+        orig = orig[parent]
     nrm = smooth_normals(pos, nrm, tris)
     if skin:
         rec = first.pop()
@@ -489,20 +536,19 @@ def subdivide_mesh(raw, levels, crease_deg, max_tris, normal_only=True, fold_rat
         bone = rec.view('<u2')[:, 0]
         pos = np.einsum('nji,nj->ni', R[bone], pos - T[bone])
         nrm = np.einsum('nji,nj->ni', R[bone], nrm)
-    rep = 4 ** levels
     for node, arr in zip(v_avg, avg):
         node.data = (arr.astype('<f4') if node.typ == TEXCOORDS else arr.astype(np.uint8)).tobytes()
     for node, arr in zip(v_first, first):
         node.data = arr.astype('<u4').tobytes()
     for node in t_rep:
-        node.data = np.repeat(np.frombuffer(node.data, '<u4'), rep).tobytes()
+        node.data = np.frombuffer(node.data, '<u4')[orig].tobytes()
 
     p32 = pos.astype(np.float32)
     fn = _face_normals(p32.astype(np.float64), tris)
     fn /= np.maximum(np.linalg.norm(fn, axis=1, keepdims=True), 1e-30)
     tri = np.zeros(len(tris), TRI_DTYPE)
     tri['v'] = tris
-    tri['a'] = np.repeat(m["surface"], rep)
+    tri['a'] = m["surface"][orig]
     tri['n'] = fn
     tri['d'] = (fn * p32[tris[:, 0]]).sum(1)
     hdr = bytearray(next(n for n in root.kids if n.typ == HEADER3).data)
