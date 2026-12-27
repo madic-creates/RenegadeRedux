@@ -6,11 +6,13 @@
 // (vk_clouds.h Cloud_Light: the sun's colour on the lit side, the sky's on the shaded one; both the sky's at night);
 // bump_matrix[0] = the clear sky towards the sun, bump_matrix[1] = away from it (the old cloud pictures' tints).
 #define CLOUD_NOISE tex1
+#define CLOUD_BLUE normal_map		// the 64 x 64 blue noise tile (vk_clouds.h Cloud_Blue_Texels), bound for this draw only
 #include "clouds.glsl"
 
 const float CLOUD_GAP_FILL = 0.9;		// how much of the dome the clear-sky colour covers between the clouds
 const float CLOUD_STEP_FILTER = 1.0;	// share of a step's length along the view that the noise is filtered over
-const float CLOUD_JITTER = 0.2;			// per-pixel shift of the steps' start, in steps
+const float CLOUD_JITTER = 1.0;			// per-pixel shift of the steps' start, in steps (vk_clouds.h CLOUD_MARCH_JITTER)
+const float CLOUD_VEIL_BLUR = 3.5;		// mip levels the high streaks are blurred by beyond the pixel: soft bands, not thin lines
 const float CLOUD_EDGE = 0.28;			// width of the band of the field over which a cloud's edge rises to full density
 const float CLOUD_SELF_SHADE = 2.0;		// how fast the sun's light dims through the cloud above a step
 const float CLOUD_BASE_LIT = 0.3;		// how much sun a cloud's thick base gets, seen from below
@@ -54,11 +56,14 @@ vec4 Sky_Clouds(void)
 	float closed = smoothstep(0.6, 1.0, cover);
 
 	// Low clouds: a few steps through the layer, each with a look towards the sun.
-	// Each pixel's start moved by at most half a step: a full step of per-pixel jitter showed as a diagonal hatch
-	// at the cloud edges (the noise of interleaved gradient noise that the upscaler does not average away on the sky).
+	// Each pixel's start moves over a whole step, from blue noise (vk_clouds.h Cloud_March_Start), and on by the golden
+	// ratio every frame with a temporal upscaler (fall[1].w). Nine steps undersample the layer: with a fifth of a step of
+	// interleaved gradient noise each cloud edge showed nine times, stacked (horizontal streaks), and a whole step of that
+	// noise showed its diagonal hatch. Blue noise leaves a fine, even grain that the upscaler averages.
 	const int STEPS = 9;
-	float dither = fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * fall[1].w, vec2(0.06711056, 0.00583715))));
-	float start = 0.5 + (dither - 0.5) * CLOUD_JITTER;
+	float blue = (floor(texelFetch(CLOUD_BLUE, ivec2(gl_FragCoord.xy) & 63, 0).r * 255.0 + 0.5) + 0.5) / 256.0;
+	float dither = fract(blue + 0.61803399 * fall[1].w);
+	float start = dither * CLOUD_JITTER;
 	float stride = CLOUD_THICK / float(STEPS);
 	float path = min(1.0 / up, 4.0) * stride;
 	float transmit = 1.0;
@@ -116,7 +121,8 @@ vec4 Sky_Clouds(void)
 	// High streaks above them.
 	vec2 q = eye.xy + along * 1500.0 - moved * 1.6;
 	vec2 streak = vec2(0.94 * q.x + 0.34 * q.y, 0.94 * q.y - 0.34 * q.x);
-	float lod = Cloud_Lod(1500.0 * pixel / (up * up), 2600.0);
+	// Blurred beyond the pixel: their finest lines, parallel in the world, met in perspective as sharp rays (stripes).
+	float lod = Cloud_Lod(1500.0 * pixel / (up * up), 2600.0) + CLOUD_VEIL_BLUR;
 	float veil = textureLod(CLOUD_NOISE, streak / vec2(7900.0, 2600.0), lod).b * 0.65 + textureLod(CLOUD_NOISE, streak / vec2(2900.0, 1170.0) + 0.37, lod + 1.2).b * 0.35;
 	veil = smoothstep(0.52, 1.0, veil) * 0.42 * smoothstep(0.0, 0.15, cover);
 	veil = max(veil, 0.8 * gloom * smoothstep(0.4, 0.9, cover));		// an even grey behind the gaps

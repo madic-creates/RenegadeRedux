@@ -5,9 +5,38 @@
 // shade. vk_weather.cpp computes both once a frame with these functions and hands them to the shader, so what the tests
 // check is what the sky shows. Portable, no Vulkan: the tests use it.
 
+#include "vk_blue_noise.h"
+
 #include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <vector>
 
 namespace vkrhi {
+
+// Where the sky's steps through the cloud layer start within a step, per pixel (sky_clouds.glsl Cloud_Start): the blue
+// noise tile of the smoke (vk_blue_noise.h) over a whole step, moved on by the golden ratio every frame with a temporal
+// upscaler ('frame' = fall[1].w, 0 without one). The nine steps undersample the layer; with a fifth of a step of
+// interleaved gradient noise each cloud's edge showed nine times, stacked: horizontal streaks. A whole step spreads that
+// error over the steps, and blue noise makes it a fine grain without the diagonal hatch of interleaved gradient noise.
+constexpr float CLOUD_MARCH_JITTER = 1.0f;
+
+inline float Cloud_March_Start(uint8_t blue, float frame)
+{
+	const float v = (float(blue) + 0.5f) / 256.0f + 0.61803399f * frame;
+	return (v - std::floor(v)) * CLOUD_MARCH_JITTER;
+}
+
+// The tile as a 64 x 64 BGRA picture for the sky draw (the value in every channel), read with texelFetch.
+inline std::vector<uint8_t> Cloud_Blue_Texels()
+{
+	const std::vector<uint8_t> &tile = Blue_Noise_Tile();
+	std::vector<uint8_t> texels(tile.size() * 4);
+	for (size_t i = 0; i < tile.size(); ++i) {
+		texels[i * 4] = texels[i * 4 + 1] = texels[i * 4 + 2] = texels[i * 4 + 3] = tile[i];
+	}
+	return texels;
+}
 
 // The sky draws the clouds with or without ray tracing (the noise picture and the sky shader need no RT scene).
 constexpr bool Clouds_On(bool clouds_option, bool /*has_ray_query*/)

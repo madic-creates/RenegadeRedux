@@ -1217,6 +1217,7 @@ private:
 	VkPipeline WeatherPipeline = VK_NULL_HANDLE;
 	RtBuffer WeatherBuffers[FRAME_COUNT];
 	GpuImage CloudNoise;
+	GpuImage CloudBlue;		// the blue noise tile (vk_clouds.h Cloud_Blue_Texels): where each sky pixel's cloud steps start
 	std::vector<uint8_t> CloudCoarse;	// a small copy of it for GetSunThroughClouds
 	RhiWeather Weather;
 	bool CloudsOn = false, WetOn = false, WeatherValid = false;

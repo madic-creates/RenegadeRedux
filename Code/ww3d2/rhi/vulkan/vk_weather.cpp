@@ -249,6 +249,7 @@ void Device::Destroy_Weather_Pass(void)
 void Device::Destroy_Clouds(void)
 {
 	Destroy_Image_Deferred(CloudNoise);
+	Destroy_Image_Deferred(CloudBlue);
 	CloudCoarse.clear();
 	if (CloudSampler) vkDestroySampler(Dev, CloudSampler, nullptr);
 	CloudSampler = VK_NULL_HANDLE;
@@ -277,6 +278,14 @@ void Device::SetWeather(const RhiWeather &weather)
 	// Night levels: sparser, so the dark dome is not covered by a busy pattern (sky, shadows and the sun's glare alike).
 	Weather.cloud_cover = Cloud_Cover(Weather.cloud_cover, Weather.night);
 	WeatherValid = true;
+	if (CloudsOn && CloudBlue.Image == VK_NULL_HANDLE) {
+		if (!Create_Image(CloudBlue, VK_FORMAT_B8G8R8A8_UNORM, BLUE_NOISE_SIZE, BLUE_NOISE_SIZE, 1, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT)) {
+			CloudsOn = false;
+			return;
+		}
+		const std::vector<uint8_t> blue = Cloud_Blue_Texels();
+		Upload_Level(CloudBlue, 0, D3DFMT_A8R8G8B8, blue.data(), BLUE_NOISE_SIZE * 4, BLUE_NOISE_SIZE, BLUE_NOISE_SIZE);
+	}
 	if (CloudsOn && CloudNoise.Image == VK_NULL_HANDLE) {
 		unsigned levels = 1;
 		while ((NOISE >> levels) != 0) {

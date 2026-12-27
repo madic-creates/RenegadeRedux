@@ -2267,6 +2267,9 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 	if (rock) {
 		normal_info = { Get_Sampler(0), Rock_Map()->View, VK_IMAGE_LAYOUT_GENERAL };
 	}
+	if (sky_draw == 2) {
+		normal_info = { PointClamp, CloudBlue.View != VK_NULL_HANDLE ? CloudBlue.View : DummyTexture.View, VK_IMAGE_LAYOUT_GENERAL };		// (sky_clouds.glsl CLOUD_BLUE)
+	}
 	VkDescriptorImageInfo particle_depth_info = { PointClamp, particle_kind != 0 || fall != nullptr || water_depth ? ParticleDepth.View : DummyTexture.View, VK_IMAGE_LAYOUT_GENERAL };
 	VkDescriptorImageInfo shadow_map_info;
 	VkDescriptorBufferInfo shadow_state_info;

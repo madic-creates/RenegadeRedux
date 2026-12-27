@@ -2,7 +2,9 @@
 
 #include "vk_clouds.h"
 
+#include <cmath>
 #include <iostream>
+#include <vector>
 
 namespace {
 
@@ -116,6 +118,32 @@ int main()
 	Check(Weather_Pass_Draws(shadow_day, 0.0f), "shadows alone: the weather pass draws");
 	Check(Weather_Pass_Draws(0.0f, 0.5f), "wet ground alone: the weather pass draws");
 	Check(!Weather_Pass_Draws(0.0f, 0.0f), "neither: the weather pass draws nothing");
+
+	// The sky's steps through the cloud layer start at a per-pixel offset from the blue noise tile, over a whole step
+	// (sky_clouds.glsl). With a fifth of a step from interleaved gradient noise the nine steps showed as stacked copies of
+	// each cloud's edge: horizontal streaks under the clouds.
+	const std::vector<uint8_t> blue = Cloud_Blue_Texels();
+	Check(blue.size() == size_t(BLUE_NOISE_SIZE) * BLUE_NOISE_SIZE * 4, "blue noise picture: 64 x 64 BGRA");
+	bool same = true;
+	for (size_t i = 0; i < blue.size(); i += 4) {
+		same = same && blue[i] == Blue_Noise_Tile()[i / 4] && blue[i + 1] == blue[i] && blue[i + 2] == blue[i] && blue[i + 3] == blue[i];
+	}
+	Check(same, "blue noise picture: the smoke's tile in every channel");
+	float lowest = 1.0f, highest = 0.0f;
+	for (size_t i = 0; i < blue.size(); i += 4) {
+		const float start = Cloud_March_Start(blue[i], 0.0f);
+		lowest = std::min(lowest, start);
+		highest = std::max(highest, start);
+	}
+	Check(lowest < 0.01f && highest > 0.99f, "march start: spread over the whole step");
+	Check(CLOUD_MARCH_JITTER == 1.0f, "march start: a whole step of jitter");
+	bool in_step = true;
+	for (int frame = 0; frame < 64; ++frame) {
+		const float start = Cloud_March_Start(200, float(frame));
+		in_step = in_step && start >= 0.0f && start < 1.0f;
+	}
+	Check(in_step, "march start: within the step on every frame");
+	Check(std::fabs(Cloud_March_Start(200, 1.0f) - Cloud_March_Start(200, 0.0f)) > 0.3f, "march start: moves on every frame (temporal upscaler)");
 
 	if (Failures == 0) {
 		std::cout << "All clouds tests passed\n";
