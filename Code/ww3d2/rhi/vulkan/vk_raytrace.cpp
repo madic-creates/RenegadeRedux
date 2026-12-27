@@ -722,6 +722,7 @@ void Device::Destroy_Rt_Resources(void)
 	}
 	RtBlases.clear();
 	RtSkinKeys.clear();
+	RtSkinCandidateKeys.Clear();
 	for (RtFrameData &frame : RtFrames) {
 		if (frame.Tlas) vkDestroyAccelerationStructureKHR(Dev, frame.Tlas, nullptr);
 		frame.Tlas = VK_NULL_HANDLE;
@@ -900,7 +901,7 @@ bool Device::Rt_Record_Draw(D3DPRIMITIVETYPE type, INT base_vertex, UINT min_ind
 	// What stays is named by its contents, not by where it lies in the buffers (vk_geometry.cpp). A skin by its index
 	// range: every skinned mesh instance has its own in its container's index buffer, while its place in the dynamic
 	// vertex buffer moves with what else is visible.
-	const bool skin = transient && RtSkinRefit;
+	bool skin = transient && RtSkinRefit;
 	uint64_t skin_key = 0;
 	if (skin) {
 		skin_key = Mix(0x5C1, uint64_t(uintptr_t(&Indices->Storage)));
@@ -909,16 +910,26 @@ bool Device::Rt_Record_Draw(D3DPRIMITIVETYPE type, INT base_vertex, UINT min_ind
 		skin_key = Mix(skin_key, (uint64_t(num_vertices) << 32) | min_index);
 		skin_key = Mix(skin_key, StreamStride);
 	}
-	const uint64_t shape_key = skin ? skin_key : transient ? base_key : Geometry_Key(vertex_begin, num_vertices, min_index, start_index, index_count);
-	uint64_t key = Mix(shape_key, (uint64_t(has_normal ? normal_offset : 0xFFFF) << 32) | (uint64_t(has_uv ? uv_offset : 0xFFFF) << 16) | (has_color ? color_offset : 0xFFFF));
-	if (transient) {
-		key = Mix(key, 0xD1);
-	}
-	if (alpha) {
-		key = Mix(key, 0xA1);
-	}
+	const uint64_t attribute_bits = (uint64_t(has_normal ? normal_offset : 0xFFFF) << 32) | (uint64_t(has_uv ? uv_offset : 0xFFFF) << 16) | (has_color ? color_offset : 0xFFFF);
+	const auto key_of = [&](uint64_t shape_key) {
+		uint64_t k = Mix(shape_key, attribute_bits);
+		if (transient) {
+			k = Mix(k, 0xD1);
+		}
+		if (alpha) {
+			k = Mix(k, 0xA1);
+		}
+		return k;
+	};
+	uint64_t key = key_of(skin ? skin_key : transient ? base_key : Geometry_Key(vertex_begin, num_vertices, min_index, start_index, index_count));
 
 	auto found = RtBlases.find(key);
+	if (skin && found == RtBlases.end() && !RtSkinCandidateKeys.Seen(key)) {
+		// Not drawn with this key last frame: built for this frame only, kept once the key comes back (vk_rt_skin_refit.h).
+		skin = false;
+		key = key_of(base_key);
+		found = RtBlases.find(key);
+	}
 	// A built skin's first draw this frame: its new pose (positions, normals) for the refit at the end of the pass.
 	bool skin_pose = found != RtBlases.end() && found->second.Skin && found->second.LastFrame != RtFrameCounter;
 	if (skin_pose && found->second.As == VK_NULL_HANDLE) {
@@ -1192,6 +1203,7 @@ bool Device::Rt_Record_Draw(D3DPRIMITIVETYPE type, INT base_vertex, UINT min_ind
 void Device::Rt_Begin_Frame(void)
 {
 	++RtFrameCounter;
+	RtSkinCandidateKeys.End_Frame();
 	RtFrameSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - RtClockStart).count();
 	RtFrameInstances.clear();
 	RtInstanceKeys.clear();

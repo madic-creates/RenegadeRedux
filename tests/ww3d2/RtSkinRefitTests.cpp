@@ -65,6 +65,31 @@ int main()
 	Check("grows to the cap", Rt_Blas_Scratch_Pool_Size(0, 12 * MB, 16 * MB) == 16 * MB);
 	Check("over the cap", Rt_Blas_Scratch_Pool_Size(4 * MB, 17 * MB, 16 * MB) == 0);
 
+	// Candidates: a dynamic draw is kept and refitted only once its key was drawn in the frame before too. Keys that
+	// change every frame (a relocked dynamic index buffer, a particle group whose count changes) never become kept skins.
+	{
+		RtSkinCandidates candidates;
+		Check("first sighting is no skin", !candidates.Seen(1));
+		Check("same frame again is no skin", !candidates.Seen(1));
+		candidates.End_Frame();
+		Check("drawn last frame becomes a skin", candidates.Seen(1));
+		candidates.End_Frame();
+		Check("still drawn: still a skin", candidates.Seen(1));
+		candidates.End_Frame();
+		candidates.End_Frame();		// a frame without it
+		Check("gap: a candidate again", !candidates.Seen(1));
+		// A key that changes every frame never qualifies.
+		int skins = 0;
+		for (uint64_t frame = 10; frame < 110; ++frame) {
+			skins += candidates.Seen(frame * 1000) ? 1 : 0;
+			candidates.End_Frame();
+		}
+		Check("changing keys never become skins", skins == 0);
+		Check("only last frame's keys are kept", candidates.Tracked() == 1);
+		candidates.Clear();
+		Check("cleared", candidates.Tracked() == 0 && !candidates.Seen(109000));
+	}
+
 	if (Failures == 0) {
 		std::cout << "RtSkinRefitTests: all passed\n";
 	}

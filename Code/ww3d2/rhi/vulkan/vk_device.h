@@ -31,6 +31,7 @@
 #include "vk_background_job.h"
 #include "vk_rt_defaults.h"
 #include "vk_filmic.h"
+#include "vk_rt_skin_refit.h"
 
 #include <chrono>
 #include <atomic>
@@ -1354,6 +1355,7 @@ private:
 	void Rt_Build_Light_Grid(void);
 	std::vector<uint64_t> RtTransientKeys;
 	std::unordered_set<uint64_t> RtSkinKeys;		// RtBlases entries with Skin set
+	vkrhi::RtSkinCandidates RtSkinCandidateKeys;	// dynamic draws' skin keys of this and last frame (vk_rt_skin_refit.h)
 	// The surface each pixel shows and the tiles with work for each pass (vk_surface.cpp, rt_surface.comp)
 	enum RtTileList { RT_TILES_LIGHT, RT_TILES_GI, RT_TILES_REFLECT, RT_TILES_WATER, RT_TILES_SMOKE, RT_TILE_LISTS };	// rt_tiles.glsl
 	GpuImage RtSurface;				// render res, RGBA32UI

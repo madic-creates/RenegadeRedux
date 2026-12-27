@@ -31,6 +31,7 @@
 #pragma once
 
 #include <cstdint>
+#include <unordered_set>
 
 namespace vkrhi {
 
@@ -67,5 +68,37 @@ inline uint64_t Rt_Blas_Scratch_Pool_Size(uint64_t size, uint64_t needed, uint64
 	}
 	return grown < cap ? grown : cap;
 }
+
+// Which dynamic draws become kept, refitted skins. A kept skin costs two BLASes with their storage and inputs, made
+// once and refitted every frame, which pays only when the same key comes back next frame. Draws with a dynamic vertex
+// buffer whose key changes every frame (a relocked dynamic index buffer, a particle group whose count changes) would
+// make two new BLASes each frame that nobody refits, kept until the eviction (M01 after the intro: about 300 such draws,
+// 9000 kept BLASes, 360 ms of BLAS work per frame). So a key becomes a skin only when it was drawn last frame as well;
+// until then the draw is built for this frame only, as every dynamic draw was before the refit.
+class RtSkinCandidates
+{
+public:
+	// Notes the key for the next frame; true when it was drawn last frame too.
+	bool Seen(uint64_t key)
+	{
+		Now.insert(key);
+		return Last.count(key) != 0;
+	}
+	// Once per frame, before its draws: this frame's keys become last frame's.
+	void End_Frame()
+	{
+		Last.swap(Now);
+		Now.clear();
+	}
+	void Clear()
+	{
+		Last.clear();
+		Now.clear();
+	}
+	size_t Tracked() const { return Last.size() + Now.size(); }
+
+private:
+	std::unordered_set<uint64_t> Last, Now;
+};
 
 } // namespace vkrhi

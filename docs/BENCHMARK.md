@@ -1195,6 +1195,19 @@ Do refitted skin BLASes (docs/RHI_DESIGN.md "Skin BLAS refit") make the ray pass
 - The periodic rebuild itself costs about 0.055 ms of GPU "scene" per frame at 64 soldiers (0.220-0.228 vs 0.163-0.167 ms); CPU BLAS work 0.13-0.16 vs 0.12 ms. Refits per frame: about 196 of 202 skins with the rebuild, all of them without.
 - Limits: the harness animations loop, so a pose comes back within at most 6 s and the slide stays within 3 m; poses that never come back (death animations, a character lying for good) and long runs across the map are not covered. The skins' share of the ray passes is small (a few hundredths of a ms), so only a loosening worth more than about 0.005 ms would show. One GPU (RTX 5060 Ti), one character model; AMD/Intel not measured.
 
+## M01 after the intro: dynamic draws as skins (2026-12-27)
+
+User report: M01 runs at about 3 fps as soon as the player gets control (the intro is smooth), since main 5dada215. Reproduced with the user's savegame right after the intro (`--env OPENW3D_CAPTURE_SAVE=savegame19.sav`, "Start - Nach Intro", `--map M01.mix`), and with the campaign start (`OPENW3D_CAPTURE_CAMPAIGN=1`, 180 s: smooth for the intro, 200 ms frames from about 70 s on). The plain `--map M01.mix` bench at the spawn point does not show it. Bisected with deployed branch exes (fine up to td-c3740f, slow from td-294fb5), then `OPENW3D_RT_SKIN_REFIT=0` on the slow build: the skin BLAS refit. `OPENW3D_RT_LOG=1`: about 300 dynamic draws per frame got new keys every frame, only 11 refits, 9106 BLASes cached, CPU BLAS work 360 ms per frame. Fix: a dynamic draw becomes a kept skin only when its key was drawn last frame too (docs/RHI_DESIGN.md "Skin BLAS refit"). Cross build, own INI, `rrtest.py bench`, savegame19:
+
+| Run | Frames | Frame avg | p50 | p99 | CPU BLAS work | BLASes cached |
+|---|---:|---:|---:|---:|---:|---:|
+| 5dada215 (`renegade_xwin.exe`), 30 s | 22 counted | 200 ms (every frame) | 200 | 200 | 360 ms | 9106 |
+| 5dada215, `OPENW3D_RT_SKIN_REFIT=0`, 20 s | 2744 | 7.28 ms | 7.20 | 9.80 | - | - |
+| fix, 30 s | 4217 | 7.02 ms | 7.00 | 7.70 | 0.76 ms | 119 |
+
+- The 64-soldier crowd (setup of "RT scene with a crowd of skinned characters", DLSS 67 %, `--rt-shadows on`) on the fix: 187 of 192 skins refitted per frame, CPU BLAS work 0.126 ms, frame 6.89 ms: the refit's gain stays.
+- Runs `td-8fc690_*` under `build/rrtest/`.
+
 ## Smooth silhouettes in a crowd: weld rebuilds (2026-12-27)
 
 With smooth silhouettes on, `Get_Welded_Normals` (vk_draw.cpp) rebuilt the welded normals of the **whole** shared dynamic vertex buffer (5000 vertices) after every lock of it, and every skin category's lock bumps the buffer's version. Measured with the new `welds` columns of the `perf:` line (rebuilds per frame, vertices welded per frame, their CPU ms; `rrtest.py bench` stores them as `welds_per_frame`, `weld_vertices_per_frame`, `weld_ms`). Same crowd as "RT scene with a crowd of skinned characters" (`OPENW3D_CAPTURE_SOLDIERS=n`, `OPENW3D_CAPTURE_SOLDIERS_AT="56 -36 128"`, views file `crowd 64 -46 3.5 54 -33 1.0`), cross build, `bench --seconds 40`, own INI plus `--upscaler dlss --render-scale 0.67 --smooth-silhouettes on`. Before = main plus only the counters (`td-9f56cb_before_n<n>`), after = range weld plus kept grouping (`td-9f56cb_after2_n<n>`; `td-9f56cb_after_n<n>` is the range weld alone).
