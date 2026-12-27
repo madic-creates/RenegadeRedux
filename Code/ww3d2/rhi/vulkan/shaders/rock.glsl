@@ -9,6 +9,7 @@
 // ffp_disp.tese, vk_displace.h): the parallax gives way to it there.
 
 float rock_parallax = 1.0;		// share of the parallax march (Rock_Surface)
+const float PARALLAX_GIVE_WAY = 0.0;	// share of the march displaced geometry takes over (tried 1 and 0.5: worse, see Rock_Surface)
 
 const float ROCK_TILE = 11.0;			// metres
 const float ROCK_TEXELS = 2048.0;
@@ -188,10 +189,11 @@ Rock Rock_Surface(vec2 uv)
 	int second = first == 0 ? (weight.y >= weight.z ? 1 : 2) : first == 1 ? (weight.x >= weight.z ? 0 : 2) : (weight.x >= weight.y ? 0 : 1);
 	float share = weight[second] / max(weight[first] + weight[second], 1e-6);
 	float near = cover ? 0.0 : 1.0 - smoothstep(14.0, 30.0, distance);
-	// Displaced geometry (fall[1].w, vk_displace.h Displace_Fade): the relief is really there, so no march into it, and its
-	// slope only partly on top of the displaced triangles' own.
+	// Displaced geometry (fall[1].w, vk_displace.h Displace_Fade): the parallax and the relief's slope stay as they are. The
+	// displaced triangles are much coarser than the cracks; taking the march out (tried: none, half; also half the slope)
+	// lost the cracks and made the rock look smoother than without displacement (captures ~/renegade-captures/td-f9ded7/displace/).
 	float displaced = fall[1].w > 0.0 ? 1.0 - smoothstep(fall[1].w * 0.55, fall[1].w * 0.9, distance) : 0.0;
-	rock_parallax = 1.0 - displaced;
+	rock_parallax = 1.0 - PARALLAX_GIVE_WAY * displaced;
 	float top = log2(float(max(textureSize(tex0, 0).x, textureSize(tex0, 0).y)));
 	vec3 to_sun = particle_sun.w > 0.5 ? particle_sun.xyz : vec3(0.0, 0.0, 1.0);
 
@@ -283,7 +285,7 @@ Rock Rock_Surface(vec2 uv)
 	color *= 1.0 + (broad - 0.5) * 0.18 * bare;
 	float hollow = recess > 0.0 ? 1.0 / (1.0 + recess * 4.0 * bare) : 1.0 - recess * 0.30 * bare;
 	color *= hollow;
-	slope = (slope * mix(0.2, 1.0, bare) * (1.0 - 0.5 * displaced) + painted) * (1.0 - soil);
+	slope = (slope * mix(0.2, 1.0, bare) + painted) * (1.0 - soil);
 	rock.normal = normalize(n - (slope - n * dot(n, slope)));
 	// Dust, or snow, on what faces up.
 	float ledge = smoothstep(0.35, 0.8, rock.normal.z - max(n.z, 0.0) * 0.6) * (1.0 - green);
