@@ -1175,3 +1175,21 @@ VRAM of the RT render targets from the new `RT targets` log line (VMA allocation
 - **Freed on a toggle in game** (`rrtest.py live-check`, Islands, the INI's DLSS 67 %, 2293x960): GI 1 -> 0 309.4 -> 237.7 MB (indirect 53.8 and its history 17.9), relighting 1 -> 0 309.4 -> 237.7 MB (relight 53.8 and its history 17.9). At 3440x1440 native each of the two frees 120.9 MB (more than the 50 MB the issue's close rule asks for). The toggled picture matches a fresh start in both, Vulkan validation 0 errors. `live-check RayTracedGI 0 --from 1 --repeat 6`: the log alternates 309.4 / 237.7 MB, no leak.
 - Image check: `capture-set --only field effects` before vs after: all 17 views bit-identical (max diff 0, noise reference before vs before2); the smoke's half-resolution march forced with `OPENW3D_SMOKE_HALF_COVERAGE=0.001` (log: "half resolution"): 8 views bit-identical; GI and relighting off: 8 views bit-identical. Captures and reports in `~/renegade-captures/td-1a0ba1/`.
 - Frame time not measured: on the 16 GB reference card the targets never run out of memory, so the gain is bytes, not fps (the fog march writes the same texels as before).
+
+## RT scene keep window (2026-12-27)
+
+Do static BLASes churn when the player looks around at high frame rates? Cross build, `rrtest.py bench` 60 s on `C&C_Islands.mix`, the player's own INI plus `--upscaler none --render-scale 1 --rt-shadows on` (3440x1440 native), `OPENW3D_RT_LOG=1`. The camera looks around from the shore (`tests/render/rt_keep_turn.views`, 4 directions, `OPENW3D_CAPTURE_PLAY_TURN=3`: each direction 3 s, then 9 s out of view). "Old" is the same build with `OPENW3D_RT_KEEP_SECONDS=0` (600 frames as before), "new" the 15 s default. Uncapped ran at about 94 fps here (GPU-bound with all RT passes), so the 600 frames were about 6.4 s; at 144 or 240 fps the old window is shorter and the churn larger. Counts from the `RT keep` log line at the end of the run (since the RT start, level load included).
+
+| run | fps | static BLAS evicted | rebuilt after eviction | per minute | prelit instances kept | resident static BLAS | frame avg / p99 / max ms | RT GPU avg ms | RT GPU of build frames avg / max ms |
+|---|---:|---:|---:|---:|---:|---:|---|---:|---|
+| old, uncapped | 94 | 789 | 568 | ~620 | 112 | 138 (1.1 MB) | 10.68 / 11.50 / 76.8 | 7.23 | 7.10 / 7.25 |
+| old, 60 fps cap | 60 | 27 | 0 | 0 | 141 | 293 (1.7 MB) | 16.72 / 16.70 / 62.2 | 7.38 | none after load |
+| new, uncapped | 94 | 202 | 0 | 0 | 141 | 291 (1.5 MB) | 10.66 / 11.40 / 57.0 | 7.22 | 7.56 / 7.63 |
+| new, 60 fps cap | 60 | 119 | 0 | 0 | 141 | 291 (1.5 MB) | 16.73 / 16.70 / 74.5 | 7.35 | 7.57 / 7.66 |
+
+- **Churn:** with the old window the uncapped run freed what was out of view for 9 s and rebuilt it on every turn back: 568 rebuilds of the same geometry in under a minute. At 60 fps the 600 frames were 10 s, longer than the 9 s out of view, so nothing was rebuilt: the frame rate alone decided. With the time window neither run rebuilt anything (the evictions left are level-load geometry not drawn again).
+- **Missing casters:** the old uncapped run ended with 112 prelit instances in the TLAS against 141 in the other three runs: 29 level pieces behind the camera (shadow and occlusion casters) had left the scene. No capture pair was taken; the instance counts are the evidence.
+- **Cost of a rebuild frame:** small on Islands. The rebuilt meshes are small (the whole static set is 1.5 MB of BLAS and attributes), and the frames that built static BLASes had RT GPU times within 0.4 ms of the average. Frame time average and p99 equal within noise; the max is a single load hitch in every run and is noise. Bigger maps with large prelit meshes were not measured.
+- **Memory:** keeping the off-screen geometry costs 0.4 MB of BLAS here (1.1 -> 1.5 MB resident); the 15 s window drops to 2.5 s while a device-local heap runs at 90 % of its VMA budget (did not happen: 1558 of 14620 MB).
+- Close rule of the issue (< 1 rebuild of the same BLAS per minute uncapped): met with the new window, 0 rebuilds.
+- Not measured: a real 144/240 Hz setup (uncapped here is 94 fps), other maps, a memory pressure case. Runs in `build/rrtest/td-7ebbe1_{old,new}_{unc,60}/` of the main checkout.

@@ -378,13 +378,13 @@ consumes them, both as the vendor-neutral fallback and to validate the inputs.
     Trees had the same fault (`Tree_Draw`). `OPENW3D_RT_DUMP_FRAME=n` lists the instances of a frame with their boxes.
     Environment-map passes are still matched to their surface by buffer and range (`ReflectKey`).
     Static level geometry draws the same ranges every frame, so after loading nothing is rebuilt.
-    Entries unused for 600 frames are freed.
+    Entries unused for a while are freed (15 s since 2026-12-27, "RT scene keep window by seconds"; 600 frames before).
   - The TLAS is rebuilt every frame from that frame's instances (deduplicated, since multi-pass
     materials draw a mesh several times).
   - Builds and the TLAS run when the world pass ends (`Rt_End_World`), before the upscaler.
   - Dynamic vertex buffers (CPU-skinned characters) get a BLAS built for the frame that drew them
     (`PREFER_FAST_BUILD`), freed after it.
-  - Prelit and level instances stay in the TLAS for 600 frames after they were last drawn, so level
+  - Prelit and level instances stay in the TLAS for a while (15 s, 600 frames before 2026-12-27) after they were last drawn, so level
     geometry outside the view (the roof overhead) still blocks the sun.
   - Draws made with another camera than the world camera (the first-person weapon) are left out.
   - Instances carry the surface's lighting class (`SetDrawLighting`, from the mesh's `PRELIT_MASK`):
@@ -2137,3 +2137,16 @@ The RT passes keep their images (RGBA16F, 8 B per pixel, at render resolution; R
 - `OPENW3D_RT_TARGETS_KEEP=1` restores the old behaviour (full-size RtFogHalf, nothing freed early, relight light images also for the detail pass) for comparisons.
 - **Result** (BENCHMARK.md "RT render targets"): all RT on at 3440x1440 native 604.7 -> 574.5 MB; GI and relighting off 483.8 -> 332.6 MB; images bit-identical; switching GI or relighting off in game frees 71.7 MB at 2293x960 (DLSS 67 %), no growth over repeated toggles, validation clean.
 - **Not checked:** a real 4K output (the numbers for 4K are scaled from the 3440x1440 allocations); AMD/Intel allocation padding.
+
+## RT scene keep window by seconds (2026-12-27)
+
+Prelit and level instances stayed in the TLAS for `RT_PERSIST_FRAMES` = 600 frames after their last draw, and static BLASes nobody used were freed after `RT_EVICT_FRAMES` = 600 frames. 600 frames are 2.5 s at 240 fps and 20 s at 30 fps, so high frame rates lost casters behind the camera (their shadows popped when turning round) and rebuilt their BLASes after every look around, while low frame rates kept stale geometry long.
+
+- **Change:** both windows are seconds of a steady clock (`RtFrameSeconds`, taken in `Rt_Begin_Frame`; `LastSeconds` next to `LastFrame` on `RtBlas` and `RtPersistentInstance`). Policy in `vk_rt_residency.h` (test `ww3d2_rt_residency_tests`): `RT_KEEP_SECONDS` = 15 s for both; a BLAS kept alive by a persistent instance takes that instance's last draw, as before. Refitted skins keep their 30-frame window (`RT_SKIN_EVICT_FRAMES`), per-frame skin BLASes stay per frame.
+- **Memory bound:** every 64 frames (the eviction sweep) `vmaGetHeapBudgets` is read; while any device-local heap is at 90 % of its budget or more, the window is 2.5 s (what 240 fps had), so the kept geometry gives memory back. A change is logged (`RT keep: memory pressure ...` / `pressure gone`).
+- **Log:** every 30 s (10 s with `OPENW3D_RT_LOG`) a line `RT keep: frame, window, N static BLAS resident (MB, AS storage plus hit attributes), prelit instances kept, static BLAS evicted, of them rebuilt (since start), VRAM usage of budget; RT GPU time of the frames that built static BLASes (average, max)`. A rebuild is a static BLAS key freed by the window and drawn again (`RtEvictedKeys`, cleared at the RT shutdown and past 100000 keys).
+- **Switch:** `OPENW3D_RT_KEEP_SECONDS=s` sets the window; `0` restores the 600-frame windows (A/B runs).
+- **Bench aid:** `OPENW3D_CAPTURE_PLAY_TURN=s` (`rendercapture.cpp`, with `--capture-play` and `--capture-views`) moves the play camera to the next view every s seconds of wall time, a look around for the same seconds at any frame rate.
+- **Result** (`docs/BENCHMARK.md`, "RT scene keep window"): Islands look-around at 94 fps uncapped, 9 s out of view per direction: 568 rebuilds in a minute with the 600 frames, 0 with 15 s; 29 prelit casters behind the camera were missing from the TLAS with the old window. 0 rebuilds at a 60 fps cap either way. 0.4 MB more BLAS kept. The rebuild frames' GPU cost was small on Islands.
+- **Risk:** a prelit or level object that moves (keyed by its transform) leaves its old placements in the TLAS for the window, now 15 s at any frame rate (before 600 frames: shorter above 40 fps, longer below). The shadow maps' kept casters detect movers (8 frames of new placements); the RT scene does not yet.
+- **Not changed:** the shadow maps' kept casters (`SHADOW_PERSIST_FRAMES`) and the kept tree crowns (`TREE_KEEP_FRAMES`) still count frames (follow-up td-db5564); the geometry name cache (`GEOMETRY_KEEP_FRAMES`) only costs a rehash on a miss.

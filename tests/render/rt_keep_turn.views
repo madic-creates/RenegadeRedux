@@ -1,0 +1,5 @@
+# RT keep window bench (docs/BENCHMARK.md "RT scene keep window"): look around from the Islands shore, 4 directions, with OPENW3D_CAPTURE_PLAY_TURN=3
+north 20 -150 3 20 -60 2
+east 20 -150 3 110 -150 2
+south 20 -150 3 20 -240 2
+west 20 -150 3 -70 -150 2
