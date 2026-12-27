@@ -653,7 +653,7 @@ bool Device::Grass_Plant(GrassPatch &patch, const GrassDraw &draw, const std::ve
 				continue;
 			}
 			GrassTuft tuft = {};
-			float color[3] = {};
+			float color[3] = {};		// B, G, R as the D3DCOLOR lies in memory, packed back as is: the attribute is B8G8R8A8
 			for (int k = 0; k < 3; ++k) {
 				for (int c = 0; c < 3; ++c) {
 					tuft.position[c] += b[k] * p[k * 3 + c];
@@ -834,6 +834,7 @@ void Device::Tib_Add_Piece(const GrassDraw &draw, const std::vector<const GrassD
 				triangle.Weight[k] *= 1.0f - alpha_of(*layer, t, k);
 			}
 			for (int c = 0; c < 3; ++c) {
+				// B, G, R as the D3DCOLOR lies in memory: only packed back into a tuft's B8G8R8A8 colour, never read as R, G, B
 				triangle.Color[k * 3 + c] = draw.ColorOffset != 0 ? float(vertex_of[k][draw.ColorOffset + c]) : 140.0f;
 				piece.Lo[c] = std::min(piece.Lo[c], p[k * 3 + c]);
 				piece.Hi[c] = std::max(piece.Hi[c], p[k * 3 + c]);
