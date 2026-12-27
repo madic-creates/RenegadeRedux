@@ -412,7 +412,8 @@ void Device::SetMotionObject(const void *key, const D3DMATRIX *transform)
 	if (largest > 1e-6f) {
 		MotionDelta = delta;
 		MotionMoving = true;
-		if (getenv("OPENW3D_MOTION_LOG") != nullptr && MotionLogged < 400) {
+		static const bool motion_log = getenv("OPENW3D_MOTION_LOG") != nullptr;		// (per moving draw: getenv is slow under Proton)
+		if (motion_log && MotionLogged < 400) {
 			++MotionLogged;
 			Log("motion: frame %u key %p translation (%.4f %.4f %.4f) -> (%.4f %.4f %.4f)%c", MotionFrame, key,
 				state.Previous._41, state.Previous._42, state.Previous._43, state.Current._41, state.Current._42, state.Current._43, 10);

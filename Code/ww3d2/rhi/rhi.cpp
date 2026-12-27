@@ -17,6 +17,7 @@
 */
 
 #include "rhi.h"
+#include "rhi_env_once.h"
 
 #include <cstdlib>
 #include <cstring>
@@ -26,6 +27,19 @@ namespace {
 float RenderScale = 1.0f;
 bool Dlaa = false;
 RhiUpscaler Upscaler = RhiUpscaler::NONE;
+
+// OPENW3D_UPSCALER and OPENW3D_RENDER_SCALE, read once: Temporal_Active asks for the upscaler several times per draw.
+const char *Env_Upscaler(void)
+{
+	static const RhiEnvOnce env("OPENW3D_UPSCALER");
+	return env.Get();
+}
+
+const char *Env_Render_Scale(void)
+{
+	static const RhiEnvOnce env("OPENW3D_RENDER_SCALE");
+	return env.Get();
+}
 
 }
 
@@ -46,7 +60,7 @@ bool Rhi_Is_Dlaa_Name(const char *name)
 
 bool Rhi_Get_Dlaa(void)
 {
-	return Dlaa || Rhi_Is_Dlaa_Name(getenv("OPENW3D_UPSCALER"));
+	return Dlaa || Rhi_Is_Dlaa_Name(Env_Upscaler());
 }
 
 float Rhi_Get_Render_Scale(void)
@@ -54,7 +68,7 @@ float Rhi_Get_Render_Scale(void)
 	if (Rhi_Get_Dlaa()) {
 		return 1.0f;	// DLSS at full resolution runs as DLAA
 	}
-	const char *env = getenv("OPENW3D_RENDER_SCALE");
+	const char *env = Env_Render_Scale();
 	if (env != nullptr && env[0] != 0) {
 		const float scale = float(atof(env));
 		if (scale > 0.0f) {
@@ -135,7 +149,7 @@ void Rhi_Set_Upscaler(RhiUpscaler upscaler)
 RhiUpscaler Rhi_Get_Upscaler(void)
 {
 	RhiUpscaler upscaler;
-	if (Rhi_Parse_Upscaler(getenv("OPENW3D_UPSCALER"), upscaler)) {
+	if (Rhi_Parse_Upscaler(Env_Upscaler(), upscaler)) {
 		return upscaler;
 	}
 	return Upscaler;
