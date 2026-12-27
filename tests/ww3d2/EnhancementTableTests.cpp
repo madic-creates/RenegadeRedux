@@ -47,7 +47,7 @@ int main()
 	// Existing rows keep their INI keys and flags; defaults as decided (HDR on since 2026-12-25).
 	Check_Row(RhiEnhancement::BUMP_MAPS, "BumpMaps", "--bump-maps", false);
 	Check_Row(RhiEnhancement::SMOOTH_SILHOUETTES, "SmoothSilhouettes", "--smooth-silhouettes", false);
-	Check_Row(RhiEnhancement::SOFT_PARTICLES, "SoftParticles", "--soft-particles", false);
+	Check_Row(RhiEnhancement::SOFT_PARTICLES, "SoftParticles", "--soft-particles", true);	// on by default since 2026-12-27 (VU-17 lit smoke without RT needs it; RT: depth fade, RT particle light)
 	Check_Row(RhiEnhancement::VOLUMETRIC_FOG, "VolumetricFog", "--volumetric-fog", false);
 	Check_Row(RhiEnhancement::DYNAMIC_LIGHTS, "DynamicLights", "--dynamic-lights", true);	// on by default since 2026-12-26 (VU-13, ray tracing only)
 	Check_Row(RhiEnhancement::HDR, "HDR", "--hdr", true);	// on by default since 2026-12-25 (internal HDR rendering)
