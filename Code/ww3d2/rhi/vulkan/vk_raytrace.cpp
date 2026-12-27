@@ -93,8 +93,6 @@ const uint32_t RT_SURFACE_METAL = 1, RT_SURFACE_POLISHED = 2, RT_SURFACE_GLASS =
 // per-draw copies of skinned meshes in Rt_Record_Draw, builds = step 1 of Rt_End_World (buffers, AS objects, recording)
 // plus freeing the slot's old AS objects at its start.
 const bool RtLogCpu = getenv("OPENW3D_RT_LOG") != nullptr;
-// How long prelit instances and unused static BLASes are kept: seconds, OPENW3D_RT_KEEP_SECONDS (vk_rt_residency.h).
-const RtKeepPolicy RtKeep = Rt_Keep_Policy(getenv("OPENW3D_RT_KEEP_SECONDS"));
 const std::chrono::steady_clock::time_point RtClockStart = std::chrono::steady_clock::now();
 double RtCpuCopyMs = 0.0;
 double RtCpuBuildMs = 0.0;

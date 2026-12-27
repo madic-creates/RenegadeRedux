@@ -21,7 +21,8 @@
 /*
 ** How long the RT scene keeps what the camera stopped drawing (vk_raytrace.cpp): prelit and level instances stay in the
 ** TLAS after their last draw (a roof overhead, a building behind the player still cast shadows), and static BLASes nobody
-** used are freed after a while.
+** used are freed after a while. The kept sun shadow map casters (vk_shadowmap.cpp), the kept tree crowns (vk_trees.cpp)
+** and the geometry name cache (vk_geometry.cpp) use the same window (Device::Keep_Expired).
 **
 ** Both windows are in seconds, not frames: 600 frames were 2.5 s at 240 fps and 20 s at 30 fps, so high frame rates lost
 ** off-screen casters (shadow pop when turning round) and rebuilt their BLASes after every look around. While the heap that

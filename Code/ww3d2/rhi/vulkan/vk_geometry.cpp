@@ -35,8 +35,6 @@ namespace vkrhi {
 
 namespace {
 
-const uint32_t GEOMETRY_KEEP_FRAMES = 600;
-
 uint64_t Mix(uint64_t h, uint64_t v)
 {
 	h ^= v + 0x9E3779B97F4A7C15ull + (h << 6) + (h >> 2);
@@ -58,6 +56,7 @@ uint64_t Device::Geometry_Key(size_t vertex_begin, UINT num_vertices, UINT min_i
 	}
 	GeometryName &name = GeometryNames[place];
 	name.LastFrame = RtFrameCounter;
+	name.LastSeconds = RtFrameSeconds;
 	if (name.Key != 0) {
 		return name.Key;
 	}
@@ -94,7 +93,7 @@ uint64_t Device::Geometry_Key(size_t vertex_begin, UINT num_vertices, UINT min_i
 void Device::Forget_Old_Geometry(void)
 {
 	for (auto it = GeometryNames.begin(); it != GeometryNames.end();) {
-		it = RtFrameCounter - it->second.LastFrame > GEOMETRY_KEEP_FRAMES ? GeometryNames.erase(it) : std::next(it);
+		it = Keep_Expired(RtFrameCounter, it->second.LastFrame, it->second.LastSeconds) ? GeometryNames.erase(it) : std::next(it);
 	}
 }
 

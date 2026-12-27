@@ -59,8 +59,8 @@ constexpr VkFormat SHADOW_FORMAT = VK_FORMAT_D16_UNORM;
 constexpr float SHADOW_BIAS_CONSTANT = 2.0f;
 constexpr float SHADOW_BIAS_SLOPE = 2.0f;
 constexpr float SHADOW_NORMAL_OFFSET_TEXELS = 1.5f;
-// Kept static casters: frames after the last draw (as RT_PERSIST_FRAMES), and a memory cap for their buffers.
-constexpr uint64_t SHADOW_PERSIST_FRAMES = 600;
+// Kept static casters: a memory cap for their buffers. They stay for the keep window after their last draw, in seconds as
+// the RT scene's (Keep_Expired, vk_rt_residency.h).
 constexpr uint64_t SHADOW_STATIC_BYTES_MAX = 256ull * 1024 * 1024;
 constexpr int SHADOW_MOVING_RUN = 8;		// new placements on this many frames in a row: it moves
 
@@ -214,7 +214,7 @@ void Device::Shadow_Clear_Static(bool deferred)
 }
 
 // An opaque static caster: its geometry (once, by content, Geometry_Key) and its placement are kept and drawn every frame
-// until SHADOW_PERSIST_FRAMES pass without it. Returns false when it could not be kept (then it is drawn from the ring).
+// until the keep window (Keep_Expired) passes without it. Returns false when it could not be kept (then it is drawn from the ring).
 bool Device::Shadow_Keep_Static(size_t vertex_begin, UINT num_vertices, UINT min_index, UINT start_index, UINT index_count)
 {
 	if (Stream == nullptr || Indices == nullptr || num_vertices == 0 || index_count == 0) {
@@ -272,6 +272,7 @@ bool Device::Shadow_Keep_Static(size_t vertex_begin, UINT num_vertices, UINT min
 		geometry = ShadowGeometries.emplace(geometry_key, g).first;
 	}
 	geometry->second.LastFrame = FrameNumber;
+	geometry->second.LastSeconds = RtFrameSeconds;
 
 	const D3DMATRIX &w = Transforms[D3DTS_WORLD];
 	uint64_t instance_key = geometry_key;
@@ -308,6 +309,7 @@ bool Device::Shadow_Keep_Static(size_t vertex_begin, UINT num_vertices, UINT min
 		instance.Radius = scale * std::sqrt(half[0] * half[0] + half[1] * half[1] + half[2] * half[2]);
 	}
 	instance.LastFrame = FrameNumber;
+	instance.LastSeconds = RtFrameSeconds;
 	return true;
 }
 
@@ -705,7 +707,7 @@ void Device::Shadow_End_World(VkCommandBuffer cmd)
 			}
 			for (const auto &entry : ShadowInstances) {
 				const ShadowInstance &instance = entry.second;
-				if (pipeline == VK_NULL_HANDLE || FrameNumber - instance.LastFrame > SHADOW_PERSIST_FRAMES ||
+				if (pipeline == VK_NULL_HANDLE || Keep_Expired(FrameNumber, instance.LastFrame, instance.LastSeconds) ||
 					!Shadow_Sphere_Reaches(light_m, instance.Centre, instance.Radius)) {
 					continue;
 				}
@@ -775,10 +777,10 @@ void Device::Shadow_End_World(VkCommandBuffer cmd)
 	Invalidate_Bound_State();
 	// Forget what has not been drawn for a while.
 	for (auto it = ShadowInstances.begin(); it != ShadowInstances.end();) {
-		it = FrameNumber - it->second.LastFrame > SHADOW_PERSIST_FRAMES ? ShadowInstances.erase(it) : std::next(it);
+		it = Keep_Expired(FrameNumber, it->second.LastFrame, it->second.LastSeconds) ? ShadowInstances.erase(it) : std::next(it);
 	}
 	for (auto it = ShadowGeometries.begin(); it != ShadowGeometries.end();) {
-		if (FrameNumber - it->second.LastFrame > SHADOW_PERSIST_FRAMES) {
+		if (Keep_Expired(FrameNumber, it->second.LastFrame, it->second.LastSeconds)) {
 			std::lock_guard<std::mutex> lock(DeferredMutex);
 			Frames[FrameIndex].DeferredBuffers.emplace_back(it->second.Buffer, it->second.Allocation);
 			ShadowGeometryBytes -= std::min<uint64_t>(ShadowGeometryBytes, it->second.IndexOffset + uint64_t(it->second.IndexCount) * (it->second.IndexType == VK_INDEX_TYPE_UINT32 ? 4 : 2));

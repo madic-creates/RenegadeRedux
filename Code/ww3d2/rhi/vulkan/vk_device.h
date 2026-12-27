@@ -33,6 +33,7 @@
 #include "vk_rt_defaults.h"
 #include "vk_filmic.h"
 #include "vk_rt_skin_refit.h"
+#include "vk_rt_residency.h"
 #include "vk_scatter_place.h"
 
 #include <chrono>
@@ -623,7 +624,7 @@ private:
 	VkShaderModule ShadowVertexShader = VK_NULL_HANDLE, ShadowFragmentShader = VK_NULL_HANDLE;
 	std::unordered_map<uint64_t, VkPipeline> ShadowPipelines;
 	std::vector<ShadowCaster> ShadowCasters;
-	// Opaque static casters stay for SHADOW_PERSIST_FRAMES after they were last drawn, in buffers of their own (positions,
+	// Opaque static casters stay for the keep window (Keep_Expired) after they were last drawn, in buffers of their own (positions,
 	// then indices), as the RT scene keeps prelit instances: the engine culls a building's roof while the camera is inside it.
 	struct ShadowGeometry {
 		VkBuffer Buffer = VK_NULL_HANDLE;
@@ -637,12 +638,14 @@ private:
 		uint64_t LastNewPlace = 0;		// frame of its last new placement
 		int NewPlaceRun = 0;			// consecutive frames with a new placement
 		bool Moving = false;			// a prelit thing that moves: cast from the ring only, never kept
+		double LastSeconds = 0.0;		// RtFrameSeconds of LastFrame
 	};
 	struct ShadowInstance {
 		uint64_t Geometry = 0;
 		D3DMATRIX World = {};
 		float Centre[3] = {}, Radius = 0.0f;	// world bounding sphere (cascade culling)
 		uint64_t LastFrame = 0;
+		double LastSeconds = 0.0;		// RtFrameSeconds of LastFrame
 	};
 	std::unordered_map<uint64_t, ShadowGeometry> ShadowGeometries;
 	std::unordered_map<uint64_t, ShadowInstance> ShadowInstances;
@@ -818,6 +821,14 @@ private:
 	uint32_t RtFrameCounter = 0;
 	double RtFrameSeconds = 0.0;		// steady clock at Rt_Begin_Frame: how long the RT scene keeps geometry (vk_rt_residency.h)
 	bool RtKeepPressure = false;		// a device-local heap is near its budget: the short keep window
+	// How long geometry the camera stopped drawing is kept (the RT scene, the kept shadow casters, the tree crowns, the
+	// geometry names): seconds, OPENW3D_RT_KEEP_SECONDS (vk_rt_residency.h).
+	RtKeepPolicy RtKeep = Rt_Keep_Policy(getenv("OPENW3D_RT_KEEP_SECONDS"));
+	// Has something last used at frame last_frame (of the counter frame counts), at RtFrameSeconds last_seconds, expired?
+	bool Keep_Expired(uint64_t frame, uint64_t last_frame, double last_seconds, bool pressure = false) const
+	{
+		return Rt_Keep_Expired(RtKeep, pressure, uint32_t(frame), uint32_t(last_frame), RtFrameSeconds, last_seconds);
+	}
 	double RtKeepLogSeconds = 0.0;		// last "RT keep" log line
 	// Static BLASes freed by the keep window, and how many of them were drawn again and rebuilt (since the RT start).
 	uint32_t RtEvictedStatic = 0, RtRebuiltStatic = 0;
@@ -1062,6 +1073,7 @@ private:
 		VkSampler Sampler = VK_NULL_HANDLE;
 		float AlphaRef = 0.5f;
 		uint64_t LastFrame = 0;
+		double LastSeconds = 0.0;		// RtFrameSeconds of LastFrame
 	};
 	struct TreeInstance			// a tree's part in the ray traced scene, kept while it is out of view
 	{
@@ -1069,6 +1081,7 @@ private:
 		D3DMATRIX World = {};
 		TreeSite Site;
 		uint32_t LastFrame = 0;
+		double LastSeconds = 0.0;		// RtFrameSeconds of LastFrame
 	};
 	class TreeSway				// leans a trunk's draw with the wind while it lives
 	{
@@ -1392,7 +1405,7 @@ private:
 	bool Rt_In_Place(void) const;
 	bool Rt_Surface_Pass(VkCommandBuffer cmd);
 	void Rt_Dispatch_And_Copy(VkCommandBuffer cmd, VkPipeline whole, VkPipeline tiles, VkPipeline copy, const RtPassConstants &constants, int list, bool all);
-	struct GeometryName { uint64_t Key = 0; uint32_t LastFrame = 0; };	// vk_geometry.cpp
+	struct GeometryName { uint64_t Key = 0; uint32_t LastFrame = 0; double LastSeconds = 0.0; };	// vk_geometry.cpp
 	std::unordered_map<uint64_t, GeometryName> GeometryNames;			// per buffer version and range: the hash of its contents
 	uint64_t Geometry_Key(size_t vertex_begin, UINT num_vertices, UINT min_index, UINT start_index, UINT index_count);
 	void Forget_Old_Geometry(void);

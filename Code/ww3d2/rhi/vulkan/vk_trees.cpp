@@ -88,7 +88,6 @@ const char *const TREE_TRUNKS[] = { "bark_", "08palmbrk", "bush_dead." };
 
 const float TREE_EDGE = 1.3f;				// metres: cards are cut into triangles about this size
 const float TREE_TWIG = 0.40f;				// size of a twig, of its card
-const uint32_t TREE_KEEP_FRAMES = 600;		// trees out of view still throw their shadow for a while
 const uint64_t TREE_RT_KEY = 0x7265657274ull;
 const float PI = 3.14159265f;
 
@@ -825,6 +824,7 @@ bool Device::Tree_Draw(UINT first_vertex, UINT num_vertices, UINT min_index, UIN
 		kept.Sampler = Get_Sampler(0);
 		kept.AlphaRef = c.ambient[3];
 		kept.LastFrame = FrameNumber;
+		kept.LastSeconds = RtFrameSeconds;
 	}
 	if (RtEnabled && image != nullptr && image->View != VK_NULL_HANDLE) {
 		RtInstanceRecord record;
@@ -858,6 +858,7 @@ void Device::Tree_Keep(uint64_t key, const RtInstanceRecord &record, const D3DMA
 	kept.World = world;
 	kept.Site = site;
 	kept.LastFrame = RtFrameCounter;
+	kept.LastSeconds = RtFrameSeconds;
 	if (record.Texture != VK_NULL_HANDLE) {
 		RtPersistentViews.insert(record.Texture);
 	}
@@ -867,7 +868,7 @@ void Device::Tree_Trace(void)
 {
 	for (auto it = TreeKept.begin(); it != TreeKept.end();) {
 		TreeInstance &kept = it->second;
-		if (RtFrameCounter - kept.LastFrame > TREE_KEEP_FRAMES) {
+		if (Keep_Expired(RtFrameCounter, kept.LastFrame, kept.LastSeconds, RtKeepPressure)) {
 			it = TreeKept.erase(it);
 			continue;
 		}
@@ -895,6 +896,7 @@ void Device::Tree_Trace(void)
 			blas = RtBlases.emplace(kept.Record.Key, std::move(shape)).first;
 		}
 		blas->second.LastFrame = RtFrameCounter;
+		blas->second.LastSeconds = RtFrameSeconds;		// (else the seconds window frees the tree's BLAS every frame)
 		float now[2], before[2];
 		Tree_Lean(kept.Site, now, before);
 		const D3DMATRIX leaning = Leaning(kept.World, now, kept.Site.Foot);
@@ -935,8 +937,8 @@ void Device::Tree_Shadow_Forget_Dead(void)
 
 /*
 ** Shadow_End_World (vk_shadowmap.cpp): the crowns of the trees as alpha-tested dynamic casters of the sun shadow maps,
-** leaning with this frame's wind like their trunks and their part of the ray traced scene. Kept for TREE_KEEP_FRAMES
-** after their last draw, so that a tree just out of view still throws its shadow into it. (The few centimetres the
+** leaning with this frame's wind like their trunks and their part of the ray traced scene. Kept for the keep window
+** (Keep_Expired, seconds) after their last draw, so that a tree just out of view still throws its shadow into it. (The few centimetres the
 ** branches and leaves move in tree.vert are left out.) Dynamic rather than static casters: the static ones also make the
 ** top-down roof layer, and a crown there would count the ground under it as indoors and take its own shadow away.
 */
@@ -945,7 +947,7 @@ void Device::Tree_Shadow_Casters(void)
 	for (auto it = TreeShadows.begin(); it != TreeShadows.end();) {
 		const TreeShadow &kept = it->second;
 		const auto found = TreeMeshes.find(kept.Mesh);
-		if (FrameNumber - kept.LastFrame > TREE_KEEP_FRAMES || found == TreeMeshes.end() || found->second.Buffer == VK_NULL_HANDLE) {
+		if (Keep_Expired(FrameNumber, kept.LastFrame, kept.LastSeconds) || found == TreeMeshes.end() || found->second.Buffer == VK_NULL_HANDLE) {
 			it = TreeShadows.erase(it);
 			continue;
 		}
