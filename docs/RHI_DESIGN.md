@@ -2102,3 +2102,15 @@ VU-17 ("Lit particles without ray tracing") lights alpha smoke sprites without r
 - **What it turns on without RT:** the fade and the VU-17 raster light (`Soft particles: on, lit: raster (no ray queries)` with no flag given).
 - **Cost** (`docs/BENCHMARK.md`, "Soft particles on by default"): world raster +0.00 / +0.09 / +0.13 ms on Islands / Field / the `effects` fight, frame time within noise; +0.08 ms on Field with every other RT feature off.
 - **Look with RT:** over the noise on every view with particles but tiny (mean error at most 0.055, PSNR 56 to 69 dB), not visible by eye: with HDR the fireballs and smoke are ray marched, and the RT particle light lights only the sprites without a normal (td-9bd144). Captures in `~/renegade-captures/td-c3740f/`.
+
+## Smooth silhouettes: weld per lock, grouping kept (2026-12-27)
+
+The welded normals of a vertex buffer (`Get_Welded_Normals`, vk_draw.cpp) were rebuilt over the whole buffer whenever its version changed. Skins draw from the shared dynamic vertex buffer, whose version changes with every lock, so each skin category's lock re-welded all 5000+ vertices: 15 rebuilds and 0.96 ms CPU per frame with 64 soldiers in view (docs/BENCHMARK.md "Smooth silhouettes in a crowd").
+
+- **Range:** `Buffer::Lock` records its byte range. A draw that lies inside the buffer's last lock welds only that lock (`Weld_Range`, vk_weld.h); otherwise the whole buffer as before (static buffers, which are filled by many locks at load and then welded once). All visible skins of a category are written in one lock, so welds across the skins of one character (seams between its meshes) stay; what is lost is welding against stale vertices of earlier locks, which was never meant.
+- **Grouping kept:** which vertices share a position is kept per buffer and welded vertex count (`WeldGroups`; the same skins give the same count each frame wherever their lock lands). The next weld first checks that every vertex still sits bit-exactly on its group's first vertex; if so it skips the hash table and only sums the normals, otherwise it builds a new grouping. Coincident vertices of a skin are deformed alike, so the check holds while the same skins are visible. Two groups that come to coincide are not merged then (different parts of a mesh that touch for a moment). The result is otherwise the same as a fresh weld (`WeldNormalsTests`).
+- **Memory:** the weld's working vectors (`WeldScratch`) are kept on the device instead of allocated per rebuild.
+- **Switch:** `OPENW3D_PN_WELD_RANGE=0` welds the whole buffer from scratch every time (the old path), for comparisons.
+- **Perf log:** the `perf:` line ends with `welds <rebuilds> verts <vertices> weld <ms>` per frame (`DrawPerf::Add_Weld`, vk_draw_perf.h).
+- **Result:** 64 / 32 soldiers: weld CPU 0.96 -> 0.45 / 0.47 -> 0.22 ms per frame, images pixel-identical to the old path (still and animated crowd).
+- **Not checked:** vehicles with smooth silhouettes in a crowd (one character model measured), AMD/Intel CPUs.
