@@ -571,6 +571,7 @@ def subdivide_mesh(raw, levels, crease_deg, max_tris, normal_only=True, fold_rat
                                                              hard, ids)
         orig = orig[parent]
     nrm = smooth_normals(pos, nrm, tris)
+    model = pos.astype(np.float32)      # the header's box and sphere: model space (the bind pose for a skin)
     if skin:
         rec = first.pop()
         infl.data = rec.tobytes()
@@ -594,9 +595,9 @@ def subdivide_mesh(raw, levels, crease_deg, max_tris, normal_only=True, fold_rat
     tri['d'] = (fn * p32[tris[:, 0]]).sum(1)
     hdr = bytearray(next(n for n in root.kids if n.typ == HEADER3).data)
     struct.pack_into('<II', hdr, 40, len(tris), len(pos))
-    lo, hi = p32.min(0), p32.max(0)
+    lo, hi = model.min(0), model.max(0)
     cen = (lo + hi) / 2
-    struct.pack_into('<3f3f3ff', hdr, 76, *lo, *hi, *cen, float(np.linalg.norm(p32 - cen, axis=1).max()))
+    struct.pack_into('<3f3f3ff', hdr, 76, *lo, *hi, *cen, float(np.linalg.norm(model - cen, axis=1).max()))
     data = {HEADER3: bytes(hdr), VERTICES: p32.tobytes(), NORMALS: nrm.astype('<f4').tobytes(),
             TRIANGLES: tri.tobytes(), SHADE: np.arange(len(pos), dtype='<u4').tobytes()}
     kids = []

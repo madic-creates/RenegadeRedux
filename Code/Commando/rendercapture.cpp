@@ -576,6 +576,21 @@ static void Spawn_Test_Models(void)
 			tm.Set_Translation(at);
 			model->Set_Transform(tm);
 		}
+		// OPENW3D_CAPTURE_MODELS_ANIM=1: each model loops its own animation "<model>.<model>" (props such as flags,
+		// windsocks and swinging chains, whose skins only show their deformation in motion).
+		if (const char *anim_flag = getenv("OPENW3D_CAPTURE_MODELS_ANIM"); anim_flag != nullptr && atoi(anim_flag) != 0) {
+			const std::string anim = names[i] + "." + names[i];
+			if (HAnimClass *hanim = WW3DAssetManager::Get_Instance()->Get_HAnim(anim.c_str())) {
+				model->Set_Animation(hanim, 0.0f, RenderObjClass::ANIM_MODE_LOOP);
+				char line[160];
+				snprintf(line, sizeof(line), "model anim %s %d frames %.2f s", anim.c_str(), hanim->Get_Num_Frames(),
+					float(hanim->Get_Num_Frames()) / std::max(hanim->Get_Frame_Rate(), 1.0f));
+				Manifest.push_back(line);
+				hanim->Release_Ref();
+			} else {
+				Manifest.push_back("model anim " + anim + " not found");
+			}
+		}
 		// Muzzle flash meshes stay hidden as on a game object (PhysicalGameObj::Hide_Muzzle_Flashes).
 		for (int s = 0; s < model->Get_Num_Sub_Objects(); ++s) {
 			RenderObjClass *sub = model->Get_Sub_Object(s);

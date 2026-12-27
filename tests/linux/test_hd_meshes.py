@@ -392,6 +392,26 @@ class SubdivProbeTests(unittest.TestCase):
         np.testing.assert_allclose(mn, rn, atol=1e-4)
         np.testing.assert_array_equal(m["tris"], rt)
 
+    def test_skin_header_box_in_bind_pose(self):
+        # A skin's header box and sphere are in model space (bind pose), as the exporter writes them, not in the
+        # bone spaces its vertices are stored in: a box from the stored vertices lifted props placed by their lowest
+        # point (dsp_nodflag 1.5 m) and is not where the skin is drawn.
+        raw, world, _ = self.skin_file()
+        out, info = self.run_file(raw, levels=1, crease_deg=80)
+        self.assertIsNone(info["SKIN"]["skipped"])
+        mesh = next(out[o:o + 8 + s] for t, o, s in self.sp.chunks(out) if t == 0)
+        (root,) = self.sp.parse(mesh)
+        hdr = next(n for n in root.kids if n.typ == 0x1F).data
+        lo, hi, cen, rad = (np.array(struct.unpack_from('<3f', hdr, 76)), np.array(struct.unpack_from('<3f', hdr, 88)),
+                            np.array(struct.unpack_from('<3f', hdr, 100)), struct.unpack_from('<f', hdr, 112)[0])
+        m = self.sp.read_mesh(mesh)
+        bones = np.frombuffer(next(n for n in root.kids if n.typ == 0x0E).data, '<u2').reshape(-1, 4)[:, 0]
+        model = np.array([world[b][0] @ p + world[b][1] for p, b in zip(m["pos"], bones)])
+        np.testing.assert_allclose(lo, model.min(0), atol=1e-5)
+        np.testing.assert_allclose(hi, model.max(0), atol=1e-5)
+        np.testing.assert_allclose(cen, (model.min(0) + model.max(0)) / 2, atol=1e-5)
+        self.assertAlmostEqual(rad, np.linalg.norm(model - cen, axis=1).max(), places=4)
+
     def test_skin_two_bone_edges_not_split(self):
         # Each new vertex follows one bone, so a midpoint of an edge between two bones would stretch in motion:
         # only edges whose ends share a bone are split, at every level, and every new vertex takes that bone.
