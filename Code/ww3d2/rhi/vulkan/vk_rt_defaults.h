@@ -108,9 +108,11 @@ inline float Ao_Share_Alpha(float share)
 	return 1.0f - share;
 }
 
+// Above 1 the alpha folds back: other additive effects raise it (Ao_Effect_Alpha), and
+// the share is then alpha - 1. The bloom reads 1 - alpha clamped (vk_filmic.h Bloom_Glow_Weight), so for it they are no glow.
 inline float Ao_Share_From_Alpha(float alpha)
 {
-	return std::min(std::max(1.0f - alpha, 0.0f), 1.0f);
+	return std::min(std::fabs(1.0f - alpha), 1.0f);
 }
 
 // AO factor (Ao_Apply) for a pixel whose light is 'share' emissive: colour x (factor x (1 - share) + share).
@@ -134,6 +136,17 @@ inline float Ao_Overlay_Weight(float added_max)
 inline float Ao_Overlay_Alpha(float alpha_under, float weight)
 {
 	return alpha_under * (1.0f - weight);
+}
+
+// Other additive effects (explosions, muzzle flashes, tracers: every other additive draw, marked only without a reactive
+// mask and with an AO pass on; particle_params.w = 2) write the weight negated, so the same blend raises the alpha by it.
+// Over a surface without emissive light (alpha 1) the folded share (Ao_Share_From_Alpha) is then exactly the weight, as with
+// the reactive mask; a self-lit surface (alpha 0: a console screen under its animated overlay) stays fully spared. 1 - alpha,
+// the bloom's glow weight, only falls: an explosion over a wall does not bloom with the glow gain. A partly self-lit pixel
+// whose alpha passes 1 is spared a little less under the effect.
+inline float Ao_Effect_Alpha(float alpha_under, float weight)
+{
+	return Ao_Overlay_Alpha(alpha_under, -weight);
 }
 
 // RT sun shadows (RayTracedShadows, on by default; OPENW3D_RT_SHADOW_STRENGTH overrides the strength).

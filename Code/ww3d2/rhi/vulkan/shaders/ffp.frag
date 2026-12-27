@@ -43,7 +43,8 @@ layout(constant_id = 2) const bool DETAIL = false;
 layout(constant_id = 3) const bool AO_SHARE = false;
 // Additive glow overlays in the HDR world image (vk_draw.cpp, vk_rt_defaults.h Ao_Overlay_Weight): 0 off, 1 the pipeline adds the
 // colour as it is (SRCBLEND ONE), 2 it added colour x alpha (SRCBLEND SRCALPHA, turned into ONE: the shader multiplies). The alpha
-// then carries the overlay's weight (blended ZERO, ONE_MINUS_SRC_ALPHA into the share under it); 0 for draws not marked as glows.
+// then carries the overlay's weight, blended ZERO, ONE_MINUS_SRC_ALPHA into the share under it: glows (particle_params.w 1) write
+// it as it is (Ao_Overlay_Alpha), other additive effects (2) negated, raising the alpha (Ao_Effect_Alpha); 0 for draws not marked.
 layout(constant_id = 4) const int ADD_SHARE = 0;
 
 // D3DTA_*
@@ -985,6 +986,9 @@ void main()
 			out_color.rgb *= out_color.a;
 		}
 		out_color.a = particle_params.w > 0.5 ? clamp(max(out_color.r, max(out_color.g, out_color.b)) * 0.9, 0.0, 1.0) : 0.0;	// (Ao_Overlay_Weight)
+		if (particle_params.w > 1.5) {
+			out_color.a = -out_color.a;		// (Ao_Effect_Alpha: alpha x (1 + weight); float target, no clamp)
+		}
 	}
 	out_motion = vec4(in_motion, vs_flags.w != 0 ? 0.75 : 1.0);		// (0.75: a thing that moves, no traces on it)
 #ifdef ROCK

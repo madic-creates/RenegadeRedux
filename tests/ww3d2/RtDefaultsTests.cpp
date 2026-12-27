@@ -1,6 +1,7 @@
 // Ray tracing defaults (vk_rt_defaults.h): AO strength, radius and the readability floor.
 
 #include "vk_rt_defaults.h"
+#include "vk_filmic.h"
 
 #include <iostream>
 
@@ -128,7 +129,9 @@ int main()
 	// Encoding: opaque draws write 1 - share; the clear (alpha 0) and anything out of range read as fully spared or clamped.
 	Check(Ao_Share_Alpha(0.0f) == 1.0f && Ao_Share_Alpha(1.0f) == 0.0f, "alpha = 1 - share");
 	Check(Ao_Share_From_Alpha(1.0f) == 0.0f && Ao_Share_From_Alpha(0.25f) == 0.75f, "share = 1 - alpha");
-	Check(Ao_Share_From_Alpha(1.5f) == 0.0f && Ao_Share_From_Alpha(-0.5f) == 1.0f, "share clamped to 0..1");
+	Check(Ao_Share_From_Alpha(-0.5f) == 1.0f && Ao_Share_From_Alpha(3.0f) == 1.0f, "share clamped to 0..1");
+	// Above 1 the alpha folds back (other additive effects raise it, Ao_Effect_Alpha): share = alpha - 1.
+	Check(Ao_Share_From_Alpha(1.5f) == 0.5f && Ao_Share_From_Alpha(2.0f) == 1.0f, "share = alpha - 1 above 1");
 	// The AO factor only reaches the non-emissive part: colour x (factor x (1 - share) + share).
 	Check(Ao_Spare(0.4f, 0.0f) == 0.4f, "share 0: factor unchanged");
 	Check(Ao_Spare(0.4f, 1.0f) == 1.0f, "share 1: no darkening");
@@ -147,6 +150,30 @@ int main()
 		const float via_mask = Ao_Spare(masked, share);
 		const float via_alpha = Ao_Spare(factor, Ao_Share_From_Alpha(Ao_Overlay_Alpha(Ao_Share_Alpha(share), weight)));
 		Check(std::fabs(via_mask - via_alpha) < 1e-5f, "overlay weight in the alpha spares as the reactive mask does");
+	}
+	// Other additive effects (explosions, muzzle flashes): the alpha is raised by the weight instead of lowered. Over a
+	// surface without emissive light (alpha 1) AO spares them exactly as the reactive mask does, a self-lit screen keeps its
+	// share, and the bloom's glow weight (1 - alpha, clamped) never rises.
+	Check(Ao_Effect_Alpha(0.8f, 0.0f) == 0.8f, "weight 0: alpha kept");
+	Check(Ao_Effect_Alpha(1.0f, 1.0f) == 2.0f, "weight 1 over a wall: all spared");
+	Check(Ao_Effect_Alpha(0.0f, 0.7f) == 0.0f, "a fully self-lit surface (or the sky) stays at 0");
+	for (float weight = 0.0f; weight <= 1.0f; weight += 0.125f) {
+		const float factor = 0.4f;
+		const float via_mask = factor + (1.0f - factor) * weight;
+		const float via_alpha = Ao_Spare(factor, Ao_Share_From_Alpha(Ao_Effect_Alpha(Ao_Share_Alpha(0.0f), weight)));
+		Check(std::fabs(via_mask - via_alpha) < 1e-5f, "additive effect over a plain wall: spared as by the reactive mask");
+		Check(Ao_Share_From_Alpha(Ao_Effect_Alpha(Ao_Share_Alpha(1.0f), weight)) == 1.0f, "a self-lit screen under an effect stays spared");
+	}
+	{
+		const float w1 = 0.5f, w2 = 0.25f;
+		const float share = Ao_Share_From_Alpha(Ao_Effect_Alpha(Ao_Effect_Alpha(1.0f, w1), w2));
+		Check(share >= w1 && share >= 1.0f - (1.0f - w1) * (1.0f - w2), "two layers spare at least as much as two masks in a row");
+	}
+	for (float under = 0.0f; under <= 1.0f; under += 0.125f) {
+		for (float weight = 0.0f; weight <= 1.0f; weight += 0.125f) {
+			const float alpha = Ao_Effect_Alpha(under, weight);
+			Check(Bloom_Glow_Weight(alpha, 0.5f) <= Bloom_Glow_Weight(under, 0.5f) + 1e-6f, "an additive effect never raises the glow weight");
+		}
 	}
 
 	if (Failures == 0) {

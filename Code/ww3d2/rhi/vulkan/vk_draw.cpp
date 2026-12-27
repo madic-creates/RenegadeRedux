@@ -1941,6 +1941,13 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 			static_cast<Texture *>(Textures[0])->SelfLit || static_cast<Texture *>(Textures[0])->Halo)) {
 		c.particle_params.w = 1.0f;		// an additive glow overlay (lamp halo, screen or panel glow): AO spares it (ffp.frag ADD_SHARE)
 	}
+	// Other additive effects (explosions, muzzle flashes, tracers) where no reactive mask spares them and an AO pass runs: AO
+	// spares them too, through an alpha raised above 1 that the bloom reads as no glow (ffp.frag ADD_SHARE, vk_rt_defaults.h
+	// Ao_Effect_Alpha).
+	if (c.particle_params.w == 0.0f && RenderStates[D3DRS_ALPHABLENDENABLE] != 0 && RenderStates[D3DRS_DESTBLEND] == D3DBLEND_ONE &&
+			!Object_Motion_Attached() && (SsaoActive || RtAoStrength > 0.0f)) {
+		c.particle_params.w = 2.0f;
+	}
 	c.ps_flags = { RenderStates[D3DRS_ALPHATESTENABLE] ? int(RenderStates[D3DRS_ALPHAFUNC]) : 0, fog ? 1 : 0,
 				   RenderStates[D3DRS_SPECULARENABLE] ? 1 : 0, Debug_Draw() ? 1 : 0 };
 	// Generated materials (vk_materials.h): the sun's highlight on opaque world surfaces whose picture has a material. Not on

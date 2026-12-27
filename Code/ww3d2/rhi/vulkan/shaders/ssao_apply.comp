@@ -58,7 +58,7 @@ void main()
 		factor = mix(factor, 1.0, clamp(texelFetch(reactive, p, 0).r, 0.0, 1.0));
 	}
 	vec4 c = imageLoad(scene, p);
-	float share = clamp(1.0 - c.a, 0.0, 1.0);		// (Ao_Share_From_Alpha)
+	float share = min(abs(1.0 - c.a), 1.0);		// (Ao_Share_From_Alpha: above 1, other additive effects)
 	factor = factor + (1.0 - factor) * share;		// (Ao_Spare)
 	if (pc.apply.z > 0.5) {
 		imageStore(scene, p, vec4(vec3(factor), c.a));

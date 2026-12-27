@@ -41,7 +41,7 @@ void main()
 	}
 	if (m.a > 0.5) {
 		// (Ao_Share_From_Alpha; only the HDR world image, which is the in-place target, carries the share)
-		float share = IN_PLACE != 0 ? clamp(1.0 - color.a, 0.0, 1.0) : 0.0;
+		float share = IN_PLACE != 0 ? min(abs(1.0 - color.a), 1.0) : 0.0;		// (above 1: other additive effects)
 		color.rgb *= (1.0 - m.r) * (m.g + (1.0 - m.g) * share);
 	}
 	imageStore(result, p, color);
