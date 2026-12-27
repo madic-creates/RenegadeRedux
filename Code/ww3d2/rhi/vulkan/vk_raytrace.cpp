@@ -80,9 +80,9 @@ namespace {
 const uint32_t RT_SKIN_EVICT_FRAMES = 30;	// a refitted skin not drawn for this long is freed
 const VkDeviceSize RT_BLAS_SCRATCH_POOL = 16ull * 1024 * 1024;	// BLAS batch scratch up to this size is kept per frame slot
 // OPENW3D_RT_SKIN_REFIT=0: skins get a new BLAS every frame (the path before refitting). OPENW3D_RT_SKIN_REBUILD=n: full
-// rebuild of a refitted skin every n frames (32, vk_rt_skin_refit.h).
+// rebuild of a refitted skin every n frames (RT_SKIN_REBUILD_FRAMES, vk_rt_skin_refit.h).
 const bool RtSkinRefit = !(getenv("OPENW3D_RT_SKIN_REFIT") && atoi(getenv("OPENW3D_RT_SKIN_REFIT")) == 0);
-const uint32_t RtSkinRebuildFrames = getenv("OPENW3D_RT_SKIN_REBUILD") ? uint32_t(std::max(1, atoi(getenv("OPENW3D_RT_SKIN_REBUILD")))) : 32u;
+const uint32_t RtSkinRebuildFrames = getenv("OPENW3D_RT_SKIN_REBUILD") ? uint32_t(std::max(1, atoi(getenv("OPENW3D_RT_SKIN_REBUILD")))) : RT_SKIN_REBUILD_FRAMES;
 const uint32_t RT_CUSTOM_SUNLIT = 2;		// drawn with the sun among its lights
 const uint32_t RT_REFLECT_WATER = 1;		// mirror-like: Fresnel blend towards the reflection
 const uint32_t RT_REFLECT_ENV = 2;		// environment-mapped (shiny): the reflection is added, like the env pass

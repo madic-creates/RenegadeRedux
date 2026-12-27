@@ -35,6 +35,12 @@
 
 namespace vkrhi {
 
+// Default full-rebuild interval of a refitted skin (OPENW3D_RT_SKIN_REBUILD overrides it). The trace passes cost the
+// same with trees refitted for about 5000 frames under big pose changes as with a fresh build every frame, while
+// rebuilding every 32 frames cost about 0.055 ms of GPU per frame at 64 soldiers (docs/BENCHMARK.md "RT skin refit
+// under big pose changes"). 256 frames (2-4 s) keeps the rebuild as a bound on tree age at an eighth of that cost.
+const uint32_t RT_SKIN_REBUILD_FRAMES = 256;
+
 struct RtSkinStep
 {
 	bool Swap = false;		// build into the other slot (the last frame's may still be in use)

@@ -56,6 +56,25 @@ int main()
 	Check("interval 1", !Rt_Skin_Step(100, 101, 5, 1).Update);
 	// Interval 0 (bad setting) acts as 1 instead of dividing by zero.
 	Check("interval 0", !Rt_Skin_Step(100, 101, 5, 0).Update);
+	// The default interval: 256 frames. The trace passes cost the same with trees refitted for 5000 frames as with
+	// fresh builds (docs/BENCHMARK.md "RT skin refit under big pose changes"), so the rebuild is only a bound.
+	Check("default interval", RT_SKIN_REBUILD_FRAMES == 256);
+	// A crowd of 192 skins drawn since the same frame: over one default interval each rebuilds once, spread over
+	// many frames rather than bunched.
+	{
+		int per_frame_max = 0, total = 0;
+		for (uint32_t frame = 2; frame < 2 + RT_SKIN_REBUILD_FRAMES; ++frame) {
+			int n = 0;
+			for (uint64_t skin = 0; skin < 192; ++skin) {
+				const uint64_t key = (skin + 1) * 0x9E3779B97F4A7C15ull;	// keys are hashes (Mix)
+				n += !Rt_Skin_Step(frame - 1, frame, key, RT_SKIN_REBUILD_FRAMES).Update;
+			}
+			total += n;
+			per_frame_max = n > per_frame_max ? n : per_frame_max;
+		}
+		Check("crowd: one rebuild per skin per interval", total == 192);
+		Check("crowd: rebuilds spread", per_frame_max <= 6);
+	}
 
 	// Kept scratch: none needed keeps what there is; growing goes 1.5x (at least 1 MB, at most the cap); a batch over
 	// the cap gets a buffer of its own (0 = not pooled).
