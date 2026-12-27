@@ -1440,7 +1440,9 @@ private:
 	bool PnDraw = false;			// this draw is tessellated (Get_Pipeline key)
 	// Welded normals per vertex buffer (object space xyz, w = smoothness weight), rebuilt when the
 	// buffer's version changes (skins: once per lock), over the buffer's last lock if the draw lies in it (vk_weld.h).
-	struct WeldCache { uint64_t Id = 0, Version = 0; unsigned Stride = 0; size_t First = 0, Count = 0; std::vector<float> Normals; uint32_t LastFrame = 0; };
+	struct WeldCache { uint64_t Id = 0, Version = 0; unsigned Stride = 0; size_t First = 0, Count = 0; std::vector<float> Normals;
+		std::unordered_map<size_t, WeldGroups> Groups;	// by welded vertex count: the skins' locks move around the buffer, their counts repeat
+		uint32_t LastFrame = 0; };
 	std::unordered_map<const Buffer *, WeldCache> Welds;
 	WeldScratch WeldWork;
 	// The welded normals of the draw's vertices from first_vertex (num_vertices of them).

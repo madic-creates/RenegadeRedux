@@ -68,50 +68,34 @@ struct WeldScratch
 	std::vector<float> Agreement;	// per group
 };
 
+// Which vertices share a position, kept between welds of the same buffer range. A skin's coincident vertices stay
+// coincident when it moves (they are deformed alike), so the next frame's weld of the same meshes only checks that every
+// vertex still sits exactly on its group's first vertex instead of hashing all positions again. Two groups that came
+// to coincide are not merged then; on a skin those are different parts of the mesh that only touch for a moment.
+struct WeldGroups
+{
+	std::vector<uint32_t> GroupOf;	// per vertex
+	std::vector<uint32_t> First;	// per group: first vertex
+	size_t Count = 0;				// vertices the grouping was made for (0: none)
+};
+
 // Welds count vertices (XYZ at offset 0, normal at offset 12, stride bytes apart) into out: 4 floats per vertex,
-// welded normal xyz and smoothness weight.
-inline void Weld_Normals(const uint8_t *data, size_t count, unsigned stride, float *out, WeldScratch &scratch)
+// welded normal xyz and smoothness weight. With groups, reuses the grouping kept there when it still holds (returns
+// true) and otherwise builds and keeps a new one; the result is the same either way.
+inline bool Weld_Normals(const uint8_t *data, size_t count, unsigned stride, float *out, WeldScratch &scratch, WeldGroups *groups = nullptr)
 {
 	if (count == 0) {
-		return;
+		if (groups != nullptr) {
+			groups->Count = 0;
+		}
+		return false;
 	}
-	size_t table_size = 1;
-	while (table_size < count * 2) {
-		table_size <<= 1;
-	}
-	std::vector<uint32_t> &table = scratch.Table;
-	std::vector<uint32_t> &group_of = scratch.GroupOf;
-	std::vector<float> &sums = scratch.Sums;
-	std::vector<uint32_t> &first = scratch.First;
-	table.assign(table_size, UINT32_MAX);
-	group_of.resize(count);
-	sums.clear();
-	first.clear();
 	auto position = [&](size_t v) { return reinterpret_cast<const uint32_t *>(data + v * stride); };
 	auto normal = [&](size_t v) { return reinterpret_cast<const float *>(data + v * stride + 12); };
-	for (size_t v = 0; v < count; ++v) {
-		const uint32_t *p = position(v);
-		uint64_t h = (uint64_t(p[0]) * 0x9E3779B97F4A7C15ull) ^ (uint64_t(p[1]) * 0xC2B2AE3D27D4EB4Full) ^ (uint64_t(p[2]) * 0x165667B19E3779F9ull);
-		h ^= h >> 29;
-		size_t slot = size_t(h) & (table_size - 1);
-		uint32_t group;
-		for (;;) {
-			const uint32_t g = table[slot];
-			if (g == UINT32_MAX) {
-				group = uint32_t(first.size());
-				table[slot] = group;
-				first.push_back(uint32_t(v));
-				sums.insert(sums.end(), { 0.0f, 0.0f, 0.0f, 0.0f });
-				break;
-			}
-			const uint32_t *q = position(first[g]);
-			if (q[0] == p[0] && q[1] == p[1] && q[2] == p[2]) {
-				group = g;
-				break;
-			}
-			slot = (slot + 1) & (table_size - 1);
-		}
-		group_of[v] = group;
+	std::vector<uint32_t> &group_of = groups != nullptr ? groups->GroupOf : scratch.GroupOf;
+	std::vector<uint32_t> &first = groups != nullptr ? groups->First : scratch.First;
+	std::vector<float> &sums = scratch.Sums;
+	auto add_normal = [&](size_t v, uint32_t group) {
 		const float *n = normal(v);
 		const float len = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
 		if (len > 1e-6f) {
@@ -120,12 +104,62 @@ inline void Weld_Normals(const uint8_t *data, size_t count, unsigned stride, flo
 			sums[group * 4 + 2] += n[2] / len;
 		}
 		sums[group * 4 + 3] += 1.0f;
+	};
+	bool reused = groups != nullptr && groups->Count == count;
+	for (size_t v = 0; reused && v < count; ++v) {
+		const uint32_t *p = position(v);
+		const uint32_t *q = position(first[group_of[v]]);
+		reused = q[0] == p[0] && q[1] == p[1] && q[2] == p[2];
+	}
+	if (reused) {
+		sums.assign(first.size() * 4, 0.0f);
+		for (size_t v = 0; v < count; ++v) {
+			add_normal(v, group_of[v]);
+		}
+	} else {
+		if (groups != nullptr) {
+			groups->Count = count;
+		}
+		size_t table_size = 1;
+		while (table_size < count * 2) {
+			table_size <<= 1;
+		}
+		std::vector<uint32_t> &table = scratch.Table;
+		table.assign(table_size, UINT32_MAX);
+		group_of.resize(count);
+		sums.clear();
+		first.clear();
+		for (size_t v = 0; v < count; ++v) {
+			const uint32_t *p = position(v);
+			uint64_t h = (uint64_t(p[0]) * 0x9E3779B97F4A7C15ull) ^ (uint64_t(p[1]) * 0xC2B2AE3D27D4EB4Full) ^ (uint64_t(p[2]) * 0x165667B19E3779F9ull);
+			h ^= h >> 29;
+			size_t slot = size_t(h) & (table_size - 1);
+			uint32_t group;
+			for (;;) {
+				const uint32_t g = table[slot];
+				if (g == UINT32_MAX) {
+					group = uint32_t(first.size());
+					table[slot] = group;
+					first.push_back(uint32_t(v));
+					sums.insert(sums.end(), { 0.0f, 0.0f, 0.0f, 0.0f });
+					break;
+				}
+				const uint32_t *q = position(first[g]);
+				if (q[0] == p[0] && q[1] == p[1] && q[2] == p[2]) {
+					group = g;
+					break;
+				}
+				slot = (slot + 1) & (table_size - 1);
+			}
+			group_of[v] = group;
+			add_normal(v, group);
+		}
 	}
 	// Average directions, then the smallest agreement of any member with it.
-	const size_t groups = first.size();
+	const size_t group_count = first.size();
 	std::vector<float> &agreement = scratch.Agreement;
-	agreement.assign(groups, 1.0f);
-	for (size_t g = 0; g < groups; ++g) {
+	agreement.assign(group_count, 1.0f);
+	for (size_t g = 0; g < group_count; ++g) {
 		float *s = &sums[g * 4];
 		const float len = std::sqrt(s[0] * s[0] + s[1] * s[1] + s[2] * s[2]);
 		if (len > 1e-6f) {
@@ -152,6 +186,7 @@ inline void Weld_Normals(const uint8_t *data, size_t count, unsigned stride, flo
 		o[2] = sums[g * 4 + 2];
 		o[3] = t * t * (3.0f - 2.0f * t);
 	}
+	return reused;
 }
 
 } // namespace vkrhi

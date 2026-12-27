@@ -2323,8 +2323,10 @@ void Device::Fall_Draw_Spray(void)
 /*
 ** Smooth silhouettes: the welded normals and smoothness weights of a draw's vertices (vk_weld.h). Welded per buffer
 ** version over the buffer's last lock when the draw lies in it (the skins' shared dynamic buffer: once per lock, over
-** what that lock wrote), else over the whole buffer. OPENW3D_PN_WELD_RANGE=0 always welds the whole buffer (the
-** behaviour before 2026-12-27, for comparisons).
+** what that lock wrote), else over the whole buffer. The grouping of coincident vertices is kept per buffer and reused
+** while it holds (WeldGroups), per welded vertex count: a lock of the same skins has the same count each frame, wherever
+** in the buffer it lands. OPENW3D_PN_WELD_RANGE=0 always welds the whole buffer from scratch (the behaviour
+** before 2026-12-27, for comparisons).
 */
 const float *Device::Get_Welded_Normals(const Buffer &buffer, unsigned stride, size_t first_vertex, size_t num_vertices)
 {
@@ -2341,10 +2343,13 @@ const float *Device::Get_Welded_Normals(const Buffer &buffer, unsigned stride, s
 	cache.Id = buffer.Id;
 	cache.Version = buffer.Version;
 	cache.Stride = stride;
+	if (cache.Groups.size() > 64) {
+		cache.Groups.clear();
+	}
 	cache.First = range.First;
 	cache.Count = range.Count;
 	cache.Normals.resize(std::max<size_t>(range.Count, 1) * 4);
-	Weld_Normals(buffer.Data.data() + range.First * stride, range.Count, stride, cache.Normals.data(), WeldWork);
+	Weld_Normals(buffer.Data.data() + range.First * stride, range.Count, stride, cache.Normals.data(), WeldWork, range_on ? &cache.Groups[range.Count] : nullptr);
 	// Forget buffers not drawn for a while (their memory, and addresses that may be reused).
 	if ((FrameNumber & 255) == 0) {
 		for (auto it = Welds.begin(); it != Welds.end();) {

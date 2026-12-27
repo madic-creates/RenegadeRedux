@@ -82,6 +82,30 @@ int main()
 	vkrhi::Weld_Normals(data.data() + 6 * STRIDE, 6, STRIDE, part.data(), scratch);
 	Expect(memcmp(part.data(), whole.data() + 6 * 4, part.size() * sizeof(float)) == 0, "range weld equals whole-buffer weld");
 
+	// Grouping kept between welds (skins: the same meshes moved): same result as a fresh weld, and the grouping is
+	// reused while every vertex still sits on its group's first vertex.
+	vkrhi::WeldGroups groups;
+	std::vector<float> kept(12 * 4);
+	Expect(!vkrhi::Weld_Normals(data.data(), 12, STRIDE, kept.data(), scratch, &groups), "first weld builds the grouping");
+	Expect(memcmp(kept.data(), whole.data(), kept.size() * sizeof(float)) == 0, "weld with grouping equals plain weld");
+	std::vector<uint8_t> moved = data;
+	for (size_t v = 0; v < 12; ++v) {
+		float *p = reinterpret_cast<float *>(moved.data() + v * STRIDE);
+		p[0] += 0.5f; p[1] -= 2.0f;		// the whole mesh moved: coincident vertices stay coincident
+		std::swap(p[3], p[5]);			// and turned (normals changed)
+	}
+	std::vector<float> fresh(12 * 4);
+	vkrhi::Weld_Normals(moved.data(), 12, STRIDE, fresh.data(), scratch);
+	Expect(vkrhi::Weld_Normals(moved.data(), 12, STRIDE, kept.data(), scratch, &groups), "moved mesh reuses the grouping");
+	Expect(memcmp(kept.data(), fresh.data(), kept.size() * sizeof(float)) == 0, "reused grouping equals fresh weld");
+	// A vertex left its group (other meshes in the lock): rebuilt, same as fresh.
+	reinterpret_cast<float *>(moved.data() + 1 * STRIDE)[0] += 3.0f;
+	vkrhi::Weld_Normals(moved.data(), 12, STRIDE, fresh.data(), scratch);
+	Expect(!vkrhi::Weld_Normals(moved.data(), 12, STRIDE, kept.data(), scratch, &groups), "split group rebuilds the grouping");
+	Expect(memcmp(kept.data(), fresh.data(), kept.size() * sizeof(float)) == 0, "rebuilt grouping equals fresh weld");
+	// Another vertex count: rebuilt.
+	Expect(!vkrhi::Weld_Normals(moved.data(), 6, STRIDE, kept.data(), scratch, &groups), "other count rebuilds the grouping");
+
 	// Degenerate normals: weight 0, zero normal.
 	std::vector<uint8_t> zero(2 * STRIDE, 0);
 	std::vector<float> out(2 * 4, 9.0f);
