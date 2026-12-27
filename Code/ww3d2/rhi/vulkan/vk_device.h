@@ -671,6 +671,7 @@ private:
 	int Shadow_Receiver_Flags(bool other_camera, bool special);
 	void Shadow_Descriptors(VkDeviceSize constants_offset, VkDescriptorImageInfo &map, VkDescriptorBufferInfo &state);
 	void Shadow_Prepare_State(void);
+	bool Shadow_Clutter_Descriptors(VkDescriptorImageInfo &map, VkDescriptorBufferInfo &state, bool &receives);
 	void Shadow_Init_Layout(VkCommandBuffer cmd);
 	void Shadow_End_World(VkCommandBuffer cmd);
 	// The sun among the draw's enabled lights: its D3D light index (-1 none), slot among the enabled lights (ffp.frag's
@@ -1189,7 +1190,8 @@ private:
 	bool Scatter_Needs_Light(uint64_t key) const;
 	std::shared_ptr<const ScatterLighting> Grass_Draw_Lighting(void) const;
 	void Scatter_Before_Pass(VkCommandBuffer cmd);
-	void Scatter_Draw(VkCommandBuffer cmd, VkPipeline pipeline, VkDeviceSize frame_offset, VkDeviceSize frame_size, const float eye[3], const D3DMATRIX &v, const D3DMATRIX &proj);
+	void Scatter_Draw(VkCommandBuffer cmd, VkPipeline pipeline, VkDeviceSize frame_offset, VkDeviceSize frame_size, const VkDescriptorImageInfo &shadow_map,
+		const VkDescriptorBufferInfo &shadow_state, const float eye[3], const D3DMATRIX &v, const D3DMATRIX &proj);
 
 	// Traces: tracks, footprints, scorch marks, bullet holes (vk_traces.cpp; the "Bump maps" option, OPENW3D_TRACES).
 	bool HasTraces(void) const override { return TracesOn; }

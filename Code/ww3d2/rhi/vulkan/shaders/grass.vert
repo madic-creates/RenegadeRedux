@@ -35,6 +35,7 @@ layout(location = 1) out vec3 out_normal;
 layout(location = 2) out vec3 out_motion;
 layout(location = 3) out float out_height;	// above the ground's plane
 layout(location = 4) out vec3 out_to_eye;
+layout(location = 5) out vec3 out_view_position;		// sun shadow map (grass.frag, scatter.frag)
 
 uint g_state;
 
@@ -75,6 +76,7 @@ void main()
 	out_motion = vec3(0.0);
 	out_height = 0.0;
 	out_to_eye = vec3(0.0, 0.0, 1.0);
+	out_view_position = vec3(0.0);
 
 	float distance = length(in_position - eye.xyz);
 	float keep = distance <= previous.w ? 1.0 : pow(previous.w / distance, 1.35);
@@ -173,6 +175,7 @@ void main()
 	}
 
 	gl_Position = proj * vec4(view_position, 1.0);
+	out_view_position = view_position;
 	gl_Position.xy += screen.xy * gl_Position.w;
 	out_color = vec4(color, clamp(clear, 0.0, 1.0));
 	out_normal = normalize(cross(across, tangent) + across * side * 0.5);

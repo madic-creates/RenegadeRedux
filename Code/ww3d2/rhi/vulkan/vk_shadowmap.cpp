@@ -584,6 +584,30 @@ void Device::Shadow_Prepare_State(void)
 	ShadowStateView = WorldView;
 }
 
+// Grass and scatter (vk_grass.cpp, vk_scatter.cpp): bindings 3 (map) and 4 (state) of the grass layout. receives: they
+// sample the map this frame (Shadow_Clutter_Receives); otherwise the state names a zeroed block that is not read. False
+// when the ring is full.
+bool Device::Shadow_Clutter_Descriptors(VkDescriptorImageInfo &map, VkDescriptorBufferInfo &state, bool &receives)
+{
+	Shadow_Prepare_State();
+	const bool ready = ShadowStateFrame == FrameNumber && memcmp(&ShadowStateView, &WorldView, sizeof(D3DMATRIX)) == 0;
+	receives = Shadow_Clutter_Receives(ShadowMapsActive, ShadowMapValid, ready) && ShadowMap.View != VK_NULL_HANDLE;
+	map = { ShadowSampler, ShadowMap.View, VK_IMAGE_LAYOUT_GENERAL };
+	if (ready) {
+		state = { Frames[FrameIndex].Ring, ShadowStateOffset, sizeof(ShadowStateData) };
+		return true;
+	}
+	VkDeviceSize offset = 0;
+	uint8_t *ptr = Allocate_Ring(sizeof(ShadowStateData), UniformAlignment, offset);
+	if (ptr == nullptr) {
+		receives = false;
+		return false;
+	}
+	memset(ptr, 0, sizeof(ShadowStateData));
+	state = { Frames[FrameIndex].Ring, offset, sizeof(ShadowStateData) };
+	return true;
+}
+
 // The descriptors of ffp.frag name the map (or the 1 x 1 dummy) in GENERAL layout on every draw, so a new image leaves
 // UNDEFINED as soon as it is made (Shadow_Ensure_Map), even while the pass is off and the map is never sampled. The
 // calls before the world pass and in Shadow_End_World are then no-ops kept as a guard.

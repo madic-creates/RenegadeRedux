@@ -1,4 +1,5 @@
 #version 460
+#extension GL_GOOGLE_include_directive : require
 
 // Grass blades (grass.vert). The colour already has the ground's baked light; the sun's direction only varies
 // it: blades seen against the sun glow, those facing it catch a soft sheen.
@@ -8,6 +9,7 @@ layout(location = 1) in vec3 in_normal;
 layout(location = 2) in vec3 in_motion;
 layout(location = 3) in float in_height;
 layout(location = 4) in vec3 in_to_eye;
+layout(location = 5) in vec3 in_view_position;
 
 layout(set = 0, binding = 0, std140) uniform Frame
 {
@@ -19,7 +21,13 @@ layout(set = 0, binding = 0, std140) uniform Frame
 	vec4 fog_color;
 	vec4 fog;
 	vec4 sun;
+	vec4 shadow;		// x = 1: sample the sun shadow map (no RT shadows; vk_shadowmap.h Shadow_Clutter_Receives)
 };
+
+#define SHADOW_CLUTTER
+#define SHADOW_MAP_BINDING 3
+#define SHADOW_STATE_BINDING 4
+#include "shadow_map.glsl"
 
 layout(location = 0) out vec4 out_color;
 layout(location = 1) out float out_height;
@@ -40,6 +48,9 @@ void main()
 		float light = 0.82 + 0.30 * max(facing, 0.0) + 0.16 * max(-facing, 0.0) + 0.35 * through;
 		float sheen = pow(max(dot(n, normalize(to_eye + sun.xyz)), 0.0), 24.0) * 0.18;
 		color = color * light + vec3(sheen) * dot(color, vec3(0.333));
+	}
+	if (shadow.x > 0.5) {
+		color *= Shadow_Clutter_Factor(in_view_position);		// a wall's shadow, as on the ground under it
 	}
 	out_color = vec4(mix(fog_color.rgb, clamp(color, 0.0, 1.0), in_color.a), 1.0);
 	out_height = in_height;

@@ -131,6 +131,7 @@ struct GrassFrame		// grass.vert Frame (std140)
 	float fog_color[4];
 	float fog[4];		// start, end, density, mode (0 off, 1 exp, 2 exp2, 3 linear; + 4 by range)
 	float sun[4];		// towards the sun, w = 1 valid
+	float shadow[4];	// x = 1: grass.frag and scatter.frag sample the sun shadow map (vk_shadowmap.h Shadow_Clutter_Receives)
 };
 
 struct GrassPush		// grass.vert push constants
@@ -257,14 +258,16 @@ bool Device::Create_Grass_Resources(void)
 	GrassPlantBudget = Env_Float("OPENW3D_GRASS_PLANT_MS", float(GRASS_PLANT_BUDGET_MS), 0.0f, 1000.0f);
 	GrassPlantBudgetFromEnv = getenv("OPENW3D_GRASS_PLANT_MS") != nullptr;
 
-	const VkDescriptorSetLayoutBinding bindings[3] = {
+	const VkDescriptorSetLayoutBinding bindings[5] = {
 		{ 0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr },
 		{ 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr },
 		{ 2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr },		// pressed flat (vk_traces.cpp)
+		{ 3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr },	// sun shadow map (shadow_map.glsl)
+		{ 4, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr },			// its state
 	};
 	VkDescriptorSetLayoutCreateInfo set_info = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
 	set_info.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR;
-	set_info.bindingCount = 3;
+	set_info.bindingCount = 5;
 	set_info.pBindings = bindings;
 	const VkPushConstantRange range = { VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(GrassPush) };
 	VkPipelineLayoutCreateInfo layout_info = { VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO };
@@ -1505,7 +1508,11 @@ void Device::Grass_Draw(void)
 	VkDeviceSize scatter_frame_offset = 0;
 	uint8_t *scatter_frame_ptr = shard_frame_ptr != nullptr && scatter_pipeline != VK_NULL_HANDLE ?
 		Allocate_Ring(sizeof(GrassFrame), UniformAlignment, scatter_frame_offset) : nullptr;
-	if (shard_frame_ptr == nullptr) {
+	// Sun shadow maps without RT: grass and scatter take a wall's shadow like the ground under them.
+	VkDescriptorImageInfo shadow_map_info = {};
+	VkDescriptorBufferInfo shadow_state_info = {};
+	bool shadow_receives = false;
+	if (shard_frame_ptr == nullptr || !Shadow_Clutter_Descriptors(shadow_map_info, shadow_state_info, shadow_receives)) {
 		GrassDraws.clear();
 		return;
 	}
@@ -1538,6 +1545,7 @@ void Device::Grass_Draw(void)
 	memcpy(frame.fog, GrassFog, sizeof(frame.fog));
 	memcpy(frame.sun, SunDirection, 12);
 	frame.sun[3] = SunValid ? 1.0f : 0.0f;
+	frame.shadow[0] = shadow_receives ? 1.0f : 0.0f;
 	memcpy(frame_ptr, &frame, sizeof(frame));
 	frame.previous[3] = ShardDistance;
 	memcpy(shard_frame_ptr, &frame, sizeof(frame));
@@ -1649,11 +1657,13 @@ void Device::Grass_Draw(void)
 				const VkDescriptorBufferInfo buffer_info = { Frames[FrameIndex].Ring, patch.Crystal ? shard_frame_offset : frame_offset, sizeof(GrassFrame) };
 				const VkDescriptorImageInfo image_info = { GrassSampler, image->View, VK_IMAGE_LAYOUT_GENERAL };
 				const VkDescriptorImageInfo trample_info = { GrassSampler, (trample != nullptr ? trample : &DummyTexture)->View, VK_IMAGE_LAYOUT_GENERAL };
-				VkWriteDescriptorSet writes[3] = {};
+				VkWriteDescriptorSet writes[5] = {};
 				writes[0] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 0, 0, 1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, nullptr, &buffer_info, nullptr };
 				writes[1] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 1, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &image_info, nullptr, nullptr };
 				writes[2] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 2, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &trample_info, nullptr, nullptr };
-				vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, GrassLayout, 0, 3, writes);
+				writes[3] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 3, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &shadow_map_info, nullptr, nullptr };
+				writes[4] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 4, 0, 1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, nullptr, &shadow_state_info, nullptr };
+				vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, GrassLayout, 0, 5, writes);
 				const VkDeviceSize zero = 0;
 				vkCmdBindVertexBuffers(cmd, 0, 1, &patch.Buffer, &zero);
 			}
@@ -1672,7 +1682,7 @@ void Device::Grass_Draw(void)
 		}
 	}
 	if (scatter_frame_ptr != nullptr) {
-		Scatter_Draw(cmd, scatter_pipeline, scatter_frame_offset, sizeof(GrassFrame), eye, v, proj);
+		Scatter_Draw(cmd, scatter_pipeline, scatter_frame_offset, sizeof(GrassFrame), shadow_map_info, shadow_state_info, eye, v, proj);
 	}
 	// Mist and sparkles over the tiberium, in front of everything opaque.
 	if (mist_pipeline != VK_NULL_HANDLE) {

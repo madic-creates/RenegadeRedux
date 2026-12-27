@@ -1,4 +1,5 @@
 #version 460
+#extension GL_GOOGLE_include_directive : require
 
 // Procedural scatter (scatter.vert): flat-shaded small rocks and rubble. The colour already has the ground's baked
 // light, which has the sun in it: a face turned up like the ground keeps that colour, the sun and the up direction only
@@ -10,6 +11,7 @@ layout(location = 1) in vec3 in_normal;
 layout(location = 2) in vec3 in_motion;
 layout(location = 3) in float in_height;
 layout(location = 4) in vec3 in_to_eye;
+layout(location = 5) in vec3 in_view_position;
 
 layout(set = 0, binding = 0, std140) uniform Frame
 {
@@ -21,7 +23,13 @@ layout(set = 0, binding = 0, std140) uniform Frame
 	vec4 fog_color;
 	vec4 fog;
 	vec4 sun;
+	vec4 shadow;		// x = 1: sample the sun shadow map (no RT shadows; vk_shadowmap.h Shadow_Clutter_Receives)
 };
+
+#define SHADOW_CLUTTER
+#define SHADOW_MAP_BINDING 3
+#define SHADOW_STATE_BINDING 4
+#include "shadow_map.glsl"
 
 layout(location = 0) out vec4 out_color;
 layout(location = 1) out float out_height;
@@ -39,6 +47,9 @@ void main()
 	}
 	float foot = mix(0.80, 1.0, smoothstep(0.0, 0.04, in_height));
 	vec3 color = in_color.rgb * light * foot;
+	if (shadow.x > 0.5) {
+		color *= Shadow_Clutter_Factor(in_view_position);		// a wall's shadow, as on the ground under it
+	}
 	out_color = vec4(mix(fog_color.rgb, clamp(color, 0.0, 1.0), in_color.a), 1.0);
 	out_height = in_height;
 	out_motion = vec4(in_motion, 1.0);

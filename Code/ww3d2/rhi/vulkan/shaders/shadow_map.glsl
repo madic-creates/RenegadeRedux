@@ -4,13 +4,23 @@
 // behind the specialization constant SHADOW_MAPS, so pipelines built without it (the option off, RT shadows on) are
 // unchanged. The map is last frame's (the casters are drawn when the world pass ends), the matrices take this frame's
 // camera space to it.
+// grass.frag and scatter.frag include it with SHADOW_CLUTTER defined: their own bindings (SHADOW_MAP_BINDING,
+// SHADOW_STATE_BINDING), no specialization constant (a flag in their frame decides) and Shadow_Clutter_Factor in place of
+// Shadow_Factor.
 
+#ifndef SHADOW_MAP_BINDING
+#define SHADOW_MAP_BINDING 5
+#define SHADOW_STATE_BINDING 6
+#endif
+
+#ifndef SHADOW_CLUTTER
 layout(constant_id = 0) const bool SHADOW_MAPS = false;
+#endif
 
 // Layers 0..2: static casters per cascade, 3..5: dynamic casters (characters, vehicles, doors), 6: static casters seen from
 // straight above (what lies over a surface: a roof).
-layout(set = 0, binding = 5) uniform sampler2DArrayShadow shadow_map;
-layout(set = 0, binding = 6, std140) uniform ShadowState
+layout(set = 0, binding = SHADOW_MAP_BINDING) uniform sampler2DArrayShadow shadow_map;
+layout(set = 0, binding = SHADOW_STATE_BINDING, std140) uniform ShadowState
 {
 	mat4 shadow_matrix[3];	// camera space -> light clip of each cascade
 	mat4 shadow_roof;		// camera space -> the top-down layer
@@ -18,10 +28,6 @@ layout(set = 0, binding = 6, std140) uniform ShadowState
 	vec4 shadow_params;		// x: strength on prelit surfaces, y: readability floor, z: 1 / map size, w: roof margin (depth units)
 	vec4 shadow_offsets;	// x, y, z: normal offset per cascade (m, about 1.5 texels), w: 0
 };
-
-// ps_flags.w bits (vk_shadowmap.h)
-const int SHADOW_RECEIVE_PRELIT = 2;
-const int SHADOW_RECEIVE_LIT = 4;
 
 // 3 x 3 taps of the hardware 2 x 2 comparison: a soft edge about 4 texels wide.
 float Shadow_Lit(float layer, vec3 p)
@@ -36,19 +42,21 @@ float Shadow_Lit(float layer, vec3 p)
 	return sum / 9.0;
 }
 
-// Multiplies the pixel's colour. Call it unconditionally (it takes derivatives).
-float Shadow_Factor()
+// World up in camera space: the top-down depth grows downward, so its gradient is -up.
+vec3 Shadow_Up()
 {
-	int flags = ps_flags.w;
-	vec3 p = in_view_position;
-	vec3 face = normalize(cross(dFdx(p), dFdy(p)));
-	if ((flags & (SHADOW_RECEIVE_PRELIT | SHADOW_RECEIVE_LIT)) == 0) {
-		return 1.0;
-	}
-	face = dot(face, p) > 0.0 ? -face : face;		// toward the camera
+	return -normalize(vec3(shadow_roof[0][2], shadow_roof[1][2], shadow_roof[2][2]));
+}
+
+// The cascade that holds camera-space point p (moved off its surface along face) and the map's lit fraction there of the
+// static and the dynamic casters. False beyond the shadow distance or outside every cascade.
+bool Shadow_Cascade_Lit(vec3 p, vec3 face, out float lit_static, out float lit_dynamic)
+{
+	lit_static = 1.0;
+	lit_dynamic = 1.0;
 	float depth = abs(p.z);
 	if (depth >= shadow_splits.z) {
-		return 1.0;
+		return false;
 	}
 	// The cascades were fitted to last frame's camera: a pixel at the edge of one may lie just outside it, then the next
 	// (coarser) one serves.
@@ -61,25 +69,75 @@ float Shadow_Factor()
 		}
 	}
 	if (c >= 3) {
+		return false;
+	}
+	lit_static = Shadow_Lit(float(c), lp.xyz);
+	lit_dynamic = Shadow_Lit(float(c + 3), lp.xyz);
+	return true;
+}
+
+// Prelit receivers (vk_shadowmap.h Shadow_Prelit_Blocked, Shadow_Prelit_Factor): outdoors every caster shades the bake;
+// under a roof only dynamic casters, where no static caster blocks the sun. facing_up: Shadow_Outdoor_Facing of the
+// surface.
+float Shadow_Prelit_Factor(vec3 p, float facing_up, float lit_static, float lit_dynamic)
+{
+	vec4 rp = shadow_roof * vec4(p, 1.0);
+	float outdoor = 1.0;
+	if (all(lessThanEqual(abs(rp.xy), vec2(1.0)))) {
+		outdoor = Shadow_Lit(6.0, vec3(rp.xy, rp.z - shadow_params.w));
+	}
+	outdoor *= facing_up;
+	float indoor_blocked = (1.0 - lit_dynamic) * lit_static;
+	float blocked = mix(indoor_blocked, 1.0 - min(lit_static, lit_dynamic), outdoor);
+	return max(1.0 - shadow_params.x * blocked, shadow_params.y);
+}
+
+// The last stretch of the shadow distance fades into the bake.
+float Shadow_Fade(float factor, float depth)
+{
+	return mix(factor, 1.0, smoothstep(shadow_splits.w, shadow_splits.z, depth));
+}
+
+#ifdef SHADOW_CLUTTER
+
+// Grass blades and scatter rubble at camera-space point p: they lie on the ground and carry its baked colour, so they take
+// its shadow as up-facing prelit receivers (moved off the ground along up against the ground's own depth in the map).
+// No derivatives: blades are thinner than a pixel.
+float Shadow_Clutter_Factor(vec3 p)
+{
+	vec3 up = Shadow_Up();
+	float lit_static, lit_dynamic;
+	if (!Shadow_Cascade_Lit(p, up, lit_static, lit_dynamic)) {
 		return 1.0;
 	}
-	float lit_static = Shadow_Lit(float(c), lp.xyz);
-	float lit_dynamic = Shadow_Lit(float(c + 3), lp.xyz);
+	return Shadow_Fade(Shadow_Prelit_Factor(p, 1.0, lit_static, lit_dynamic), abs(p.z));
+}
+
+#else
+
+// ps_flags.w bits (vk_shadowmap.h)
+const int SHADOW_RECEIVE_PRELIT = 2;
+const int SHADOW_RECEIVE_LIT = 4;
+
+// Multiplies the pixel's colour. Call it unconditionally (it takes derivatives).
+float Shadow_Factor()
+{
+	int flags = ps_flags.w;
+	vec3 p = in_view_position;
+	vec3 face = normalize(cross(dFdx(p), dFdy(p)));
+	if ((flags & (SHADOW_RECEIVE_PRELIT | SHADOW_RECEIVE_LIT)) == 0) {
+		return 1.0;
+	}
+	face = dot(face, p) > 0.0 ? -face : face;		// toward the camera
+	float lit_static, lit_dynamic;
+	if (!Shadow_Cascade_Lit(p, face, lit_static, lit_dynamic)) {
+		return 1.0;
+	}
+	float depth = abs(p.z);
 	float factor;
 	if ((flags & SHADOW_RECEIVE_PRELIT) != 0) {
-		// Outdoors every caster shades the bake; under a roof only dynamic casters, where no static caster blocks the sun
-		// (vk_shadowmap.h Shadow_Prelit_Blocked).
-		vec4 rp = shadow_roof * vec4(p, 1.0);
-		float outdoor = 1.0;
-		if (all(lessThanEqual(abs(rp.xy), vec2(1.0)))) {
-			outdoor = Shadow_Lit(6.0, vec3(rp.xy, rp.z - shadow_params.w));
-		}
-		// Only surfaces facing up (Shadow_Outdoor_Facing): the top-down depth grows downward, so its gradient is -up.
-		vec3 up = -normalize(vec3(shadow_roof[0][2], shadow_roof[1][2], shadow_roof[2][2]));
-		outdoor *= smoothstep(0.2, 0.5, dot(face, up));
-		float indoor_blocked = (1.0 - lit_dynamic) * lit_static;
-		float blocked = mix(indoor_blocked, 1.0 - min(lit_static, lit_dynamic), outdoor);
-		factor = max(1.0 - shadow_params.x * blocked, shadow_params.y);
+		// Only surfaces facing up count as outdoors (Shadow_Outdoor_Facing).
+		factor = Shadow_Prelit_Factor(p, smoothstep(0.2, 0.5, dot(face, Shadow_Up())), lit_static, lit_dynamic);
 	} else {
 		// Lit surfaces lose the sun's share of their light: S N.L / (S N.L + 1) (vk_shadowmap.h Shadow_Sun_Share).
 		int slot = (flags >> 3) & 3;
@@ -88,7 +146,9 @@ float Shadow_Factor()
 		float share = s / (s + 1.0);
 		factor = max(1.0 - share * (1.0 - min(lit_static, lit_dynamic)), shadow_params.y);
 	}
-	return mix(factor, 1.0, smoothstep(shadow_splits.w, shadow_splits.z, depth));
+	return Shadow_Fade(factor, depth);
 }
+
+#endif
 
 #endif

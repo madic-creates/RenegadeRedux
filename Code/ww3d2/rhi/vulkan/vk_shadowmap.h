@@ -142,6 +142,21 @@ inline float Shadow_Prelit_Blocked(float lit_static, float lit_dynamic, float ou
 	return indoor + (outside - indoor) * outdoor;
 }
 
+// What a prelit pixel's colour is multiplied by: the blocked share of the sun at the given strength, never below the
+// readability floor (shadow_map.glsl Shadow_Prelit_Factor).
+inline float Shadow_Prelit_Factor(float blocked, float strength, float floor)
+{
+	return std::max(1.0f - strength * blocked, floor);
+}
+
+// Grass and scatter rubble (vk_grass.cpp, grass.frag, scatter.frag) lie on the ground and carry its baked colour, so they
+// take the sun shadows as up-facing prelit receivers, like the ground under them. They sample the map only when the pass
+// runs, last frame's map is there and this frame's state for the world camera has been written (Shadow_Prepare_State).
+constexpr bool Shadow_Clutter_Receives(bool active, bool map_valid, bool state_ready)
+{
+	return active && map_valid && state_ready;
+}
+
 // Only surfaces facing up (ground, roofs, slopes) count as outdoors: a ceiling or the top of a wall lies within the margin
 // of the roof above it and would otherwise be shaded by its own building. up_dot: the surface normal's world z.
 inline float Shadow_Outdoor_Facing(float up_dot)

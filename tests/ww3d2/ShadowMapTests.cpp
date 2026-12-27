@@ -155,6 +155,23 @@ int main()
 	Check(Shadow_Outdoor_Facing(0.0f) == 0.0f, "walls are not");
 	Check(Shadow_Outdoor_Facing(-1.0f) == 0.0f, "ceilings are not");
 
+	// Prelit factor (ffp.frag and the grass and scatter shaders): never below the floor.
+	Check(std::fabs(Shadow_Prelit_Factor(1.0f, RT_SHADOW_STRENGTH, RT_SHADOW_FLOOR) - std::max(1.0f - RT_SHADOW_STRENGTH, RT_SHADOW_FLOOR)) < 1e-6f, "fully blocked: strength or floor");
+	Check(Shadow_Prelit_Factor(1.0f, 1.0f, RT_SHADOW_FLOOR) == RT_SHADOW_FLOOR, "full strength stops at the floor");
+	Check(Shadow_Prelit_Factor(0.0f, RT_SHADOW_STRENGTH, RT_SHADOW_FLOOR) == 1.0f, "unblocked unchanged");
+
+	// Grass and scatter rubble lie on the ground and carry its baked colour: they take a wall's shadow as up-facing prelit
+	// receivers, like the ground under them (before, they stayed bright in it).
+	{
+		const float in_wall_shadow = Shadow_Prelit_Factor(Shadow_Prelit_Blocked(0.0f, 1.0f, Shadow_Outdoor_Facing(1.0f)), RT_SHADOW_STRENGTH, RT_SHADOW_FLOOR);
+		const float in_sun = Shadow_Prelit_Factor(Shadow_Prelit_Blocked(1.0f, 1.0f, Shadow_Outdoor_Facing(1.0f)), RT_SHADOW_STRENGTH, RT_SHADOW_FLOOR);
+		Check(in_wall_shadow < in_sun && in_sun == 1.0f, "grass in a wall's shadow is darker than in the sun");
+	}
+	Check(Shadow_Clutter_Receives(true, true, true), "clutter samples the map when it is valid and this frame's state is ready");
+	Check(!Shadow_Clutter_Receives(false, true, true), "not with the pass off (RT shadows run, or the option is off)");
+	Check(!Shadow_Clutter_Receives(true, false, true), "not without last frame's map");
+	Check(!Shadow_Clutter_Receives(true, true, false), "not without this frame's state for the world camera");
+
 	// Sun ratio encoding (ps_flags.w bits 8..31).
 	Check(std::fabs(Shadow_Decode_Ratio(Shadow_Encode_Ratio(1.75f)) - 1.75f) < 1.0f / 256.0f, "sun ratio round trip");
 	Check(Shadow_Encode_Ratio(-1.0f) == 0, "negative ratio encodes as 0");

@@ -955,7 +955,8 @@ bool Device::Scatter_Plant(void)
 }
 
 // Inside the grass pass: the cells in view, one indirect draw per kind.
-void Device::Scatter_Draw(VkCommandBuffer cmd, VkPipeline pipeline, VkDeviceSize frame_offset, VkDeviceSize frame_size, const float eye[3], const D3DMATRIX &v, const D3DMATRIX &proj)
+void Device::Scatter_Draw(VkCommandBuffer cmd, VkPipeline pipeline, VkDeviceSize frame_offset, VkDeviceSize frame_size, const VkDescriptorImageInfo &shadow_map,
+	const VkDescriptorBufferInfo &shadow_state, const float eye[3], const D3DMATRIX &v, const D3DMATRIX &proj)
 {
 	ScatterState &s = *Scatter;
 	if (s.Buffer == VK_NULL_HANDLE || pipeline == VK_NULL_HANDLE) {
@@ -1003,8 +1004,11 @@ void Device::Scatter_Draw(VkCommandBuffer cmd, VkPipeline pipeline, VkDeviceSize
 		}
 		vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
 		const VkDescriptorBufferInfo buffer_info = { Frames[FrameIndex].Ring, frame_offset, frame_size };
-		VkWriteDescriptorSet write = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 0, 0, 1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, nullptr, &buffer_info, nullptr };
-		vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, GrassLayout, 0, 1, &write);
+		VkWriteDescriptorSet writes[3] = {};
+		writes[0] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 0, 0, 1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, nullptr, &buffer_info, nullptr };
+		writes[1] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 3, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &shadow_map, nullptr, nullptr };
+		writes[2] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 4, 0, 1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, nullptr, &shadow_state, nullptr };
+		vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, GrassLayout, 0, 3, writes);
 		const VkDeviceSize zero = 0;
 		vkCmdBindVertexBuffers(cmd, 0, 1, &s.Buffer, &zero);
 		VkDeviceSize at = offset;
