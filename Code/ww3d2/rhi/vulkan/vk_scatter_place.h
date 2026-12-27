@@ -434,4 +434,43 @@ inline float Scatter_Instance_Extent(uint32_t seed, int kind)
 	return std::sqrt(largest);
 }
 
+// How high the top of an instance stands above the ground at full size, upright (scatter.vert beds rubble a quarter and
+// rocks 0.35 of their up scale into the ground): the highest corner minus the bedding.
+inline float Scatter_Instance_Top(uint32_t seed, int kind)
+{
+	float scale[3];
+	Scatter_Instance_Scale(seed, kind, scale);
+	const uint32_t corners = kind != 0 ? 8u : 12u;
+	float top = -1e30f;
+	for (uint32_t v = 0; v < corners; ++v) {
+		float p[3];
+		Scatter_Corner(v, seed, kind, p);
+		top = std::max(top, p[2] * scale[2]);
+	}
+	return top - scale[2] * (kind != 0 ? 0.25f : 0.35f);
+}
+
+// Grass in the band at the foot of walls and cliffs is cut short while the clutter is on, so the chunks that lie there
+// show (td-31b5c8, user decision 2026-12-27: shorter grass at the wall foot rather than larger chunks; grass is 0.38 to
+// 0.40 m tall on Islands, the chunks stand 3 to 4 cm above the ground on average: Scatter_Instance_Top). Up to SCATTER_GRASS_SHORT_FULL metres from the
+// wall the grass keeps 1 - SCATTER_GRASS_SHORTEN of its height, then it grows back to full height at the band's edge.
+constexpr float SCATTER_GRASS_SHORTEN = 0.94f;
+constexpr float SCATTER_GRASS_SHORT_FULL = 0.6f;
+
+// Share of the grass's height taken away at 'distance' metres from the nearest wall (0 = full height).
+inline float Scatter_Grass_Shorten(float distance)
+{
+	if (!(distance < SCATTER_WALL_BAND)) {
+		return 0.0f;
+	}
+	const float t = std::min(std::max((SCATTER_WALL_BAND - distance) / (SCATTER_WALL_BAND - SCATTER_GRASS_SHORT_FULL), 0.0f), 1.0f);
+	return SCATTER_GRASS_SHORTEN * t * t * (3.0f - 2.0f * t);
+}
+
+// As stored in a grass tuft's normal.w (SNORM byte; grass.vert: height *= 1 - max(in_normal.w, 0)).
+inline int8_t Scatter_Grass_Shorten_Byte(float shorten)
+{
+	return int8_t(std::lround(std::min(std::max(shorten, 0.0f), 1.0f) * 127.0f));
+}
+
 } // namespace vkrhi

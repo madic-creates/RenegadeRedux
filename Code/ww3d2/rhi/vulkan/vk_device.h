@@ -966,7 +966,7 @@ public:
 	struct GrassTuft			// grass.vert, tiberium.vert inputs
 	{
 		float position[3];
-		int8_t normal[4];
+		int8_t normal[4];	// w: grass only, the share of the height cut at a wall foot (127 = all; vk_scatter_place.h)
 		float uv[2];
 		uint32_t color;		// ground vertex colour (D3DCOLOR), alpha = how much grass grows here (tiberium: size)
 		uint16_t rank;		// place in its cell's drawing order: distance thins out the last ones
@@ -985,6 +985,7 @@ private:
 		std::vector<GrassCell> Cells;
 		std::vector<float> Roots;	// positions, for geometry that turns up later and covers them
 		std::vector<uint8_t> Alive;
+		std::vector<int8_t> Short;	// each tuft's normal[3]: the share of its height cut at a wall foot (Scatter_Grass_Shorten)
 		// Planting spread over frames (vk_grass_budget.h): drawn only once complete.
 		bool Planting = false;		// begun, not complete
 		uint32_t NextTriangle = 0;	// where the next step goes on
@@ -1177,6 +1178,9 @@ private:
 	void Scatter_Store(std::vector<ScatterItem> &items, uint32_t random);
 	void Scatter_Add_Ground(const ScatterGround &ground);
 	void Scatter_Near_Walls(const float *p, uint32_t first, std::vector<uint32_t> &out);
+	int8_t Scatter_Grass_Short_At(const float *p, uint32_t first) const;
+	void Scatter_Shorten_Grass(uint32_t first);
+	void Scatter_Unshorten_Grass(void);
 	uint32_t Scatter_Band_Step(const ScatterGround &g, const std::vector<uint32_t> &walls, uint32_t &random, ScatterCursor &cursor,
 		uint32_t max_candidates, std::vector<ScatterItem> &out);
 	uint32_t Scatter_Emit(const ScatterGround &g, const float *point, const float *b, int kind, const uint8_t *wall_color, uint32_t &random,

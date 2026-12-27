@@ -242,6 +242,7 @@ bool Device::Rebuild_Scatter(RhiApplyResult &)
 	// Re-planted from the next draws (walls from the static draws the grass system took, GrassStatic; ground surfaces
 	// planted again as they are drawn); grass and trees stay as they are. No pipeline is made again; without grass
 	// there is nothing to plant (Create_Grass_Resources makes it when grass comes back).
+	Scatter_Unshorten_Grass();		// the grass at wall feet grows back; walls taken again cut it again
 	Destroy_Scatter();
 	if (GrassLayout != VK_NULL_HANDLE) {
 		Create_Scatter();

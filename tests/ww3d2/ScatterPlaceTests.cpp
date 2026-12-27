@@ -317,6 +317,35 @@ int main()
 		Check(high > 0.0 && std::fabs(low / high - 0.5) <= 0.05, "density: low plants half of high within 10 %");
 	}
 
+	// Short grass at the wall foot (td-31b5c8): cut most at the wall, full height from the band's edge on, never growing
+	// back on the way to the wall; at the foot the grass is lower than the chunks stand (Islands grass 0.38 to 0.40 m,
+	// grass.vert's mean blade length 0.95 of the type's height).
+	{
+		Check(Scatter_Grass_Shorten(0.0f) == SCATTER_GRASS_SHORTEN, "short grass: most cut at the wall");
+		Check(Scatter_Grass_Shorten(SCATTER_GRASS_SHORT_FULL) == SCATTER_GRASS_SHORTEN, "short grass: most cut up to the full distance");
+		Check(Scatter_Grass_Shorten(SCATTER_WALL_BAND) == 0.0f && Scatter_Grass_Shorten(5.0f) == 0.0f, "short grass: full height from the band's edge");
+		bool falling = true;
+		for (int i = 1; i <= 150; ++i) {
+			falling &= Scatter_Grass_Shorten(float(i) * 0.01f) <= Scatter_Grass_Shorten(float(i - 1) * 0.01f);
+		}
+		Check(falling, "short grass: never longer nearer the wall");
+		Check(Scatter_Grass_Shorten_Byte(0.0f) == 0 && Scatter_Grass_Shorten_Byte(1.0f) == 127 && Scatter_Grass_Shorten_Byte(-1.0f) == 0,
+			"short grass: byte range");
+		Check(std::fabs(float(Scatter_Grass_Shorten_Byte(SCATTER_GRASS_SHORTEN)) / 127.0f - SCATTER_GRASS_SHORTEN) <= 0.5f / 127.0f,
+			"short grass: byte keeps the share");
+		double top[2] = {};
+		const uint32_t seeds = 10000u;
+		for (uint32_t seed = 0; seed < seeds; ++seed) {
+			for (int kind = 0; kind < 2; ++kind) {
+				top[kind] += double(Scatter_Instance_Top(seed, kind)) / double(seeds);
+			}
+		}
+		const float grass_at_foot = 0.40f * 0.95f * (1.0f - SCATTER_GRASS_SHORTEN);
+		Check(top[0] > 0.02 && top[1] > 0.02, "short grass: chunks stand above the ground");
+		Check(grass_at_foot <= float(std::min(top[0], top[1])), "short grass: grass at the foot no higher than the mean chunk");
+		std::cout << "short grass: chunk tops rock " << top[0] << " m, rubble " << top[1] << " m, grass at the foot " << grass_at_foot << " m\n";
+	}
+
 	if (Failures == 0) {
 		std::cout << "scatter place tests passed\n";
 	}

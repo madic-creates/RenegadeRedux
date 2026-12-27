@@ -679,6 +679,7 @@ bool Device::Grass_Plant(GrassPatch &patch, const GrassDraw &draw, const std::ve
 			for (int c = 0; c < 3; ++c) {
 				tuft.normal[c] = int8_t(std::lround(n[c] * 127.0f));
 			}
+			tuft.normal[3] = Scatter_Grass_Short_At(tuft.position, 0);		// short at a wall foot while the clutter is on
 			tuft.color = uint32_t(color[0]) | (uint32_t(color[1]) << 8) | (uint32_t(color[2]) << 16) |
 				(uint32_t(std::min(weight, 1.0f) * 255.0f) << 24);
 			tuft.seed = uint16_t(Next_Random(random) >> 8);
@@ -728,6 +729,7 @@ void Device::Grass_Store(GrassPatch &patch, std::vector<GrassTuft> &tufts, uint3
 		return;
 	}
 	patch.Alive.assign(tufts.size(), 1);
+	patch.Short.resize(tufts.size());
 	patch.Roots.resize(tufts.size() * 3);
 	GrassTuft *out = reinterpret_cast<GrassTuft *>(patch.Mapped);
 	uint32_t written = 0;
@@ -744,6 +746,7 @@ void Device::Grass_Store(GrassPatch &patch, std::vector<GrassTuft> &tufts, uint3
 			GrassTuft tuft = tufts[entry.second[i]];
 			tuft.rank = uint16_t(uint64_t(i) * 65535u / cell.Count);
 			memcpy(&patch.Roots[size_t(written) * 3], tuft.position, 12);
+			patch.Short[written] = tuft.normal[3];
 			out[written++] = tuft;
 			for (int c = 0; c < 3; ++c) {
 				lo[c] = std::min(lo[c], tuft.position[c]);

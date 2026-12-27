@@ -111,6 +111,7 @@ void main()
 	float patches = sin(in_position.x * 0.9 + sin(in_position.y * 0.7) * 1.7) * sin(in_position.y * 0.8 + sin(in_position.x * 0.5) * 1.3);
 	float tall = rnd();
 	float height = shape.x * grow * (0.55 + 0.75 * tall * tall + 0.3 * rnd()) * (1.0 + 0.28 * patches);
+	height *= 1.0 - max(in_normal.w, 0.0);		// cut short at a wall foot so the ground clutter shows (vk_scatter_place.h)
 	float lean = (0.25 + 0.75 * rnd()) * (0.5 + 0.5 * tall);
 	if (screen.w > 0.5 && dot(in_position.xy - eye.xy, in_position.xy - eye.xy) < 120.0 * 120.0) {
 		float pressed = textureLod(trample, in_position.xy / 256.0, 0.0).r;

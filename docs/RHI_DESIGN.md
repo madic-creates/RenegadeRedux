@@ -2227,8 +2227,18 @@ Phase 3 GEO-01 (`docs/specs/visual-geometry.md`, plan `docs/plans/2026-12-27-vis
 - Fallback: no grass, nothing; no multi-draw indirect, a draw per cell.
 - Removed: `OPENW3D_GEO_SCATTER`, `OPENW3D_GEO_SCATTER_DENSITY`, `OPENW3D_GEO_SCATTER_PLANT_MS`.
 - Live versus a level start: placement depends on the order in which walls and ground surfaces are first seen (a surface's random stream is shared by its own scatter and its wall band), so after a live re-plant chunks lie in other places than after a fresh start, with the same look (`docs/BENCHMARK.md` "Ground clutter").
-- Grassy wall feet (Islands): the grass is 0.38 to 0.40 m tall and hides the 25 cm chunks; open in td-31b5c8.
+- Grassy wall feet (Islands): the grass is 0.38 to 0.40 m tall and hid the 25 cm chunks; since 2026-12-27 it is cut short in the band at wall feet while the clutter is on ("Ground clutter: short grass at wall feet" below).
 - Captures, cost and budget row: `docs/BENCHMARK.md` "Ground clutter (GroundClutter)" and "Geometry budget".
+
+## Ground clutter: short grass at wall feet (2026-12-27)
+
+On Islands the wall feet are grass, 0.38 to 0.40 m tall, and the clutter's chunks stand only 3 to 4 cm above the ground on average (25 cm across at most, bedded a quarter or a third into the ground; `Scatter_Instance_Top`), so they were hidden. User decision 2026-12-27: shorter grass in the wall band, not larger chunks (the 25 cm cap is for mine readability).
+
+- Rule (`vk_scatter_place.h` `Scatter_Grass_Shorten`, `tests/ww3d2/ScatterPlaceTests.cpp`): within `SCATTER_GRASS_SHORT_FULL` = 0.6 m of the nearest clutter wall (masonry or cliff, the same walls and overhang test as the rubble band) the grass loses `SCATTER_GRASS_SHORTEN` = 94 % of its height (about 2 cm left: stubble, lower than the mean chunk; the test holds that), then grows back with a smoothstep to full height at the band's edge (1.5 m). 85 % was tried first on paper and leaves about 6 cm, higher than the chunks.
+- Data: the grass tuft's unused `normal.w` byte (SNORM, 127 = all cut); `grass.vert` multiplies the blade height by `1 - max(in_normal.w, 0)`. `GrassHeight` follows by itself, so the RT passes see the short grass too. Tiberium and its tufts never get a value.
+- Where it is set: at planting (`Grass_Plant`, `Device::Scatter_Grass_Short_At`: one wall-cell lookup per tuft), and for grass already planted when walls turn up later (`Scatter_Add_Walls` then `Scatter_Shorten_Grass`: only grass cells whose box touches a wall cell with a new wall; writes the mapped tuft buffer and marks the patch for a flush, as `Grass_Cover_Patch`). `GrassPatch::Short` keeps a CPU copy, since the mapped buffer is write only.
+- Off and live: only while the clutter is on (no scatter state, no cut). `Rebuild_Scatter` (GroundClutter or its density on Apply) first lets all grass grow back (`Scatter_Unshorten_Grass`); with the clutter still on the walls come again from `GrassStatic` and cut it again in the next frame.
+- Captures and cost: `docs/BENCHMARK.md` "Ground clutter: short grass at wall feet".
 
 ## Geometry probe: displaced rock (experimental, OPENW3D_GEO_DISPLACE, off by default) (2026-12-27)
 

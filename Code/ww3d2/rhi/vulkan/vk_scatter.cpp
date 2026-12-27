@@ -415,6 +415,8 @@ void Device::Scatter_Add_Walls(const GrassDraw &draw)
 			}
 		}
 	}
+	// Grass planted before these walls turned up is cut short at their foot now.
+	Scatter_Shorten_Grass(uint32_t(walls_before));
 	// Ground planted before these walls turned up gets their band later, within the planting budget (Scatter_Plant).
 	if (Scatter->Walls.size() > walls_before && !Scatter->Ground.empty()) {
 		ScatterBand band;
@@ -463,6 +465,107 @@ void Device::Scatter_Near_Walls(const float *p, uint32_t first, std::vector<uint
 	});
 	std::sort(out.begin(), out.end());
 	out.erase(std::unique(out.begin(), out.end()), out.end());
+}
+
+// Short grass at the wall foot (vk_scatter_place.h Scatter_Grass_Shorten): the share of a tuft's height cut at ground
+// point 'p' by the nearest of the walls from number 'first' on, as its normal[3]; 0 without the clutter. A wall is in
+// every cell its box grown by the band touches, so the point's own cell holds all walls near enough.
+int8_t Device::Scatter_Grass_Short_At(const float *p, uint32_t first) const
+{
+	if (Scatter == nullptr) {
+		return 0;
+	}
+	const auto cell = Scatter->WallCells.find(Cell_Of(p[0], p[1], SCATTER_WALL_CELL));
+	if (cell == Scatter->WallCells.end()) {
+		return 0;
+	}
+	float best = SCATTER_WALL_BAND;
+	for (uint32_t id : cell->second) {
+		if (id >= first && Scatter_Near_Wall(p, Scatter->Walls[id].P)) {
+			best = std::min(best, Scatter_Point_Triangle_Distance(p, Scatter->Walls[id].P));
+		}
+	}
+	return Scatter_Grass_Shorten_Byte(Scatter_Grass_Shorten(best));
+}
+
+// Walls from number 'first' on turned up after grass near them was planted: that grass is cut short now (patches planted
+// in part, too). Only grass cells whose box touches a wall cell with one of the new walls are looked at.
+void Device::Scatter_Shorten_Grass(uint32_t first)
+{
+	if (Scatter == nullptr || first >= Scatter->Walls.size()) {
+		return;
+	}
+	auto new_wall_near = [&](float lo_x, float lo_y, float hi_x, float hi_y) {
+		if (!(hi_x - lo_x < 400.0f) || !(hi_y - lo_y < 400.0f)) {
+			return true;
+		}
+		const int x0 = int(std::floor(lo_x / SCATTER_WALL_CELL)), x1 = int(std::floor(hi_x / SCATTER_WALL_CELL));
+		const int y0 = int(std::floor(lo_y / SCATTER_WALL_CELL)), y1 = int(std::floor(hi_y / SCATTER_WALL_CELL));
+		for (int y = y0; y <= y1; ++y) {
+			for (int x = x0; x <= x1; ++x) {
+				const auto cell = Scatter->WallCells.find(Cell_Of((float(x) + 0.5f) * SCATTER_WALL_CELL, (float(y) + 0.5f) * SCATTER_WALL_CELL, SCATTER_WALL_CELL));
+				if (cell != Scatter->WallCells.end() && !cell->second.empty() && cell->second.back() >= first) {
+					return true;		// ids go up within a cell
+				}
+			}
+		}
+		return false;
+	};
+	for (auto &entry : GrassPatches) {
+		GrassPatch &patch = entry.second;
+		if (patch.Crystal) {
+			continue;
+		}
+		for (GrassTuft &tuft : patch.Planted) {
+			tuft.normal[3] = std::max(tuft.normal[3], Scatter_Grass_Short_At(tuft.position, first));
+		}
+		if (patch.Buffer == VK_NULL_HANDLE || patch.Short.size() != patch.Alive.size()) {
+			continue;
+		}
+		GrassTuft *mapped = reinterpret_cast<GrassTuft *>(patch.Mapped);
+		for (const GrassCell &cell : patch.Cells) {
+			if (!new_wall_near(cell.Centre[0] - cell.Radius, cell.Centre[1] - cell.Radius, cell.Centre[0] + cell.Radius, cell.Centre[1] + cell.Radius)) {
+				continue;
+			}
+			for (uint32_t i = cell.First; i < cell.First + cell.Count; ++i) {
+				if (!patch.Alive[i]) {
+					continue;
+				}
+				const int8_t cut = Scatter_Grass_Short_At(&patch.Roots[size_t(i) * 3], first);
+				if (cut > patch.Short[i]) {
+					patch.Short[i] = cut;
+					mapped[i].normal[3] = cut;
+					patch.Touched = true;
+				}
+			}
+		}
+	}
+}
+
+// The clutter goes or is planted again (Rebuild_Scatter): all grass grows back to full height; walls that come again
+// cut it again (Scatter_Add_Walls).
+void Device::Scatter_Unshorten_Grass(void)
+{
+	for (auto &entry : GrassPatches) {
+		GrassPatch &patch = entry.second;
+		if (patch.Crystal) {
+			continue;
+		}
+		for (GrassTuft &tuft : patch.Planted) {
+			tuft.normal[3] = 0;
+		}
+		if (patch.Buffer == VK_NULL_HANDLE) {
+			continue;
+		}
+		GrassTuft *mapped = reinterpret_cast<GrassTuft *>(patch.Mapped);
+		for (size_t i = 0; i < patch.Short.size(); ++i) {
+			if (patch.Short[i] != 0) {
+				patch.Short[i] = 0;
+				mapped[i].normal[3] = 0;
+				patch.Touched = true;
+			}
+		}
+	}
 }
 
 // The band at the foot of 'walls' on one ground triangle: the nearest wall decides, rubble at masonry, rocks at a
