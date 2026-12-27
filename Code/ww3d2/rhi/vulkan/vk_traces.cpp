@@ -318,7 +318,7 @@ int Device::AddTrace(const RhiTrace &trace, int id)
 
 VkPipeline Device::Trace_Pipeline(bool embers)
 {
-	const bool reactive = embers && Object_Motion_Attached();
+	const bool reactive = embers && World_Masks_Attached();		// glowing embers mark the reactive coverage (also for ray tracing)
 	const std::vector<uint32_t> params = { uint32_t(SceneColor.Format), uint32_t(Reactive.Format), embers ? 1u : 0u, reactive ? 1u : 0u };
 	const uint64_t key = (uint64_t(SceneColor.Format) << 2) | (embers ? 2u : 0u) | (reactive ? 1u : 0u);
 	const auto found = TraceData->Pipelines.find(key);
@@ -464,7 +464,7 @@ void Device::Traces_Draw(void)
 	const D3DMATRIX &v = WorldView;
 	const D3DVIEWPORT9 view = Effective_Viewport();
 	const float vw = float(std::max<DWORD>(1, view.Width)), vh = float(std::max<DWORD>(1, view.Height));
-	const bool temporal = Temporal_Active(), motion = Object_Motion_Attached();
+	const bool temporal = Temporal_Active(), motion = Object_Motion_Attached(), masks = World_Masks_Attached();
 	TraceFrame frame = {};
 	frame.view = v;
 	frame.proj = WorldProjection;
@@ -548,7 +548,7 @@ void Device::Traces_Draw(void)
 		if (pass == 1 && ember_pipeline == VK_NULL_HANDLE) {
 			break;
 		}
-		rendering.colorAttachmentCount = pass == 1 && motion ? 2 : 1;
+		rendering.colorAttachmentCount = pass == 1 && masks ? 2 : 1;		// the embers' reactive (Trace_Pipeline)
 		vkCmdBeginRendering(cmd, &rendering);
 		vkCmdSetViewport(cmd, 0, 1, &viewport);
 		vkCmdSetScissor(cmd, 0, 1, &scissor);

@@ -265,9 +265,16 @@ void Device::Fire_Add_Dust(void)
 	FireRings.resize(kept);
 }
 
+// The sparks pass draws into the motion (write mask 0) and reactive images when they are there: with a temporal upscaler, and
+// without one while ray tracing runs (vk_rt_defaults.h World_Masks_Wanted), so the reactive coverage holds the fire as well.
+bool Device::Fire_Masks(void) const
+{
+	return World_Masks_Wanted(Temporal_Active(), RtEnabled) && ObjectMotion.Image != VK_NULL_HANDLE && Reactive.Image != VK_NULL_HANDLE;
+}
+
 VkPipeline Device::Fire_Spark_Pipeline(void)
 {
-	const bool motion = Temporal_Active() && ObjectMotion.Image != VK_NULL_HANDLE && Reactive.Image != VK_NULL_HANDLE;
+	const bool motion = Fire_Masks();
 	const std::vector<uint32_t> params = { uint32_t(SceneColor.Format), uint32_t(SceneDepth.Format), (SceneDepth.Aspect & VK_IMAGE_ASPECT_STENCIL_BIT) ? 1u : 0u,
 		uint32_t(ObjectMotion.Format), uint32_t(Reactive.Format), motion ? 1u : 0u };
 	const uint64_t key = (uint64_t(SceneColor.Format) << 32) | (uint64_t(SceneDepth.Format) << 1) | (motion ? 1u : 0u);
@@ -382,7 +389,7 @@ void Device::Fire_Sparks_Pass(VkCommandBuffer cmd)
 	}
 	RtPassConstants constants;
 	const bool alive = FireSparkSim != VK_NULL_HANDLE && (!FireBlasts.empty() || FireTime < FireSparksUntil);
-	const bool mask = fires > 0 && Temporal_Active() && Reactive.Image != VK_NULL_HANDLE;
+	const bool mask = fires > 0 && Fire_Masks();
 	if ((!alive && !mask) || !Rt_Constants(constants)) {
 		FireBlasts.clear();
 		FireSparkTime = FireTime;
@@ -439,7 +446,7 @@ void Device::Fire_Sparks_Pass(VkCommandBuffer cmd)
 	if (pipeline == VK_NULL_HANDLE) {
 		return;
 	}
-	const bool motion = Temporal_Active() && ObjectMotion.Image != VK_NULL_HANDLE && Reactive.Image != VK_NULL_HANDLE;
+	const bool motion = Fire_Masks();
 	VkRenderingAttachmentInfo attachments[3] = {};
 	const VkImageView views[3] = { SceneColor.AttachmentView, ObjectMotion.AttachmentView, Reactive.AttachmentView };
 	for (int i = 0; i < 3; ++i) {

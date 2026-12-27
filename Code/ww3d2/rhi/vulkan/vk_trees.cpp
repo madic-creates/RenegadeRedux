@@ -1174,7 +1174,9 @@ void Device::Tree_Draw_All(void)
 			VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
 		GrassHeightFrame = ~0ull;
 	}
-	const bool motion = Object_Motion_Attached();
+	// Motion and reactive attachments whenever the world pass has them: the trees reset the reactive coverage under their
+	// leaves, which ray tracing reads also without an upscaler (their motion, c.previous[1], only with one).
+	const bool motion = World_Masks_Attached();
 	const VkPipeline pipeline = GrassHeight.Image != VK_NULL_HANDLE ? Tree_Pipeline(motion) : VK_NULL_HANDLE;
 	const VkDeviceSize stride = (sizeof(TreeConstants) + UniformAlignment - 1) / UniformAlignment * UniformAlignment;
 	VkDeviceSize offset = 0;

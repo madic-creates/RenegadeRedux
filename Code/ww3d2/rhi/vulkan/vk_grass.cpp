@@ -1237,7 +1237,7 @@ void Device::Tib_Add_Lights(const float eye[3])
 
 VkPipeline Device::Grass_Pipeline(int kind)
 {
-	const bool motion = Object_Motion_Attached();
+	const bool motion = World_Masks_Attached();		// motion and reactive attachments (also ray tracing without an upscaler)
 	const std::vector<uint32_t> params = { uint32_t(SceneColor.Format), uint32_t(SceneDepth.Format), (SceneDepth.Aspect & VK_IMAGE_ASPECT_STENCIL_BIT) ? 1u : 0u,
 		uint32_t(GrassHeight.Format), uint32_t(ObjectMotion.Format), uint32_t(Reactive.Format), uint32_t(kind), motion ? 1u : 0u };
 	const uint64_t key = (uint64_t(SceneColor.Format) << 35) | (uint64_t(SceneDepth.Format) << 3) | (uint64_t(kind) << 1) | (motion ? 1u : 0u);
@@ -1482,7 +1482,7 @@ void Device::Grass_Draw(void)
 		return;
 	}
 
-	// Attachments: colour, height above ground, (with a temporal upscaler) motion and reactive mask.
+	// Attachments: colour, height above ground, (with a temporal upscaler or ray tracing) motion and reactive mask.
 	if (GrassHeight.Image == VK_NULL_HANDLE || GrassHeight.Width != SceneColor.Width || GrassHeight.Height != SceneColor.Height) {
 		Destroy_Image_Deferred(GrassHeight);
 		Create_Image(GrassHeight, VK_FORMAT_R16_SFLOAT, SceneColor.Width, SceneColor.Height, 1,
@@ -1516,6 +1516,10 @@ void Device::Grass_Draw(void)
 		GrassDraws.clear();
 		return;
 	}
+	// The motion and reactive images are attached whenever the world pass has them (World_Masks_Attached): grass, tiberium and
+	// scatter reset the reactive coverage under them and the mist raises it, which the RT relight, shadows and indirect light
+	// read also without an upscaler. Their motion is computed only when something reads it (a temporal upscaler).
+	const bool masks = World_Masks_Attached();
 	const bool motion = Object_Motion_Attached();
 	const D3DMATRIX &v = WorldView;
 	const D3DMATRIX &proj = GrassProjection;
@@ -1596,7 +1600,7 @@ void Device::Grass_Draw(void)
 	VkRenderingInfo rendering = { VK_STRUCTURE_TYPE_RENDERING_INFO };
 	rendering.renderArea = { { 0, 0 }, { SceneColor.Width, SceneColor.Height } };
 	rendering.layerCount = 1;
-	rendering.colorAttachmentCount = motion ? 4 : 2;
+	rendering.colorAttachmentCount = masks ? 4 : 2;
 	rendering.pColorAttachments = attachments;
 	rendering.pDepthAttachment = &depth;
 	if (SceneDepth.Aspect & VK_IMAGE_ASPECT_STENCIL_BIT) {

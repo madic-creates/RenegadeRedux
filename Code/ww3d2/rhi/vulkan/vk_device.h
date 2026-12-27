@@ -1482,6 +1482,7 @@ private:
 	GpuImage Reactive;				// render res, RGBA8, mask in r (upscaler reactive mask; R8 is not taken by Streamline)
 	int Reactive_Mode(void) const;	// 0 none, 1 alpha blend, 2 additive (see ffp.frag)
 	bool World_Masks_Attached(void) const;
+	bool Fire_Masks(void) const;		// vk_fire.cpp
 	bool Object_Motion_Attached(void) const;
 	bool Writes_Object_Motion(void) const;
 	GpuImage MotionVectors;		// render res, RG16F, render pixels (current -> previous)
