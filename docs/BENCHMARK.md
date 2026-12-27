@@ -920,6 +920,7 @@ VU-19 (bloom tuning, `docs/RHI_DESIGN.md` "Bloom tuning") changes constants and 
 | VU-17 lit smoke sprites without ray tracing (sun, alpha-gradient normal, glow in the sun colour; part of soft particles); **non-RT only, not counted** | `--soft-particles` (off by default, td-c3740f), `OPENW3D_PARTICLE_LIGHT=0` off | 0.06 (3.69 on / 3.62 off, `OPENW3D_RT=0`, noise; no smoke in view) | -0.15 (4.25 / 4.40, noise). Fight: -0.04 (7.41 / 7.45, noise) | 1.78 / 3.34 (unchanged) | 2026-12-26 | `e5101ce6` |
 | VU-19 bloom tuning (threshold 1, strength 0.5; self-lit surfaces from 0.3 x 6, sky excluded by depth; needs HDR) | none (existing `HDR`; `OPENW3D_BLOOM*` env) | 0.00 (4.44 on / 4.45 off, noise; resolve+upscale 1.99 / 2.00) | 0.00 (5.98 / 6.00 avg, p50 5.90 / 5.90; resolve+upscale 2.02 / 2.02) | 1.78 / 3.34 (unchanged) | 2026-12-26 | `5bfc7f01` |
 | VU-20 vignette (corners 0.85, edges 0.91) and film grain (+-0.015, midtone-weighted) after the upscaler (needs HDR; also without RT); **option, default off, not counted** | `--lens` (off) | 0.08 (pass `lens` 0.08; frame 4.50 on / 4.40 off) | 0.09 (pass 0.09; 6.14 / 5.94) | 1.78 / 3.34 (unchanged) | 2026-12-26 | `6aeb81e8` |
+| VU-18b grading strength (contrast around display mid-grey 0.46, stronger per-level grades; constants only, needs HDR) | `--filmic` (on) | 0.00 (same pass and instructions, not benched) | 0.00 (same) | 1.78 / 3.34 (unchanged) | 2026-12-27 | `b4b940a7` + VU-18b |
 
 ## BLAS batch at level start (2026-12-26)
 

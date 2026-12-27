@@ -52,15 +52,52 @@ Rgb Tone_Map(Rgb lit, Rgb bloom, float blend, bool white_test_with_bloom, const 
 	Rgb c = { hdr.r * scale, hdr.g * scale, hdr.b * scale };
 	c = Toward_Grey(c, vkrhi::White_Blend(m, blend));
 	c = Toward_Grey(c, Smoothstep(0.8f, 1.0f, std::fmin(white_test.r, std::fmin(white_test.g, white_test.b))));
-	const float luma = 0.2126f * c.r + 0.7152f * c.g + 0.0722f * c.b;
 	float out[3] = { c.r, c.g, c.b };
-	for (int i = 0; i < 3; ++i) {
-		float v = std::fmax(luma + (out[i] - luma) * grade.saturation, 0.0f);
-		v = 0.18f * std::pow(v / 0.18f, grade.contrast);
-		v = std::fmin(std::fmax(v * grade.white_balance[i], 0.0f), 1.0f);
-		out[i] = grade.black_floor + (1.0f - grade.black_floor) * v;
-	}
+	vkrhi::Apply_Grade(out, grade);
 	return { out[0], out[1], out[2] };
+}
+
+// Grey through a grade (white balance: the darkest channel, so a cool or warm grade can't pass by one gain).
+float Grade_Grey(float v, const vkrhi::Grade &grade)
+{
+	float c[3] = { v, v, v };
+	vkrhi::Apply_Grade(c, grade);
+	return std::fmin(c[0], std::fmin(c[1], c[2]));
+}
+
+float Grade_Grey_Luma(float v, const vkrhi::Grade &grade)
+{
+	float c[3] = { v, v, v };
+	vkrhi::Apply_Grade(c, grade);
+	return 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2];
+}
+
+float Grade_Grey_Max(float v, const vkrhi::Grade &grade)
+{
+	float c[3] = { v, v, v };
+	vkrhi::Apply_Grade(c, grade);
+	return std::fmax(c[0], std::fmax(c[1], c[2]));
+}
+
+// Clearly visible against the 2002 look (user decision 2026-12-25), but readable: shadows deeper and highlights
+// brighter by a visible step (luma: a tint is no brightness), a soldier in shade (display 0.15) keeps at least 70 % of his brightness, black stays at
+// the floor, white is not clipped from the upper midtones on.
+void Check_Strong(const char *map)
+{
+	const vkrhi::Grade grade = vkrhi::Level_Grade(map);
+	const float shade = Grade_Grey(0.15f, grade);
+	const float dark = Grade_Grey_Luma(0.25f, grade);
+	const float bright = Grade_Grey_Luma(0.75f, grade);
+	const float upper = Grade_Grey_Max(0.70f, grade);
+	if (!(grade.contrast >= 1.2f) || !(grade.saturation <= 0.82f) || !(dark <= 0.24f) || !(bright >= 0.78f)) {
+		std::cerr << "FAIL: grade of " << map << " too weak to see (contrast " << grade.contrast << ", saturation " << grade.saturation
+			<< ", 0.25 -> " << dark << ", 0.75 -> " << bright << ")\n";
+		++Failures;
+	}
+	if (!(shade >= 0.105f) || !(upper < 0.98f)) {
+		std::cerr << "FAIL: grade of " << map << " hurts readability (0.15 -> " << shade << ", 0.70 -> " << upper << ")\n";
+		++Failures;
+	}
 }
 
 void Check_Readable(const char *map)
@@ -108,7 +145,8 @@ int main()
 	Check(Same(Level_Grade(nullptr), Level_Grade("unknown.mix")), "no map name gives the default grade");
 	Check(Same(Level_Grade(""), Level_Grade("unknown.mix")), "an empty map name gives the default grade");
 	Check(!Same(Level_Grade("C&C_Islands_Extra.mix"), Level_Grade("C&C_Islands.mix")), "the whole name must match, not a prefix");
-	Check(Level_Grade("C&C_Islands.mix").white_balance[0] > Level_Grade("C&C_Islands.mix").white_balance[2], "Islands is warmer");
+	Check(Level_Grade("C&C_Islands.mix").white_balance[0] <= Level_Grade("C&C_Islands.mix").white_balance[2],
+		"Islands is not warm (the sunset sky is orange already)");
 	Check(Level_Grade("C&C_Field.mix").white_balance[2] >= Level_Grade("C&C_Field.mix").white_balance[0], "Field is not warm");
 	Check(Level_Grade("C&C_Field.mix").black_floor > Level_Grade("unknown.mix").black_floor, "Field's blacks are lifted, not crushed");
 
@@ -118,6 +156,25 @@ int main()
 	}
 	for (const GradeEntry &entry : LevelGrades) {
 		Check_Readable(entry.map);
+	}
+
+	// Grade strength (VU-18b): the tone map output is display-referred (the 2002 content's values), so contrast pivots
+	// on display mid-grey, not on linear 0.18; around 0.18 a contrast above 1 lifted and flattened everything brighter
+	// (most of the picture) instead of adding depth.
+	Check(GRADE_PIVOT >= 0.40f && GRADE_PIVOT <= 0.50f, "GRADE_PIVOT is display mid-grey (0.40..0.50)");
+	for (const GradeEntry &entry : LevelGrades) {
+		Check_Strong(entry.map);
+	}
+	Check_Strong("unknown.mix");
+	// Tame the orange sunset sky and the lime grass (finding 19): less chroma on Islands than in the 2002 picture.
+	{
+		const Grade islands = Level_Grade("C&C_Islands.mix");
+		float sky[3] = { 0.66f, 0.48f, 0.36f };	// as captured (td-2da37f before)
+		float grass[3] = { 0.50f, 0.56f, 0.20f };
+		Apply_Grade(sky, islands);
+		Apply_Grade(grass, islands);
+		Check(sky[0] - sky[2] < 0.66f - 0.36f, "Islands: the orange sky loses chroma");
+		Check(grass[1] - grass[2] < 0.56f - 0.20f, "Islands: the lime grass loses chroma");
 	}
 
 	// White blend: nothing below 1, more the further above, never more than 0.6 (the shader's cap); weaker than before (0.5).
@@ -133,7 +190,7 @@ int main()
 	const Rgb core = { FIRE_CORE_MAX * FIRE_CORE_TINT[0], FIRE_CORE_MAX * FIRE_CORE_TINT[1], FIRE_CORE_MAX * FIRE_CORE_TINT[2] };
 	for (float bloom : { 0.0f, 0.4f, 0.8f }) {
 		const Rgb glow = { core.r * bloom, core.g * bloom, core.b * bloom };
-		for (const Grade &grade : { DEFAULT_GRADE, WARM_GRADE, NIGHT_GRADE, COOL_GRADE }) {
+		for (const Grade &grade : { DEFAULT_GRADE, SUNSET_GRADE, NIGHT_GRADE, COOL_GRADE }) {
 			const Rgb shown = Tone_Map(core, glow, HDR_WHITE_BLEND, false, grade);
 			if (!(shown.r - shown.b > 0.15f)) {
 				std::cerr << "FAIL: fire core with bloom x" << bloom << " shows as " << shown.r << " " << shown.g << " " << shown.b
@@ -146,7 +203,7 @@ int main()
 	{
 		const Rgb old_core = { 1.50f, 1.26f, 0.72f };
 		const Rgb glow = { old_core.r * 0.8f, old_core.g * 0.8f, old_core.b * 0.8f };
-		const Rgb shown = Tone_Map(old_core, glow, HDR_WHITE_BLEND_OLD, true, WARM_GRADE);
+		const Rgb shown = Tone_Map(old_core, glow, HDR_WHITE_BLEND_OLD, true, SUNSET_GRADE);
 		Check(shown.r - shown.b <= 0.15f, "the old fire core under bloom fails the core check (the test can tell)");
 	}
 
@@ -155,12 +212,12 @@ int main()
 	{
 		const Rgb smoke = { 1.0f, 0.92f, 0.7f };
 		const Rgb glow = { 0.6f, 0.55f, 0.4f };
-		for (const Grade &grade : { DEFAULT_GRADE, WARM_GRADE, NIGHT_GRADE, COOL_GRADE }) {
+		for (const Grade &grade : { DEFAULT_GRADE, SUNSET_GRADE, NIGHT_GRADE, COOL_GRADE }) {
 			const Rgb shown = Tone_Map(smoke, glow, HDR_WHITE_BLEND, false, grade);
 			// Cream, not white (the smoke itself is pale; the old pass gave 1, 1, 1).
 			Check(shown.r - shown.b > 0.1f, "bright smoke under bloom keeps its colour (no white disc)");
 		}
-		const Rgb old_shown = Tone_Map(smoke, glow, HDR_WHITE_BLEND_OLD, true, WARM_GRADE);
+		const Rgb old_shown = Tone_Map(smoke, glow, HDR_WHITE_BLEND_OLD, true, SUNSET_GRADE);
 		Check(old_shown.r - old_shown.b <= 0.15f, "the old pass bleaches bright smoke under bloom (the test can tell)");
 	}
 

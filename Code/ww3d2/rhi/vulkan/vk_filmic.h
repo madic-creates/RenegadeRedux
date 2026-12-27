@@ -4,6 +4,7 @@
 // colour grading"). The CPU reference of what hdr_tonemap.comp does with FILMIC on: exposure, Filmic_Curve on the brightest
 // channel (hue kept), saturation, contrast around mid-grey, white balance, black floor. Portable, no Vulkan: the tests use it.
 
+#include <cmath>
 #include <cstddef>
 
 namespace vkrhi {
@@ -160,18 +161,44 @@ constexpr float Sun_Disc_Gain(bool hdr, float gain = SUN_DISC_HDR_GAIN)
 struct Grade
 {
 	float exposure;			// multiplies the HDR exposure
-	float contrast;			// power around mid-grey 0.18: 0.18 * (c / 0.18)^contrast
+	float contrast;			// power around display mid-grey: GRADE_PIVOT * (c / GRADE_PIVOT)^contrast
 	float saturation;		// 1 = unchanged, towards luma below
 	float white_balance[3];	// rgb gains
 	float black_floor;		// output = floor + (1 - floor) * c: deep, not crushed shadows (readability floor 0.02)
 };
 
+// The pivot of the contrast: display mid-grey (sRGB of 18 % grey). The tone map output is display-referred (the 2002
+// content's own values), so linear 0.18 is a dark shadow there: a contrast above 1 around it lifted and flattened
+// everything brighter, most of the picture (VU-18b). Around 0.46 it deepens the shadows and brightens the highlights.
+// hdr_tonemap.comp has the same number.
+constexpr float GRADE_PIVOT = 0.46f;
+
 // Brief (docs/visual-audit.md finding 19): tame the lime grass and the orange sky, give the night real blacks without
-// crushing them. Readability floor: black_floor >= 0.02 and saturation >= 0.75 for every grade (FilmicTests).
-constexpr Grade DEFAULT_GRADE = { 1.0f, 1.10f, 0.85f, { 1.0f, 1.0f, 1.0f }, 0.02f };
-constexpr Grade WARM_GRADE = { 1.0f, 1.10f, 0.85f, { 1.04f, 1.0f, 0.94f }, 0.02f };		// low sunset sun
-constexpr Grade NIGHT_GRADE = { 1.0f, 1.15f, 0.80f, { 0.96f, 1.0f, 1.05f }, 0.03f };	// cooler, deep-not-crushed
-constexpr Grade COOL_GRADE = { 1.0f, 1.10f, 0.85f, { 0.98f, 1.0f, 1.02f }, 0.02f };		// snow, neutral-cool
+// crushing them. Strength (VU-18b, user decision 2026-12-25): judged with RT shadows, AO and GI on, the change against
+// the 2002 look must be clearly visible; a soldier in shade stays readable (FilmicTests Check_Strong: contrast >= 1.2,
+// saturation <= 0.82, display 0.15 keeps >= 0.105). Readability floor: black_floor >= 0.02 and saturation >= 0.75.
+constexpr Grade DEFAULT_GRADE = { 1.0f, 1.25f, 0.80f, { 1.0f, 1.0f, 1.0f }, 0.025f };
+// Islands: the sunset sky already tints everything orange; a warm balance doubled it (the orange the brief wants tamed).
+// A slight cool balance plus the low saturation takes the orange out of the sky and the lime out of the grass.
+constexpr Grade SUNSET_GRADE = { 1.0f, 1.35f, 0.75f, { 0.98f, 1.0f, 1.02f }, 0.025f };
+constexpr Grade NIGHT_GRADE = { 1.0f, 1.30f, 0.76f, { 0.94f, 1.0f, 1.07f }, 0.035f };	// cooler, deep-not-crushed
+// Snow: more contrast than this clips the bright snow ground and loses its detail.
+constexpr Grade COOL_GRADE = { 1.0f, 1.25f, 0.78f, { 0.96f, 1.0f, 1.04f }, 0.025f };
+
+// The grade on one display colour (0..1 after the curve), as hdr_tonemap.comp applies it: saturation towards luma,
+// contrast around GRADE_PIVOT, white balance, black floor.
+inline void Apply_Grade(float rgb[3], const Grade &grade)
+{
+	const float luma = 0.2126f * rgb[0] + 0.7152f * rgb[1] + 0.0722f * rgb[2];
+	for (int i = 0; i < 3; ++i) {
+		float v = luma + (rgb[i] - luma) * grade.saturation;
+		v = v < 0.0f ? 0.0f : v;
+		v = GRADE_PIVOT * std::pow(v / GRADE_PIVOT, grade.contrast);
+		v *= grade.white_balance[i];
+		v = v < 0.0f ? 0.0f : v > 1.0f ? 1.0f : v;
+		rgb[i] = grade.black_floor + (1.0f - grade.black_floor) * v;
+	}
+}
 
 struct GradeEntry
 {
@@ -180,7 +207,7 @@ struct GradeEntry
 };
 
 inline constexpr GradeEntry LevelGrades[] = {
-	{ "C&C_Islands.mix", WARM_GRADE },
+	{ "C&C_Islands.mix", SUNSET_GRADE },
 	{ "C&C_Field.mix", NIGHT_GRADE },
 	{ "C&C_City.mix", NIGHT_GRADE },
 	{ "C&C_City_Flying.mix", NIGHT_GRADE },

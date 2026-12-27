@@ -6,7 +6,7 @@
 // the brightest channel with the colour scaled along (no hue shift); very bright colours blend towards
 // white like an overexposed film.
 // Filmic (grade.w = 1, RhiEnhancement::FILMIC, vk_filmic.h): an ACES-style curve over the whole range instead of the
-// shoulder (same channel-max scaling), then the level's grade: saturation, contrast around mid-grey 0.18, white
+// shoulder (same channel-max scaling), then the level's grade: saturation, contrast around display mid-grey (GRADE_PIVOT), white
 // balance and a black floor; the white blend is weaker (vk_filmic.h HDR_WHITE_BLEND, in params.w) and the "white is
 // white" mix looks at the scene's light without the bloom. With grade.w = 0 the output is the old one bit for bit.
 
@@ -27,6 +27,8 @@ layout(push_constant) uniform Constants
 // vk_filmic.h Filmic_Curve: u / (u + E), u = x (x + D); f(0.18) = 0.18, f(1) = 0.8, asymptote 1.
 const float FILMIC_D = 0.179649;
 const float FILMIC_E = 0.294912;
+// vk_filmic.h GRADE_PIVOT: display mid-grey, the pivot of the grade's contrast.
+const float GRADE_PIVOT = 0.46;
 
 float filmic(float x)
 {
@@ -77,7 +79,7 @@ void main()
 	if (film) {
 		float luma = dot(mapped, vec3(0.2126, 0.7152, 0.0722));
 		mapped = max(mix(vec3(luma), mapped, pc.grade.y), vec3(0.0));
-		mapped = 0.18 * pow(mapped / 0.18, vec3(pc.grade.x));
+		mapped = GRADE_PIVOT * pow(mapped / GRADE_PIVOT, vec3(pc.grade.x));
 		mapped = clamp(mapped * pc.balance.rgb, 0.0, 1.0);
 		mapped = pc.grade.z + (1.0 - pc.grade.z) * mapped;
 	}
