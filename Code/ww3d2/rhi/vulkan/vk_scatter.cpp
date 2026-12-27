@@ -533,11 +533,14 @@ uint32_t Device::Scatter_Emit(const ScatterGround &g, const float *point, const 
 	if (g.Top != nullptr) {
 		Scatter_Blend_Layer(color, g.Top->Mean, g.TopAlpha, b);
 	}
+	float wall[3] = {};
 	if (wall_color != nullptr) {		// rubble: what fell from the wall, lying on this ground
 		for (int c = 0; c < 3; ++c) {
-			color[c] = 0.7f * float(wall_color[c]) / 255.0f + 0.3f * color[c];
+			wall[c] = float(wall_color[c]) / 255.0f;
 		}
 	}
+	float lit[3];
+	Scatter_Instance_Color(color, wall_color != nullptr ? wall : nullptr, light, lit);
 	memcpy(tuft.position, point, 12);
 	tuft.uv[0] = uv[0];
 	tuft.uv[1] = uv[1];
@@ -547,7 +550,7 @@ uint32_t Device::Scatter_Emit(const ScatterGround &g, const float *point, const 
 	uint32_t packed = 0xFF000000u;
 	for (int c = 0; c < 3; ++c) {
 		// D3DCOLOR order (B8G8R8A8 in the vertex format): red in bits 16..23.
-		const uint32_t v = uint32_t(std::lround(std::min(std::max(color[c] * light[c], 0.0f), 1.0f) * 255.0f));
+		const uint32_t v = uint32_t(std::lround(lit[c] * 255.0f));
 		packed |= v << (16 - 8 * c);
 	}
 	tuft.color = packed;
@@ -623,8 +626,10 @@ bool Device::Scatter_Plant_Surface(ScatterSurface &surface, const GrassDraw &dra
 					Scatter_Corner_Light(draw, vertex_of[k], p + k * 3, n, g.Light + k * 3);
 					continue;
 				}
-				for (int c = 0; c < 3; ++c) {
-					g.Light[k * 3 + c] = draw.ColorOffset != 0 ? float(vertex_of[k][draw.ColorOffset + c]) / 255.0f : 1.0f;
+				if (draw.ColorOffset != 0) {
+					Scatter_Vertex_Light(vertex_of[k] + draw.ColorOffset, g.Light + k * 3);
+				} else {
+					g.Light[k * 3] = g.Light[k * 3 + 1] = g.Light[k * 3 + 2] = 1.0f;
 				}
 			}
 			g.Pic = &picture;

@@ -226,6 +226,44 @@ int main()
 		Scatter_Blend_Layer(color, top, alpha, middle);
 		Check(std::fabs(color[1] - (0.4f + 0.25f * 0.3f)) < 1e-5f, "layer: alpha interpolated over the triangle");
 	}
+	// Colour. The vertex colour is a D3DCOLOR, stored B, G, R, A in memory: the light comes out in R, G, B order.
+	{
+		const uint8_t warm[4] = { 51, 153, 255, 7 };		// blue 0.2, green 0.6, red 1.0
+		float light[3];
+		Scatter_Vertex_Light(warm, light);
+		Check(std::fabs(light[0] - 1.0f) < 1e-3f && std::fabs(light[1] - 0.6f) < 1e-3f && std::fabs(light[2] - 0.2f) < 1e-3f,
+			"vertex light: red from the third byte, blue from the first");
+	}
+	{
+		const float ground[3] = { 0.20f, 0.18f, 0.16f };		// dark gravel
+		const float wall[3] = { 0.70f, 0.70f, 0.80f };			// bright bluish concrete
+		const float light[3] = { 0.30f, 0.30f, 0.45f };		// night
+		float rock[3], rubble[3];
+		Scatter_Instance_Color(ground, nullptr, light, rock);
+		for (int c = 0; c < 3; ++c) {
+			Check(std::fabs(rock[c] - ground[c] * light[c]) < 1e-4f, "rock: the ground's colour times its light");
+		}
+		Scatter_Instance_Color(ground, wall, light, rubble);
+		// As bright as the ground it lies on (within the small lift the wall may give), not as the wall above.
+		const float lit_ground = Scatter_Luma(rock), lit_rubble = Scatter_Luma(rubble);
+		Check(lit_rubble <= lit_ground * 1.15f + 1e-4f && lit_rubble >= lit_ground * 0.95f, "rubble: brightness of the ground under it");
+		// The wall's hue: bluer than the gravel.
+		Check(rubble[2] / rubble[0] > rock[2] / rock[0] * 1.05f, "rubble: the wall's hue");
+		// A dark wall on bright sand stays a little darker than the sand, but not black.
+		const float sand[3] = { 0.80f, 0.75f, 0.60f }, dark_wall[3] = { 0.15f, 0.15f, 0.15f }, sun[3] = { 0.9f, 0.8f, 0.6f };
+		float lit_sand[3], dark_rubble[3];
+		Scatter_Instance_Color(sand, nullptr, sun, lit_sand);
+		Scatter_Instance_Color(sand, dark_wall, sun, dark_rubble);
+		Check(Scatter_Luma(dark_rubble) >= Scatter_Luma(lit_sand) * 0.8f && Scatter_Luma(dark_rubble) <= Scatter_Luma(lit_sand) + 1e-4f,
+			"rubble of a dark wall: close to the ground's brightness");
+		// Clamped to 0..1, black stays black.
+		const float white[3] = { 1.0f, 1.0f, 1.0f }, black[3] = { 0.0f, 0.0f, 0.0f }, strong[3] = { 1.0f, 1.0f, 1.0f };
+		float out[3];
+		Scatter_Instance_Color(white, black, strong, out);
+		Check(out[0] >= 0.0f && out[0] <= 1.0f && out[1] <= 1.0f && out[2] <= 1.0f && std::isfinite(out[0]), "rubble of a black wall: finite, in range");
+		Scatter_Instance_Color(black, white, strong, out);
+		Check(out[0] == 0.0f && out[1] == 0.0f && out[2] == 0.0f, "rubble on black ground: black");
+	}
 
 	if (Failures == 0) {
 		std::cout << "scatter place tests passed\n";

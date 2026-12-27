@@ -267,4 +267,52 @@ inline void Scatter_Lit_Light(const ScatterLighting &l, const float point[3], co
 	}
 }
 
+// Colour of an instance. The draw has no texture: the colour is made once at planting and drawn as is, so it carries
+// the ground's baked light, and the RT passes relight it as the ground under it (its height goes to GrassHeight).
+
+inline float Scatter_Luma(const float c[3])
+{
+	return 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2];
+}
+
+// The baked light of a vertex from its D3DCOLOR (stored B, G, R, A in memory), in R, G, B order.
+inline void Scatter_Vertex_Light(const uint8_t *bgra, float rgb[3])
+{
+	rgb[0] = float(bgra[2]) / 255.0f;
+	rgb[1] = float(bgra[1]) / 255.0f;
+	rgb[2] = float(bgra[0]) / 255.0f;
+}
+
+constexpr float SCATTER_RUBBLE_FROM_WALL = 0.7f;	// rubble's hue: this much the wall's picture, the rest the ground's
+constexpr float SCATTER_RUBBLE_LIFT_MIN = 0.90f;	// rubble's brightness against the ground's: a dark wall makes it a little darker,
+constexpr float SCATTER_RUBBLE_LIFT_MAX = 1.10f;	// a bright one a little brighter, never much (it lies in the ground's light)
+
+// 'ground': the ground picture's colour under the instance; 'wall': the picture of the wall it fell from (rubble), or
+// nullptr (a rock: the ground's own colour); 'light': the ground's baked light there. Rubble keeps the wall's hue but
+// takes the ground's brightness: a bright concrete wall over dark gravel at night gave chunks that glowed.
+inline void Scatter_Instance_Color(const float ground[3], const float *wall, const float light[3], float out[3])
+{
+	float albedo[3] = { ground[0], ground[1], ground[2] };
+	if (wall != nullptr) {
+		float mixed[3];
+		for (int c = 0; c < 3; ++c) {
+			mixed[c] = SCATTER_RUBBLE_FROM_WALL * wall[c] + (1.0f - SCATTER_RUBBLE_FROM_WALL) * ground[c];
+		}
+		const float ground_luma = Scatter_Luma(ground), mixed_luma = Scatter_Luma(mixed);
+		if (ground_luma <= 1e-4f) {
+			albedo[0] = albedo[1] = albedo[2] = 0.0f;
+		} else if (mixed_luma > 1e-4f) {
+			const float lift = std::min(std::max(std::sqrt(mixed_luma / ground_luma), SCATTER_RUBBLE_LIFT_MIN), SCATTER_RUBBLE_LIFT_MAX);
+			const float scale = ground_luma * lift / mixed_luma;
+			for (int c = 0; c < 3; ++c) {
+				albedo[c] = mixed[c] * scale;
+			}
+		}
+	}
+	for (int c = 0; c < 3; ++c) {
+		const float v = albedo[c] * light[c];
+		out[c] = std::isfinite(v) ? std::min(std::max(v, 0.0f), 1.0f) : 0.0f;
+	}
+}
+
 } // namespace vkrhi

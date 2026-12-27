@@ -3,8 +3,8 @@
 // Procedural scatter (geometry probe, vk_scatter.cpp, OPENW3D_GEO_SCATTER): one instance is a small rock (kind 0, a
 // jittered icosahedron, 60 vertices) or a piece of rubble (kind 1, a jittered box, 36 vertices), made here from the
 // instance's seed. Vertices are jittered by their number, so the faces that share a corner stay closed; every vertex
-// knows its face's three corners, so the faces are flat-shaded. The colour (ground or wall picture times the ground's
-// baked light) comes with the instance. Same Frame as grass.vert.
+// knows its face's three corners, so the faces are flat-shaded. The colour (ground picture, for rubble the wall's hue at
+// the ground's brightness, times the ground's baked light: Scatter_Instance_Color) comes with the instance. Same Frame as grass.vert.
 
 layout(location = 0) in vec3 in_position;
 layout(location = 1) in vec4 in_normal;
@@ -139,7 +139,7 @@ void main()
 	vec3 point = corners[k];
 
 	// Colour: each one a little lighter or darker; rubble a little greyer than the picture it fell from.
-	vec3 base = in_color.rgb * (0.72 + 0.45 * h01(seed + 31u));
+	vec3 base = in_color.rgb * (0.85 + 0.35 * h01(seed + 31u));
 	if (box) {
 		base = mix(base, vec3(dot(base, vec3(0.333))), 0.25);
 	}

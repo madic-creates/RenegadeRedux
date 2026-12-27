@@ -1174,6 +1174,27 @@ Finding (c) above: C&C_Glacier_Flying had no scatter because none of its level g
 - What it took: (1) recording dynamically lit level draws with the probe on, lit by their lamps and material per corner; (2) the snowy rock `l02_mnt02` is most of the map's ground and was rock ground (4 per square metre): 525 000 instances hit the 600 000 cap, so snow, ice and snow-covered rock got their own class (0.25 of the density); (3) the visible ice is a picture blended over `l02_mnt02`, so the chunks were rock grey until they took the blended picture's colour by its alpha; (4) on the larger `l02_mnt02` surface 119 000 of 141 000 instances were on cave roofs (flat, either winding counts as ground): flat triangles whose vertex normals point down now get none.
 - Copies: `~/renegade-captures/td-d01a8c/` (`before/<rt|nort>`, `after/<rt|nort>`, `rendiff/<rt|nort>` with `rendiff_<rt|nort>.txt`, `side_by_side/<rt|nort>_<view>.png`, `bench/` with both runs and the views file).
 
+### Scatter colour (2026-12-27)
+
+Follow-up of "Geometry probe: scatter" above, finding (1): rubble as dark mulch at Islands wall feet and too bright at night on Field. Cross build of branch `td/td-555503`, reference settings of the geometry baseline, RT on unless noted, `OPENW3D_GEO_SCATTER=1`; the scatter-off sets are the same exe with `=0`. Measure: in each view the pixels the scatter changes (max channel difference over 24/255 against the scatter-off set), mean luma of the rubble there against the ground it hides in the off set. Views with fewer than 10 000 such pixels (sampled every second pixel) are left out: there it is sky and cloud noise, not rubble.
+
+| View (RT) | before (main) | after |
+|---|---:|---:|
+| `geo_isl_gdi_corner` | 0.44 | 0.86 |
+| `geo_isl_gdi_wall_foot` | 0.55 | 0.92 |
+| `geo_isl_nod_corner` | 0.60 | 0.80 |
+| `geo_isl_nod_wall_foot` | 0.41 | 0.64 |
+| `geo_isl_wf_rails` | 0.56 | 0.93 |
+| `geo_fld_rock_lamp` | 2.03 | 0.94 |
+| `geo_fld_ref_pipe` | 0.96 | 0.59 |
+| `geo_fld_bumps` (rocks, no wall) | 1.09 | 1.41 |
+
+- Causes found (log of every tenth instance and of the ground draws' texture stages): (1) the vertex light was read in memory order, B, G, R, and multiplied red by blue light; (2) rubble took 70 % of the wall picture's brightness, so bright concrete rubble lay on dark gravel; (3) the shading (faces 0.48 to 1.28, foot down to 0.55 over 6 cm, per-instance 0.72 to 1.17) made a stone about half as bright as its own colour. Not a cause: ground draws are plain texture x vertex colour (stage 0 MODULATE, no second stage), SSAO and detail textures change nothing (`--ssao off`, `--detail-textures off`: same ratios), and RT relighting applies the same ratio to rubble and gravel (`OPENW3D_RT_RELIGHT_DEBUG=2`).
+- Fix: `Scatter_Vertex_Light` (R, G, B from the D3DCOLOR), `Scatter_Instance_Color` (rubble with the wall's hue at 0.9 to 1.1 times the ground's luma), shading where a face turned up like the ground keeps the colour, foot to 0.8 over 4 cm, per instance 0.85 to 1.2.
+- By eye (`side_by_side/`): Field `geo_fld_rock_lamp` rubble now has the gravel's dark grey instead of light grey slabs, Islands wall feet grey-brown instead of near black. `geo_isl_nod_wall_foot` stays darker than its surroundings, which there are mostly bright grass blades. `geo_fld_ref_pipe` is darker than its ground by measure (0.96 before only because the bright wall colour made up for the shading); not explained, probably the refinery lamp light that the gravel gets in full and the chunks' side faces less.
+- Without RT the grass pass samples no shadow map, so rubble (like grass) in the shadow of a wall stays at its baked brightness: `geo_fld_rock_lamp` non-RT 2.5 (was 4.2). A shared limit of the grass pass, not of the colour.
+- Copies: `~/renegade-captures/td-555503/` (`off_rt`, `before_rt`, `after_rt`, `off_nort`, `after_nort_first_tuning` (a first, darker tuning), `rendiff/`, `side_by_side/` (off, before, after stacked), `metric/` with the scripts and the tables).
+
 ## Geometry probe 1: displaced rock (2026-12-27)
 
 Phase 3 candidate 1, tessellation with displacement (`OPENW3D_GEO_DISPLACE=1`, `docs/RHI_DESIGN.md` "Geometry probe: displaced rock"). Cross build of branch `td/td-cc54b1`, same machine as the geometry baseline above. **Reference settings plus `--bump-maps on`:** the rock relief the displacement reads is part of Bump maps, off at code defaults, so `--visual-defaults` alone has no rock draws and the `geo_base_*` sets have no rock relief. Before and after are therefore this branch's own sets, the same exe without and with the env variable: `td-cc54b1_bump_rt` (and `_rt_noise`, `_nort`) against `td-cc54b1_disp_rt` / `_disp_nort`, entries `geo_islands`, `geo_field`, `geo_snow`, `islands`, `field`, `snow`, height 70 cm (`OPENW3D_GEO_DISPLACE_CM=70`, now the default), 6 px per segment.
