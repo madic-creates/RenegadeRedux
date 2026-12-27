@@ -412,6 +412,21 @@ class SubdivProbeTests(unittest.TestCase):
             self.assertIsNone(rep["meshes"]["char.w3d/SKIN"]["skipped"])
             self.assertEqual(rep["fold_ratio"], 0.5)
 
+    def test_skins_off_leaves_skins_unchanged(self):
+        # --no-skins (Task 2's skins=False): skins keep their bytes and are reported "skin"; rigid meshes still change.
+        raw, _, _ = self.skin_file()
+        out, info = self.sp.process_w3d(raw, levels=1, crease_deg=80, skins=False)
+        self.assertEqual(out, raw)
+        self.assertEqual(info["SKIN"]["skipped"], "skin")
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "char.w3d").write_bytes(raw)
+            out_dir = Path(tmp) / "out"
+            self.assertEqual(self.sp.main(["--files", str(Path(tmp) / "char.w3d"), "--out", str(out_dir),
+                                           "--no-skins"]), 0)
+            rep = json.loads((out_dir / "report.json").read_text())
+            self.assertEqual(rep["meshes"]["char.w3d/SKIN"]["skipped"], "skin")
+            self.assertFalse(rep["skins"])
+
     def test_skinned_mesh_without_hierarchy_skipped(self):
         raw, _, _ = self.skin_file(with_hierarchy=False)
         out, info = self.run_file(raw, levels=1, crease_deg=35)

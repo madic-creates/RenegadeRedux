@@ -395,14 +395,14 @@ def _check_supported(root, nv, nt, skin=False):
                     raise Unsupported(f"unsupported prelit chunk 0x{k.typ:X}")
 
 
-def subdivide_mesh(raw, levels, crease_deg, max_tris, normal_only=True, fold_ratio=0.5, bones=None):
+def subdivide_mesh(raw, levels, crease_deg, max_tris, normal_only=True, fold_ratio=0.5, bones=None, skins=True):
     """Returns (bytes, info) for one mesh chunk; the input bytes unchanged when the mesh is skipped.
 
     bones: bind-pose bone transforms [(R 3x3, t 3)] of the mesh's hierarchy (bind_pose), needed for skins: their
     vertices are stored in the space of their bone (MeshModelClass::get_deformed_vertices), so they are moved to
     model space, subdivided there and moved back into the space of the bone each new vertex follows. The engine
     links a vertex to exactly one bone (W3dVertInfStruct), so a new vertex takes the bone of one end of its edge,
-    like the other per-vertex ids."""
+    like the other per-vertex ids. skins=False leaves every skin as it is (reason "skin")."""
     m = read_mesh(raw)
     root = m["node"]
     nt, nv = len(m["tris"]), len(m["pos"])
@@ -419,6 +419,8 @@ def subdivide_mesh(raw, levels, crease_deg, max_tris, normal_only=True, fold_rat
     skin = geo == GEOMETRY_SKIN
     if geo != 0 and not skin:
         return skip(f"geometry type 0x{geo >> 16:X}")
+    if skin and not skins:
+        return skip("skin")
     if nt == 0 or m["nrm"] is None or len(m["nrm"]) != nv:
         return skip("no triangles or normals")
     if nt * 4 ** levels > max_tris:
@@ -633,7 +635,7 @@ def _hlod_hierarchy(raw):
 
 
 def process_w3d(raw, levels=1, crease_deg=35.0, max_tris=200000, split_collision=False, normal_only=True,
-                fold_ratio=0.5, extra_hierarchies=None):
+                fold_ratio=0.5, extra_hierarchies=None, skins=True):
     """Subdivide every mesh chunk of a .w3d file; other chunks are copied. Returns (bytes, {mesh name: info}).
 
     split_collision: a render mesh that also carries collision flags (most vehicle hulls are projectile hit
@@ -643,7 +645,8 @@ def process_w3d(raw, levels=1, crease_deg=35.0, max_tris=200000, split_collision
     file refers to (otherwise the copy would never be instantiated).
 
     Skins use the hierarchy of the HLOD named like their container (or the hierarchy of that name), from this
-    file or from extra_hierarchies ({upper name: bones} of other files, see hierarchies())."""
+    file or from extra_hierarchies ({upper name: bones} of other files, see hierarchies()); skins=False skips
+    them."""
     htrees = dict(extra_hierarchies or {})
     htrees.update(hierarchies(raw))
     hlod_h = _hlod_hierarchy(raw)
@@ -669,7 +672,7 @@ def process_w3d(raw, levels=1, crease_deg=35.0, max_tris=200000, split_collision
             if new:
                 copy = _set_header(piece, attr=attr & ~FLAG_COLLISION_MASK, name=new)
                 done, info = subdivide_mesh(copy, levels, crease_deg, max_tris, normal_only, fold_ratio,
-                                            bones_of(m["container"]))
+                                            bones_of(m["container"]), skins)
                 if info["skipped"] is None:
                     taken.add(new.upper())
                     copies[full] = new
@@ -679,7 +682,7 @@ def process_w3d(raw, levels=1, crease_deg=35.0, max_tris=200000, split_collision
                     report[name] = info
                     continue
             piece, info = subdivide_mesh(piece, levels, crease_deg, max_tris, normal_only, fold_ratio,
-                                         bones_of(m["container"]))
+                                         bones_of(m["container"]), skins)
             report[name] = info
         elif t == HLOD and copies:
             piece = _add_hlod_copies(piece, copies)
@@ -755,6 +758,8 @@ def main(argv=None):
     ap.add_argument('--split-collision', action='store_true',
                     help='for render meshes with collision flags: keep the mesh (hidden, still colliding) and add a '
                          'subdivided render-only copy to the HLOD')
+    ap.add_argument('--no-skins', action='store_true',
+                    help='leave skinned meshes (treads, characters) as they are (reason "skin")')
     args = ap.parse_args(argv)
     if bool(args.game) == bool(args.files):
         ap.error('give --game or --files')
@@ -783,12 +788,12 @@ def main(argv=None):
     os.makedirs(args.out, exist_ok=True)
     report = {"meshes": {}, "files": {}, "levels": args.levels, "crease_deg": args.crease_deg,
               "fold_ratio": args.fold_ratio, "split_collision": args.split_collision,
-              "normal_only": not args.full_loop}
+              "normal_only": not args.full_loop, "skins": not args.no_skins}
     total = 0
     for name in sorted(sources):
         raw = sources[name]
         out, info = process_w3d(raw, args.levels, args.crease_deg, args.max_tris, args.split_collision,
-                                not args.full_loop, args.fold_ratio, htrees)
+                                not args.full_loop, args.fold_ratio, htrees, not args.no_skins)
         for mesh, i in info.items():
             report["meshes"][f"{name}/{mesh}"] = i
         changed = out != raw
