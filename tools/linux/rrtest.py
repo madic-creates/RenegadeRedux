@@ -1699,7 +1699,7 @@ LAN_NET_OBJECT_RE = re.compile(r"^O \S+ ([SV]) ")
 
 def parse_net_log(text: str) -> list[dict]:
     """The ticks of an OPENW3D_NET_TEST_LOG (Code/Commando/nettest.h): one 'T <ms> map <map> out <bytes> in <bytes>'
-    line a second, then one 'O <id> <S|V> x y z health' line per soldier or vehicle. Other lines are skipped."""
+    line a second, then one 'O <id> <S|V> x y z health armour' line per soldier or vehicle. Other lines are skipped."""
     ticks = []
     for line in text.splitlines():
         m = LAN_NET_TICK_RE.match(line)

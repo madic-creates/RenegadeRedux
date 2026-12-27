@@ -715,6 +715,11 @@ static void Spawn_Test_Models(void)
 			Manifest.push_back(std::string("vehicle ") + preset + " not found");
 			return;
 		}
+		// OPENW3D_CAPTURE_VEHICLE_TEAM=<player type> (0 Nod, 1 GDI): its team, e.g. an enemy target for play checks
+		// that shoot at it (a GDI preset is friendly to a GDI player and takes no damage from him).
+		if (const char *team = getenv("OPENW3D_CAPTURE_VEHICLE_TEAM")) {
+			obj->Set_Player_Type(atoi(team));
+		}
 		obj->Start_Observers();
 		Vector3 at = pos + fwd * dist;
 		CastResultStruct result;

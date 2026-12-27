@@ -36,7 +36,7 @@
 **   OPENW3D_NET_TEST_SERVER="<second> vehicle <preset>; <second> blast <explosion>; <second> console <command>; ..."
 **       seconds from the start of the first game; vehicle: one for each player on foot, who gets in
 ** Any of them:
-**   OPENW3D_NET_TEST_LOG=<file>             once a second: bandwidth, and where every soldier and vehicle is
+**   OPENW3D_NET_TEST_LOG=<file>             once a second: bandwidth, and where every soldier and vehicle is, with health and armour
 */
 namespace NetTest
 {

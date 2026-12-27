@@ -113,7 +113,8 @@ void Server_Step(const std::string &text)
 	}
 }
 
-// Once a second: what this program sends, and where the soldiers and vehicles are (to compare server and clients).
+// Once a second: what this program sends, and where the soldiers and vehicles are with their health and armour (to compare
+// server and clients; hits in play checks).
 void Log_State(void)
 {
 	static const char *const name = getenv("OPENW3D_NET_TEST_LOG");
@@ -133,8 +134,8 @@ void Log_State(void)
 		}
 		Vector3 at;
 		obj->Get_Position(&at);
-		fprintf(file, "O %d %s %.2f %.2f %.2f %.0f\n", obj->Get_Network_ID(), obj->As_SoldierGameObj() ? "S" : "V", at.X, at.Y, at.Z,
-			obj->Get_Defense_Object()->Get_Health());
+		fprintf(file, "O %d %s %.2f %.2f %.2f %.0f %.0f\n", obj->Get_Network_ID(), obj->As_SoldierGameObj() ? "S" : "V", at.X, at.Y, at.Z,
+			obj->Get_Defense_Object()->Get_Health(), obj->Get_Defense_Object()->Get_Shield_Strength());
 	}
 	fflush(file);
 }
