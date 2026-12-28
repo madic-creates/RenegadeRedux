@@ -32,35 +32,138 @@ UI_PREFIXES = ('hud_', 'hd_', 'if_', 'pog_', 'loadscreen', 'map_', 'mapicons', '
                'i_', 'font', 'button', 'dialog', 'x00_', 'ren_', 'mp_', 'o_emoticons', 'gdilogo',
                'nodlogo', 'nod_logolock', 'credits', 'menu', 'scr_', 'title')
 
-# (category, words, roughness range (smooth end, rough end), metal base). First match wins, so
-# rough "damage" words come before shiny ones (metal_nod_symbol_rust is rust, not metal).
-CATEGORIES = [
-    ('rust',     ('rust', 'dmg', 'damage', 'burn', 'scorch', 'rubble', 'debris'),   (0.80, 1.00), 0.15),
-    ('dirt',     ('dirt', 'drt', 'mud', 'sand', 'earth', 'terra', 'dust', 'ground', 'gravel'), (0.88, 1.00), 0.0),
-    ('grass',    ('grass', 'gras', 'bush', 'tree', 'leaf', 'leav', 'foliage', 'plant', 'palm', 'fern', 'moss'), (0.85, 0.98), 0.0),
-    ('rock',     ('rock', 'stone', 'cliff', 'boulder', 'brick', 'cave', 'mount', 'mtn'), (0.75, 0.95), 0.0),
-    ('concrete', ('conc', 'cement', 'asphalt', 'road', 'sidewalk', 'pave', 'plaster', 'wall'), (0.75, 0.95), 0.0),
-    ('fabric',   ('cloth', 'fabric', 'carpet', 'rug', 'flag', 'tent', 'canvas', 'sandbag', 'uniform', 'bed'), (0.85, 1.00), 0.0),
-    ('wood',     ('wood', 'plank', 'crate', 'barrel_w', 'log', 'bark', 'board', 'fence'), (0.65, 0.92), 0.0),
-    ('skin',     ('skin', 'face', 'head', 'hand', 'arm_', 'teeth', 'eye', 'hair'), (0.50, 0.75), 0.0),
-    ('water',    ('water', 'wtr', 'ocean', 'sea_', 'river', 'lake', 'pool'), (0.05, 0.15), 0.0),
-    ('glass',    ('glass', 'glas', 'windw', 'window', 'windo'), (0.05, 0.20), 0.0),
-    ('metal',    ('metal', 'metl', 'mtl', 'steel', 'chrome', 'alum', 'iron', 'pipe', 'plate', 'tank', 'girder', 'grate', 'rail', 'duct'), (0.30, 0.65), 0.85),
-    ('polished', ('tile', 'flr', 'flor', 'floor', 'marble', 'polish', 'ceramic', 'porcelain'), (0.35, 0.65), 0.0),
-    ('plastic',  ('plastic', 'rubber', 'tire', 'tyre', 'console', 'panel', 'computer', 'comp_'), (0.45, 0.80), 0.0),
+# Name rules: (category, words, roughness range (smooth end, rough end), metal base, metal mode). First match wins, so
+# the specific rules come first (effects, characters, screens, wheels and treads, then vehicles; rough "damage" words
+# before shiny ones: metal_nod_symbol_rust is rust, not metal; foliage before snow: pine_snow is a tree).
+# A word matches anywhere in the stem; "^w" only at its start; "<w" only at a word start (start of the stem or after a
+# character that is not a letter: '<log' is a log, not the 'log' of 'gdilogo').
+# Metal modes: 'metal' bare metal, paint and rust on it lose most of the metal; 'painted' vehicles and weapons, metal only
+# on unpainted (grey, smooth) texels and none on paint; 'tinted' brass and gold trim, metal also on coloured texels.
+# The ground words follow vk_detail.h Detail_Surface_For_Name (tests/linux/test_hd_materials.py keeps them in step).
+RULES = [
+    ('character', ('^c_', '^f_hm_'), (0.55, 0.90), 0.0, None),
+    ('fabric',    ('sandbag', 'chair'), (0.85, 1.00), 0.0, None),
+    ('effect',    ('smoke', 'smk', 'expl', 'flare', '<flar', 'muzz', 'mzle', 'spark', 'sprk', 'beam', 'glow', 'fire',
+                   'flame', 'flash', 'tracer', 'bullet', 'blood', 'shockw', 'halo', 'lightning', 'gradient', 'gradent',
+                   '<grad', 'shine', 'reflect', 'reflec', 'bubble', 'part', 'mist', 'cloud', 'dazzle', 'transition',
+                   'effect', 'emisv', 'runlight', 'runninglight', 'laser', '<ion_', 'nuke', 'gas', 'volume', 'blob',
+                   'glob', 'lava', '<lav', 'blur', 'exst', '<sun', 'moon', 'wake', 'weather', 'projector', 'e_master',
+                   '_fx', 'scan', 'chameleon', 'stealth_effect', 'spawntransition', 'deathtransition', 'crack', 'scortch',
+                   'scorch'),
+     (0.90, 1.00), 0.0, None),
+    ('skin',      ('skin', 'face', 'head', 'hand', 'arm_', 'teeth', 'eye', 'hair'), (0.50, 0.75), 0.0, None),
+    ('character', ('civ', 'pilot', 'havoc', 'body', 'bod', 'wrist', 'mendoza', 'mend_', 'sakura',
+                   'rshaw', 'raveshaw', 'mobius', 'statue', 'skull'),
+     (0.55, 0.90), 0.0, None),
+    ('screen',    ('scrn', 'screen', 'monitor', 'holo', 'disp', 'cptr', 'terminal', 'blips', 'numbers', 'static',
+                   'mainframe', '^mct_', '^com-', 'mviescrn', 'nodscr'), (0.10, 0.35), 0.0, None),
+    ('rust',      ('rust', 'dmg', 'damage', 'burn', 'rubble', 'debris'), (0.80, 1.00), 0.15, 'metal'),
+    ('plastic',   ('whl', 'wheel', 'tire', 'tyre', 'rubber'), (0.70, 0.92), 0.0, None),
+    ('metal',     ('tread', '<trd', '_trd', 'treadz'), (0.50, 0.80), 0.7, 'metal'),
+    ('glass',     ('glass', 'glas', 'glss', '<gls', 'windw', 'window', 'windo'), (0.05, 0.20), 0.0, None),
+    ('painted',   ('^v_', '^vdx_', '^18v_', '^18_v_', '^w_', '^f_gm_', '^f_cm_', 'humvee', 'orca', 'apache', 'c130',
+                   'commanche', 'copter', 'a-10', 'hcraft', 'harv', 'hrvstr', 'buggy', 'mammth', 'medtnk', 'medt_',
+                   'gboat', 'trnspt', 'transport', 'trike', '<sam', 'cargo', 'container', 'turret', '<tur_', 'scorp',
+                   'tailgun', 'a10bmb'),
+     (0.35, 0.62), 0.9, 'painted'),
+    ('grass',     ('bush', 'tree', 'leaf', 'leav', 'foliage', 'plant', 'palm', 'fern', 'moss', 'pine', 'juniper',
+                   'cactus', 'shrub', 'ivy', 'foxtail'), (0.85, 0.98), 0.0, None),
+    ('snow',      ('snow', 'snw', 'snowmts'), (0.55, 0.88), 0.0, None),
+    ('ice',       ('<ice',), (0.08, 0.30), 0.0, None),
+    ('sand',      ('sand', 'snd', 'beach', 'bch'), (0.85, 1.00), 0.0, None),
+    ('concrete',  ('cemnt', 'cement', 'cmnt', 'conc', 'asphalt', 'tarma', 'road', 'sidewalk', 'pave', 'plaster', 'stuc',
+                   'wall', 'runway', 'helipad'), (0.75, 0.95), 0.0, None),
+    ('dirt',      ('tibgrnd', 'mud', 'drt', 'dirt', 'gravel', 'grvl', 'scree', 'grnd', 'ground', 'earth', 'terra', 'dust'),
+     (0.88, 1.00), 0.0, None),
+    ('rock',      ('rock', 'rck', 'cliff', 'mtn', 'mnt', 'mountn', 'mount', 'cave', 'cbble', 'boulder', 'stone', 'brick',
+                   'brk', 'limestn', 'stn'), (0.75, 0.95), 0.0, None),
+    ('grass',     ('grass', 'gras', 'grs'), (0.85, 0.98), 0.0, None),
+    ('roof',      ('shingle', 'shng', 'roof'), (0.80, 0.97), 0.0, None),
+    ('fabric',    ('cloth', 'fabric', 'carpet', 'rug', 'flag', 'tent', 'canvas', 'uniform', 'bed', 'couch', 'chair',
+                   'book', 'banner', 'bann', 'poster', 'paint', 'mural', 'bags', 'parachute', 'rope'), (0.85, 1.00), 0.0, None),
+    ('wood',      ('wood', 'plank', 'plnk', 'crate', 'barrel_w', '<log', 'bark', 'board', 'fence', 'wd', 'oak', 'trunk'),
+     (0.65, 0.92), 0.0, None),
+    ('water',     ('water', 'wtr', 'watr', 'ocean', 'sea_', 'river', 'lake', 'pool', 'creek'), (0.05, 0.15), 0.0, None),
+    ('trim',      ('trim', 'brass', 'gold', 'bronze', 'copper'), (0.25, 0.55), 0.95, 'tinted'),
+    ('metal',     ('metal', 'metl', 'mtl', 'steel', 'chrome', 'alum', 'iron', 'pipe', 'plate', 'tank', 'girder', 'grate',
+                   'grill', 'rail', 'duct', 'hull', 'deck', 'vent', 'fan', 'grid', 'locker', 'lck', 'elev', 'crane',
+                   'ladder', 'barel', 'barrel', 'drum', 'gun', 'cannon', 'cann', 'missile', 'missle', 'rocket', 'shell',
+                   'bulet', 'bolt', 'chain', 'razorw', 'cable', 'door', 'lathe', 'oven', 'stove', 'fridge', 'micro',
+                   'brushed', 'blade'), (0.30, 0.65), 0.85, 'metal'),
+    ('polished',  ('tile', 'tle', 'flr', 'flor', 'floor', 'marble', 'marbl', 'polish', 'ceramic', 'porcelain', 'sink',
+                   'toilet'), (0.35, 0.65), 0.0, None),
+    ('plastic',   ('plastic', 'console', 'panel', 'computer', 'comp_', 'cntrl', '^p_'), (0.45, 0.80), 0.0, None),
 ]
 UNKNOWN = ('unknown', (0.80, 0.97), 0.0)
 # grate / grill metal is perforated: keep it rougher
-ROUGH_METAL_WORDS = ('grate', 'grill', 'mesh', 'diamond', 'tread')
+ROUGH_METAL_WORDS = ('grate', 'grill', 'mesh', 'diamond', 'tread', 'trd')
+# Single textures the words get wrong (lower case stem -> category; the category's range, metal and mode apply).
+OVERRIDES = {
+    'shp_beam': 'metal',            # a steel beam, not a beam effect
+    'cht_beamweb': 'metal',
+    'cc_lavarck': 'rock',           # rock with lava, not lava
+    '0201wdbeams': 'wood',          # wooden beams
+    'w_snddisp': 'screen',          # a sound display, not sand
+    'v_nod_flame': 'painted',       # the flame tank
+    'f_gm_nuke': 'painted',         # the nuke beacon in the hand
+    'pwr_mtl_beam01': 'metal',
+    'dsp_plastdrum': 'plastic',
+    'pwr_fan_shadow': 'effect',
+    'star': 'effect',
+    'shadowblob': 'effect',
+    'l02_snopost': 'wood',
+    'gdi_base': 'concrete',
+    'nod_detail': 'metal',
+    'walkway': 'metal',
+    'meter': 'screen',
+    'bunkr': 'concrete',
+    'bun_pbox': 'concrete',
+    '18_03_pbox': 'concrete',
+    'l01-redbarn': 'wood',
+    'l01-balus01': 'wood',
+    'l01-balus02': 'wood',
+    'l01-balus03': 'wood',
+    'l01-balus04': 'wood',
+}
+
+CATEGORY_NAMES = sorted({r[0] for r in RULES} | {UNKNOWN[0]})
+CATEGORY_WORDS = {}
+for _cat, _words, *_ in RULES:
+    CATEGORY_WORDS.setdefault(_cat, []).extend(_words)
+_FIRST_RULE = {}
+for _rule in RULES:
+    _FIRST_RULE.setdefault(_rule[0], _rule)
+
+
+def word_matches(stem, word):
+    if word[0] == '^':
+        return stem.startswith(word[1:])
+    if word[0] == '<':
+        w, i = word[1:], stem.find(word[1:])
+        while i >= 0:
+            if i == 0 or not stem[i - 1].isalpha():
+                return True
+            i = stem.find(w, i + 1)
+        return False
+    return word in stem
+
+
+def _result(rule, stem):
+    cat, words, rng, metal, mode = rule
+    if mode == 'metal' and any(w in stem for w in ROUGH_METAL_WORDS):
+        return cat, (0.50, 0.80), 0.7, mode
+    return cat, rng, metal, mode
 
 
 def classify_name(stem):
-    for cat, words, rng, metal in CATEGORIES:
-        if any(w in stem for w in words):
-            if cat == 'metal' and any(w in stem for w in ROUGH_METAL_WORDS):
-                return cat, (0.50, 0.80), 0.7
-            return cat, rng, metal
-    return UNKNOWN
+    """(category, roughness range, metal base, metal mode) of a lower case texture stem."""
+    stem = stem.lower()
+    if stem in OVERRIDES:
+        return _result(_FIRST_RULE[OVERRIDES[stem]], stem)
+    for rule in RULES:
+        if any(word_matches(stem, w) for w in rule[1]):
+            return _result(rule, stem)
+    return UNKNOWN + (None,)
 
 
 def box_blur(a, r):
@@ -111,14 +214,26 @@ def analyse(im, stem):
     busy = np.clip(0.5 * np.clip(hf / 0.05, 0, 1) + 0.5 * np.clip(var / 0.12, 0, 1), 0, 1)
     smooth = 1.0 - busy
 
-    cat, (lo, hi), metal_base = classify_name(stem)
+    cat, (lo, hi), metal_base, mode = classify_name(stem)
     rough = hi - (hi - lo) * smooth
     # very dark texels read as grime/shadowed cavities: a bit rougher
     rough = np.clip(rough + 0.08 * np.clip(0.15 - lum, 0, 0.15) / 0.15, 0.02, 1.0)
 
     # metal-looking pixels: unsaturated, mid-bright, smooth
     look = (np.clip(1.0 - sat / 0.35, 0, 1) * np.clip((lum - 0.15) / 0.35, 0, 1) * np.clip((smooth - 0.3) / 0.5, 0, 1))
-    if metal_base > 0:
+    if mode == 'painted':
+        # vehicles and weapons: paint (any clear colour, camouflage) has no metal; bare grey parts (guns, pipes,
+        # hatches, often dark) do, and are a bit smoother than the paint
+        # (edges and highlights make bare parts read busy, so smoothness only weakens it)
+        bare = (np.clip(1.0 - (sat - 0.10) / 0.12, 0, 1) * np.clip((lum - 0.04) / 0.12, 0, 1) *
+                np.clip((smooth + 0.15) / 0.45, 0, 1))
+        metal = metal_base * bare
+        rough = rough - 0.15 * bare
+    elif mode == 'tinted':
+        # brass and gold trim: coloured metal (f0 = albedo), so saturation does not count against it
+        shiny = np.clip((lum - 0.08) / 0.25, 0, 1) * np.clip((smooth - 0.15) / 0.45, 0, 1)
+        metal = metal_base * (0.4 + 0.6 * shiny)
+    elif metal_base > 0:
         # metal category: keep the base on metal-looking texels, paint / rust lose most of it
         metal = metal_base * (0.25 + 0.75 * look)
         # rust tint (orange-brown, saturated) is not metallic

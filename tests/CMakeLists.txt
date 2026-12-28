@@ -276,6 +276,8 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME build_detail_tests COMMAND Python3::Interpreter -I "${CMAKE_CURRENT_SOURCE_DIR}/linux/test_build_detail.py")
     # setup/hd/hd_meshes.py (smooth vehicle meshes; numpy, skipped where numpy is missing).
     add_test(NAME hd_meshes_tests COMMAND Python3::Interpreter -I "${CMAKE_CURRENT_SOURCE_DIR}/linux/test_hd_meshes.py")
+    # setup/hd/hd_materials.py name rules (in step with vk_detail.h) and make_hd's material-only remake.
+    add_test(NAME hd_materials_tests COMMAND Python3::Interpreter -I "${CMAKE_CURRENT_SOURCE_DIR}/linux/test_hd_materials.py")
 endif()
 
 w3d_add_test(ww3d2_shadow_map_tests

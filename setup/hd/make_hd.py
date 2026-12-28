@@ -23,6 +23,9 @@ does not make. A run with --game does the same first if it finds textures of ver
 before anything else (no GPU needed; a failure costs only the meshes), with --repair after the repair. --no-textures (with
 --game) makes only them. Version 5 added only the meshes: textures of version 4 and later are current (TEXTURES_SAME_FROM),
 so a complete set of them gets the new version stamp (and the meshes when asked for), without texconv or the upscaler.
+Version 6 changed only the material maps (hd_materials.py name rules): a set whose maps are older than MATERIALS_SAME_FROM
+gets them made again (remake_materials: from the installed HD textures, the originals where there is none; CPU only, about
+half a minute), in --repair and in a --game run of a current set.
 
 Prints "PROGRESS <done> <total> <stage>" lines (also written to --progress <file>, last line only).
 Exit code 0: done. 2: no usable Vulkan GPU for the upscaler: the monitor repair is written, no HD
@@ -45,6 +48,7 @@ with open(os.path.join(HERE, 'hd_version.txt')) as _f:
     _v = _f.read().split()
 VERSION, REPAIR_FROM = int(_v[0]), int(_v[2])       # textures of REPAIR_FROM .. VERSION - 1 need only a repair
 TEXTURES_SAME_FROM = 4          # textures of this version and later are the same as VERSION's (5 added only the meshes)
+MATERIALS_SAME_FROM = 6         # material maps of this version and later are the same as VERSION's (6: new name rules)
 
 SCALE = 4
 MAX_OUT = 2048
@@ -475,6 +479,27 @@ def w_fx(task, src_dir, out_dir, tc):
     return hd_fx.build_all_fx({task})
 
 
+def w_material_remake(stem, kind, hd_dir, src_dir, mat_dir, stat_dir):
+    """The material map of one texture again: from the installed HD texture (kind 'hd'), else from the original. True when
+    made; on False the old map stays."""
+    if kind == 'hd':
+        p = os.path.join(hd_dir, stem + '.dds')
+        try:
+            if os.path.exists(p):
+                material(hd_materials.load(p), stem, mat_dir, stat_dir, 'hd', 'installed:' + stem + '.dds')
+                return True
+        except Exception:       # noqa: BLE001  (not a picture: try the original)
+            pass
+    p = source_file(src_dir, stem)
+    if p:
+        try:
+            material(hd_materials.load(p), stem, mat_dir, stat_dir, 'original', 'original:' + os.path.basename(p))
+            return True
+        except Exception:       # noqa: BLE001
+            pass
+    return False
+
+
 def w_material_orig(stem, src_dir, mat_dir, stat_dir):
     p = source_file(src_dir, stem)
     if p:
@@ -733,6 +758,75 @@ def repair(hd_dir, recipe, listed, prog):
     return count, failed
 
 
+def write_materials_index(mat_dir, manifest):
+    """materials.json and materials.txt (what the game reads) of a {stem: stats} manifest."""
+    with open(os.path.join(mat_dir, 'materials.json.tmp'), 'w') as f:
+        json.dump(manifest, f, indent=1, sort_keys=True)
+    with open(os.path.join(mat_dir, 'materials.txt.tmp'), 'w', newline='\n') as f:
+        f.write('# stem<TAB>roughness<TAB>metalness<TAB>ao<TAB>category  (build_materials.py; averages of <stem>_mat.png)\n')
+        for stem in sorted(manifest):
+            s = manifest[stem]
+            f.write('%s\t%.3f\t%.3f\t%.3f\t%s\n' % (stem, s['roughness'], s['metalness'], s['ao'], s['category']))
+    for name in ('materials.json', 'materials.txt'):
+        os.replace(os.path.join(mat_dir, name + '.tmp'), os.path.join(mat_dir, name))
+
+
+def materials_current(hd_dir, recipe):
+    """Whether the material maps in hd_dir are of a version whose maps are the same as this one's."""
+    return MATERIALS_SAME_FROM <= (made_version(hd_dir, recipe) or 0) <= VERSION
+
+
+def remake_materials(hd_dir, recipe, prog):
+    """The material maps of a set whose textures are current but whose maps are older (MATERIALS_SAME_FROM): made again
+    from the installed HD textures (the upscale compressed, close enough at the analysis size), and from the originals in
+    the game's archives where a texture has no HD version. CPU only, no upscaler, no texconv. A map that cannot be made
+    keeps its old version (and its line in materials.txt). Returns (made, failed names)."""
+    t0 = time.time()
+    mat_dir = os.path.join(hd_dir, 'materials')
+    data = os.path.dirname(os.path.abspath(hd_dir))
+    work = os.path.join(hd_dir, '_materials')
+    shutil.rmtree(work, ignore_errors=True)
+    src_dir, stat_dir = os.path.join(work, 'src'), os.path.join(work, 'mat')
+    os.makedirs(stat_dir)
+    os.makedirs(mat_dir, exist_ok=True)
+    mats = recipe['materials']
+    need_orig = {s for s, k in mats.items() if k != 'hd' or not os.path.exists(os.path.join(hd_dir, s + '.dds'))}
+    arcs = archives(data) if need_orig and os.path.exists(os.path.join(data, 'always.dat')) else []
+    prog.total = max(1, len(arcs) + len(mats))
+    failed, made = [], 0
+    try:
+        if arcs:
+            extract(data, src_dir, need_orig, prog)
+        pool, n = make_pool()
+        try:
+            futs = [(s, pool.submit(w_material_remake, s, mats[s], hd_dir, src_dir, mat_dir, stat_dir)) for s in sorted(mats)]
+            for s, fut in futs:
+                if fut.result():
+                    made += 1
+                else:
+                    failed.append(s)
+                prog('materials')
+        finally:
+            pool.shutdown()
+        if made:
+            try:
+                with open(os.path.join(mat_dir, 'materials.json')) as f:
+                    manifest = json.load(f)
+                if not isinstance(manifest, dict):
+                    manifest = {}
+            except (OSError, ValueError):
+                manifest = {}
+            for f in os.listdir(stat_dir):
+                with open(os.path.join(stat_dir, f)) as fh:
+                    manifest[f[:-5]] = json.load(fh)
+            write_materials_index(mat_dir, manifest)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    print(f'make_hd: material maps made again: {made} of {len(mats)}, {len(failed)} kept as they were, '
+          f'{time.time() - t0:.0f} s', flush=True)
+    return made, failed
+
+
 def textures_current(hd_dir, recipe):
     """Whether the textures in hd_dir are of a version whose textures are the same as this one's."""
     return TEXTURES_SAME_FROM <= (made_version(hd_dir, recipe) or 0) <= VERSION
@@ -775,6 +869,8 @@ def repair_set(hd_dir, recipe, listed, prog, meshes=0):
         if failed:
             print('ERROR: these HD textures could not be repaired and stay as they were:', ' '.join(failed), flush=True)
             return 1
+    if not materials_current(hd_dir, recipe):
+        remake_materials(hd_dir, recipe, Progress(prog.path))
     make_meshes(os.path.dirname(os.path.dirname(os.path.abspath(hd_dir))), meshes, Progress(prog.path))
     if is_complete(hd_dir, recipe):
         write_version(hd_dir)
@@ -823,6 +919,8 @@ def main():
     marker = os.path.join(work, 'version')      # the textures made with this work folder are of this version
     if (not only and not a.force and not os.path.exists(marker) and textures_current(hd_dir, recipe)
             and is_complete(hd_dir, recipe) and os.path.exists(os.path.join(data, 'mgwep_ag_2.w3d'))):
+        if not materials_current(hd_dir, recipe):
+            remake_materials(hd_dir, recipe, Progress(a.progress))  # e.g. version 5: the maps of the new name rules
         write_version(hd_dir)                   # e.g. a complete version 4 set: same textures, new stamp
         print('make_hd: the HD textures are current; nothing else to make', flush=True)
         return 0
@@ -898,13 +996,7 @@ def main():
     for f in sorted(os.listdir(stat_dir)):
         with open(os.path.join(stat_dir, f)) as fh:
             manifest[f[:-5]] = json.load(fh)
-    with open(os.path.join(mat_dir, 'materials.json'), 'w') as f:
-        json.dump(manifest, f, indent=1, sort_keys=True)
-    with open(os.path.join(mat_dir, 'materials.txt'), 'w', newline='\n') as f:
-        f.write('# stem<TAB>roughness<TAB>metalness<TAB>ao<TAB>category  (build_materials.py; averages of <stem>_mat.png)\n')
-        for stem in sorted(manifest):
-            s = manifest[stem]
-            f.write('%s\t%.3f\t%.3f\t%.3f\t%s\n' % (stem, s['roughness'], s['metalness'], s['ao'], s['category']))
+    write_materials_index(mat_dir, manifest)
     if not only:        # the setup makes or repairs the textures when this differs from its own version
         write_version(hd_dir)
     prog('done')

@@ -45,6 +45,7 @@ The setup recognises an installation by its uninstall entry in Windows or when i
 - **Version 5** added only the meshes: textures of version 4 and later are current (`TEXTURES_SAME_FROM` in `make_hd.py`), so an
   update of a complete version 4 set writes the new stamp (and the meshes when the option is ticked) without running texconv
   or the upscaler.
+- **Version 6** changed only the material maps (`hd/hd_materials.py`: name rules for vehicles and weapons, trim, cement and ice spellings, snow, sand, effects, characters and screens, plus a per-texture override table; unknown names went from 74 % to 22 % of the 1333 maps). Textures of version 4 and later stay current; a set older than `MATERIALS_SAME_FROM` gets its maps made again from the installed HD textures (and the originals in the game's archives where a texture has no HD version) in about half a minute, on the CPU, in the update's repair run and in a `--game` run.
 - The uninstaller removes the files on the lists and what the game writes (logs, thumbnails), and keeps the rest, unless the
   player chooses to delete everything. It does not follow links that lead out of the folder.
 

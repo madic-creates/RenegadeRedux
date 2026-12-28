@@ -1,0 +1,292 @@
+#!/usr/bin/env python3
+"""Unit tests for setup/hd/hd_materials.py (the generated roughness / metalness / AO maps) and its name rules.
+
+Run: python -I tests/linux/test_hd_materials.py
+"""
+import importlib.util
+import json
+import re
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+VK_DETAIL = ROOT / "Code" / "ww3d2" / "rhi" / "vulkan" / "vk_detail.h"
+
+try:
+    import numpy as np
+    from PIL import Image
+except ImportError:         # the HD generator's own dependencies (embedded in the setup)
+    np = None
+
+
+def load():
+    spec = importlib.util.spec_from_file_location("hd_materials", ROOT / "setup" / "hd" / "hd_materials.py")
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["hd_materials"] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def detail_words():
+    """{detail surface: [words]} of vk_detail.h Detail_Surface_For_Name (the arrays plus the single Has / Has_Word_Start
+    calls), parsed from the header so a word added there is seen here."""
+    text = VK_DETAIL.read_text()
+    body = text[text.index("inline int Detail_Surface_For_Name"):]
+    body = body[:body.index("\n}\n")]
+    words = {}
+    for name, items in re.findall(r"static const char \*const (\w+)\[\] = \{([^}]*)\}", body):
+        words[name] = re.findall(r'"([^"]*)"', items)
+    for word, surface in re.findall(r'Has(?:_Word_Start)?\(name, "(\w+)"\)\) return DETAIL_SURFACE_(\w+);', body):
+        words.setdefault(surface.lower(), []).append(word)
+    return words
+
+
+# Which material categories fit a texture the detail table gives a tile of that surface.
+DETAIL_TO_MATERIAL = {
+    "snow": {"snow"},
+    "ice": {"ice"},
+    "sand": {"sand"},
+    "concrete": {"concrete"},
+    "dirt": {"dirt"},
+    "mud": {"dirt"},
+    "tiberium_field": {"dirt"},
+    "rock": {"rock"},
+    "grass": {"grass"},
+}
+# Words both tables know but class differently, on purpose.
+DETAIL_EXCEPTIONS = {
+    "road": "concrete",     # asphalt: smooth for the materials, gravel tile for the detail
+}
+# Words of vk_detail.h's "none" list that are no surface the materials class by itself (backdrops seen from afar).
+DETAIL_NONE_FREE = {"bckdr", "djam", "cht_mount", "cc_bldg"}
+# Ground-type words the materials know and the detail table does not, each a decision (no detail tile for it).
+MATERIALS_ONLY = {
+    "mud": "the detail table checks it on its own (Has(name, \"mud\"))",
+    "earth": "no ground texture uses it in Renegade",
+    "terra": "no ground texture uses it in Renegade",
+    "dust": "effects and props, not ground",
+    "bush": "foliage: no ground tile",
+    "tree": "foliage: no ground tile",
+    "leaf": "foliage: no ground tile",
+    "leav": "foliage: no ground tile",
+    "foliage": "foliage: no ground tile",
+    "plant": "foliage: no ground tile",
+    "palm": "foliage: no ground tile",
+    "fern": "foliage: no ground tile",
+    "moss": "foliage: no ground tile",
+    "pine": "foliage: no ground tile",
+    "juniper": "foliage: no ground tile",
+    "cactus": "foliage: no ground tile",
+    "shrub": "foliage: no ground tile",
+    "ivy": "foliage: no ground tile",
+    "foxtail": "foliage: no ground tile",
+    "stone": "walls and statues as often as ground: no tile",
+    "stn": "stone walls and windows: no tile",
+    "limestn": "stone walls: no tile",
+    "brick": "walls: no tile",
+    "brk": "walls: no tile",
+    "mount": "backdrops seen from afar (cht_mount is in the detail none list)",
+    "plaster": "walls: no tile",
+    "stuc": "walls: no tile",
+    "wall": "walls: no tile (only ground gets a detail tile)",
+    "sidewalk": "no texture uses it",
+    "pave": "no texture uses it",
+    "runway": "airstrips: smooth concrete, seen from a distance",
+    "helipad": "pads: smooth concrete",
+    "snowmts": "snowy backdrop mountains seen from afar",
+    "grvl": "only lv8_grvl, an interior floor of level 8 (no ground tile wanted there)",
+}
+GROUND = {"snow", "ice", "sand", "concrete", "dirt", "rock", "grass"}
+
+
+class NameRuleTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.hm = load()
+
+    def cat(self, stem):
+        return self.hm.classify_name(stem)[0]
+
+    def test_examples_of_the_audit(self):
+        for stem, cat in [
+            ("v_gdi_medtnk", "painted"), ("v_nod_buggy_", "painted"), ("vdx_gdi_apc", "painted"), ("18v_tailgun", "painted"),
+            ("w_rifl", "painted"), ("f_gm_rifl", "painted"),
+            ("gdi_trim", "trim"), ("gdi_gold", "trim"), ("lv8_trim", "trim"),
+            ("gdi_cmnt", "concrete"), ("ref_cemnt", "concrete"), ("hnd_cmnt", "concrete"),
+            ("l02_ice", "ice"), ("d_bh_s_snow1", "snow"), ("cht_cornsnow", "snow"), ("l03_bchsnd", "sand"), ("snd", "sand"),
+            ("v_treads", "metal"), ("18_v_treads", "metal"), ("v_nod_apc_whl", "plastic"), ("wheel3", "plastic"),
+            ("smoke01", "effect"), ("expl-lg01", "effect"), ("w_muzzleflash1", "effect"), ("19_bmflare1", "effect"),
+            ("v_reflect_01", "effect"), ("v_blurblade", "effect"),
+            ("c_havoc", "character"), ("c_nod_en_body", "character"), ("f_hm_gdi_wrists", "character"),
+            ("19_cptrscrn", "screen"), ("w_timescrn", "screen"), ("com-monitor01", "screen"),
+            ("l05_stuc01", "concrete"), ("l01-shingle", "roof"), ("cht_rshingles", "roof"),
+            ("grn_rck2", "rock"), ("l05_cbble01", "rock"), ("cc_lavarck", "rock"), ("l01-scree", "dirt"), ("grnd1", "dirt"),
+            ("0201tarmak", "concrete"), ("stp_tarmak", "concrete"),
+            ("pine_snow", "grass"), ("cactus", "grass"), ("l05_trunk", "wood"), ("0201wdbeams", "wood"),
+            ("l05_bthtle01", "polished"), ("l05_stnglss", "glass"), ("20watr01", "water"), ("l05_creek", "water"),
+            ("shp_deck1", "metal"), ("shp_hull", "metal"), ("19_barel_fuel1", "metal"), ("dsp_metdrums", "metal"),
+        ]:
+            self.assertEqual(self.cat(stem), cat, stem)
+
+    def test_logo_is_not_wood(self):
+        self.assertNotEqual(self.cat("ref_gdilogo"), "wood")
+        self.assertNotEqual(self.cat("ref_nodlogo"), "wood")
+
+    def test_override_table(self):
+        self.assertTrue(self.hm.OVERRIDES)
+        for stem, cat in self.hm.OVERRIDES.items():
+            self.assertEqual(stem, stem.lower())
+            self.assertIn(cat, self.hm.CATEGORY_NAMES, stem)
+            self.assertEqual(self.cat(stem), cat, stem)
+        self.assertEqual(self.cat("shp_beam"), "metal")       # 'beam' is an effect word, this one is steel
+
+    def test_unknown_share_of_the_recipe(self):
+        recipe = json.loads((ROOT / "setup" / "hd" / "hd_recipe.json").read_text())
+        stems = sorted(recipe["materials"])
+        unknown = [s for s in stems if self.cat(s) == "unknown"]
+        share = len(unknown) / len(stems)
+        print(f"\nunknown material names: {len(unknown)} of {len(stems)} ({100 * share:.0f} %)", file=sys.stderr)
+        self.assertLess(share, 0.40)
+
+    def test_words_in_step_with_vk_detail(self):
+        words = detail_words()
+        self.assertIn("concrete", words)
+        self.assertIn("ice", words)
+        for surface, cats in DETAIL_TO_MATERIAL.items():
+            for w in words.get(surface, []):
+                got = self.cat("zz_" + w + "1")
+                want = {DETAIL_EXCEPTIONS[w]} if w in DETAIL_EXCEPTIONS else cats
+                self.assertIn(got, want, f"vk_detail.h {surface} word {w!r}: materials class it {got}")
+        for w in words.get("none", []):
+            if w in DETAIL_NONE_FREE:
+                continue
+            got = self.cat("zz_" + w + "1")
+            self.assertNotIn(got, GROUND, f"vk_detail.h gives {w!r} no tile, the materials make it ground ({got})")
+        # The other way: every ground word of the materials is either in the detail table or a listed decision.
+        known = {w for ws in words.values() for w in ws}
+        for cat, ws in self.hm.CATEGORY_WORDS.items():
+            if cat not in GROUND:
+                continue
+            for w in ws:
+                bare = w.lstrip("^<")
+                self.assertTrue(bare in known or bare in MATERIALS_ONLY,
+                                f"materials {cat} word {w!r} is not in vk_detail.h: add it there or to MATERIALS_ONLY")
+
+
+@unittest.skipIf(np is None, "numpy and Pillow not installed")
+class AnalyseTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.hm = load()
+
+    @staticmethod
+    def noise(size, amp, seed=1):
+        rng = np.random.default_rng(seed)
+        return rng.normal(0.0, amp, (size, size))
+
+    def picture(self, rgb, size=128, amp=4.0, seed=1):
+        a = np.ones((size, size, 3)) * np.array(rgb, np.float64)
+        a += self.noise(size, amp, seed)[..., None]
+        rgba = np.dstack([np.clip(a, 0, 255), np.full((size, size), 255.0)]).astype(np.uint8)
+        return Image.fromarray(rgba, "RGBA")
+
+    def test_ice_is_glossy(self):
+        out, stats = self.hm.analyse(self.picture((150, 185, 195), amp=10), "l02_ice")
+        self.assertEqual(stats["category"], "ice")
+        self.assertLessEqual(stats["roughness"], 0.35)
+        self.assertLess(stats["metalness"], 0.01)
+
+    def test_painted_metal_only_where_unpainted(self):
+        size = 128
+        tan = np.asarray(self.picture((170, 145, 85), size)).copy()
+        grey = np.asarray(self.picture((120, 122, 125), size, seed=2))
+        tan[:, size // 2:] = grey[:, size // 2:]
+        out, stats = self.hm.analyse(Image.fromarray(tan, "RGBA"), "v_gdi_medtnk")
+        self.assertEqual(stats["category"], "painted")
+        metal = out[..., 1]
+        inner = slice(16, size - 16)
+        paint = metal[inner, 16:size // 2 - 16].mean()
+        bare = metal[inner, size // 2 + 16:size - 16].mean()
+        self.assertLess(paint, 0.05)
+        self.assertGreater(bare, 0.4)
+
+    def test_brass_trim_is_metal(self):
+        out, stats = self.hm.analyse(self.picture((190, 150, 60)), "gdi_trim")
+        self.assertEqual(stats["category"], "trim")
+        self.assertGreater(stats["metalness"], 0.5)
+
+    def test_classified_cement_has_no_metal(self):
+        out, stats = self.hm.analyse(self.picture((200, 200, 198), amp=3), "ref_cemnt")
+        self.assertEqual(stats["category"], "concrete")
+        self.assertEqual(stats["metalness"], 0.0)
+
+
+def load_make_hd():
+    spec = importlib.util.spec_from_file_location("make_hd", ROOT / "setup" / "hd" / "make_hd.py")
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["make_hd"] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+@unittest.skipIf(np is None, "numpy and Pillow not installed")
+class RemakeMaterialsTests(unittest.TestCase):
+    """A version 5 set (textures current, maps of the old name rules): the update makes only the maps again."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.mh = load_make_hd()
+
+    def make_set(self, root, version=5):
+        hd = Path(root) / "game" / "Data" / "HD"
+        (hd / "materials").mkdir(parents=True)
+        rgba = np.zeros((64, 64, 4), np.uint8)
+        rgba[..., :3] = (120, 122, 125)
+        rgba[..., 3] = 255
+        # make_hd reads the installed .dds with Pillow, which goes by the content: a PNG stands in for it here
+        Image.fromarray(rgba, "RGBA").save(hd / "v_gdi_medtnk.dds", format="PNG")
+        (hd / "gdi_trim.dds").write_bytes(b"not a picture")
+        recipe = {"hd": {"v_gdi_medtnk": "pack", "gdi_trim": "pack"}, "materials": {"v_gdi_medtnk": "hd", "gdi_trim": "hd"}}
+        old = {s: {"roughness": 0.9, "metalness": 0.0, "ao": 1.0, "category": "unknown"} for s in recipe["materials"]}
+        for s in recipe["materials"]:
+            (hd / "materials" / (s + "_mat.png")).write_bytes(b"PNG old")
+        (hd / "materials" / "materials.json").write_text(json.dumps(old))
+        (hd / "materials" / "materials.txt").write_text("old")
+        (hd / "version.txt").write_text(f"{version}\n")
+        return hd, recipe
+
+    def test_version_needs_new_maps(self):
+        self.assertGreaterEqual(self.mh.VERSION, self.mh.MATERIALS_SAME_FROM)
+        self.assertGreater(self.mh.MATERIALS_SAME_FROM, 5)
+
+    def test_remake_keeps_what_it_cannot_make(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            hd, recipe = self.make_set(tmp)
+            self.assertFalse(self.mh.materials_current(str(hd), recipe))
+            made, failed = self.mh.remake_materials(str(hd), recipe, self.mh.Progress(None))
+            self.assertEqual((made, failed), (1, ["gdi_trim"]))
+            self.assertNotEqual((hd / "materials" / "v_gdi_medtnk_mat.png").read_bytes(), b"PNG old")
+            self.assertEqual((hd / "materials" / "gdi_trim_mat.png").read_bytes(), b"PNG old")
+            lines = dict(l.split("\t", 1) for l in (hd / "materials" / "materials.txt").read_text().splitlines()[1:])
+            self.assertTrue(lines["v_gdi_medtnk"].endswith("\tpainted"))
+            self.assertTrue(lines["gdi_trim"].endswith("\tunknown"))      # the old entry, kept
+            self.assertFalse((hd / "_materials").exists())
+
+    def test_repair_of_a_version_5_set_makes_the_maps_and_stamps(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            hd, recipe = self.make_set(tmp)
+            rc = self.mh.repair_set(str(hd), recipe, True, self.mh.Progress(None))
+            self.assertEqual(rc, 0)
+            self.assertNotEqual((hd / "materials" / "v_gdi_medtnk_mat.png").read_bytes(), b"PNG old")
+            self.assertEqual(int((hd / "version.txt").read_text()), self.mh.VERSION)
+            # A current set is left alone.
+            stamp = (hd / "materials" / "v_gdi_medtnk_mat.png").stat().st_mtime_ns
+            self.assertTrue(self.mh.materials_current(str(hd), recipe))
+            self.assertEqual(self.mh.repair_set(str(hd), recipe, True, self.mh.Progress(None)), 0)
+            self.assertEqual((hd / "materials" / "v_gdi_medtnk_mat.png").stat().st_mtime_ns, stamp)
+
+
+if __name__ == "__main__":
+    unittest.main()
