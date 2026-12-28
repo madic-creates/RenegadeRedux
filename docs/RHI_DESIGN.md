@@ -2392,6 +2392,14 @@ Found by the rock views of td-b97ec7 (M08 `m08_v08_in`, main `41ee8993`): with d
 - Checked (captures, rendiff and side-by-sides in `~/renegade-captures/td-e54357/`): `m08_v08_in` and two bank views before/after/off; the patches, the step line and the washed sand are gone, the foot looks like displacement off, the cracks are crisp again; displacement off unchanged (noise); Canyon `v09` overhang now relit like the rock around it.
 - Remaining: along the top crease of the `bank_wide` bank a narrow darker lip (the normal search finds the bank's top face there, whose baked light differs). The ground clutter chips on the displaced slope are still buried, as they are planted on the undisplaced surface: td-3972f5.
 
+### Rock displacement: ceilings stay put like floors (2026-12-28)
+
+Found on C&C_Canyon (td-b97ec7, views `cc_canyon_v09_in` / `_close`): a rock overhang over a brick wall was pushed down, looked thicker, and its lip showed a band of vertically stretched texture. Cause: `Displace_Slope_Share` exempted only rock facing up; the overhang's underside faces down, so it moved down by the full reach (70 cm), and the row of triangles where the face turns into the underside was pulled along with it.
+
+- **Rock facing down is treated like rock facing up** (`Displace_Slope_Share` takes `|z|`, `ffp_disp.tese` `abs(n.z)`): ceilings and the undersides of ledges flatter than about 37 degrees stay where their collision is over the space below; walls and steep overhangs (up to about 57 degrees from vertical) keep the full displacement.
+- Checked (captures, rendiff and side-by-sides off / before / after in `~/renegade-captures/td-175228/`): the overhang's underside is back at its height and the streaked band is gone, the face above keeps its relief (after against off still 36 % of the pixels, after against before 6 %, all at the lip). Regression against td-b97ec7's "on" runs: M02 within noise, C&C_Canyon changes only at the overhang, M08 only in `m08_v12_in`, where the ledge over the prison door no longer bulges down over the door frame (half of td-ff62b8; its curb beside the sand path stays).
+- Remaining: the row of triangles at the lip (normals about 45 degrees down) still moves partly, so the lip's outline is a little lumpier than with displacement off.
+
 ## Geometry probe: displaced rock (experimental, OPENW3D_GEO_DISPLACE, off by default) (2026-12-27)
 
 Superseded by "Rock displacement (RockDisplacement)" above (the env variables below are gone).
