@@ -26,13 +26,18 @@ so a complete set of them gets the new version stamp (and the meshes when asked 
 Version 6 changed only the material maps (hd_materials.py name rules): a set whose maps are older than MATERIALS_SAME_FROM
 gets them made again (remake_materials: from the installed HD textures, the originals where there is none; CPU only, about
 half a minute), in --repair and in a --game run of a current set.
+Version 7 upscales natural and rough surfaces with 4xLSDIRCompactC3 (hd_recipe.json lsdir) and walls
+and concrete with the average of both models (lsdir_blend): only textures of version 7 are current (TEXTURES_SAME_FROM), so the
+setup makes older sets again
+(REPAIR_FROM 7: no older set is repaired, and the material-only remake never runs over version 6 or older textures).
 
 Prints "PROGRESS <done> <total> <stage>" lines (also written to --progress <file>, last line only).
 Exit code 0: done. 2: no usable Vulkan GPU for the upscaler: the monitor repair is written, no HD
 textures or material maps (the game runs with the original textures). 1: error.
 
 Tools (looked up next to this file first, then one folder up):
-  realesrgan/realesrgan-ncnn-vulkan.exe, realesrgan/vcomp140.dll, realesrgan/models/realesrgan-x4plus.{param,bin}
+  realesrgan/realesrgan-ncnn-vulkan.exe, realesrgan/vcomp140.dll, realesrgan/models/realesrgan-x4plus.{param,bin},
+  realesrgan/models/4xLSDIRCompactC3.{param,bin}
   texconv/texconv.exe
 Which texture gets which treatment is in hd_recipe.json (names only, no image data).
 """
@@ -47,7 +52,7 @@ import build_detail, hd_fx, hd_materials, hd_meshes, hd_mips, hd_monitor  # noqa
 with open(os.path.join(HERE, 'hd_version.txt')) as _f:
     _v = _f.read().split()
 VERSION, REPAIR_FROM = int(_v[0]), int(_v[2])       # textures of REPAIR_FROM .. VERSION - 1 need only a repair
-TEXTURES_SAME_FROM = 4          # textures of this version and later are the same as VERSION's (5 added only the meshes)
+TEXTURES_SAME_FROM = 7          # textures of this version and later are the same as VERSION's (7: 4xLSDIRCompactC3 classes)
 MATERIALS_SAME_FROM = 6         # material maps of this version and later are the same as VERSION's (6: new name rules)
 
 SCALE = 4
@@ -60,6 +65,9 @@ MAT_SIZE = 256
 NO_WINDOW = 0x08000000 | 0x00004000     # CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS
 ESRGAN_ARGS = {'pack': ['-j', '2:2:2'], 'redo': ['-j', '1:1:1', '-t', '400'], 'extra': ['-j', '1:1:1', '-t', '600']}
 SAFE_ARGS = ['-j', '1:1:1', '-t', '128']
+X4PLUS, LSDIR = 'realesrgan-x4plus', '4xLSDIRCompactC3'
+# upscaler networks per model class (hd_recipe.json lsdir / lsdir_blend); blend = per-pixel average of both pictures
+MODELS = {'x4plus': (X4PLUS,), 'lsdir': (LSDIR,), 'blend': (X4PLUS, LSDIR)}
 
 
 def tool(*rel):
@@ -259,12 +267,29 @@ def is_bad_output(src_png, out_png):
     return np.asarray(Image.open(src_png).convert('L')).max() > 20
 
 
-def esrgan(src_dir, dst_dir, args, log, tick=None, retries=3, checker=None):
-    """Upscales every PNG of src_dir into dst_dir. Black or missing outputs are retried one image per run
-    with safe settings (one bad image can make the Vulkan device fail for the rest of its run)."""
+def model_for(recipe, stem):
+    """Model class of a texture: lsdir (natural and rough surfaces), blend (walls, concrete) or x4plus (all others)."""
+    if stem in recipe.get('lsdir', ()):
+        return 'lsdir'
+    if stem in recipe.get('lsdir_blend', ()):
+        return 'blend'
+    return 'x4plus'
+
+
+def missing_models(models_dir):
+    return [n + e for n in (X4PLUS, LSDIR) for e in ('.param', '.bin') if not os.path.exists(os.path.join(models_dir, n + e))]
+
+
+def esrgan_cmd(inp, dst_dir, net, extra):
+    models = os.path.join(os.path.dirname(ESRGAN or ''), 'models')
+    return [ESRGAN, '-i', inp, '-o', dst_dir, '-n', net, '-s', '4', '-m', models, '-f', 'png'] + extra
+
+
+def esrgan(src_dir, dst_dir, args, log, tick=None, retries=3, checker=None, net=X4PLUS):
+    """Upscales every PNG of src_dir into dst_dir with the network net. Black or missing outputs are retried one image per
+    run with safe settings (one bad image can make the Vulkan device fail for the rest of its run)."""
     os.makedirs(dst_dir, exist_ok=True)
     names = sorted(f for f in os.listdir(src_dir) if f.endswith('.png'))
-    models = os.path.join(os.path.dirname(ESRGAN), 'models')
     done = lambda: sum(os.path.exists(os.path.join(dst_dir, f)) for f in names)
 
     def once(files, extra):
@@ -276,7 +301,7 @@ def esrgan(src_dir, dst_dir, args, log, tick=None, retries=3, checker=None):
             os.makedirs(inp)
             for f in files:
                 shutil.copy2(os.path.join(src_dir, f), os.path.join(inp, f))
-        cmd = [ESRGAN, '-i', inp, '-o', dst_dir, '-n', 'realesrgan-x4plus', '-s', '4', '-m', models, '-f', 'png'] + extra
+        cmd = esrgan_cmd(inp, dst_dir, net, extra)
         with open(log, 'ab') as lf:
             p = subprocess.Popen(cmd, cwd=os.path.dirname(ESRGAN), stdin=subprocess.DEVNULL, stdout=lf,
                                  stderr=lf, creationflags=NO_WINDOW if os.name == 'nt' else 0)
@@ -312,7 +337,7 @@ def esrgan(src_dir, dst_dir, args, log, tick=None, retries=3, checker=None):
 
 def gpu_check(work):
     """Runs the upscaler on a small generated image: False if there is no usable Vulkan device."""
-    if not ESRGAN or not os.path.exists(os.path.join(os.path.dirname(ESRGAN), 'models', 'realesrgan-x4plus.bin')):
+    if not ESRGAN or not os.path.exists(os.path.join(os.path.dirname(ESRGAN), 'models', X4PLUS + '.bin')):
         print('upscaler not found next to make_hd.py', flush=True)
         return False
     d_in, d_out = os.path.join(work, 'probe_in'), os.path.join(work, 'probe_out')
@@ -370,17 +395,28 @@ def prepare(kind, stem, src, d_rgb, d_alpha):
         Image.fromarray(np.pad(src[..., :3], ((py, py), (px, px), (0, 0)), mode='wrap')).save(os.path.join(d_rgb, stem + '.png'))
 
 
-def finish(kind, stem, src, u_rgb, u_alpha):
-    """RGBA result at full resolution, or None if the upscale is missing."""
+def load_upscale(f, f2):
+    """The upscaler's RGB picture; with f2 (blend class) the per-pixel average of both networks'. None if one is missing."""
+    if not os.path.exists(f) or (f2 and not os.path.exists(f2)):
+        return None
+    up = np.asarray(Image.open(f).convert('RGB'))
+    if not f2:
+        return up
+    up2 = np.asarray(Image.open(f2).convert('RGB'))
+    return ((up.astype(np.uint16) + up2 + 1) // 2).astype(np.uint8)
+
+
+def finish(kind, stem, src, u_rgb, u_alpha, u_rgb2=None):
+    """RGBA result at full resolution, or None if the upscale is missing. u_rgb2: the second network's pictures (blend)."""
     h, w = src.shape[:2]
     ow, oh = w * SCALE, h * SCALE
-    f = os.path.join(u_rgb, stem + '.png')
-    if not os.path.exists(f):
+    up_full = load_upscale(os.path.join(u_rgb, stem + '.png'), u_rgb2 and os.path.join(u_rgb2, stem + '.png'))
+    if up_full is None:
         return None
     ak = alpha_kind(src[..., 3])
     py, px = (p * SCALE for p in pads(kind, w, h))
     if kind == 'pack':
-        rgb = match_tone(np.asarray(Image.open(f).convert('RGB'))[py:py + oh, px:px + ow], src[..., :3])
+        rgb = match_tone(up_full[py:py + oh, px:px + ow], src[..., :3])
         if ak == 'opaque':
             a = np.full((oh, ow), 255, np.uint8)
         elif ak == 'blend':
@@ -392,8 +428,7 @@ def finish(kind, stem, src, u_rgb, u_alpha):
             a = np.asarray(Image.open(fa).convert('L'))[py:py + oh, px:px + ow]
             a = np.where(a >= 128, 255, 0).astype(np.uint8)
         return fit(Image.fromarray(np.dstack([rgb, a]), 'RGBA'))
-    up = np.asarray(Image.open(f).convert('RGB'))[py:py + oh, px:px + ow]
-    gan = match_tone(up, src[..., :3])
+    gan = match_tone(up_full[py:py + oh, px:px + ow], src[..., :3])
     if kind == 'redo':
         a = np.full((oh, ow), 255, np.uint8) if ak == 'opaque' else bicubic_alpha(src, ow, oh, ak == 'cutout')
         img = Image.fromarray(np.dstack([gan, a]), 'RGBA')
@@ -448,10 +483,10 @@ def w_prepare(kind, stem, src_dir, d_rgb, d_alpha):
     prepare(kind, stem, load_src(src_dir, stem), d_rgb, d_alpha)
 
 
-def w_finish(kind, stem, src_dir, u_rgb, u_alpha, rgba_dir, mat_dir, stat_dir, want_dds, want_mat):
+def w_finish(kind, stem, src_dir, u_rgb, u_alpha, rgba_dir, mat_dir, stat_dir, want_dds, want_mat, u_rgb2=None):
     """Returns (stem, picture for texconv or None, its levels as in texconv(), failed)."""
     src = load_src(src_dir, stem)
-    img = finish(kind, stem, src, u_rgb, u_alpha)
+    img = finish(kind, stem, src, u_rgb, u_alpha, u_rgb2)
     srcname = os.path.basename(source_file(src_dir, stem))
     if img is None:
         if want_mat:            # material from the original instead
@@ -537,21 +572,27 @@ def results(futs):
     return [f.result() for f in futs]
 
 
+def plan_chunks(todo, recipe, kinds):
+    """[(kind, tile128, model, stems)]: one upscaler setting and model per chunk; cutouts together (fewer alpha runs)."""
+    tile128 = set(recipe.get('tile128', ()))
+    groups = {}
+    for kind, s in todo:
+        groups.setdefault((kind, kind == 'pack' and s in tile128, model_for(recipe, s)), []).append(s)
+    chunks = []
+    for (kind, t128, model), stems in groups.items():
+        stems.sort(key=lambda s: (kinds.get(s) != 'cutout', s))
+        chunks += [(kind, t128, model, stems[i:i + CHUNK]) for i in range(0, len(stems), CHUNK)]
+    return chunks
+
+
 def run_gan(todo, recipe, src_dir, work, hd_dir, mat_dir, stat_dir, prog, pool):
     """GPU and CPU overlap: while the upscaler works on chunk n, the workers finish chunk n-1 and prepare n+1.
     One upscaler process at a time; at most IN_FLIGHT chunks in the work folder."""
-    tile128 = set(recipe.get('tile128', ()))
     gan = os.path.join(work, 'gan')
     shutil.rmtree(gan, ignore_errors=True)
     packs = [s for k, s in todo if k == 'pack']
     kinds = dict(zip(packs, results([pool.submit(w_alpha_kind, src_dir, s) for s in packs])))
-    groups = {}
-    for kind, s in todo:      # one upscaler setting per chunk; cutouts together (fewer alpha runs)
-        groups.setdefault((kind, kind == 'pack' and s in tile128), []).append(s)
-    chunks = []
-    for (kind, t128), stems in groups.items():
-        stems.sort(key=lambda s: (kinds.get(s) != 'cutout', s))
-        chunks += [(kind, t128, stems[i:i + CHUNK]) for i in range(0, len(stems), CHUNK)]
+    chunks = plan_chunks(todo, recipe, kinds)
     failed, errors = [], []
     slots = threading.Semaphore(IN_FLIGHT)
     fin_q = queue.Queue()
@@ -560,13 +601,13 @@ def run_gan(todo, recipe, src_dir, work, hd_dir, mat_dir, stat_dir, prog, pool):
     tconv = concurrent.futures.ThreadPoolExecutor(4)
 
     def dirs(i):
-        return {n: os.path.join(gan, str(i), n) for n in ('in', 'in_a', 'up', 'up_a', 'rgba', 'dds')}
+        return {n: os.path.join(gan, str(i), n) for n in ('in', 'in_a', 'up', 'up2', 'up_a', 'rgba', 'dds')}
 
     def prep(i):
         while not slots.acquire(timeout=1):
             if errors:
                 raise errors[0]
-        kind, t128, stems = chunks[i]
+        kind, t128, model, stems = chunks[i]
         d = dirs(i)
         for p in d.values():
             os.makedirs(p)
@@ -578,10 +619,11 @@ def run_gan(todo, recipe, src_dir, work, hd_dir, mat_dir, stat_dir, prog, pool):
             if i is None:
                 return
             try:
-                kind, t128, stems = chunks[i]
+                kind, t128, model, stems = chunks[i]
                 d = dirs(i)
                 futs = [pool.submit(w_finish, kind, s, src_dir, d['up'], d['up_a'], d['rgba'], mat_dir, stat_dir,
-                                    recipe['hd'].get(s) == kind, kind == 'pack' and recipe['materials'].get(s) == 'hd')
+                                    recipe['hd'].get(s) == kind, kind == 'pack' and recipe['materials'].get(s) == 'hd',
+                                    d['up2'] if len(MODELS[model]) > 1 else None)
                         for s in stems]
                 batches = {}
                 for f in futs:
@@ -605,16 +647,18 @@ def run_gan(todo, recipe, src_dir, work, hd_dir, mat_dir, stat_dir, prog, pool):
     th.start()
     try:
         pending = {0: prep(0)} if chunks else {}
-        for i, (kind, t128, stems) in enumerate(chunks):
+        for i, (kind, t128, model, stems) in enumerate(chunks):
             results(pending.pop(i))
             if i + 1 < len(chunks):
                 pending[i + 1] = prep(i + 1)
             if errors:
                 raise errors[0]
             d = dirs(i)
-            tick = lambda n: prog('upscale ' + kind, n * 0.5)
-            esrgan(d['in'], d['up'], SAFE_ARGS if t128 else ESRGAN_ARGS[kind], log, tick, checker=checker)
-            if os.listdir(d['in_a']):
+            nets = MODELS[model]
+            tick = lambda n: prog('upscale ' + kind, n * 0.5 / len(nets))
+            for net, up in zip(nets, (d['up'], d['up2'])):
+                esrgan(d['in'], up, SAFE_ARGS if t128 else ESRGAN_ARGS[kind], log, tick, checker=checker, net=net)
+            if os.listdir(d['in_a']):       # alpha masks always with realesrgan-x4plus (clean cutout edges)
                 esrgan(d['in_a'], d['up_a'], ESRGAN_ARGS[kind], log, checker=checker)
             fin_q.put(i)
         fin_q.put(None)
@@ -960,6 +1004,10 @@ def main():
     # 3. GAN upscales (+ their material maps), effect textures and the other material maps, in parallel
     todo = [(k, s) for k, s in jobs if not job_done(k, s, recipe, hd_dir, stat_dir)]
     prog('upscale', len(jobs) - len(todo))
+    missing = todo and ESRGAN and missing_models(os.path.join(os.path.dirname(ESRGAN), 'models'))
+    if missing:
+        print('ERROR: upscaler model files missing next to make_hd.py:', ' '.join(missing), flush=True)
+        return 1
     if todo and not gpu_check(work):
         print('HD textures skipped: the upscaler (Real-ESRGAN ncnn-vulkan) found no usable Vulkan GPU. '
               'The game runs with the original textures; the monitor repair is installed.', flush=True)

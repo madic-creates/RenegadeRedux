@@ -46,6 +46,10 @@ The setup recognises an installation by its uninstall entry in Windows or when i
   update of a complete version 4 set writes the new stamp (and the meshes when the option is ticked) without running texconv
   or the upscaler.
 - **Version 6** changed only the material maps (`hd/hd_materials.py`: name rules for vehicles and weapons, trim, cement and ice spellings, snow, sand, effects, characters and screens, plus a per-texture override table; unknown names went from 74 % to 22 % of the 1333 maps). Textures of version 4 and later stay current; a set older than `MATERIALS_SAME_FROM` gets its maps made again from the installed HD textures (and the originals in the game's archives where a texture has no HD version) in about half a minute, on the CPU, in the update's repair run and in a `--game` run.
+- **Version 7** upscales natural and rough surfaces (ground, rock, sand, gravel, snow, ice: `lsdir` in `hd/hd_recipe.json`) with
+  `4xLSDIRCompactC3` and walls, concrete, plaster, brick and roads (`lsdir_blend`) with the per-pixel average of both models;
+  everything else stays with `realesrgan-x4plus`. Textures change, so only version 7 textures are current and no older set can
+  be repaired: an update makes the set again.
 - The uninstaller removes the files on the lists and what the game writes (logs, thumbnails), and keeps the rest, unless the
   player chooses to delete everything. It does not follow links that lead out of the folder.
 
@@ -69,6 +73,11 @@ prebuilds the loading level's pipelines first; the tool writes the tags, never e
 2. Get the tools. They are not in this repository:
    - `hd/realesrgan/`: `realesrgan-ncnn-vulkan.exe`, `vcomp140.dll` and `models/realesrgan-x4plus.*` from
      [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN/releases) (ncnn Vulkan build, 20220424)
+   - `hd/realesrgan/models/4xLSDIRCompactC3.param` and `.bin` from
+     [upscayl/custom-models](https://github.com/upscayl/custom-models/tree/main/models): the author's
+     [ncnn conversion](https://github.com/Phhofm/models/tree/main/4xLSDIRCompact/Version3/C) (CC BY 4.0, `_fp16` files) with
+     the input renamed to `data`. SHA-256: `.param` `6e3795fb5b6c68b2c39822e78bf83b575c918f96e9db6c36934a79e7d491d5e1`,
+     `.bin` `692aa5e70c86522ce2d72b94f372751339a2fee65f515d06da5d496d8cf93667` (the same bytes as the author's `_fp16.bin`)
    - `hd/texconv/texconv.exe` from [DirectXTex](https://github.com/microsoft/DirectXTex/releases)
    - a downloads folder with `is6/` ([Inno Setup 6](https://jrsoftware.org/isinfo.php)), `py/`
      ([Python](https://www.python.org/downloads/windows/) 3.15.3 embeddable package, x64) and `wheels/` (NumPy 2.5.5 and

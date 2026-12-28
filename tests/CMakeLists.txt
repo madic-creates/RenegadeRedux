@@ -278,6 +278,8 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME hd_meshes_tests COMMAND Python3::Interpreter -I "${CMAKE_CURRENT_SOURCE_DIR}/linux/test_hd_meshes.py")
     # setup/hd/hd_materials.py name rules (in step with vk_detail.h) and make_hd's material-only remake.
     add_test(NAME hd_materials_tests COMMAND Python3::Interpreter -I "${CMAKE_CURRENT_SOURCE_DIR}/linux/test_hd_materials.py")
+    # setup/hd/make_hd.py (upscaler model per texture class; numpy and Pillow, skipped where they are missing).
+    add_test(NAME make_hd_tests COMMAND Python3::Interpreter -I "${CMAKE_CURRENT_SOURCE_DIR}/linux/test_make_hd.py")
 endif()
 
 w3d_add_test(ww3d2_shadow_map_tests

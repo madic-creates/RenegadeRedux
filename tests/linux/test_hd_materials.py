@@ -9,6 +9,7 @@ import re
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -233,7 +234,7 @@ def load_make_hd():
 
 @unittest.skipIf(np is None, "numpy and Pillow not installed")
 class RemakeMaterialsTests(unittest.TestCase):
-    """A version 5 set (textures current, maps of the old name rules): the update makes only the maps again."""
+    """A set whose textures are current but whose maps are older: the update makes only the maps again."""
 
     @classmethod
     def setUpClass(cls):
@@ -274,9 +275,13 @@ class RemakeMaterialsTests(unittest.TestCase):
             self.assertTrue(lines["gdi_trim"].endswith("\tunknown"))      # the old entry, kept
             self.assertFalse((hd / "_materials").exists())
 
-    def test_repair_of_a_version_5_set_makes_the_maps_and_stamps(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            hd, recipe = self.make_set(tmp)
+    def test_repair_of_a_set_with_current_textures_makes_the_maps_and_stamps(self):
+        # A later version that changes only the maps (as version 6 did over version 5): textures current, maps old.
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(self.mh, "TEXTURES_SAME_FROM", self.mh.VERSION - 1), \
+                mock.patch.object(self.mh, "MATERIALS_SAME_FROM", self.mh.VERSION):
+            hd, recipe = self.make_set(tmp, self.mh.VERSION - 1)
+            self.assertTrue(self.mh.textures_current(str(hd), recipe))
             rc = self.mh.repair_set(str(hd), recipe, True, self.mh.Progress(None))
             self.assertEqual(rc, 0)
             self.assertNotEqual((hd / "materials" / "v_gdi_medtnk_mat.png").read_bytes(), b"PNG old")
@@ -287,6 +292,19 @@ class RemakeMaterialsTests(unittest.TestCase):
             self.assertEqual(self.mh.repair_set(str(hd), recipe, True, self.mh.Progress(None)), 0)
             self.assertEqual((hd / "materials" / "v_gdi_medtnk_mat.png").stat().st_mtime_ns, stamp)
 
+    def test_maps_are_not_remade_over_old_textures(self):
+        # Version 7 changed the textures: a version 5 or 6 set is made again in full, never given new maps over old
+        # textures. The setup does not repair it (HDRepairFrom = REPAIR_FROM), and a repair run by hand without texconv
+        # stops before the maps and the stamp.
+        self.assertLessEqual(self.mh.MATERIALS_SAME_FROM, self.mh.TEXTURES_SAME_FROM)
+        self.assertGreater(self.mh.REPAIR_FROM, 6)
+        for version in (5, 6):
+            with tempfile.TemporaryDirectory() as tmp, mock.patch.object(self.mh, "TEXCONV", None):
+                hd, recipe = self.make_set(tmp, version)
+                self.assertFalse(self.mh.textures_current(str(hd), recipe))
+                self.assertEqual(self.mh.repair_set(str(hd), recipe, True, self.mh.Progress(None)), 1)
+                self.assertEqual((hd / "materials" / "v_gdi_medtnk_mat.png").read_bytes(), b"PNG old")
+                self.assertEqual(int((hd / "version.txt").read_text()), version)
 
 if __name__ == "__main__":
     unittest.main()

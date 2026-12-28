@@ -21,11 +21,19 @@ Third-party tools used by make_hd.py (tools\hd\realesrgan, tools\hd\texconv)
    (The model was trained by the authors on public image datasets: DIV2K, Flickr2K, OutdoorSceneTraining.
    The weights are published under the repository's BSD 3-Clause licence.)
 
-3. vcomp140.dll  (realesrgan\vcomp140.dll): Microsoft Visual C++ OpenMP runtime, part of the Visual C++
+3. 4xLSDIRCompactC3 model weights  (realesrgan\models\4xLSDIRCompactC3.param / .bin)
+   https://github.com/Phhofm/models (4xLSDIRCompact/Version3/C)  Creative Commons Attribution 4.0 International (CC BY 4.0)
+   https://creativecommons.org/licenses/by/4.0/
+   Copyright (c) Philip Hofmann (Phhofm). Trained by the author on the LSDIR dataset.
+   Changes: the author's ncnn conversion (4xLSDIRCompactC3_fp16.bin, unchanged) with the input of the .param renamed to
+   "data", the name realesrgan-ncnn-vulkan expects, as published in https://github.com/upscayl/custom-models. The weights
+   are unchanged. Provided as is, without warranties (see the licence).
+
+4. vcomp140.dll  (realesrgan\vcomp140.dll): Microsoft Visual C++ OpenMP runtime, part of the Visual C++
    Redistributable; redistributable as "Distributable Code" under the Visual Studio licence terms.
    (The release zip's debug runtime vcomp140d.dll is not redistributable and is not included; it is not needed.)
 
-4. texconv  (texconv\texconv.exe, DirectXTex 2026.5.8.1)
+5. texconv  (texconv\texconv.exe, DirectXTex 2026.5.8.1)
    https://github.com/microsoft/DirectXTex                        MIT License
    Copyright (c) Microsoft Corporation.
 

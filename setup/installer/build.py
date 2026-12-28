@@ -147,6 +147,10 @@ def main():
     hd_src = os.path.join(SETUP, "hd")
     hd_dst = os.path.join(APP, "tools", "hd")
     if os.path.isfile(os.path.join(hd_src, "make_hd.py")):
+        nets = [f"realesrgan/models/{n}{e}" for n in ("realesrgan-x4plus", "4xLSDIRCompactC3") for e in (".param", ".bin")]
+        missing = [n for n in nets if not os.path.isfile(os.path.join(hd_src, n))]
+        if missing:
+            sys.exit("setup/hd is missing upscaler models (see setup/README.md): " + ", ".join(missing))
         shutil.copytree(hd_src, hd_dst, ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "work", "out", "test*", ".*"))
         print("HD: packaged setup/hd")
     # Original files to copy from the player's install (verified against the 2nd build). uninsneveruninstall: only the

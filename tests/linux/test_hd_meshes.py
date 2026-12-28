@@ -865,8 +865,8 @@ class HDMeshesTests(unittest.TestCase):
             self.hm.make(str(game), str(game / "Data" / "HD" / "meshes"), 1, progress=lambda d, t: seen.append((d, t)))
         self.assertEqual(seen[-1], (2, 2))
 
-    def make_v4_install(self, game):
-        """A complete version 4 Data/HD (empty stand-ins for every file the setup checks)."""
+    def make_install(self, game, version):
+        """A complete Data/HD of that generator version (empty stand-ins for every file the setup checks)."""
         recipe = json.loads((ROOT / "setup" / "hd" / "hd_recipe.json").read_text())
         hd = game / "Data" / "HD"
         (hd / "materials").mkdir(parents=True)
@@ -876,7 +876,7 @@ class HDMeshesTests(unittest.TestCase):
             (hd / "materials" / (stem + "_mat.png")).write_bytes(b"PNG old")
         for f in ("materials.txt", "materials.json"):
             (hd / "materials" / f).write_text("old")
-        (hd / "version.txt").write_text("4\n")
+        (hd / "version.txt").write_text(f"{version}\n")
         (game / "Data" / "mgwep_ag_2.w3d").write_bytes(b"monitor")
         return hd
 
@@ -884,11 +884,11 @@ class HDMeshesTests(unittest.TestCase):
         return subprocess.run([sys.executable, "-I", str(ROOT / "setup" / "hd" / "make_hd.py"), *args],
                               capture_output=True, text=True, timeout=300)
 
-    def test_v4_install_meshes_only(self):
-        # No upscaler and no texconv (not in the repo): a complete version 4 set needs neither for the meshes.
+    def test_current_install_meshes_only(self):
+        # No upscaler and no texconv (not in the repo): a complete set of the current version needs neither for the meshes.
         with tempfile.TemporaryDirectory() as tmp:
             game = fake_game(Path(tmp) / "game", always={"v_a.w3d": self.round_mesh()})
-            hd = self.make_v4_install(game)
+            hd = self.make_install(game, self.hm.HD_VERSION)
             stamp = {p: (p.stat().st_mtime_ns, p.read_bytes()) for p in hd.rglob("*") if p.is_file() and p.name != "version.txt"}
             r = self.run_make_hd("--game", str(game), "--meshes", "1")
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -898,14 +898,27 @@ class HDMeshesTests(unittest.TestCase):
             for p, (mtime, data) in stamp.items():
                 self.assertEqual((p.stat().st_mtime_ns, p.read_bytes()), (mtime, data), str(p))
             self.assertFalse((game / "_hd_work").exists())
-            # The setup's repair run of a version 4 set: no texture rewritten either.
-            (hd / "version.txt").write_text("4\n")
+            # The setup's repair run of a current set: no texture rewritten either.
             r = self.run_make_hd("--repair", str(hd), "--listed", "--meshes", "2")
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertEqual(json.loads((hd / "meshes" / "meshes.json").read_text())["level"], 2)
             self.assertEqual(int((hd / "version.txt").read_text()), self.hm.HD_VERSION)
             for p, (mtime, data) in stamp.items():
                 self.assertEqual((p.stat().st_mtime_ns, p.read_bytes()), (mtime, data), str(p))
+
+    def test_version_5_and_6_textures_are_not_current(self):
+        # Version 7 changed the upscaler of natural surfaces and walls: a version 5 or 6 set is made again (here: the
+        # meshes first, then no texconv to make the textures with), and keeps its old stamp and maps until that is done.
+        for version in (5, 6):
+            with tempfile.TemporaryDirectory() as tmp:
+                game = fake_game(Path(tmp) / "game", always={"v_a.w3d": self.round_mesh()})
+                hd = self.make_install(game, version)
+                r = self.run_make_hd("--game", str(game), "--meshes", "1")
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn("texconv.exe not found", r.stdout)
+                self.assertNotIn("material maps made again", r.stdout)
+                self.assertTrue((hd / "meshes" / "v_a.w3d").exists())
+                self.assertEqual(int((hd / "version.txt").read_text()), version)
 
     def test_meshes_without_textures(self):
         # The setup's mesh option without HD textures: only the meshes, no version stamp (that is the textures').
