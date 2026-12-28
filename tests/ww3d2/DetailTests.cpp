@@ -75,7 +75,7 @@ int main()
 	Check(Detail_Surface_For_Name("snw_ground.tga") == DETAIL_SURFACE_SNOW, "snw name");
 	Check(Detail_Surface_For_Name("l12_ice01.tga") == DETAIL_SURFACE_ICE, "ice name");
 	Check(Detail_Surface_For_Name("ice_sheet.tga") == DETAIL_SURFACE_ICE, "ice at the start");
-	Check(Detail_Surface_For_Name("office_wall.tga") == -1, "office is no ice");
+	Check(Detail_Surface_For_Name("office_wall.tga") != DETAIL_SURFACE_ICE, "office is no ice");
 	Check(Detail_Surface_For_Name("device.tga") == -1, "device is no ice");
 	Check(Detail_Surface_For_Name("bchsnd01.tga") == DETAIL_SURFACE_SAND, "beach sand");
 	Check(Detail_Surface_For_Name("sand_dune.tga") == DETAIL_SURFACE_SAND, "sand");
@@ -96,6 +96,30 @@ int main()
 	Check(Detail_Surface_For_Name("hud_main.tga") == -1 && Detail_Surface_For_Name("if_ground.tga") == -1, "interface pictures: none");
 	Check(Detail_Surface_For_Name("scree_slope.tga") == DETAIL_SURFACE_DIRT, "scree");
 	Check(Detail_Surface_For_Name("") == -1 && Detail_Surface_For_Name(nullptr) == -1, "no name: none");
+	// Building walls, plaster, stucco, floors and roof shingle seen at 1 to 4 m: the concrete tile (docs/hd-texture-audit.md
+	// findings 12 and 13).
+	for (const char *wall : { "hnd_wall01.tga", "ref_wall.tga", "wp_wall01.tga", "ob_wall01.tga", "wallbase.tga", "l07_stuc04.tga",
+			 "l01-stucco.tga", "cht_plaster.tga", "l02_wall01.tga", "gd_wall.tga", "atr_floor.tga", "gd_flor.tga", "gdflor-gdi.tga",
+			 "lv8_flr.tga", "l02_wareflr.tga", "helipad.tga", "l01-shingle.tga", "cht_rshingles.tga" }) {
+		Check(Detail_Surface_For_Name(wall) == DETAIL_SURFACE_CONCRETE, wall);
+	}
+	Check(Detail_Surface_For_Name("l05_rckwall.tga") == DETAIL_SURFACE_ROCK, "a rock wall keeps the rock tile");
+	Check(Detail_Surface_For_Name("grn2.tga") == DETAIL_SURFACE_GRASS, "grn: grass ground");
+	Check(Detail_Surface_For_Name("grn_rck2.tga") == DETAIL_SURFACE_ROCK, "grn rock is rock");
+	for (const char *green : { "19_grnglob1.tga", "grnshl_01.tga", "l11_grnrm.tga", "leaf_grn.tga" }) {
+		Check(Detail_Surface_For_Name(green) == -1, green);
+	}
+	// Polished floors, metal plate floors, ship interiors and the floor-named flare get none (concrete grain looks wrong there).
+	for (const char *none : { "cht_tile01.tga", "l05_bthtle01.tga", "hnd_tile002.tga", "cht_terraflr.tga", "l11_redflr.tga",
+			 "l11_woodflr.tga", "l10_alienflr.tga", "cht_marblgrn.tga", "17_ramp_floor.tga", "cht_cplateflr.tga", "hpad_floor1.tga",
+			 "hpad_bolt.tga", "shp_wall5.tga", "shp_floor3.tga", "qht-flr_lites.tga", "flrb0003.tga", "l05_creek.tga" }) {
+		Check(Detail_Surface_For_Name(none) == -1, none);
+	}
+	// World-space tiles swim on moving objects: vehicles, characters and weapons get none, whatever their names say.
+	for (const char *moving : { "v_gdi_wall.tga", "vdx_gdi_apc.tga", "18v_tailgun_conc.tga", "18_v_floor.tga", "c_nod_dirt.tga",
+			 "f_gm_rock.tga", "f_hm_gdi_floor.tga", "w_rifl_wall.tga" }) {
+		Check(Detail_Surface_For_Name(moving) == -1, moving);
+	}
 
 	// A draw blends only with the option on, a tile for its picture and that tile read from disk (missing tiles: today's look).
 	Check(Detail_Active(true, DETAIL_TILE_ROCK, true), "Detail_Active with option, tile and image");

@@ -121,11 +121,26 @@ inline bool Has_Word_Start(const char *name, const char *word)
 	return false;
 }
 
+// 'word' at a word start and followed by a digit ("grn2"; not "grnshl", "leaf_grn").
+inline bool Has_Word_Start_Digit(const char *name, const char *word)
+{
+	const size_t n = std::strlen(word);
+	for (const char *p = std::strstr(name, word); p != nullptr; p = std::strstr(p + 1, word)) {
+		const bool start = p == name || !((p[-1] >= 'a' && p[-1] <= 'z') || (p[-1] >= 'A' && p[-1] <= 'Z'));
+		if (start && p[n] >= '0' && p[n] <= '9') {
+			return true;
+		}
+	}
+	return false;
+}
+
 } // namespace detail_names
 
 // The surface type a texture's (lower case) file name stands for, -1 if none: the draw knows its picture, not the surface
 // types of its polygons. Same words as the ground detail and materials heuristics (vk_raytrace.cpp SetTextureName,
-// setup/hd/hd_materials.py). Backdrops seen only from afar, metal, water and sandbags get none.
+// setup/hd/hd_materials.py). Building walls, plaster, stucco, floors and roof shingle get the concrete tile. Backdrops seen
+// only from afar, metal, water, sandbags, polished floors and ship interiors get none, and so do moving objects (vehicles,
+// characters, weapons): the tiles are mapped in world space and would swim over them.
 inline int Detail_Surface_For_Name(const char *name)
 {
 	using namespace detail_names;
@@ -135,19 +150,32 @@ inline int Detail_Surface_For_Name(const char *name)
 	// Interface pictures (load screens, HUD, menus; prefixes as setup/hd/hd_materials.py UI_PREFIXES) are never ground.
 	static const char *const ui[] = { "hud_", "hd_", "if_", "pog_", "loadscreen", "map_", "mapicons", "cursor", "mul_", "i_", "font",
 		"button", "dialog", "x00_", "ren_", "mp_", "menu", "scr_", "title" };
+	// Moving objects (prefixes as setup/hd/hd_materials.py 'character' and 'painted'): vehicles, characters, weapons.
+	static const char *const moving[] = { "v_", "vdx_", "18v_", "18_v_", "c_", "f_", "w_" };
 	for (const char *prefix : ui) {
 		if (std::strncmp(name, prefix, std::strlen(prefix)) == 0) {
 			return -1;
 		}
 	}
+	for (const char *prefix : moving) {
+		if (std::strncmp(name, prefix, std::strlen(prefix)) == 0) {
+			return -1;
+		}
+	}
 	static const char *const none[] = { "bckdr", "djam", "cht_mount", "cc_bldg", "metal", "metl", "mtl", "steel", "pipe", "hull",
-		"water", "wtr", "ocean", "wave", "sandbag", "screen" };
+		"water", "wtr", "ocean", "wave", "sandbag", "screen", "creek",
+		// polished floors (tiles, marble, wood, glossy stone), metal plate floors, ship interiors and the floor-named flare
+		"tile", "tle", "marbl", "terraflr", "redflr", "woodflr", "alienflr", "plate", "hpad", "ramp_floor", "shp_", "flr_lites",
+		"flrb" };
 	static const char *const snow[] = { "snow", "snw" };
 	static const char *const sand[] = { "sand", "snd", "beach", "bch" };
 	static const char *const concrete[] = { "cemnt", "cement", "cmnt", "conc", "asphalt", "tarma" };
 	static const char *const dirt[] = { "drt", "dirt", "gravel", "scree", "grnd", "road", "ground" };
 	static const char *const rock[] = { "rock", "rck", "cliff", "mtn", "mnt", "mountn", "cave", "cbble", "boulder" };
 	static const char *const grass[] = { "grass", "gras", "grs" };
+	// Building walls, plaster, stucco, floors, roof shingle and pads: concrete (after the ground words, before dirt: a dirty
+	// wall is a wall; a rock wall keeps the rock tile).
+	static const char *const wall[] = { "wall", "plaster", "stuc", "floor", "flor", "flr", "shingle", "helipad", "sidewalk", "pave" };
 	if (Has_Any(name, none)) return -1;
 	if (Has_Any(name, snow)) return DETAIL_SURFACE_SNOW;
 	if (Has_Word_Start(name, "ice")) return DETAIL_SURFACE_ICE;
@@ -155,9 +183,11 @@ inline int Detail_Surface_For_Name(const char *name)
 	if (Has_Any(name, concrete)) return DETAIL_SURFACE_CONCRETE;
 	if (Has(name, "tibgrnd")) return DETAIL_SURFACE_TIBERIUM_FIELD;
 	if (Has(name, "mud")) return DETAIL_SURFACE_MUD;
+	if (Has_Any(name, wall)) return Has_Any(name, rock) ? DETAIL_SURFACE_ROCK : DETAIL_SURFACE_CONCRETE;
 	if (Has_Any(name, dirt)) return DETAIL_SURFACE_DIRT;
 	if (Has_Any(name, rock)) return DETAIL_SURFACE_ROCK;
 	if (Has_Any(name, grass)) return DETAIL_SURFACE_GRASS;
+	if (Has_Word_Start_Digit(name, "grn")) return DETAIL_SURFACE_GRASS;		// "grn2"; not "grnglob", "leaf_grn", "grn_rck2"
 	return -1;
 }
 

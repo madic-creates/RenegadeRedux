@@ -55,13 +55,15 @@ DETAIL_TO_MATERIAL = {
     "tiberium_field": {"dirt"},
     "rock": {"rock"},
     "grass": {"grass"},
+    "wall": {"concrete", "polished", "roof"},     # walls, plaster, floors and shingle: the concrete tile
 }
 # Words both tables know but class differently, on purpose.
 DETAIL_EXCEPTIONS = {
     "road": "concrete",     # asphalt: smooth for the materials, gravel tile for the detail
 }
 # Words of vk_detail.h's "none" list that are no surface the materials class by itself (backdrops seen from afar).
-DETAIL_NONE_FREE = {"bckdr", "djam", "cht_mount", "cc_bldg"}
+DETAIL_NONE_FREE = {"bckdr", "djam", "cht_mount", "cc_bldg",
+                    "terraflr"}     # cht_terraflr is polished terrazzo; the materials read 'terra' as earth (dirt)
 # Ground-type words the materials know and the detail table does not, each a decision (no detail tile for it).
 MATERIALS_ONLY = {
     "mud": "the detail table checks it on its own (Has(name, \"mud\"))",
@@ -89,13 +91,7 @@ MATERIALS_ONLY = {
     "brick": "walls: no tile",
     "brk": "walls: no tile",
     "mount": "backdrops seen from afar (cht_mount is in the detail none list)",
-    "plaster": "walls: no tile",
-    "stuc": "walls: no tile",
-    "wall": "walls: no tile (only ground gets a detail tile)",
-    "sidewalk": "no texture uses it",
-    "pave": "no texture uses it",
     "runway": "airstrips: smooth concrete, seen from a distance",
-    "helipad": "pads: smooth concrete",
     "snowmts": "snowy backdrop mountains seen from afar",
     "grvl": "only lv8_grvl, an interior floor of level 8 (no ground tile wanted there)",
 }
