@@ -61,7 +61,6 @@ DETAIL_TO_MATERIAL = {
 # Words both tables know but class differently, on purpose.
 DETAIL_EXCEPTIONS = {
     "road": "concrete",     # asphalt: smooth for the materials, gravel tile for the detail
-    "terraflr": "dirt",     # cht_terraflr is polished terrazzo; the materials read 'terra' as earth (dirt)
 }
 # Words of vk_detail.h's "none" list that are no surface the materials class by itself (backdrops seen from afar).
 DETAIL_NONE_FREE = {"bckdr", "djam", "cht_mount", "cc_bldg"}
@@ -69,7 +68,6 @@ DETAIL_NONE_FREE = {"bckdr", "djam", "cht_mount", "cc_bldg"}
 MATERIALS_ONLY = {
     "mud": "the detail table checks it on its own (Has(name, \"mud\"))",
     "earth": "no ground texture uses it in Renegade",
-    "terra": "no ground texture uses it in Renegade",
     "dust": "effects and props, not ground",
     "bush": "foliage: no ground tile",
     "tree": "foliage: no ground tile",
@@ -123,7 +121,7 @@ class NameRuleTests(unittest.TestCase):
             ("grn_rck2", "rock"), ("l05_cbble01", "rock"), ("cc_lavarck", "rock"), ("l01-scree", "dirt"), ("grnd1", "dirt"),
             ("0201tarmak", "concrete"), ("stp_tarmak", "concrete"),
             ("pine_snow", "grass"), ("cactus", "grass"), ("l05_trunk", "wood"), ("0201wdbeams", "wood"),
-            ("l05_bthtle01", "polished"), ("l05_stnglss", "glass"), ("20watr01", "water"), ("l05_creek", "water"),
+            ("l05_bthtle01", "polished"), ("cht_terraflr", "polished"), ("l05_stnglss", "glass"), ("20watr01", "water"), ("l05_creek", "water"),
             ("shp_deck1", "metal"), ("shp_hull", "metal"), ("19_barel_fuel1", "metal"), ("dsp_metdrums", "metal"),
         ]:
             self.assertEqual(self.cat(stem), cat, stem)

@@ -73,7 +73,7 @@ RULES = [
     ('sand',      ('sand', 'snd', 'beach', 'bch'), (0.85, 1.00), 0.0, None),
     ('concrete',  ('cemnt', 'cement', 'cmnt', 'conc', 'asphalt', 'tarma', 'road', 'sidewalk', 'pave', 'plaster', 'stuc',
                    'wall', 'runway', 'helipad'), (0.75, 0.95), 0.0, None),
-    ('dirt',      ('tibgrnd', 'mud', 'drt', 'dirt', 'gravel', 'grvl', 'scree', 'grnd', 'ground', 'earth', 'terra', 'dust'),
+    ('dirt',      ('tibgrnd', 'mud', 'drt', 'dirt', 'gravel', 'grvl', 'scree', 'grnd', 'ground', 'earth', 'dust'),
      (0.88, 1.00), 0.0, None),
     ('rock',      ('rock', 'rck', 'cliff', 'mtn', 'mnt', 'mountn', 'mount', 'cave', 'cbble', 'boulder', 'stone', 'brick',
                    'brk', 'limestn', 'stn'), (0.75, 0.95), 0.0, None),
