@@ -263,6 +263,8 @@ static void Place_Star_Safely(void)
 		tm.Translate(to + Vector3(0.0f, 0.0f, 0.2f));
 		tm.Rotate_Z(DEG_TO_RADF(at.Degrees));
 		star->Set_Transform(tm);
+		// The star turns with the camera (SoldierGameObj takes no turn input of its own), so the facing goes there.
+		COMBAT_CAMERA->Force_Heading(DEG_TO_RADF(at.Degrees));
 		snprintf(line, sizeof(line), "star moved to %.2f %.2f %.2f facing %.1f (OPENW3D_CAPTURE_PLAYER_AT)", to.X, to.Y, to.Z + 0.2f,
 			at.Degrees);
 		Manifest.push_back(line);
