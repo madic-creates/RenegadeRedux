@@ -50,7 +50,7 @@ The setup recognises an installation by its uninstall entry in Windows or when i
   `4xLSDIRCompactC3` and walls, concrete, plaster, brick and roads (`lsdir_blend`) with the per-pixel average of both models;
   everything else stays with `realesrgan-x4plus`. Textures change, so only version 7 textures are current and no older set can
   be repaired: an update makes the set again.
-- **Version 10** changed only the material maps (`hd/hd_materials.py`): on vehicles, near-black grey texels (the tyres in the atlases, shadowed grime) get no metal and rubber roughness (0.9) instead of the glossy paint range, weapons keep their dark gunmetal; the humvee's grey tyre tread block and tyre ring are listed as rubber (`RUBBER_REGIONS`); the buggy, APC and car tyre treads (`*_trd`) are rubber, not tank tread metal. Version 9 textures stay current; their maps are made again (`MATERIALS_SAME_FROM` 10).
+- **Version 10** changed only the material maps (`hd/hd_materials.py`): on vehicles, near-black grey texels (the tyres in the atlases, shadowed grime) get no metal and rubber roughness (0.9) instead of the glossy paint range, weapons keep their dark gunmetal; the humvee's grey tyre tread block and tyre ring are listed as rubber (`RUBBER_REGIONS`); the buggy, APC and car tyre treads (`*_trd`) are rubber, not tank tread metal; the terrazzo floor `cht_terraflr` is polished stone, not dirt. Version 9 textures stay current; their maps are made again (`MATERIALS_SAME_FROM` 10).
 - The uninstaller removes the files on the lists and what the game writes (logs, thumbnails), and keeps the rest, unless the
   player chooses to delete everything. It does not follow links that lead out of the folder.
 
