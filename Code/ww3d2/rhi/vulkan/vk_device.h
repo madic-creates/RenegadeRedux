@@ -1191,8 +1191,8 @@ private:
 	bool Scatter_Needs_Light(uint64_t key) const;
 	std::shared_ptr<const ScatterLighting> Grass_Draw_Lighting(void) const;
 	void Scatter_Before_Pass(VkCommandBuffer cmd);
-	void Scatter_Draw(VkCommandBuffer cmd, VkPipeline pipeline, VkDeviceSize frame_offset, VkDeviceSize frame_size, const VkDescriptorImageInfo &shadow_map,
-		const VkDescriptorBufferInfo &shadow_state, const float eye[3], const D3DMATRIX &v, const D3DMATRIX &proj);
+	void Scatter_Draw(VkCommandBuffer cmd, VkPipeline pipeline, VkPipeline shadow_pipeline, VkDeviceSize frame_offset, VkDeviceSize frame_size,
+		const VkDescriptorImageInfo &shadow_map, const VkDescriptorBufferInfo &shadow_state, const float eye[3], const D3DMATRIX &v, const D3DMATRIX &proj);
 
 	// Traces: tracks, footprints, scorch marks, bullet holes (vk_traces.cpp; the "Bump maps" option, OPENW3D_TRACES).
 	bool HasTraces(void) const override { return TracesOn; }

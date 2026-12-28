@@ -458,6 +458,98 @@ inline void Scatter_Instance_Color(const float ground[3], const float *wall, con
 	}
 }
 
+// Chip detail (td-d21756): a flat colour made chips on strongly patterned rock (the M01 intro rim) read as lighter
+// flakes hovering over it. Each ground picture gets a tile of SCATTER_DETAIL_SIZE texels in a detail atlas, its texels
+// over its mean colour (stored as half: 0.5 is the mean, 1.0 twice it), and scatter.frag multiplies the instance's
+// colour by it. The instance's colour stays the average it had, so a chip keeps the ground's brightness on average
+// (td-555503) and takes the grain and the dark streaks of the rock it lies on. The tile number rides in the normal's
+// w byte (snorm, so at most 127 tiles; scatter.vert), the ground's uv per metre in the high byte of the seed.
+constexpr unsigned SCATTER_DETAIL_SIZE = 256;
+constexpr unsigned SCATTER_DETAIL_COLUMNS = 8;
+constexpr unsigned SCATTER_DETAIL_ROWS = 8;
+constexpr int SCATTER_DETAIL_TILES = 64;
+
+// The uv spread of a ground triangle per metre: the square root of its uv area over its area (0: none or degenerate).
+inline float Scatter_Uv_Per_Metre(const float p[9], const float uv[6])
+{
+	const float a[3] = { p[3] - p[0], p[4] - p[1], p[5] - p[2] }, b[3] = { p[6] - p[0], p[7] - p[1], p[8] - p[2] };
+	const float c[3] = { a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0] };
+	const float area = std::sqrt(c[0] * c[0] + c[1] * c[1] + c[2] * c[2]);
+	const float uv_area = std::fabs((uv[2] - uv[0]) * (uv[5] - uv[1]) - (uv[4] - uv[0]) * (uv[3] - uv[1]));
+	if (!(area > 1e-8f) || !(uv_area > 1e-12f) || !std::isfinite(area) || !std::isfinite(uv_area)) {
+		return 0.0f;
+	}
+	return std::sqrt(uv_area / area);
+}
+
+// The uv scale in a byte: 16 steps per doubling around 1 (2^-8 .. 2^8), 0 = none.
+inline uint8_t Scatter_Pack_Uv_Scale(float s)
+{
+	if (!(s > 0.0f) || !std::isfinite(s)) {
+		return s > 0.0f ? 255 : 0;
+	}
+	const float q = std::round(std::log2(s) * 16.0f) + 128.0f;
+	return uint8_t(std::min(std::max(q, 1.0f), 255.0f));
+}
+
+inline float Scatter_Unpack_Uv_Scale(uint8_t q)		// scatter.vert
+{
+	return q == 0 ? 0.0f : std::exp2((float(q) - 128.0f) / 16.0f);
+}
+
+inline uint16_t Scatter_Pack_Seed(uint8_t seed, uint8_t uv_scale)
+{
+	return uint16_t(seed | (uint16_t(uv_scale) << 8));
+}
+
+// A picture's texel (A8R8G8B8) over its mean colour, halved, as A8R8G8B8; a channel without a mean has no detail.
+inline uint32_t Scatter_Detail_Texel(uint32_t argb, const float mean[3])
+{
+	uint32_t out = 0xFF000000u;
+	for (int c = 0; c < 3; ++c) {
+		const int shift = 16 - 8 * c;
+		const float v = float((argb >> shift) & 0xFF) / 255.0f;
+		const float ratio = mean[c] > 1.0f / 255.0f ? v / mean[c] : 1.0f;
+		const float stored = std::min(std::max(ratio * 0.5f, 0.0f), 1.0f);
+		out |= uint32_t(std::lround(stored * 255.0f)) << shift;
+	}
+	return out;
+}
+
+inline void Scatter_Detail_Tile_Origin(int tile, unsigned &x, unsigned &y)
+{
+	x = unsigned(tile) % SCATTER_DETAIL_COLUMNS * SCATTER_DETAIL_SIZE;
+	y = unsigned(tile) / SCATTER_DETAIL_COLUMNS * SCATTER_DETAIL_SIZE;
+}
+
+// The normal's w byte: the tile, or -127 (-1 in the shader) for none.
+inline int8_t Scatter_Tile_Byte(int tile)
+{
+	return tile >= 0 && tile < SCATTER_DETAIL_TILES ? int8_t(tile) : int8_t(-127);
+}
+
+// Contact shadow (td-d21756, scatter.vert with shape.z = 1): a dark spot on the ground under each chip so it sits on the
+// surface, shifted away from the sun by the chip's height above the ground (as its own shadow would fall), at most
+// SCATTER_CONTACT_MAX_SHIFT of its radius. 'sun' towards the sun; no shift with the sun overhead or under the horizon.
+constexpr float SCATTER_CONTACT_MAX_SHIFT = 0.6f;
+constexpr float SCATTER_CONTACT_STRENGTH = 0.55f;		// darkening at its middle (scatter_shadow.frag)
+
+inline void Scatter_Contact_Shift(const float sun[3], float height, float radius, float out[2])
+{
+	out[0] = out[1] = 0.0f;
+	if (sun[2] <= 0.05f) {
+		return;
+	}
+	float x = -sun[0] / sun[2] * height, y = -sun[1] / sun[2] * height;
+	const float length = std::sqrt(x * x + y * y), limit = radius * SCATTER_CONTACT_MAX_SHIFT;
+	if (length > limit && length > 0.0f) {
+		x *= limit / length;
+		y *= limit / length;
+	}
+	out[0] = x;
+	out[1] = y;
+}
+
 // The density setting (GroundClutterDensity, 1 low, 2 high): instances per square metre on rock ground. High is the
 // probe's density, the one the geometry audit judged visible; low is half of it.
 constexpr float SCATTER_DENSITY_HIGH = 4.0f;

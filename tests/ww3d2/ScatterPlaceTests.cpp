@@ -486,6 +486,62 @@ int main()
 		Check(!Scatter_Takes_Draw_State(false, true), "draw state: a ground draw leaves it once grass set it in this frame");
 	}
 
+	// Rock chips carry the grain of the rock they lie on (td-d21756): a tile per ground picture in a detail atlas, the
+	// picture's texels over its mean (so the chip keeps the colour and brightness it had), and the instance's uv scale.
+	{
+		const float p[9] = { 0, 0, 0, 2, 0, 0, 0, 2, 0 };
+		const float uv[6] = { 0, 0, 1, 0, 0, 1 };		// 1 uv over 2 m
+		Check(std::fabs(Scatter_Uv_Per_Metre(p, uv) - 0.5f) < 1e-5f, "chip detail: uv per metre of a ground triangle");
+		const float flat[6] = { 0, 0, 0, 0, 0, 0 };
+		Check(Scatter_Uv_Per_Metre(p, flat) == 0.0f, "chip detail: no uv spread, no scale");
+		const float line[9] = { 0, 0, 0, 1, 0, 0, 2, 0, 0 };
+		Check(Scatter_Uv_Per_Metre(line, uv) == 0.0f, "chip detail: degenerate triangle, no scale");
+		for (float s : { 0.01f, 0.1f, 0.5f, 1.0f, 3.0f, 40.0f }) {
+			const float back = Scatter_Unpack_Uv_Scale(Scatter_Pack_Uv_Scale(s));
+			Check(back > s * 0.97f && back < s * 1.03f, "chip detail: uv scale survives its byte within 3 %");
+		}
+		Check(Scatter_Pack_Uv_Scale(0.0f) == 0 && Scatter_Unpack_Uv_Scale(0) == 0.0f, "chip detail: zero scale stays zero (no detail)");
+		Check(Scatter_Pack_Uv_Scale(1e9f) == 255 && Scatter_Pack_Uv_Scale(1e-9f) == 1, "chip detail: scale clamps into the byte");
+		const uint16_t seed = Scatter_Pack_Seed(0xAB, 0xCD);
+		Check((seed & 0xFF) == 0xAB && (seed >> 8) == 0xCD, "chip detail: seed byte and scale byte share the instance's seed");
+
+		const float mean[3] = { 0.5f, 0.25f, 0.0f };
+		const uint32_t texel = Scatter_Detail_Texel(0xFF804020u, mean);		// red 0x80, green 0x40, blue 0x20
+		Check(((texel >> 24) & 0xFF) == 0xFF, "chip detail: opaque");
+		Check(std::abs(int((texel >> 16) & 0xFF) - 128) <= 1, "chip detail: a texel at the mean is 1 (stored as half)");
+		Check(std::abs(int((texel >> 8) & 0xFF) - 128) <= 1, "chip detail: green at its mean is 1 too");
+		Check((texel & 0xFF) == 128, "chip detail: a channel with no mean has no detail");
+		const uint32_t bright = Scatter_Detail_Texel(0xFFFFFFFFu, mean);
+		Check(((bright >> 16) & 0xFF) == 255, "chip detail: twice the mean or more clamps at 2");
+		const uint32_t dark = Scatter_Detail_Texel(0xFF000000u, mean);
+		Check(((dark >> 16) & 0xFF) == 0, "chip detail: a black texel is 0");
+
+		unsigned x = 1, y = 1;
+		Scatter_Detail_Tile_Origin(0, x, y);
+		Check(x == 0 && y == 0, "chip detail: tile 0 at the corner");
+		Scatter_Detail_Tile_Origin(SCATTER_DETAIL_COLUMNS + 1, x, y);
+		Check(x == SCATTER_DETAIL_SIZE && y == SCATTER_DETAIL_SIZE, "chip detail: tiles row by row");
+		Scatter_Detail_Tile_Origin(SCATTER_DETAIL_TILES - 1, x, y);
+		Check(x + SCATTER_DETAIL_SIZE <= SCATTER_DETAIL_COLUMNS * SCATTER_DETAIL_SIZE && y + SCATTER_DETAIL_SIZE <= SCATTER_DETAIL_ROWS * SCATTER_DETAIL_SIZE,
+			"chip detail: the last tile lies in the atlas");
+		Check(SCATTER_DETAIL_TILES <= 127, "chip detail: a tile number fits the normal's w byte (snorm)");
+		Check(Scatter_Tile_Byte(5) == 5 && Scatter_Tile_Byte(-1) == -127 && Scatter_Tile_Byte(SCATTER_DETAIL_TILES) == -127,
+			"chip detail: tiles in range kept, the rest is 'none'");
+
+		// The contact shadow lies under the chip, pushed away from the sun by its height, never beyond its own size.
+		float shift[2];
+		const float sun[3] = { 0.6f, 0.0f, 0.8f };
+		Scatter_Contact_Shift(sun, 0.1f, 0.15f, shift);
+		Check(shift[0] < 0.0f && std::fabs(shift[1]) < 1e-6f, "contact shadow: away from the sun");
+		Check(std::fabs(shift[0]) <= 0.15f * SCATTER_CONTACT_MAX_SHIFT + 1e-6f, "contact shadow: not beyond its share of the chip's size");
+		const float high[3] = { 0.0f, 0.0f, 1.0f };
+		Scatter_Contact_Shift(high, 0.1f, 0.15f, shift);
+		Check(shift[0] == 0.0f && shift[1] == 0.0f, "contact shadow: right under the chip with the sun overhead");
+		const float below[3] = { 1.0f, 0.0f, -0.1f };
+		Scatter_Contact_Shift(below, 0.1f, 0.15f, shift);
+		Check(shift[0] == 0.0f && shift[1] == 0.0f, "contact shadow: right under the chip without sun");
+	}
+
 	if (Failures == 0) {
 		std::cout << "scatter place tests passed\n";
 	}

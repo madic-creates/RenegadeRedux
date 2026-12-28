@@ -7,6 +7,12 @@
 // flat-shaded. Sizes and shapes are mirrored in vk_scatter_place.h (Scatter_Instance_Scale, Scatter_Corner), whose tests
 // hold every chunk within SCATTER_MAX_EXTENT across. The colour (ground picture, for rubble the wall's hue at the
 // ground's brightness, times the ground's baked light: Scatter_Instance_Color) comes with the instance. Same Frame as grass.vert.
+//
+// Chip detail (td-d21756, vk_scatter_place.h): the instance names a tile of the detail atlas (normal w) and the ground's
+// uv per metre (high byte of the seed); each face takes the grain of the rock it lies on, laid along the face from the
+// instance's ground uv, and scatter.frag multiplies by it. shape.w = 0: no atlas yet, plain.
+// Contact shadow (shape.z = 1, scatter_shadow.frag): 24 vertices, a flat spot of 8 triangles on the ground under the
+// chip, pushed away from the sun by its height (Scatter_Contact_Shift).
 
 layout(location = 0) in vec3 in_position;
 layout(location = 1) in vec4 in_normal;
@@ -28,7 +34,7 @@ layout(set = 0, binding = 0, std140) uniform Frame
 
 layout(push_constant) uniform Push
 {
-	vec4 shape;			// size scale, kind (0 rock, 1 rubble)
+	vec4 shape;			// size scale, kind (0 rock, 1 rubble), 1 = contact shadow, 1 = detail atlas bound
 	vec4 tint;
 };
 
@@ -38,6 +44,10 @@ layout(location = 2) out vec3 out_motion;
 layout(location = 3) out float out_height;	// above the ground's plane
 layout(location = 4) out vec3 out_to_eye;
 layout(location = 5) out vec3 out_view_position;		// sun shadow map (grass.frag, scatter.frag)
+layout(location = 6) out vec2 out_detail_uv;			// in the picture (scatter.frag); contact shadow: on the spot, -1..1
+layout(location = 7) flat out int out_tile;				// detail atlas tile, -1 none
+layout(location = 8) out float out_detail;				// how much of the detail shows (fades where texels get smaller than pixels)
+layout(location = 9) out vec3 out_ground_normal;		// the ground's, whose sun is already in the colour (scatter.frag)
 
 const float G = 1.618034;
 const vec3 ICO[12] = vec3[12](
@@ -75,6 +85,11 @@ const float ROCK_MIN_EXTENT = 0.08;
 const float RUBBLE_MIN_EXTENT = 0.10;
 const float BOX_CORNER = 1.35;
 const float ROCK_RADIUS = 1.25;
+const float CONTACT_MAX_SHIFT = 0.6;		// SCATTER_CONTACT_MAX_SHIFT
+const float DETAIL_SIZE = 256.0;			// SCATTER_DETAIL_SIZE
+// At least this many texels per metre on a chip: ground pictures repeat every several metres, so at the ground's own
+// scale a 25 cm chip spans one or two texels of its tile, a smooth blob. Finer, it shows the rock's grain.
+const float DETAIL_MIN_TEXELS_PER_METRE = 128.0;
 
 // A corner of the shape in its own space (about -1..1), jittered by the seed and its number (Scatter_Corner).
 vec3 corner(uint v, uint seed, bool box, uint rubble)
@@ -107,6 +122,14 @@ void main()
 	out_height = 0.0;
 	out_to_eye = vec3(0.0, 0.0, 1.0);
 	out_view_position = vec3(0.0);
+	out_detail_uv = vec2(0.0);
+	out_tile = -1;
+	out_detail = 0.0;
+	out_ground_normal = vec3(0.0, 0.0, 1.0);
+	const bool contact = shape.z > 0.5;
+	if (contact && face >= 8u) {
+		return;
+	}
 
 	// Distance: the last ones of a cell go first (as grass.vert), the rest shrink away before the limit.
 	float distance = length(in_position - eye.xyz);
@@ -118,7 +141,7 @@ void main()
 		return;
 	}
 
-	uint seed = hash(in_random.y * 2654435761u ^ floatBitsToUint(in_position.x) ^ (floatBitsToUint(in_position.y) * 3u));
+	uint seed = hash((in_random.y & 0xFFu) * 2654435761u ^ floatBitsToUint(in_position.x) ^ (floatBitsToUint(in_position.y) * 3u));
 	uint rubble = hash(seed + 41u) % 3u;		// SCATTER_RUBBLE_SHAPES
 	// Scatter_Instance_Scale: the aspect from the seed, sized so the bound of its extent is between the kind's smallest and
 	// MAX_EXTENT, mostly near the cap and now and then a smaller one.
@@ -146,6 +169,43 @@ void main()
 	}
 	// Bedded: about a third under the ground.
 	vec3 root = in_position - n * scale.z * (box ? 0.25 : 0.35);
+
+	if (contact) {
+		// The spot: as wide as the chip and a bit, on the ground's plane, a centimetre up and a little towards the eye.
+		float radius = max(scale.x, scale.y) * (box ? BOX_CORNER : 1.0) * 1.35;
+		float top = scale.z * (box ? BOX_CORNER - 0.25 : 1.0 - 0.35);
+		vec2 shift = vec2(0.0);
+		if (sun.w > 0.5 && sun.z > 0.05) {
+			shift = -sun.xy / sun.z * top;
+			float length_shift = length(shift);
+			float limit = radius * CONTACT_MAX_SHIFT;
+			if (length_shift > limit) {
+				shift *= limit / length_shift;
+			}
+		}
+		vec3 middle = in_position + vec3(shift, 0.0);
+		middle -= n * dot(middle - in_position, n);		// back onto the ground's plane
+		float angle = (float(face) + (k == 1u ? 0.0 : 1.0)) * (6.2831853 / 8.0);
+		vec2 local = k == 0u ? vec2(0.0) : vec2(cos(angle), sin(angle));
+		vec3 point = middle + (t * local.x + b * local.y) * radius + n * 0.01;
+		point += normalize(eye.xyz - point) * 0.03;
+		vec3 view_position = (view * vec4(point, 1.0)).xyz;
+		float d = fog.w >= 4.0 ? length(view_position) : abs(view_position.z);
+		int mode = int(fog.w + 0.5) & 3;
+		float clear = 1.0;
+		if (mode == 3) {
+			clear = (fog.y - d) / max(fog.y - fog.x, 1e-6);
+		} else if (mode == 1) {
+			clear = exp(-fog.z * d);
+		} else if (mode == 2) {
+			clear = exp(-(fog.z * d) * (fog.z * d));
+		}
+		gl_Position = proj * vec4(view_position, 1.0);
+		gl_Position.xy += screen.xy * gl_Position.w;
+		out_color = vec4(0.0, 0.0, 0.0, clamp(clear, 0.0, 1.0));
+		out_detail_uv = local;
+		return;
+	}
 
 	vec3 corners[3];
 	uint ids[3];
@@ -186,4 +246,20 @@ void main()
 	out_normal = face_normal;
 	out_height = max(dot(point - in_position, n), 0.004);
 	out_to_eye = eye.xyz - point;
+	out_ground_normal = n;
+
+	// Detail: the rock's grain laid along the face, from the ground's uv where the chip lies.
+	float uv_scale = (in_random.y >> 8) == 0u ? 0.0 : exp2((float(in_random.y >> 8) - 128.0) / 16.0);		// Scatter_Unpack_Uv_Scale
+	int tile = int(round(in_normal.w * 127.0));
+	if (shape.w > 0.5 && uv_scale > 0.0 && tile >= 0) {
+		vec3 fa = normalize(cross(face_normal, abs(face_normal.z) < 0.9 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0)));
+		vec3 fb = cross(face_normal, fa);
+		vec3 offset = point - root;
+		uv_scale = max(uv_scale, DETAIL_MIN_TEXELS_PER_METRE / DETAIL_SIZE);
+		out_detail_uv = in_uv + uv_scale * vec2(dot(offset, fa), dot(offset, fb));
+		out_tile = tile;
+		// Texels per pixel at this distance (screen.z: a pixel's height at 1 m): the grain fades out before it shimmers.
+		float texels = uv_scale * DETAIL_SIZE * screen.z * abs(view_position.z);
+		out_detail = 1.0 - smoothstep(1.5, 4.0, texels);
+	}
 }

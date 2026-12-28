@@ -34,7 +34,8 @@
 **     (vk_scatter_place.h), coloured from the wall's picture. Not under floors and roads (the grass cover), nor on
 **     narrow strips between walls (Scatter_On_Strip: the top of a thin rock fin, a shelf on a cliff). The colour
 **     is the picture under them (a small CPU copy, Scatter_Picture) times the ground's baked light, so the draw needs
-**     no texture. Snow and ice ground gets more than soil (vk_scatter_place.h Scatter_Ground_Density).
+**     no texture of its own; the grain of the picture comes from a detail atlas (Scatter_Picture, Scatter_Before_Pass), and a
+**     contact shadow is drawn under each chip (Scatter_Draw). Snow and ice ground gets more than soil (Scatter_Ground_Density).
 **   - Ground lit at run time (C&C_Glacier_Flying has no prelit level geometry): with the probe on, Grass_Record_Draw
 **     records such level draws too (GrassDraw::Lit, no grass on them); their light is the fixed function light of the
 **     draw's lamps and material at each corner (Grass_Draw_Lighting, Scatter_Corner_Light), captured while the ground
@@ -69,6 +70,7 @@ const size_t SCATTER_MAX_INSTANCES = 600000;	// 32 bytes each
 const float SCATTER_DISTANCE = 60.0f;			// metres: none beyond
 const float SCATTER_FULL = 18.0f;				// metres: all within, then thinning out
 const uint32_t SCATTER_VERTICES[2] = { 60, 36 };	// rock, rubble (scatter.vert)
+const uint32_t SCATTER_SHADOW_VERTICES = 24;		// a contact shadow: 8 triangles around the middle (scatter.vert)
 const double SCATTER_PLANT_BUDGET_MS = 1.0;		// per frame (capture stills plant at once, Grass_Plant_Budget)
 // Most candidates between looks at the clock inside one ground triangle: each also tests the floors and roads in its
 // cover cell (work counted after the step), which can be many.
@@ -170,12 +172,14 @@ bool Scatter_Normals_Face_Up(const uint8_t *const vertex_of[3], const Draw &draw
 }
 
 }
-struct ScatterPicture { unsigned W = 0, H = 0; std::vector<uint32_t> Argb; float Mean[3] = { 0.5f, 0.5f, 0.5f }; };
-// A ground triangle, for bands; Top: the pictures blended over it (Tops of them, in drawing order), TopAlpha their
-// corners' alpha.
+// Tile: its place in the chip detail atlas (Scatter_Detail_Tile_Origin), -1 none.
+struct ScatterPicture { unsigned W = 0, H = 0; std::vector<uint32_t> Argb; float Mean[3] = { 0.5f, 0.5f, 0.5f }; int Tile = -1; };
+// A ground triangle, for bands; Top: the pictures blended over it (Tops of them, in drawing order; TopPic the pictures,
+// Top their mean colours), TopAlpha their corners' alpha.
 struct ScatterGround
 {
 	float P[9], N[3], Uv[6], Light[9]; const ScatterPicture *Pic; int Tops; const float *Top[SCATTER_MAX_LAYERS]; float TopAlpha[SCATTER_MAX_LAYERS][3];
+	const ScatterPicture *TopPic[SCATTER_MAX_LAYERS];
 };
 // The band at the foot of walls that turned up after the ground there was planted: walls First.. of one draw.
 // A large ground triangle can pause in the middle (Cursor, Walls: its band in steps, ScatterCursor).
@@ -218,9 +222,36 @@ struct ScatterState
 	double GpuMs = 0.0, CpuMs = 0.0;
 	uint64_t Drawn = 0, DrawCalls = 0;
 	uint32_t Logged = 0;
+	// Chip detail atlas (vk_scatter_place.h SCATTER_DETAIL_SIZE): the pictures' tiles, uploaded before the pass when changed.
+	GpuImage Detail;
+	int DetailTiles = 0;
+	std::vector<std::pair<int, std::vector<uint32_t>>> DetailPending;		// tiles still to upload
+	std::vector<VkDrawIndirectCommand> ShadowCommands;
 };
 
 namespace {
+
+// The first level of a picture at most 'size' texels across, as A8R8G8B8.
+bool Scatter_Read_Level(Texture *texture, unsigned size, std::vector<uint32_t> &argb, unsigned &width, unsigned &height)
+{
+	UINT level = 0;
+	D3DSURFACE_DESC desc = {};
+	while (level + 1 < texture->Levels && SUCCEEDED(texture->GetLevelDesc(level, &desc)) && desc.Width > size && desc.Height > size) {
+		++level;
+	}
+	CpuImage src;
+	if (!texture->Get_Level_Image(level, src) || src.Width == 0 || src.Height == 0) {
+		return false;
+	}
+	argb.assign(size_t(src.Width) * src.Height, 0);
+	const CpuImage dst = { D3DFMT_A8R8G8B8, src.Width, src.Height, src.Width * 4, reinterpret_cast<uint8_t *>(argb.data()) };
+	if (FAILED(Load_Image_From_Image(dst, nullptr, src, nullptr, RHI_FILTER_NONE, 0))) {
+		return false;
+	}
+	width = src.Width;
+	height = src.Height;
+	return true;
+}
 
 // A small CPU copy of a picture (about 64 texels across) and its mean colour, to colour instances without a texture.
 const ScatterState::Picture &Scatter_Picture(ScatterState &s, Texture *texture)
@@ -233,18 +264,9 @@ const ScatterState::Picture &Scatter_Picture(ScatterState &s, Texture *texture)
 	if (texture->Is_Render_Target() || texture->Levels == 0) {
 		return picture;
 	}
-	UINT level = 0;
-	D3DSURFACE_DESC desc = {};
-	while (level + 1 < texture->Levels && SUCCEEDED(texture->GetLevelDesc(level, &desc)) && desc.Width > 64 && desc.Height > 64) {
-		++level;
-	}
-	CpuImage src;
-	if (!texture->Get_Level_Image(level, src) || src.Width == 0 || src.Height == 0) {
-		return picture;
-	}
-	std::vector<uint32_t> argb(size_t(src.Width) * src.Height);
-	const CpuImage dst = { D3DFMT_A8R8G8B8, src.Width, src.Height, src.Width * 4, reinterpret_cast<uint8_t *>(argb.data()) };
-	if (FAILED(Load_Image_From_Image(dst, nullptr, src, nullptr, RHI_FILTER_NONE, 0))) {
+	std::vector<uint32_t> argb;
+	unsigned src_width = 0, src_height = 0;
+	if (!Scatter_Read_Level(texture, 64, argb, src_width, src_height)) {
 		return picture;
 	}
 	double sum[3] = {};
@@ -256,9 +278,24 @@ const ScatterState::Picture &Scatter_Picture(ScatterState &s, Texture *texture)
 	for (int k = 0; k < 3; ++k) {
 		picture.Mean[k] = float(sum[k] / double(argb.size()) / 255.0);
 	}
-	picture.W = src.Width;
-	picture.H = src.Height;
+	picture.W = src_width;
+	picture.H = src_height;
 	picture.Argb.swap(argb);
+	// Its tile of chip detail: the picture (a finer level) resampled to the tile, each texel over the mean.
+	std::vector<uint32_t> fine;
+	unsigned fine_width = 0, fine_height = 0;
+	if (s.DetailTiles < SCATTER_DETAIL_TILES && Scatter_Read_Level(texture, SCATTER_DETAIL_SIZE, fine, fine_width, fine_height)) {
+		picture.Tile = s.DetailTiles++;
+		std::vector<uint32_t> tile(size_t(SCATTER_DETAIL_SIZE) * SCATTER_DETAIL_SIZE);
+		for (unsigned y = 0; y < SCATTER_DETAIL_SIZE; ++y) {
+			const unsigned sy = y * fine_height / SCATTER_DETAIL_SIZE;
+			for (unsigned x = 0; x < SCATTER_DETAIL_SIZE; ++x) {
+				const unsigned sx = x * fine_width / SCATTER_DETAIL_SIZE;
+				tile[size_t(y) * SCATTER_DETAIL_SIZE + x] = Scatter_Detail_Texel(fine[size_t(sy) * fine_width + sx], picture.Mean);
+			}
+		}
+		s.DetailPending.emplace_back(picture.Tile, std::move(tile));
+	}
 	return picture;
 }
 
@@ -303,6 +340,8 @@ void Device::Scatter_Clear(void)
 	Scatter->GroundCells.clear();
 	Scatter->Surfaces.clear();
 	Scatter->Pictures.clear();
+	Scatter->DetailTiles = 0;		// (the old tiles stay in the image until new ones replace them: no instance uses them)
+	Scatter->DetailPending.clear();
 }
 
 void Device::Destroy_Scatter(void)
@@ -316,6 +355,7 @@ void Device::Destroy_Scatter(void)
 	if (Scatter->Queries != VK_NULL_HANDLE) {
 		vkDestroyQueryPool(Dev, Scatter->Queries, nullptr);
 	}
+	Destroy_Image_Deferred(Scatter->Detail);
 	delete Scatter;
 	Scatter = nullptr;
 }
@@ -651,8 +691,37 @@ uint32_t Device::Scatter_Emit(const ScatterGround &g, const float *point, const 
 			light[c] += b[k] * g.Light[k * 3 + c];
 		}
 	}
+	// The picture that shows most where it lies: its detail tile textures the chip (scatter.frag), at least
+	// DETAIL_MIN_TEXELS_PER_METRE (scatter.vert); its colour is then the ground's around it, without a tile half the texel there.
+	const ScatterPicture *shown = &picture;
+	for (int i = 0; i < g.Tops; ++i) {
+		const float a = b[0] * g.TopAlpha[i][0] + b[1] * g.TopAlpha[i][1] + b[2] * g.TopAlpha[i][2];
+		if (a > 0.5f && g.TopPic[i] != nullptr) {
+			shown = g.TopPic[i];
+		}
+	}
+	const uint8_t uv_scale = shown->Tile >= 0 ? Scatter_Pack_Uv_Scale(Scatter_Uv_Per_Metre(g.P, g.Uv)) : 0;
+	const bool detail = uv_scale != 0;
 	float color[3] = { picture.Mean[0], picture.Mean[1], picture.Mean[2] };
-	if (!picture.Argb.empty()) {
+	if (!picture.Argb.empty() && detail) {
+		// The ground's own colour where it lies (3 by 3 texels: one is noisy), so a chip on a dark streak is dark; the
+		// detail brings the grain on top.
+		const float fu = uv[0] - std::floor(uv[0]), fv = uv[1] - std::floor(uv[1]);
+		const int cx = int(std::min(unsigned(fu * float(picture.W)), picture.W - 1)), cy = int(std::min(unsigned(fv * float(picture.H)), picture.H - 1));
+		float sum[3] = {};
+		for (int dy = -1; dy <= 1; ++dy) {
+			for (int dx = -1; dx <= 1; ++dx) {
+				const size_t x = size_t((cx + dx + int(picture.W)) % int(picture.W)), y = size_t((cy + dy + int(picture.H)) % int(picture.H));
+				const uint32_t c = picture.Argb[y * picture.W + x];
+				sum[0] += float((c >> 16) & 0xFF);
+				sum[1] += float((c >> 8) & 0xFF);
+				sum[2] += float(c & 0xFF);
+			}
+		}
+		for (int c = 0; c < 3; ++c) {
+			color[c] = sum[c] / (9.0f * 255.0f);
+		}
+	} else if (!picture.Argb.empty()) {
 		const float fu = uv[0] - std::floor(uv[0]), fv = uv[1] - std::floor(uv[1]);
 		const uint32_t c = picture.Argb[size_t(std::min(unsigned(fv * float(picture.H)), picture.H - 1)) * picture.W + std::min(unsigned(fu * float(picture.W)), picture.W - 1)];
 		// Half the texel, half the picture's mean: a single texel is noisy at this size.
@@ -675,6 +744,7 @@ uint32_t Device::Scatter_Emit(const ScatterGround &g, const float *point, const 
 	for (int c = 0; c < 3; ++c) {
 		tuft.normal[c] = int8_t(std::lround(g.N[c] * 127.0f));
 	}
+	tuft.normal[3] = Scatter_Tile_Byte(detail ? shown->Tile : -1);
 	uint32_t packed = 0xFF000000u;
 	for (int c = 0; c < 3; ++c) {
 		// D3DCOLOR order (B8G8R8A8 in the vertex format): red in bits 16..23.
@@ -682,7 +752,7 @@ uint32_t Device::Scatter_Emit(const ScatterGround &g, const float *point, const 
 		packed |= v << (16 - 8 * c);
 	}
 	tuft.color = packed;
-	tuft.seed = uint16_t(Scatter_Next(random) >> 8);
+	tuft.seed = Scatter_Pack_Seed(uint8_t(Scatter_Next(random) >> 8), uv_scale);
 	item.Kind = kind;
 	out.push_back(item);
 	return tests;
@@ -701,8 +771,10 @@ bool Device::Scatter_Plant_Surface(ScatterSurface &surface, const GrassDraw &dra
 	const int surface_kind = Detail_Surface_For_Name(draw.Ground->Name.c_str());
 	const bool snow = surface_kind == DETAIL_SURFACE_SNOW || surface_kind == DETAIL_SURFACE_ICE || draw.Ground->Rock.Snow > 0.0f;
 	const float *top_colour[SCATTER_MAX_LAYERS] = {};
+	const ScatterPicture *top_picture[SCATTER_MAX_LAYERS] = {};
 	for (int i = 0; i < top_count; ++i) {
-		top_colour[i] = Scatter_Picture(s, tops[i]->Ground).Mean;
+		top_picture[i] = &Scatter_Picture(s, tops[i]->Ground);
+		top_colour[i] = top_picture[i]->Mean;
 	}
 	const float base_density = s.Density * Scatter_Ground_Density(draw.Ground->Rock.Rock, snow, draw.Type >= 0);
 	const ScatterState::Picture &picture = Scatter_Picture(s, draw.Ground);
@@ -768,6 +840,7 @@ bool Device::Scatter_Plant_Surface(ScatterSurface &surface, const GrassDraw &dra
 			for (int i = 0; i < top_count; ++i) {
 				const GrassDraw &top = *tops[i];
 				g.Top[i] = top_colour[i];
+				g.TopPic[i] = top_picture[i];
 				// Without a vertex colour the layer's coverage comes from its picture's alpha: left out (no tint).
 				const uint32_t alpha_offset = Scatter_Layer_Alpha_Offset(top.Lit, top.VertexColorOffset, top.ColorOffset);
 				for (int k = 0; k < 3; ++k) {
@@ -989,14 +1062,26 @@ bool Device::Scatter_Plant(void)
 		for (int k = 0; k < top_count; ++k) {
 			tops[k] = &GrassDraws[picked[k]];
 		}
+		static const bool log_layers = getenv("OPENW3D_GROUND_CLUTTER_LOG") != nullptr;
+		if (log_layers && surface.Next == 0 && !surface.InTriangle) {
+			const ScatterPicture &base = Scatter_Picture(s, draw.Ground);
+			Log("Scatter ground: %s (tile %d, mean %.2f %.2f %.2f, rock %.2f), %d layers%c", draw.Ground->Name.c_str(), base.Tile, base.Mean[0], base.Mean[1],
+				base.Mean[2], draw.Ground->Rock.Rock, top_count, 10);
+			for (int k = 0; k < top_count; ++k) {
+				const ScatterPicture &top = Scatter_Picture(s, tops[k]->Ground);
+				Log("  layer %s (tile %d, mean %.2f %.2f %.2f), alpha offset %u%c", tops[k]->Ground->Name.c_str(), top.Tile, top.Mean[0], top.Mean[1], top.Mean[2],
+					Scatter_Layer_Alpha_Offset(tops[k]->Lit, tops[k]->VertexColorOffset, tops[k]->ColorOffset), 10);
+			}
+		}
 		Scatter_Plant_Surface(surface, draw, tops, top_count);
 	}
 	return !s.Cells.empty();
 }
 
 // Inside the grass pass: the cells in view, one indirect draw per kind.
-void Device::Scatter_Draw(VkCommandBuffer cmd, VkPipeline pipeline, VkDeviceSize frame_offset, VkDeviceSize frame_size, const VkDescriptorImageInfo &shadow_map,
-	const VkDescriptorBufferInfo &shadow_state, const float eye[3], const D3DMATRIX &v, const D3DMATRIX &proj)
+// First the contact shadows (shadow_pipeline, blended onto the ground; skipped without it), then the chips over them.
+void Device::Scatter_Draw(VkCommandBuffer cmd, VkPipeline pipeline, VkPipeline shadow_pipeline, VkDeviceSize frame_offset, VkDeviceSize frame_size,
+	const VkDescriptorImageInfo &shadow_map, const VkDescriptorBufferInfo &shadow_state, const float eye[3], const D3DMATRIX &v, const D3DMATRIX &proj)
 {
 	ScatterState &s = *Scatter;
 	if (s.Buffer == VK_NULL_HANDLE || pipeline == VK_NULL_HANDLE) {
@@ -1032,7 +1117,17 @@ void Device::Scatter_Draw(VkCommandBuffer cmd, VkPipeline pipeline, VkDeviceSize
 		s.Commands[cell.Kind].push_back({ SCATTER_VERTICES[cell.Kind], count, 0, cell.First });
 		drawn += count;
 	}
-	const size_t total = s.Commands[0].size() + s.Commands[1].size();
+	// The contact shadows: every instance in view, one flat spot each (SCATTER_SHADOW_VERTICES).
+	s.ShadowCommands.clear();
+	if (shadow_pipeline != VK_NULL_HANDLE) {
+		for (const auto &commands : s.Commands) {
+			for (VkDrawIndirectCommand command : commands) {
+				command.vertexCount = SCATTER_SHADOW_VERTICES;
+				s.ShadowCommands.push_back(command);
+			}
+		}
+	}
+	const size_t total = s.Commands[0].size() + s.Commands[1].size() + s.ShadowCommands.size();
 	VkDeviceSize offset = 0;
 	uint8_t *ring = total > 0 && MultiDrawIndirect ? Allocate_Ring(total * sizeof(VkDrawIndirectCommand), 16, offset) : nullptr;
 	const bool timed = log_scatter && s.Queries != VK_NULL_HANDLE;
@@ -1042,23 +1137,18 @@ void Device::Scatter_Draw(VkCommandBuffer cmd, VkPipeline pipeline, VkDeviceSize
 			// (reset before the pass began: Scatter_Before_Pass)
 			vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, s.Queries, 2 * FrameIndex);
 		}
-		vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+		// Without the detail atlas (not uploaded yet) the chips are drawn plain (push w = 0).
+		const bool detail = s.Detail.View != VK_NULL_HANDLE;
 		const VkDescriptorBufferInfo buffer_info = { Frames[FrameIndex].Ring, frame_offset, frame_size };
-		VkWriteDescriptorSet writes[3] = {};
+		const VkDescriptorImageInfo detail_info = { GrassSampler, detail ? s.Detail.View : DummyTexture.View, VK_IMAGE_LAYOUT_GENERAL };
+		VkWriteDescriptorSet writes[4] = {};
 		writes[0] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 0, 0, 1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, nullptr, &buffer_info, nullptr };
 		writes[1] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 3, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &shadow_map, nullptr, nullptr };
 		writes[2] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 4, 0, 1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, nullptr, &shadow_state, nullptr };
-		vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, GrassLayout, 0, 3, writes);
+		writes[3] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 5, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &detail_info, nullptr, nullptr };
 		const VkDeviceSize zero = 0;
-		vkCmdBindVertexBuffers(cmd, 0, 1, &s.Buffer, &zero);
 		VkDeviceSize at = offset;
-		for (int kind = 0; kind < 2; ++kind) {
-			const std::vector<VkDrawIndirectCommand> &commands = s.Commands[kind];
-			if (commands.empty()) {
-				continue;
-			}
-			const float push[8] = { 1.0f, float(kind), 0, 0, 0, 0, 0, 0 };
-			vkCmdPushConstants(cmd, GrassLayout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(push), push);
+		auto draw = [&](const std::vector<VkDrawIndirectCommand> &commands) {
 			if (ring != nullptr) {
 				memcpy(ring + (at - offset), commands.data(), commands.size() * sizeof(VkDrawIndirectCommand));
 				vkCmdDrawIndirect(cmd, Frames[FrameIndex].Ring, at, uint32_t(commands.size()), sizeof(VkDrawIndirectCommand));
@@ -1070,6 +1160,28 @@ void Device::Scatter_Draw(VkCommandBuffer cmd, VkPipeline pipeline, VkDeviceSize
 					++calls;
 				}
 			}
+		};
+		if (!s.ShadowCommands.empty()) {
+			vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, shadow_pipeline);
+			vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, GrassLayout, 0, 4, writes);
+			vkCmdBindVertexBuffers(cmd, 0, 1, &s.Buffer, &zero);
+			// Rock and rubble alike: the spot's size comes from the kind's shape (scatter.vert), kind per instance is
+			// not known here, so both draw as rock-sized spots (rubble is about as large).
+			const float push[8] = { 1.0f, 0.0f, 1.0f, 0.0f, 0, 0, 0, 0 };
+			vkCmdPushConstants(cmd, GrassLayout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(push), push);
+			draw(s.ShadowCommands);
+		}
+		vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+		vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, GrassLayout, 0, 4, writes);
+		vkCmdBindVertexBuffers(cmd, 0, 1, &s.Buffer, &zero);
+		for (int kind = 0; kind < 2; ++kind) {
+			const std::vector<VkDrawIndirectCommand> &commands = s.Commands[kind];
+			if (commands.empty()) {
+				continue;
+			}
+			const float push[8] = { 1.0f, float(kind), 0.0f, detail ? 1.0f : 0.0f, 0, 0, 0, 0 };
+			vkCmdPushConstants(cmd, GrassLayout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(push), push);
+			draw(commands);
 		}
 		if (timed) {
 			vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, s.Queries, 2 * FrameIndex + 1);
@@ -1089,11 +1201,45 @@ void Device::Scatter_Draw(VkCommandBuffer cmd, VkPipeline pipeline, VkDeviceSize
 	}
 }
 
-// Before the grass pass begins (no query reset inside a render pass).
+// Before the grass pass begins (no query reset inside a render pass): the chip detail atlas goes up when it changed.
 void Device::Scatter_Before_Pass(VkCommandBuffer cmd)
 {
 	static const bool log_scatter = getenv("OPENW3D_GROUND_CLUTTER_LOG") != nullptr;
-	if (Scatter == nullptr || !log_scatter) {
+	if (Scatter == nullptr) {
+		return;
+	}
+	ScatterState &s = *Scatter;
+	if (!s.DetailPending.empty()) {
+		if (s.Detail.Image == VK_NULL_HANDLE) {
+			Create_Image(s.Detail, VK_FORMAT_B8G8R8A8_UNORM, SCATTER_DETAIL_COLUMNS * SCATTER_DETAIL_SIZE, SCATTER_DETAIL_ROWS * SCATTER_DETAIL_SIZE, 1,
+				VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+		}
+		const VkDeviceSize bytes = VkDeviceSize(SCATTER_DETAIL_SIZE) * SCATTER_DETAIL_SIZE * 4;
+		for (const auto &pending : s.DetailPending) {
+			VkBuffer buffer = VK_NULL_HANDLE;
+			VkDeviceSize offset = 0;
+			uint8_t *staging = s.Detail.Image != VK_NULL_HANDLE ? Allocate_Staging(bytes, buffer, offset) : nullptr;
+			if (staging == nullptr) {
+				break;
+			}
+			memcpy(staging, pending.second.data(), size_t(bytes));		// A8R8G8B8 in memory is B8G8R8A8
+			unsigned x = 0, y = 0;
+			Scatter_Detail_Tile_Origin(pending.first, x, y);
+			VkBufferImageCopy copy = {};
+			copy.bufferOffset = offset;
+			copy.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
+			copy.imageOffset = { int32_t(x), int32_t(y), 0 };
+			copy.imageExtent = { SCATTER_DETAIL_SIZE, SCATTER_DETAIL_SIZE, 1 };
+			// Allocate_Staging may have flushed; record into the (possibly reopened) current frame (as Upload_Level).
+			Native_Access(&s.Detail, true);
+			VkCommandBuffer upload = Frames[FrameIndex].Upload;
+			Init_Layout(upload, s.Detail);
+			vkCmdCopyBufferToImage(upload, buffer, s.Detail.Image, VK_IMAGE_LAYOUT_GENERAL, 1, &copy);
+			Frames[FrameIndex].HasUploads = true;
+		}
+		s.DetailPending.clear();
+	}
+	if (!log_scatter) {
 		return;
 	}
 	if (Scatter->Queries == VK_NULL_HANDLE) {

@@ -52,6 +52,7 @@
 #include "tibmist_frag.h"
 #include "scatter_vert.h"
 #include "scatter_frag.h"
+#include "scatter_shadow_frag.h"
 
 #include <algorithm>
 #include <array>
@@ -258,16 +259,17 @@ bool Device::Create_Grass_Resources(void)
 	GrassPlantBudget = Env_Float("OPENW3D_GRASS_PLANT_MS", float(GRASS_PLANT_BUDGET_MS), 0.0f, 1000.0f);
 	GrassPlantBudgetFromEnv = getenv("OPENW3D_GRASS_PLANT_MS") != nullptr;
 
-	const VkDescriptorSetLayoutBinding bindings[5] = {
+	const VkDescriptorSetLayoutBinding bindings[6] = {
 		{ 0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr },
 		{ 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr },
 		{ 2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr },		// pressed flat (vk_traces.cpp)
 		{ 3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr },	// sun shadow map (shadow_map.glsl)
 		{ 4, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr },			// its state
+		{ 5, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr },	// chip detail atlas (scatter.frag)
 	};
 	VkDescriptorSetLayoutCreateInfo set_info = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
 	set_info.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR;
-	set_info.bindingCount = 5;
+	set_info.bindingCount = 6;
 	set_info.pBindings = bindings;
 	const VkPushConstantRange range = { VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(GrassPush) };
 	VkPipelineLayoutCreateInfo layout_info = { VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO };
@@ -1241,7 +1243,7 @@ VkPipeline Device::Grass_Pipeline(int kind)
 	const bool motion = World_Masks_Attached();		// motion and reactive attachments (also ray tracing without an upscaler)
 	const std::vector<uint32_t> params = { uint32_t(SceneColor.Format), uint32_t(SceneDepth.Format), (SceneDepth.Aspect & VK_IMAGE_ASPECT_STENCIL_BIT) ? 1u : 0u,
 		uint32_t(GrassHeight.Format), uint32_t(ObjectMotion.Format), uint32_t(Reactive.Format), uint32_t(kind), motion ? 1u : 0u };
-	const uint64_t key = (uint64_t(SceneColor.Format) << 35) | (uint64_t(SceneDepth.Format) << 3) | (uint64_t(kind) << 1) | (motion ? 1u : 0u);
+	const uint64_t key = (uint64_t(SceneColor.Format) << 36) | (uint64_t(SceneDepth.Format) << 4) | (uint64_t(kind) << 1) | (motion ? 1u : 0u);
 	const auto found = GrassPipelines.find(key);
 	if (found != GrassPipelines.end()) {
 		return found->second;
@@ -1273,11 +1275,12 @@ VkResult Device::Build_Grass_Pipeline(const std::vector<uint32_t> &params, VkPip
 	const bool motion = params[7] != 0;
 	VkShaderModule modules[2] = {};
 	VkShaderModuleCreateInfo module_info = { VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO };
-	module_info.codeSize = kind == 3 ? sizeof(scatter_vert_spv) : kind == 2 ? sizeof(tibmist_vert_spv) : kind == 1 ? sizeof(tiberium_vert_spv) : sizeof(grass_vert_spv);
-	module_info.pCode = kind == 3 ? scatter_vert_spv : kind == 2 ? tibmist_vert_spv : kind == 1 ? tiberium_vert_spv : grass_vert_spv;
+	module_info.codeSize = kind >= 3 ? sizeof(scatter_vert_spv) : kind == 2 ? sizeof(tibmist_vert_spv) : kind == 1 ? sizeof(tiberium_vert_spv) : sizeof(grass_vert_spv);
+	module_info.pCode = kind >= 3 ? scatter_vert_spv : kind == 2 ? tibmist_vert_spv : kind == 1 ? tiberium_vert_spv : grass_vert_spv;
 	vkCreateShaderModule(Dev, &module_info, nullptr, &modules[0]);
-	module_info.codeSize = kind == 3 ? sizeof(scatter_frag_spv) : kind == 2 ? sizeof(tibmist_frag_spv) : kind == 1 ? sizeof(tiberium_frag_spv) : sizeof(grass_frag_spv);
-	module_info.pCode = kind == 3 ? scatter_frag_spv : kind == 2 ? tibmist_frag_spv : kind == 1 ? tiberium_frag_spv : grass_frag_spv;
+	module_info.codeSize = kind == 4 ? sizeof(scatter_shadow_frag_spv) : kind == 3 ? sizeof(scatter_frag_spv) : kind == 2 ? sizeof(tibmist_frag_spv) :
+		kind == 1 ? sizeof(tiberium_frag_spv) : sizeof(grass_frag_spv);
+	module_info.pCode = kind == 4 ? scatter_shadow_frag_spv : kind == 3 ? scatter_frag_spv : kind == 2 ? tibmist_frag_spv : kind == 1 ? tiberium_frag_spv : grass_frag_spv;
 	vkCreateShaderModule(Dev, &module_info, nullptr, &modules[1]);
 	VkPipelineShaderStageCreateInfo stages[2] = {};
 	stages[0] = { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, modules[0], "main", nullptr };
@@ -1310,7 +1313,7 @@ VkResult Device::Build_Grass_Pipeline(const std::vector<uint32_t> &params, VkPip
 	multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
 	VkPipelineDepthStencilStateCreateInfo depth = { VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO };
 	depth.depthTestEnable = VK_TRUE;
-	depth.depthWriteEnable = kind == 2 ? VK_FALSE : VK_TRUE;
+	depth.depthWriteEnable = kind == 2 || kind == 4 ? VK_FALSE : VK_TRUE;
 	depth.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
 	VkPipelineColorBlendAttachmentState blends[4] = {};
 	for (VkPipelineColorBlendAttachmentState &state : blends) {
@@ -1325,6 +1328,14 @@ VkResult Device::Build_Grass_Pipeline(const std::vector<uint32_t> &params, VkPip
 		blends[3].srcColorBlendFactor = blends[3].dstColorBlendFactor = blends[3].srcAlphaBlendFactor = blends[3].dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
 		blends[3].colorBlendOp = blends[3].alphaBlendOp = VK_BLEND_OP_MAX;
 		blends[1].colorWriteMask = blends[2].colorWriteMask = 0;
+	}
+	if (kind == 4) {		// scatter contact shadows: darken the colour by alpha, nothing else
+		blends[0].blendEnable = VK_TRUE;
+		blends[0].srcColorBlendFactor = VK_BLEND_FACTOR_ZERO;
+		blends[0].dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+		blends[0].srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+		blends[0].dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+		blends[1].colorWriteMask = blends[2].colorWriteMask = blends[3].colorWriteMask = 0;
 	}
 	VkPipelineColorBlendStateCreateInfo blend = { VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO };
 	blend.attachmentCount = motion ? 4 : 2;
@@ -1501,6 +1512,7 @@ void Device::Grass_Draw(void)
 		}
 	}
 	const VkPipeline scatter_pipeline = scatter && GrassHeight.Image != VK_NULL_HANDLE ? Grass_Pipeline(3) : VK_NULL_HANDLE;
+	const VkPipeline scatter_shadow_pipeline = scatter_pipeline != VK_NULL_HANDLE ? Grass_Pipeline(4) : VK_NULL_HANDLE;
 	VkDeviceSize frame_offset = 0;
 	uint8_t *frame_ptr = pipelines[0] != VK_NULL_HANDLE || pipelines[1] != VK_NULL_HANDLE || scatter_pipeline != VK_NULL_HANDLE ?
 		Allocate_Ring(sizeof(GrassFrame), UniformAlignment, frame_offset) : nullptr;
@@ -1618,6 +1630,10 @@ void Device::Grass_Draw(void)
 	vkCmdSetScissor(cmd, 0, 1, &scissor);
 	vkCmdBindIndexBuffer(cmd, GrassIndices, 0, VK_INDEX_TYPE_UINT16);
 	const float side_x = std::sqrt(1.0f + proj.m[0][0] * proj.m[0][0]), side_y = std::sqrt(1.0f + proj.m[1][1] * proj.m[1][1]);
+	// Scatter first: its contact shadows darken the ground, and grass drawn after them stays out of them.
+	if (scatter_frame_ptr != nullptr) {
+		Scatter_Draw(cmd, scatter_pipeline, scatter_shadow_pipeline, scatter_frame_offset, sizeof(GrassFrame), shadow_map_info, shadow_state_info, eye, v, proj);
+	}
 	uint64_t drawn = 0, triangles = 0, shard_triangles = 0;
 	VkPipeline bound_pipeline = VK_NULL_HANDLE;
 	for (const Visible &item : visible) {
@@ -1685,9 +1701,6 @@ void Device::Grass_Draw(void)
 			drawn += count;
 			triangles += cell_triangles;
 		}
-	}
-	if (scatter_frame_ptr != nullptr) {
-		Scatter_Draw(cmd, scatter_pipeline, scatter_frame_offset, sizeof(GrassFrame), shadow_map_info, shadow_state_info, eye, v, proj);
 	}
 	// Mist and sparkles over the tiberium, in front of everything opaque.
 	if (mist_pipeline != VK_NULL_HANDLE) {
