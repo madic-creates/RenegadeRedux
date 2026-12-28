@@ -143,6 +143,16 @@ class NameRuleTests(unittest.TestCase):
         for stem in ("v_nod_bgy_trd", "v_nod_apc_trd", "v_auto_trd"):
             self.assertEqual(self.cat(stem), "plastic", stem)
             self.assertEqual(self.hm.classify_name(stem)[2], 0.0, stem)
+            self.assertEqual(self.hm.classify_name(stem)[1], (0.70, 0.92), stem)     # the tyre range
+
+    def test_overrides_take_the_matching_or_general_rule(self):
+        # an override to metal or plastic is not a tread or a tyre unless its name says so
+        for stem in ("shp_beam", "cht_beamweb", "pwr_mtl_beam01", "nod_detail"):
+            self.assertEqual(self.hm.classify_name(stem), ("metal", (0.30, 0.65), 0.85, "metal"), stem)
+        self.assertEqual(self.hm.classify_name("dsp_plastdrum"), ("plastic", (0.45, 0.80), 0.0, None))
+        # walked-on metal keeps its floor treatment
+        for stem in ("walkway", "hpad_floor1", "17_ramp_floor"):
+            self.assertEqual(self.hm.classify_name(stem), ("metal", (0.60, 0.85), 0.5, "metal"), stem)
 
     def test_logo_is_not_wood(self):
         for stem in ("ref_gdilogo", "ref_nodlogo", "v_nodlogo", "22_nodlogo"):

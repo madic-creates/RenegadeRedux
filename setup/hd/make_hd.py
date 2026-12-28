@@ -70,6 +70,9 @@ Version 20 changed only --meshes: a moved bevel corner shared by coplanar triang
 a vertex per mapping, each mapped by its own triangle, so no face's texture slides (M05 CATH-INT012, 5_VILL_K016), and a
 sliver's mapping is never extended across its width (M05 5_VILL_C011: a UV 727 tiles away); textures of version 9 and
 material maps of version 19 stay current.
+Version 21 changed only the material maps: a name in OVERRIDES takes the rule of its category whose words match it, the
+category's general one if none does, no longer its first (steel beams and nod_detail were tank treads, dsp_plastdrum a
+tyre); version 9 textures stay current, the maps are made again (MATERIALS_SAME_FROM).
 
 Prints "PROGRESS <done> <total> <stage>" lines (also written to --progress <file>, last line only).
 Exit code 0: done. 2: no usable Vulkan GPU for the upscaler: the monitor repair is written, no HD
@@ -93,7 +96,7 @@ with open(os.path.join(HERE, 'hd_version.txt')) as _f:
     _v = _f.read().split()
 VERSION, REPAIR_FROM = int(_v[0]), int(_v[2])       # textures of REPAIR_FROM .. VERSION - 1 need only a repair
 TEXTURES_SAME_FROM = 9          # textures of this version and later are the same as VERSION's (9: BC7 for painted textures)
-MATERIALS_SAME_FROM = 19        # material maps of this version and later are the same as VERSION's (19: neighbouring usage)
+MATERIALS_SAME_FROM = 21        # material maps of this version and later are the same as VERSION's (21: override rules)
 
 SCALE = 4
 MAX_OUT = 2048

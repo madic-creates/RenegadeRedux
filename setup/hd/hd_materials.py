@@ -70,7 +70,8 @@ RULES = [
     ('screen',    ('scrn', 'screen', 'monitor', 'holo', 'disp', 'cptr', 'terminal', 'blips', 'numbers', 'static',
                    'mainframe', '^mct_', '^com-', 'mviescrn', 'nodscr'), (0.10, 0.35), 0.0, None),
     ('rust',      ('rust', 'dmg', 'damage', 'burn', 'rubble', 'debris'), (0.80, 1.00), 0.15, 'metal'),
-    ('plastic',   ('whl', 'wheel', 'tire', 'tyre', 'rubber'), (0.70, 0.92), 0.0, None),
+    # (bgy_trd, apc_trd, auto_trd: the buggy, APC and car tyre treads, OVERRIDES to plastic that pick this rule)
+    ('plastic',   ('whl', 'wheel', 'tire', 'tyre', 'rubber', 'bgy_trd', 'apc_trd', 'auto_trd'), (0.70, 0.92), 0.0, None),
     ('metal',     ('tread', '<trd', '_trd', 'treadz'), (0.50, 0.80), 0.7, 'metal'),
     ('glass',     ('glass', 'glas', 'glss', '<gls', 'windw', 'window', 'windo'), (0.05, 0.20), 0.0, None),
     ('painted',   ('^v_', '^vdx_', '^18v_', '^18_v_', '^w_', '^f_gm_', '^f_cm_', 'humvee', 'orca', 'apache', 'c130',
@@ -124,7 +125,8 @@ RUBBER_REGIONS = {
 # weathered or painted steel: rougher still, and only half metal (no mirror in the ray traced reflections)
 ROUGH_METAL_WORDS = ('grate', 'grill', 'mesh', 'diamond', 'tread', 'trd')
 FLOOR_METAL_WORDS = ('flr', 'flor', 'floor', 'deck', 'hull', 'walkway', 'ramp', 'hpad', 'stair', 'ladder')
-# Single textures the words get wrong (lower case stem -> category; the category's range, metal and mode apply).
+# Single textures the words get wrong (lower case stem -> category; the range, metal and mode of the category's first rule
+# whose words match the stem apply, of its general rule if none does: an overridden beam is not a tank tread).
 OVERRIDES = {
     'shp_beam': 'metal',            # a steel beam, not a beam effect
     'cht_beamweb': 'metal',
@@ -163,9 +165,8 @@ CATEGORY_NAMES = sorted({r[0] for r in RULES} | {UNKNOWN[0]})
 CATEGORY_WORDS = {}
 for _cat, _words, *_ in RULES:
     CATEGORY_WORDS.setdefault(_cat, []).extend(_words)
-_FIRST_RULE, _GENERAL_RULE = {}, {}
+_GENERAL_RULE = {}
 for _rule in RULES:
-    _FIRST_RULE.setdefault(_rule[0], _rule)
     _GENERAL_RULE[_rule[0]] = _rule     # the last: a category's specific rules (treads, tyres) come before its general one
 
 
@@ -199,7 +200,9 @@ def classify_name(stem, hint=None):
     neighbouring usage gives (neighbour_hints); it replaces what the name says, except for the names in OVERRIDES."""
     stem = stem.lower()
     if stem in OVERRIDES:
-        return _result(_FIRST_RULE[OVERRIDES[stem]], stem)
+        cat = OVERRIDES[stem]
+        rule = next((r for r in RULES if r[0] == cat and any(word_matches(stem, w) for w in r[1])), _GENERAL_RULE[cat])
+        return _result(rule, stem)
     if hint:
         return _result(_GENERAL_RULE[hint], stem)
     for rule in RULES:
