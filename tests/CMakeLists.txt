@@ -368,3 +368,8 @@ target_include_directories(ww3d2_sorting_run_tests PRIVATE "${code_dir}/ww3d2")
 w3d_add_test(ww3d2_hd_mesh_tests
     SOURCES ww3d2/HDMeshTests.cpp)
 target_include_directories(ww3d2_hd_mesh_tests PRIVATE "${code_dir}/ww3d2")
+
+# BC7 HD textures: DDS header parser (DX9 FourCC and DX10) and the BC7 block decoder, checked against Pillow (portable headers).
+w3d_add_test(ww3d2_dds_bc7_tests
+    SOURCES ww3d2/DdsBc7Tests.cpp)
+target_include_directories(ww3d2_dds_bc7_tests PRIVATE "${code_dir}/ww3d2")

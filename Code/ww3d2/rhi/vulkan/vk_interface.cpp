@@ -51,6 +51,9 @@ const D3DCAPS9 &Reference_Caps(void)
 
 bool Reference_Supports_Format(D3DFORMAT display, DWORD usage, D3DRESOURCETYPE type, D3DFORMAT format)
 {
+	if (format == D3DFMT_RHI_BC7) {
+		return type == D3DRTYPE_TEXTURE && !(usage & D3DUSAGE_RENDERTARGET) && Bc7_Supported();
+	}
 	// The reference table lists X8R8G8B8 and R5G6B5 displays; other display formats use X8R8G8B8.
 	if (display != D3DFMT_R5G6B5) {
 		display = D3DFMT_X8R8G8B8;

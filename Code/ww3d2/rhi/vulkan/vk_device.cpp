@@ -160,6 +160,21 @@ VkImageAspectFlags Aspect_Of(VkFormat format)
 
 VkPhysicalDevice g_Physical = VK_NULL_HANDLE;
 
+bool Bc7_Supported(void)
+{
+	// OPENW3D_NO_BC7=1 acts as a GPU without BC7 (tests the fallback to the original textures).
+	const char *off = getenv("OPENW3D_NO_BC7");
+	if (g_Physical == VK_NULL_HANDLE || (off && off[0] == '1')) {
+		return false;
+	}
+	VkPhysicalDeviceFeatures features = {};
+	vkGetPhysicalDeviceFeatures(g_Physical, &features);
+	VkFormatProperties props = {};
+	vkGetPhysicalDeviceFormatProperties(g_Physical, VK_FORMAT_BC7_UNORM_BLOCK, &props);
+	const VkFormatFeatureFlags need = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+	return features.textureCompressionBC == VK_TRUE && (props.optimalTilingFeatures & need) == need;
+}
+
 VkFormat Get_Depth_Format(D3DFORMAT format)
 {
 	// Prefer the exact equivalent, fall back to what the device supports.

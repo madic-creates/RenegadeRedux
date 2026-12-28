@@ -94,6 +94,7 @@ void Get_WW3D_Format_Name(WW3DFormat format, StringClass& name)
 	case WW3D_FORMAT_DXT3: name="DXT3"; break;
 	case WW3D_FORMAT_DXT4: name="DXT4"; break;
 	case WW3D_FORMAT_DXT5: name="DXT5"; break;
+	case WW3D_FORMAT_BC7: name="BC7"; break;
 	}
 }
 
@@ -295,6 +296,7 @@ WW3DFormat Get_Valid_Texture_Format(WW3DFormat format, bool is_compression_allow
 		case WW3D_FORMAT_DXT3:
 		case WW3D_FORMAT_DXT4:
 		case WW3D_FORMAT_DXT5: format=WW3D_FORMAT_A8R8G8B8; break;
+		case WW3D_FORMAT_BC7: format=WW3D_FORMAT_A8R8G8B8; break;
 		default: break;
 		}
 	}
@@ -311,6 +313,7 @@ WW3DFormat Get_Valid_Texture_Format(WW3DFormat format, bool is_compression_allow
 		case WW3D_FORMAT_DXT3:
 		case WW3D_FORMAT_DXT4:
 		case WW3D_FORMAT_DXT5:
+		case WW3D_FORMAT_BC7:
 			if (!DX8Wrapper::Get_Current_Caps()->Support_Texture_Format(format)) format=WW3D_FORMAT_A8R8G8B8;
 			break;
 		default:

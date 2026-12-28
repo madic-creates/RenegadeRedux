@@ -32,6 +32,9 @@ setup makes older sets again
 (REPAIR_FROM 7: no older set is repaired, and the material-only remake never runs over version 6 or older textures).
 Version 8 adds only the polished floor detail tile (build_detail.py version 3): textures and material maps of version 7 are
 current, so a version 7 set gets the tiles again in the seconds-long repair.
+Version 9 compresses the opaque vehicle, weapon, character and logo textures (hd_recipe.json bc7) as BC7 in a DX10 DDS
+instead of BC1 (no blocky hue steps on painted gradients; twice the size): the game reads BC7 since this version, and
+only textures of version 9 are current, so older sets are made again (REPAIR_FROM 9).
 
 Prints "PROGRESS <done> <total> <stage>" lines (also written to --progress <file>, last line only).
 Exit code 0: done. 2: no usable Vulkan GPU for the upscaler: the monitor repair is written, no HD
@@ -54,7 +57,7 @@ import build_detail, hd_fx, hd_materials, hd_meshes, hd_mips, hd_monitor  # noqa
 with open(os.path.join(HERE, 'hd_version.txt')) as _f:
     _v = _f.read().split()
 VERSION, REPAIR_FROM = int(_v[0]), int(_v[2])       # textures of REPAIR_FROM .. VERSION - 1 need only a repair
-TEXTURES_SAME_FROM = 7          # textures of this version and later are the same as VERSION's (7: 4xLSDIRCompactC3 classes)
+TEXTURES_SAME_FROM = 9          # textures of this version and later are the same as VERSION's (9: BC7 for painted textures)
 MATERIALS_SAME_FROM = 6         # material maps of this version and later are the same as VERSION's (6: new name rules)
 
 SCALE = 4
@@ -360,11 +363,21 @@ def gpu_check(work):
     return ok
 
 
-def texconv(files, out_dir, levels):
-    """levels: 0 = opaque PNGs, texconv makes the levels; otherwise DDS files that have them (hd_mips.save)."""
+def compress_format(recipe, stem, levels):
+    """texconv format of a finished texture: BC3 with an alpha channel (levels made by hd_mips), else BC7 for the painted
+    classes (hd_recipe.json bc7) and BC1 for all others."""
+    if levels:
+        return 'BC3_UNORM'
+    return 'BC7_UNORM' if stem in recipe.get('bc7', ()) else 'BC1_UNORM'
+
+
+def texconv(files, out_dir, levels, fmt='BC1_UNORM'):
+    """levels: 0 = opaque PNGs, texconv makes the levels (fmt BC1_UNORM or BC7_UNORM); otherwise DDS files that have them
+    (hd_mips.save, BC3). BC7 has no DX9 FourCC: it gets the DX10 header, which the game reads since version 9."""
     if levels:
         return hd_mips.compress(TEXCONV, files, out_dir, levels, NO_WINDOW)
-    cmd = [TEXCONV, '-nologo', '-y', '-dx9', '-f', 'BC1_UNORM', '-m', '0', '-if', 'FANT', '-o', out_dir]
+    header = '-dx10' if fmt == 'BC7_UNORM' else '-dx9'
+    cmd = [TEXCONV, '-nologo', '-y', header, '-f', fmt, '-m', '0', '-if', 'FANT', '-o', out_dir]
     r = run(cmd + ['--'] + files, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     if r.returncode:
         raise RuntimeError('texconv failed: ' + r.stderr.decode('latin-1', 'replace')[-500:])
@@ -634,9 +647,9 @@ def run_gan(todo, recipe, src_dir, work, hd_dir, mat_dir, stat_dir, prog, pool):
                     if bad:
                         failed.append(stem)
                     elif picture:
-                        batches.setdefault(levels, []).append(picture)
-                results([tconv.submit(texconv, files[j:j + 16], d['dds'], levels)
-                         for levels, files in batches.items() for j in range(0, len(files), 16)])
+                        batches.setdefault((levels, compress_format(recipe, stem, levels)), []).append(picture)
+                results([tconv.submit(texconv, files[j:j + 16], d['dds'], levels, fmt)
+                         for (levels, fmt), files in batches.items() for j in range(0, len(files), 16)])
                 for f in os.listdir(d['dds']):
                     os.replace(os.path.join(d['dds'], f), os.path.join(hd_dir, f.lower()))
                 shutil.rmtree(os.path.join(gan, str(i)), ignore_errors=True)

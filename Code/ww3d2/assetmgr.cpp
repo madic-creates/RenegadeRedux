@@ -346,6 +346,7 @@ static void Log_Textures(bool inited,unsigned& total_count, unsigned& total_mem)
 		case D3DFMT_DXT3: tex_format="D3DFMT_DXT3"; break;
 		case D3DFMT_DXT4: tex_format="D3DFMT_DXT4"; break;
 		case D3DFMT_DXT5: tex_format="D3DFMT_DXT5"; break;
+		case D3DFMT_RHI_BC7: tex_format="BC7"; break;
 		case D3DFMT_D16_LOCKABLE: tex_format="D3DFMT_D16_LOCKABLE"; break;
 		case D3DFMT_D32: tex_format="D3DFMT_D32"; break;
 		case D3DFMT_D15S1: tex_format="D3DFMT_D15S1"; break;

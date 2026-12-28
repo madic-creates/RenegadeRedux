@@ -176,9 +176,12 @@ class DDSFileClass
 	unsigned* LevelOffsets;
 	LegacyDDSURFACEDESC2 SurfaceDesc;
 	char Name[256];
+	unsigned DataOffset;	// first byte of level 0 in the file (after the DX10 header, if there is one)
 	bool IsHD;		// loaded from the HD texture override folder (Name is then a disk path)
 
 	FileFactoryClass* Get_File_Factory() const;
+	bool Read_Header(unsigned reduction_factor);
+	static bool Is_BC7_Supported();
 	static unsigned Calculate_DXTC_Surface_Size(unsigned width, unsigned height, WW3DFormat format);
 
 public:

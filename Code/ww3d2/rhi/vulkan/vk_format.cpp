@@ -22,6 +22,7 @@
 */
 
 #include "vk_common.h"
+#include "../../bc7decode.h"
 
 #include <algorithm>
 #include <cstring>
@@ -96,6 +97,7 @@ FormatInfo Get_Format_Info(D3DFORMAT format)
 		case D3DFMT_DXT3:
 		case D3DFMT_DXT4:
 		case D3DFMT_DXT5:
+		case D3DFMT_RHI_BC7:
 			return { 16, true, false, true };
 		case D3DFMT_D16:
 		case D3DFMT_D16_LOCKABLE:
@@ -138,6 +140,7 @@ VkFormat Get_Upload_Format(D3DFORMAT format)
 		case D3DFMT_DXT3: return VK_FORMAT_BC2_UNORM_BLOCK;
 		case D3DFMT_DXT4:
 		case D3DFMT_DXT5: return VK_FORMAT_BC3_UNORM_BLOCK;
+		case D3DFMT_RHI_BC7: return VK_FORMAT_BC7_UNORM_BLOCK;
 		// Bump (du/dv) maps keep their signed values: sampled as (U, V, L or W, Q) in -1..1 (L in 0..1).
 		case D3DFMT_V8U8: return VK_FORMAT_R8G8_SNORM;
 		case D3DFMT_L6V5U5:
@@ -377,6 +380,10 @@ void Decode_Colour_Block(const uint8_t *block, uint32_t out[16], bool dxt1)
 
 void Decode_Dxt_Block(D3DFORMAT format, const uint8_t *block, uint32_t out[16])
 {
+	if (format == D3DFMT_RHI_BC7) {
+		Bc7::Decode_Block(block, out);
+		return;
+	}
 	if (format == D3DFMT_DXT1) {
 		Decode_Colour_Block(block, out, true);
 		return;

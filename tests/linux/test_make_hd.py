@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Unit tests for setup/hd/make_hd.py: the upscaler model per texture class (hd_recipe.json lsdir / lsdir_blend).
+"""Unit tests for setup/hd/make_hd.py: the upscaler model per texture class (hd_recipe.json lsdir / lsdir_blend) and the
+compression per class (hd_recipe.json bc7: BC7 for painted textures).
 
 Synthetic pictures only; no game data, no GPU. Run: python -I tests/linux/test_make_hd.py
 """
@@ -149,6 +150,75 @@ class BlendFinish(unittest.TestCase):
     def test_missing_second_picture_fails_the_texture(self):
         flat = lambda h, w: np.full((h, w, 3), 128, np.uint8)
         self.assertIsNone(self.run_finish(flat, None))
+
+
+@unittest.skipIf(np is None, "numpy and Pillow not installed")
+class RecipeBc7(unittest.TestCase):
+    """bc7: the opaque vehicle, character, weapon and logo textures, by the material name rules (hd_materials.py)."""
+
+    @classmethod
+    def setUpClass(cls):
+        sys.path.insert(0, str(HD))
+        import hd_materials
+        cls.classify = staticmethod(hd_materials.classify_name)
+
+    def wanted(self, r):
+        return sorted(s for s, kind in r["hd"].items() if kind in ("pack", "redo", "extra")
+                      and (self.classify(s)[0] in ("painted", "character") or "logo" in s))
+
+    def test_list_is_sorted_and_unique(self):
+        r = recipe()
+        self.assertEqual(r["bc7"], sorted(set(r["bc7"])))
+
+    def test_list_is_the_painted_classes(self):
+        r = recipe()
+        self.assertEqual(r["bc7"], self.wanted(r))
+        for s in ("v_gdi_apc", "v_nodtank", "c_gdi_en_head", "ref_gdilogo", "ref_nodlogo"):
+            self.assertIn(s, r["bc7"])
+        for s in ("cc_grass1", "l01-rock2", "gdi_wall", "cc_rdsign", "bush1"):
+            self.assertNotIn(s, r["bc7"])
+        self.assertFalse(set(r["bc7"]) & (set(r["lsdir"]) | set(r["lsdir_blend"])))
+
+
+@unittest.skipIf(np is None, "numpy and Pillow not installed")
+class CompressionChoice(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.m = load()
+
+    def test_format_per_texture(self):
+        r = {"bc7": ["v_tank"]}
+        self.assertEqual(self.m.compress_format(r, "v_tank", 0), "BC7_UNORM")
+        self.assertEqual(self.m.compress_format(r, "grass", 0), "BC1_UNORM")
+        self.assertEqual(self.m.compress_format({}, "v_tank", 0), "BC1_UNORM")
+        # textures with an alpha channel (levels made by hd_mips) stay BC3, also in the bc7 class
+        self.assertEqual(self.m.compress_format(r, "v_tank", 9), "BC3_UNORM")
+
+    def test_texconv_command(self):
+        m, calls = self.m, []
+
+        class Done:
+            returncode = 0
+            stderr = b""
+        old = m.run
+        m.run = lambda cmd, **kw: calls.append(cmd) or Done()
+        try:
+            m.texconv(["a.png"], "out", 0, "BC7_UNORM")
+            m.texconv(["b.png"], "out", 0)
+        finally:
+            m.run = old
+        bc7, bc1 = calls
+        self.assertEqual(bc7[bc7.index("-f") + 1], "BC7_UNORM")
+        self.assertIn("-dx10", bc7)             # BC7 has no DX9 FourCC
+        self.assertNotIn("-dx9", bc7)
+        self.assertEqual(bc1[bc1.index("-f") + 1], "BC1_UNORM")
+        self.assertIn("-dx9", bc1)
+        self.assertEqual(bc7[-2:], ["--", "a.png"])
+
+    def test_version_9_remakes_older_textures(self):
+        self.assertEqual(self.m.VERSION, 9)
+        self.assertEqual(self.m.TEXTURES_SAME_FROM, 9)
+        self.assertEqual(self.m.REPAIR_FROM, 9)
 
 
 if __name__ == "__main__":

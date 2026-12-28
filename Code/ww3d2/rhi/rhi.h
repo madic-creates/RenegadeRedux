@@ -35,6 +35,10 @@
 
 #include "always.h"
 #include <d3d9.h>
+
+// BC7 (DXGI_FORMAT_BC7_UNORM) has no D3D9 format code: the RHI uses this private FourCC for it. DDS files carry BC7 in a
+// DX10 header (ddsheader.h); Direct3D 9 never sees the code.
+static constexpr D3DFORMAT D3DFMT_RHI_BC7 = D3DFORMAT(unsigned('B') | unsigned('C') << 8 | unsigned('7') << 16 | unsigned('U') << 24);
 #include "rhi_enhancements.h"
 #include "rhi_live_options.h"
 

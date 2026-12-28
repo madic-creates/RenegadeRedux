@@ -338,12 +338,9 @@ static bool Is_Format_Compressed(WW3DFormat texture_format,bool allow_compressio
 			WWASSERT(texture_format!=WW3D_FORMAT_DXT3);
 			WWASSERT(texture_format!=WW3D_FORMAT_DXT4);
 			WWASSERT(texture_format!=WW3D_FORMAT_DXT5);
+			WWASSERT(texture_format!=WW3D_FORMAT_BC7);
 		}
-		if (texture_format==WW3D_FORMAT_DXT1 ||
-			texture_format==WW3D_FORMAT_DXT2 ||
-			texture_format==WW3D_FORMAT_DXT3 ||
-			texture_format==WW3D_FORMAT_DXT4 ||
-			texture_format==WW3D_FORMAT_DXT5) {
+		if (Is_Block_Compressed(texture_format)) {
 			compressed=true;
 		}
 	}
@@ -1470,12 +1467,7 @@ static bool	Get_Texture_Information(
 		return true;
 	}
 
-	if (compressed &&
-		thumb->Get_Original_Texture_Format()!=WW3D_FORMAT_DXT1 &&
-		thumb->Get_Original_Texture_Format()!=WW3D_FORMAT_DXT2 &&
-		thumb->Get_Original_Texture_Format()!=WW3D_FORMAT_DXT3 &&
-		thumb->Get_Original_Texture_Format()!=WW3D_FORMAT_DXT4 &&
-		thumb->Get_Original_Texture_Format()!=WW3D_FORMAT_DXT5) {
+	if (compressed && !Is_Block_Compressed(thumb->Get_Original_Texture_Format())) {
 		return false;
 	}
 

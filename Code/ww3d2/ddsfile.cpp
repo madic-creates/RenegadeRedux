@@ -23,6 +23,9 @@
 #include "dx8wrapper.h"
 #include "bitmaphandler.h"
 #include "hdtexture.h"
+#include "ddsheader.h"
+#include "bc7decode.h"
+#include "dx8caps.h"
 #include <string.h>
 #include <string>
 
@@ -44,6 +47,7 @@ DDSFileClass::DDSFileClass(const char* name,unsigned reduction_factor,bool allow
 	ReductionFactor(reduction_factor),
 	Format(WW3D_FORMAT_UNKNOWN),
 	DateTime(0),
+	DataOffset(0),
 	IsHD(false)
 {
 	strncpy(Name,name,sizeof(Name));
@@ -53,6 +57,8 @@ DDSFileClass::DDSFileClass(const char* name,unsigned reduction_factor,bool allow
 	Name[len-3]='d';
 	Name[len-2]='d';
 	Name[len-1]='s';
+	char original[sizeof(Name)];
+	memcpy(original, Name, sizeof(Name));
 
 	// Prefer a high resolution replacement from the HD override folder when there is one.
 	std::string hd_path;
@@ -64,35 +70,74 @@ DDSFileClass::DDSFileClass(const char* name,unsigned reduction_factor,bool allow
 		}
 	}
 
+	Read_Header(reduction_factor);
+
+	// A GPU that cannot sample BC7 gets the original texture, not the HD replacement decoded to 32 bits.
+	if (IsHD && Format==WW3D_FORMAT_BC7 && !Is_BC7_Supported()) {
+		WWDEBUG_SAY(("HD texture %s is BC7, which this GPU cannot sample: using the original\n",Name));
+		memcpy(Name, original, sizeof(Name));
+		IsHD = false;
+		Read_Header(reduction_factor);
+	}
+}
+
+// ----------------------------------------------------------------------------
+
+bool DDSFileClass::Is_BC7_Supported()
+{
+	const DX8Caps* caps=DX8Wrapper::Get_Current_Caps();
+	return caps && caps->Support_Texture_Format(WW3D_FORMAT_BC7);
+}
+
+// ----------------------------------------------------------------------------
+//
+// Reads the header of Name (DX9 FourCC DXT1 to DXT5, or a DX10 header with BC1, BC2, BC3 or BC7) and sets up the
+// level table. On failure the file is not available (Is_Available() is false).
+//
+// ----------------------------------------------------------------------------
+
+bool DDSFileClass::Read_Header(unsigned reduction_factor)
+{
+	delete[] LevelSizes;
+	delete[] LevelOffsets;
+	LevelSizes=nullptr;
+	LevelOffsets=nullptr;
+	MipLevels=0;
+	Format=WW3D_FORMAT_UNKNOWN;
+	ReductionFactor=reduction_factor;
+
 	file_auto_ptr file(Get_File_Factory(), Name);
 	if (!file->Is_Available()) {
-		return;
+		return false;
 	}
 
 	file->Open();
 	DateTime=file->Get_Date_Time();
-	char header[4];
-	file->Read(header,4);
-	// Now, we read DDSURFACEDESC2 defining the compressed data
-	unsigned read_bytes=file->Read(&SurfaceDesc,sizeof(LegacyDDSURFACEDESC2));
-	// Verify the structure size matches the read size
-	if (read_bytes!=SurfaceDesc.Size) {
+	unsigned char header[DdsHeader::DX10_SIZE];
+	unsigned read_bytes=file->Read(header,sizeof(header));
+	file->Close();
+	DdsHeader::Info info;
+	if (!DdsHeader::Parse(header,read_bytes,info)) {
 		StringClass tmp(0,true);
-		tmp.Format("File %s loading failed.\nTried to read %d bytes, got %d. (SurfDesc.size=%d)\n",name,(int)sizeof(LegacyDDSURFACEDESC2),read_bytes,SurfaceDesc.Size);
+		tmp.Format("File %s loading failed.\nNot a DXT1 to DXT5 or BC7 texture, or a short header (%d bytes).\n",Name,read_bytes);
 		WWASSERT_PRINT(0,tmp);
-		return;
+		return false;
+	}
+	// Now, we have DDSURFACEDESC2 defining the compressed data
+	memcpy(&SurfaceDesc,header+4,sizeof(LegacyDDSURFACEDESC2));
+	DataOffset=info.DataOffset;
+
+	switch (info.Format) {
+	case DdsHeader::BlockFormat::DXT1: Format=WW3D_FORMAT_DXT1; break;
+	case DdsHeader::BlockFormat::DXT2: Format=WW3D_FORMAT_DXT2; break;
+	case DdsHeader::BlockFormat::DXT3: Format=WW3D_FORMAT_DXT3; break;
+	case DdsHeader::BlockFormat::DXT4: Format=WW3D_FORMAT_DXT4; break;
+	case DdsHeader::BlockFormat::DXT5: Format=WW3D_FORMAT_DXT5; break;
+	case DdsHeader::BlockFormat::BC7: Format=WW3D_FORMAT_BC7; break;
+	default: return false;
 	}
 
-	Format=D3DFormat_To_WW3DFormat((D3DFORMAT)SurfaceDesc.PixelFormat.FourCC);
-	WWASSERT(
-		Format==WW3D_FORMAT_DXT1 ||
-		Format==WW3D_FORMAT_DXT2 ||
-		Format==WW3D_FORMAT_DXT3 ||
-		Format==WW3D_FORMAT_DXT4 ||
-		Format==WW3D_FORMAT_DXT5);
-
-	MipLevels=SurfaceDesc.MipMapCount;
-	if (MipLevels==0) MipLevels=1;
+	MipLevels=info.MipLevels;
 	if (MipLevels>ReductionFactor) MipLevels-=ReductionFactor;
 	else {
 		MipLevels=1;
@@ -103,12 +148,12 @@ DDSFileClass::DDSFileClass(const char* name,unsigned reduction_factor,bool allow
 	if (MipLevels>2) MipLevels-=2;
 	else MipLevels=1;
 
-	FullWidth=SurfaceDesc.Width;
-	FullHeight=SurfaceDesc.Height;
-	Width=SurfaceDesc.Width>>ReductionFactor;
-	Height=SurfaceDesc.Height>>ReductionFactor;
+	FullWidth=info.Width;
+	FullHeight=info.Height;
+	Width=info.Width>>ReductionFactor;
+	Height=info.Height>>ReductionFactor;
 
-	unsigned level_size=Calculate_DXTC_Surface_Size(SurfaceDesc.Width,SurfaceDesc.Height,Format);
+	unsigned level_size=Calculate_DXTC_Surface_Size(info.Width,info.Height,Format);
 	unsigned level_offset=0;
 
 	LevelSizes=new unsigned[MipLevels];
@@ -127,7 +172,7 @@ DDSFileClass::DDSFileClass(const char* name,unsigned reduction_factor,bool allow
 			level_size/=4;
 		}
 	}
-	file->Close();
+	return true;
 }
 
 // ----------------------------------------------------------------------------
@@ -186,6 +231,7 @@ unsigned DDSFileClass::Calculate_DXTC_Surface_Size(unsigned width, unsigned heig
 	case WW3D_FORMAT_DXT3:
 	case WW3D_FORMAT_DXT4:
 	case WW3D_FORMAT_DXT5:
+	case WW3D_FORMAT_BC7:
 		level_size*=16;
 		break;
 	default:
@@ -208,8 +254,8 @@ bool DDSFileClass::Load()
 	}
 
 	file->Open();
-	// Data size is file size minus the header and info block
-	unsigned size=file->Size()-SurfaceDesc.Size-4;
+	// Data size is file size minus the header and info block (and the DX10 header)
+	unsigned size=file->Size()-DataOffset;
 	// Skip mip levels if reduction factor is not zero
 	unsigned level_size=Calculate_DXTC_Surface_Size(SurfaceDesc.Width,SurfaceDesc.Height,Format);
 	unsigned skipped_offset=0;
@@ -222,8 +268,8 @@ bool DDSFileClass::Load()
 	}
 
 	// Skip the header and info block and possible unused mip levels
-	[[maybe_unused]] unsigned seek_size=file->Seek(SurfaceDesc.Size+4+skipped_offset);
-	WWASSERT(seek_size==(SurfaceDesc.Size+4+skipped_offset));
+	[[maybe_unused]] unsigned seek_size=file->Seek(DataOffset+skipped_offset);
+	WWASSERT(seek_size==(DataOffset+skipped_offset));
 
 	if (size) {
 		// Allocate memory for the data excluding the headers
@@ -426,6 +472,13 @@ unsigned DDSFileClass::Get_Pixel(unsigned level,unsigned x,unsigned y) const
 			}
 		}
 		break;
+	case WW3D_FORMAT_BC7:
+		{
+			const unsigned char* block_memory=Get_Memory_Pointer(level)+(x/4)*16+((y/4)*(Get_Width(level)/4))*16;
+			uint32_t texels[16];
+			Bc7::Decode_Block(block_memory,texels);
+			return texels[(y%4)*4+(x%4)];
+		}
 	case WW3D_FORMAT_DXT2:
 		return 0xffffffff;
 	case WW3D_FORMAT_DXT3:
@@ -596,6 +649,24 @@ bool DDSFileClass::Get_4x4_Block(
 			}
 		}
 		break;
+	case WW3D_FORMAT_BC7:
+		{
+			const unsigned char* block_memory=Get_Memory_Pointer(level)+(source_x/4)*16+((source_y/4)*(Get_Width(level)/4))*16;
+			uint32_t texels[16];
+			Bc7::Decode_Block(block_memory,texels);
+			bool contains_alpha=false;
+			for (int y=0;y<4;++y) {
+				unsigned char* tmp_dest_ptr=dest_ptr;
+				dest_ptr+=dest_pitch;
+				for (int x=0;x<4;++x) {
+					const unsigned dest_pixel=texels[y*4+x];
+					contains_alpha|=(dest_pixel>>24)!=0xff;
+					BitmapHandlerClass::Write_B8G8R8A8(tmp_dest_ptr,dest_format,dest_pixel);
+					tmp_dest_ptr+=dest_bpp;
+				}
+			}
+			return contains_alpha;
+		}
 	case WW3D_FORMAT_DXT2:
 		return false;
 	case WW3D_FORMAT_DXT3:

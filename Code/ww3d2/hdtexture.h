@@ -24,7 +24,7 @@
 //
 // High resolution texture pack override.
 //
-// Replacement textures are plain DXT1/DXT5 .dds files (full mip chain) in an
+// Replacement textures are DXT1/DXT5 .dds files, or BC7 in a DX10 header (full mip chain), in an
 // override folder, Data\HD\ by default, named after the original texture with a
 // .dds extension (foo.tga or foo.dds -> Data\HD\foo.dds). When the pack is
 // enabled, DDSFileClass reads the replacement from disk instead of the copy in

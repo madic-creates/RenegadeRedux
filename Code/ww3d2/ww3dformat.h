@@ -97,11 +97,28 @@ enum WW3DFormat {
 	WW3D_FORMAT_DXT3,
 	WW3D_FORMAT_DXT4,
 	WW3D_FORMAT_DXT5,
+	WW3D_FORMAT_BC7,		// HD textures only (DX10 DDS); see ddsheader.h
 	WW3D_FORMAT_COUNT	// Used only to determine number of surface formats
 };
 
 // Utility function - not much used otherwise it would use an array.
 // NOTE: when adding values to WW3DFormat add here also (if they have alpha).
+// BC7 can hold alpha, but the HD generator writes it only for opaque textures (alpha textures stay DXT5), so it is
+// treated like DXT1 here: no alpha blending is switched on for it.
+inline bool Is_Block_Compressed(WW3DFormat format) {
+	switch (format) {
+		case WW3D_FORMAT_DXT1:
+		case WW3D_FORMAT_DXT2:
+		case WW3D_FORMAT_DXT3:
+		case WW3D_FORMAT_DXT4:
+		case WW3D_FORMAT_DXT5:
+		case WW3D_FORMAT_BC7:
+			return true;
+		default:
+			return false;
+	}
+}
+
 inline bool Has_Alpha(WW3DFormat format) {
 	switch (format) {
 		case WW3D_FORMAT_A8R8G8B8:

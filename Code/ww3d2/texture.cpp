@@ -172,6 +172,7 @@ TextureClass::TextureClass(unsigned width, unsigned height, WW3DFormat format, M
 	case WW3D_FORMAT_DXT3:
 	case WW3D_FORMAT_DXT4:
 	case WW3D_FORMAT_DXT5:
+	case WW3D_FORMAT_BC7:
 		IsCompressionAllowed=true;
 		break;
 	default:
@@ -242,6 +243,7 @@ TextureClass::TextureClass(
 	case WW3D_FORMAT_DXT3:
 	case WW3D_FORMAT_DXT4:
 	case WW3D_FORMAT_DXT5:
+	case WW3D_FORMAT_BC7:
 		IsCompressionAllowed=true;
 		break;
 	case WW3D_FORMAT_U8V8:		// Bumpmap
@@ -350,6 +352,7 @@ TextureClass::TextureClass(SurfaceClass *surface, MipCountType mip_level_count)
 	case WW3D_FORMAT_DXT3:
 	case WW3D_FORMAT_DXT4:
 	case WW3D_FORMAT_DXT5:
+	case WW3D_FORMAT_BC7:
 		IsCompressionAllowed=true;
 		break;
 	default:
@@ -402,6 +405,7 @@ TextureClass::TextureClass(RhiTexture* d3d_texture)
 	case WW3D_FORMAT_DXT3:
 	case WW3D_FORMAT_DXT4:
 	case WW3D_FORMAT_DXT5:
+	case WW3D_FORMAT_BC7:
 		IsCompressionAllowed=true;
 		break;
 	default:

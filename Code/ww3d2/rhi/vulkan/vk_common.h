@@ -99,6 +99,7 @@ HRESULT Load_Image_From_Image(const CpuImage &dst, const RECT *dst_rect, const C
 */
 const D3DCAPS9 &Reference_Caps(void);
 bool Reference_Supports_Format(D3DFORMAT display, DWORD usage, D3DRESOURCETYPE type, D3DFORMAT format);
+bool Bc7_Supported(void);	// the device samples BC7 (vk_device.cpp); not in the D3D9 reference table
 bool Reference_Supports_Depth_Match(D3DFORMAT display, D3DFORMAT render_target, D3DFORMAT depth);
 
 /*
