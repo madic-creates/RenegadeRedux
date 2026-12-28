@@ -276,7 +276,8 @@ const float *Device::Rock_Normals(size_t vertex_begin, UINT num_vertices, UINT m
 			// w: how far the place may move out (rock displacement, metres): not at all on an open edge of opaque rock,
 			// where rock meets what is not displaced, nor where no opaque rock lies (a rock layer blended over sand);
 			// elsewhere by how round the rock is there (vk_displace.h Displace_Place, Displace_Place_Reach) and by how far the
-			// nearest open edge is (Displace_Open_Reach: no shear from the pinned edge to its neighbours).
+			// nearest open edge is (Displace_Open_Reach: no shear from the pinned edge to its neighbours); none on ceilings
+			// and floors (Displace_Place_Move: the slope share, so the rows next to them do not swing out by their reach).
 			const RockState::Cell &cell = rocks.Cells[mesh.Cell[v]];
 			const DisplacePlace place = Displace_Place(cell.Sum, cell.Solid, cell.Weight, cell.Edges, cell.Corners,
 				rocks.Edges.Open_Distance(mesh.Cell[v]), Rock_Open_Share());

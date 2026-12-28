@@ -58,7 +58,8 @@ void main()
 	// w came as how far a place may move out (metres, vk_rocks.cpp): 0 on an open edge (vk_displace.h DisplaceEdges), where
 	// rock meets what is not displaced, so the edge stays on it and no gap opens; elsewhere a share of how round the rock is
 	// there (Displace_Place_Reach), so small hard-edged boulders and concave corners neither stretch into flaps nor fold, and
-	// a share of the distance to the nearest open edge (Displace_Open_Reach), so a thin strip pinned there does not shear.
+	// a share of the distance to the nearest open edge (Displace_Open_Reach), so a thin strip pinned there does not shear;
+	// 0 on ceilings and floors (Displace_Place_Move), so the row next to them does not swing out by their reach.
 	vec3 position = LERP(in_view_position);
 	float distance = length(position);
 	// Close to the camera a share of the distance at most (vk_displace.h Displace_View_Reach, the share in fall[2].y), so

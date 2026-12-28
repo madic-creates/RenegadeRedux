@@ -204,6 +204,20 @@ int main()
 		Check(Displace_Open_Reach(1e9f) >= DISPLACE_HEIGHT_MAX_CM * 0.01f, "no open edge near: not limited");
 	}
 
+	// How far a place may move, as rock_normal.w (td-2eadeb): the slope share goes into it too, so a ceiling or floor place
+	// holds its neighbours like an open edge. The M08 slab over the path to the prison door has a ceiling underside whose
+	// places had 1.4 to 3.2 m of reach; the shader stops the underside itself by its interpolated normal, but on the lip row
+	// between the slab's side (6 cm) and the underside the big reach was interpolated while the normal was still steep, so
+	// the lip swung half a metre out and down over the door frame behind it.
+	{
+		Check(Near(Displace_Place_Move(1.97f, 1e30f, -0.94f), 0.0f), "ceiling place: does not move, whatever its reach");
+		Check(Near(Displace_Place_Move(3.0f, 1e30f, 0.95f), 0.0f), "floor place: does not move");
+		Check(Near(Displace_Place_Move(0.5f, 2.0f, 0.0f), 0.5f), "wall: its place reach");
+		Check(Near(Displace_Place_Move(3.0f, 0.08f, 0.0f), 0.08f), "wall near an open edge: the open reach");
+		Check(Near(Displace_Place_Move(1.0f, 1e30f, -0.7f), Displace_Slope_Share(-0.7f)), "45 degrees down: the slope share of it");
+		Check(Displace_Place_Move(-1.0f, 1.0f, 0.0f) == 0.0f, "nonsense in: nothing");
+	}
+
 	// Close to the camera (td-635f25): a low rock wall right under the M01 intro camera, lifted by its full 70 cm toward
 	// it, rose over the tank and the soldiers behind it. A place moves at most a share of its distance from the camera, so
 	// the bulge covers at most a fixed angle of the view: full height from a few metres on, less the closer it is.
@@ -238,17 +252,19 @@ int main()
 	// A welded place's smooth normal and reach (vk_rocks.cpp Rock_Normals and the ground clutter lift share it, td-3972f5).
 	{
 		// A flat floor of four 1 m triangles around the place: normal up, the reach of a flat surface (capped).
-		const float sum[3] = { 0.0f, 0.0f, 4.0f }, solid[3] = { 0.0f, 0.0f, 4.0f };
+		const float sum[3] = { 4.0f, 0.0f, 0.0f }, solid[3] = { 4.0f, 0.0f, 0.0f };		// a wall
 		const DisplacePlace flat = Displace_Place(sum, solid, 4.0f, 8.0f, 8u, 1e30f);
-		Check(Near(flat.Normal[0], 0.0f) && Near(flat.Normal[1], 0.0f) && Near(flat.Normal[2], 1.0f), "place: the normalized sum");
+		Check(Near(flat.Normal[0], 1.0f) && Near(flat.Normal[1], 0.0f) && Near(flat.Normal[2], 0.0f), "place: the normalized sum");
 		Check(Near(flat.Reach, Displace_Place_Reach(1.0f, 1.0f)), "place: reach by the mean edge and the coherence");
+		const float up[3] = { 0.0f, 0.0f, 4.0f };
+		Check(Displace_Place(up, up, 4.0f, 8.0f, 8u, 1e30f).Reach == 0.0f, "floor place: does not move (td-2eadeb)");
 		Check(Displace_Place(sum, solid, 4.0f, 8.0f, 8u, 0.0f).Reach == 0.0f, "place on an open edge: does not move");
 		const float none[3] = {};
 		Check(Displace_Place(sum, none, 0.0f, 0.0f, 0u, 1e30f).Reach == 0.0f, "no opaque rock there: does not move");
 		const DisplacePlace empty = Displace_Place(none, none, 0.0f, 0.0f, 0u, 1e30f);
 		Check(empty.Normal[0] == 0.0f && empty.Normal[1] == 0.0f && empty.Normal[2] == 0.0f && empty.Reach == 0.0f, "no rock at all: nothing");
 		// A corner of 90 degrees: coherence 0.707, the hard edge's small share.
-		const float corner[3] = { 1.0f, 0.0f, 1.0f };
+		const float corner[3] = { 1.0f, 1.0f, 0.0f };
 		const DisplacePlace edge = Displace_Place(corner, corner, 2.0f, 4.0f, 4u, 1e30f);
 		Check(Near(edge.Reach, Displace_Place_Reach(1.0f, std::sqrt(2.0f) / 2.0f)), "place at a hard edge: its reach");
 		// Near an open edge a share of the distance at most (Displace_Open_Reach), as Rock_Normals moves the rock there.

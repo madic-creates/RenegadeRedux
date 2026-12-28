@@ -160,11 +160,23 @@ inline float Displace_Open_Reach(float open_distance_metres, float share = DISPL
 	return std::max(open_distance_metres, 0.0f) * share;
 }
 
+// How far a place may move out (metres; vk_rocks.cpp writes it into the rock normal's w): its reach (Displace_Place_Reach,
+// Displace_Open_Reach) times the slope share at its smooth normal (td-2eadeb). The shader also applies the slope share by
+// the interpolated normal, but the reach is interpolated linearly across a triangle: at a ceiling's or floor's place it
+// must be 0 already, or the row of triangles between it and a wall swings out by the big reach of the flat place while
+// its normal there is still steep. On M08 a slab over the path to the prison door has a ceiling underside with 1.4 to 3.2 m
+// of reach at its places; its lip row (side 6 cm, underside 2 m) moved half a metre out and down over the door frame
+// behind it. Held there, a flat place holds its neighbours like an open edge.
+inline float Displace_Place_Move(float place_reach, float open_reach, float up)
+{
+	return std::max(std::min(place_reach, open_reach), 0.0f) * Displace_Slope_Share(up);
+}
+
 // A welded place of rock (vk_rocks.cpp RockState::Cell): its smooth normal (world, unit; zero without rock there) and how
 // far it may move out (metres). From the sums of the rock triangles at the place: 'sum' their weighted normals (all rock,
 // the relief is laid by it), 'solid', 'weight', 'edges' and 'corners' those of opaque rock only (Displace_Feeds); on an
 // open edge (open_distance_metres 0, DisplaceEdges::Open_Distance) or without opaque rock it does not move, and near one
-// by a share of the distance at most (Displace_Open_Reach). Rock_Normals feeds the evaluation shader with it, and the
+// by a share of the distance at most (Displace_Open_Reach), on ceilings and floors not at all (Displace_Place_Move). Rock_Normals feeds the evaluation shader with it, and the
 // ground clutter lifts its chips by it (td-3972f5), so both agree.
 struct DisplacePlace
 {
@@ -185,8 +197,8 @@ inline DisplacePlace Displace_Place(const float sum[3], const float solid[3], fl
 		return place;
 	}
 	const float solid_length = std::sqrt(solid[0] * solid[0] + solid[1] * solid[1] + solid[2] * solid[2]);
-	place.Reach = std::min(Displace_Place_Reach(edges / float(corners), weight > 1e-12f ? solid_length / weight : 0.0f),
-		Displace_Open_Reach(open_distance_metres, open_share));
+	place.Reach = Displace_Place_Move(Displace_Place_Reach(edges / float(corners), weight > 1e-12f ? solid_length / weight : 0.0f),
+		Displace_Open_Reach(open_distance_metres, open_share), place.Normal[2]);
 	return place;
 }
 
