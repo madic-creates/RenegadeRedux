@@ -171,8 +171,8 @@ bool Device::Rt_Surface_Pass(VkCommandBuffer cmd)
 	Rt_Mark(cmd, "surface clear", true);
 	constants.params[0] = WaterOn && RtStats.Water > 0 ? 1.0f : 0.0f;
 	constants.params[1] = RtShadowDebug != 0 ? 1.0f : 0.0f;
-	// Displaced rock is undisplaced in the scene: its pixels look further behind (vk_displace.h Displace_Primary_Behind);
-	// they are known by the rock normals in the motion target, written for the level relighting (vk_rocks.cpp).
+	// Displaced rock is undisplaced in the scene: a pixel not found along the view ray is looked for back along the rock normal
+	// (vk_displace.h Displace_Normal_Search), taken from the motion target, written for the level relighting (vk_rocks.cpp).
 	const bool displaced = Rocks != nullptr && Object_Motion_Attached() &&
 		vkrhi::Displace_Effective(Displace.On, BumpStrength > 0.0f, DispControlShader != VK_NULL_HANDLE);
 	constants.params[2] = displaced ? float(Displace_Height_Now()) * 0.01f : 0.0f;
