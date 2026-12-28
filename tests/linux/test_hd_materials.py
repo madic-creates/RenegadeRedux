@@ -6,6 +6,7 @@ Run: python -I tests/linux/test_hd_materials.py
 import importlib.util
 import json
 import re
+import struct
 import sys
 import tempfile
 import unittest
@@ -190,6 +191,103 @@ class NameRuleTests(unittest.TestCase):
                 bare = w.lstrip("^<")
                 self.assertTrue(bare in known or bare in MATERIALS_ONLY,
                                 f"materials {cat} word {w!r} is not in vk_detail.h: add it there or to MATERIALS_ONLY")
+
+
+def w3d_chunk(typ, body, sub=False):
+    return struct.pack("<II", typ, len(body) | (0x80000000 if sub else 0)) + body
+
+
+def w3d_mesh(*textures):
+    """A W3D mesh chunk with a header and a TEXTURES chunk naming the textures (Code/ww3d2/w3d_file.h)."""
+    texs = b"".join(w3d_chunk(0x31, w3d_chunk(0x32, t.encode("latin-1") + b"\0"), True) for t in textures)
+    body = w3d_chunk(0x1F, bytes(116)) + (w3d_chunk(0x30, texs, True) if textures else b"")
+    return w3d_chunk(0x00, body, True)
+
+
+class NeighbourTests(unittest.TestCase):
+    """Unknown and ambiguous names take the category of the other textures on their W3D meshes."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.hm = load()
+
+    def hints(self, meshes, stems=None):
+        return self.hm.neighbour_hints([set(m) for m in meshes], stems)
+
+    def test_mesh_textures_of_a_w3d_file(self):
+        raw = w3d_mesh("Tex\\V_GDI_Tank.TGA", "zzq_hatch.dds") + w3d_mesh() + w3d_chunk(0x100, b"\0" * 8, True) + \
+            w3d_mesh("ref_cemnt.tga")
+        self.assertEqual(self.hm.mesh_textures(raw), [{"v_gdi_tank", "zzq_hatch"}, {"ref_cemnt"}])
+        self.assertEqual(self.hm.mesh_textures(raw[:-3]), [{"v_gdi_tank", "zzq_hatch"}])     # cut short: no crash
+
+    def test_unknown_takes_the_category_of_its_neighbours(self):
+        self.assertEqual(self.hm.classify_name("zzq_hatch")[0], "unknown")
+        h = self.hints([("zzq_hatch", "v_gdi_tank"), ("zzq_hatch", "v_gdi_tank", "v_gdi_tank_d")])
+        self.assertEqual(h, {"zzq_hatch": "painted"})
+        # only the wanted stems
+        self.assertEqual(self.hints([("zzq_hatch", "v_gdi_tank")], stems=["v_gdi_tank"]), {})
+        # alone on its meshes: nothing to go by
+        self.assertEqual(self.hints([("zzq_hatch",), ("v_gdi_tank",)]), {})
+
+    def test_unknown_names_follow_each_other(self):
+        # zzq_b only shares meshes with zzq_a; zzq_a is decided first, then zzq_b by it
+        h = self.hints([("zzq_a", "shp_deck1", "shp_grate"), ("zzq_a", "zzq_b")])
+        self.assertEqual(h, {"zzq_a": "metal", "zzq_b": "metal"})
+
+    def test_no_clear_majority_stays_unknown(self):
+        self.assertEqual(self.hints([("zzq_a", "ref_cemnt", "gd_metl")]), {})
+        h = self.hints([("zzq_a", "ref_cemnt", "stp_tarmak", "gd_metl")])       # 2 of 3 is 0.67
+        self.assertEqual(h, {"zzq_a": "concrete"})
+
+    def test_only_surfaces_spread(self):
+        # a schematic among screens stays unknown: screens count against the one metal neighbour, and do not spread
+        self.assertEqual(self.hints([("zzq_scem", "shp_scrn1", "shp_scrn2", "shp_scrn3", "com_pipeing")]), {})
+        for other in ("glass_01", "c_stealth", "l01_face", "metal_rust", "gdi_trim", "water_01", "e_smoke1"):
+            self.assertEqual(self.hints([("zzq_a", other)]), {}, other)
+
+    def test_ui_pictures_do_not_vote(self):
+        self.assertEqual(self.hm.classify_name("nod_logolock_red")[0], "wood")    # '<log': a UI picture, not a log
+        self.assertEqual(self.hints([("zzq_dr", "nod_logolock_red", "nod_logolock_green", "atr_metal02")]),
+                         {"zzq_dr": "metal"})
+
+    def test_overrides_keep_their_category(self):
+        self.assertEqual(self.hints([("star", "ref_cemnt"), ("hpad_floor1", "ref_cemnt", "stp_tarmak")]), {})
+        self.assertEqual(self.hm.classify_name("star", "concrete")[0], "effect")
+
+    def test_ambiguous_name_by_its_neighbours(self):
+        # 'stnwall' matches concrete ('wall', first) and rock ('stn'); rock neighbours on two meshes decide for rock
+        self.assertEqual(self.hm.name_categories("zz_stnwall"), ["concrete", "rock"])
+        h = self.hints([("zz_stnwall", "l05_rock01"), ("zz_stnwall", "cliff_02", "stp_tarmak", "l05_rock01")])
+        self.assertEqual(h, {"zz_stnwall": "rock"})
+        # one vote is not enough to overturn the name, and the repeated meshes of a model count once
+        self.assertEqual(self.hints([("zz_stnwall", "l05_rock01")] * 3), {})
+        # only the categories the name matches: metal neighbours do not make a stone wall metal
+        self.assertEqual(self.hints([("zz_stnwall", "gd_metl"), ("zz_stnwall", "atr_metal02")]), {})
+        # a name whose first match is not a plain surface keeps it (rust stays rust)
+        self.assertEqual(self.hints([("metal_rust", "gd_metl"), ("metal_rust", "atr_metal02")]), {})
+
+    def test_hint_replaces_the_name_category(self):
+        self.assertEqual(self.hm.classify_name("zzq_hatch", "painted")[0], "painted")
+        self.assertEqual(self.hm.classify_name("zzq_hatch", "metal")[2], 0.85)
+        self.assertEqual(self.hm.classify_name("zzq_hatch")[0], "unknown")
+        # the category's general rule, not its first (treads are metal, tyres plastic: their own ranges)
+        self.assertEqual(self.hm.classify_name("zzq_hatch", "metal")[1], (0.30, 0.65))
+        self.assertEqual(self.hm.classify_name("zzq_hatch", "plastic")[1], (0.45, 0.80))
+        for cat in self.hm.SURFACE:
+            self.assertEqual(self.hm.classify_name("zzq_hatch", cat)[0], cat)
+
+    @unittest.skipIf(np is None, "numpy and Pillow not installed")
+    def test_analyse_with_hint(self):
+        a = np.full((64, 64, 4), 255, np.uint8)
+        a[..., :3] = 128
+        im = Image.fromarray(a, "RGBA")
+        _, plain = self.hm.analyse(im, "zzq_hatch")
+        _, hinted = self.hm.analyse(im, "zzq_hatch", "metal")
+        self.assertEqual(plain["category"], "unknown")
+        self.assertNotIn("category_from", plain)
+        self.assertEqual(hinted["category"], "metal")
+        self.assertEqual(hinted["category_from"], "neighbours")
+        self.assertGreater(hinted["metalness"], plain["metalness"] + 0.3)
 
 
 @unittest.skipIf(np is None, "numpy and Pillow not installed")

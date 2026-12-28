@@ -62,6 +62,10 @@ file): 84 MB instead of 171 MB at level 1; textures and material maps of version
 Version 18 changed only --meshes: the triangles that close the small holes beside bevelled corners take one mapping, that
 of the triangle they fill for, so a fill between faces mapped tiles apart no longer smears the picture (M03 3_VILLAGE006);
 textures and material maps of version 15 stay current.
+Version 19 changed only the material maps: unknown names (and names whose words match several surface categories) take
+the category of the other textures on the same W3D meshes where most of them agree (material_hints,
+hd_materials.neighbour_hints; 45 of the 293 unknown names); version 9 textures stay current, the maps are made again
+(MATERIALS_SAME_FROM).
 
 Prints "PROGRESS <done> <total> <stage>" lines (also written to --progress <file>, last line only).
 Exit code 0: done. 2: no usable Vulkan GPU for the upscaler: the monitor repair is written, no HD
@@ -85,7 +89,7 @@ with open(os.path.join(HERE, 'hd_version.txt')) as _f:
     _v = _f.read().split()
 VERSION, REPAIR_FROM = int(_v[0]), int(_v[2])       # textures of REPAIR_FROM .. VERSION - 1 need only a repair
 TEXTURES_SAME_FROM = 9          # textures of this version and later are the same as VERSION's (9: BC7 for painted textures)
-MATERIALS_SAME_FROM = 15        # material maps of this version and later are the same as VERSION's (15: paint and floors)
+MATERIALS_SAME_FROM = 19        # material maps of this version and later are the same as VERSION's (19: neighbouring usage)
 
 SCALE = 4
 MAX_OUT = 2048
@@ -415,8 +419,35 @@ def texconv(files, out_dir, levels, fmt='BC1_UNORM'):
 
 # ---------------------------------------------------------------- material maps
 
-def material(im, stem, mat_dir, stat_dir, kind, source):
-    arr, stats = hd_materials.analyse(im, stem)
+def material_hints(data_dir, stems):
+    """{stem: category} by neighbouring usage (hd_materials.neighbour_hints) of the wanted stems: the textures of every
+    mesh of the .w3d files in the game's archives (always*.dat and the maps). A few seconds' read, no decoding; an archive
+    that cannot be read is left out, and any other failure costs only the hints ({}), never the maps."""
+    t0 = time.time()
+    meshes = []
+    try:
+        for arc in archives(data_dir):
+            p = os.path.join(data_dir, arc)
+            try:
+                idx = mix_index(p)
+            except (ValueError, OSError, struct.error):
+                continue
+            with open(p, 'rb') as f:
+                for name, off, size in idx:
+                    if name.lower().endswith('.w3d'):
+                        f.seek(off)
+                        meshes += hd_materials.mesh_textures(f.read(size))
+        hints = hd_materials.neighbour_hints(meshes, stems)
+    except Exception as e:      # noqa: BLE001
+        print('WARNING: material categories by neighbouring usage not found:', type(e).__name__, e, flush=True)
+        return {}
+    print(f'make_hd: {len(hints)} material categories by neighbouring usage ({len(meshes)} meshes), '
+          f'{time.time() - t0:.1f} s', flush=True)
+    return hints
+
+
+def material(im, stem, mat_dir, stat_dir, kind, source, hint=None):
+    arr, stats = hd_materials.analyse(im, stem, hint)
     tmp = os.path.join(mat_dir, stem + '_mat.tmp.png')
     size = hd_materials.write_png(arr, MAT_SIZE, tmp)
     os.replace(tmp, os.path.join(mat_dir, stem + '_mat.png'))
@@ -528,17 +559,18 @@ def w_prepare(kind, stem, src_dir, d_rgb, d_alpha):
     prepare(kind, stem, load_src(src_dir, stem), d_rgb, d_alpha)
 
 
-def w_finish(kind, stem, src_dir, u_rgb, u_alpha, rgba_dir, mat_dir, stat_dir, want_dds, want_mat, u_rgb2=None):
+def w_finish(kind, stem, src_dir, u_rgb, u_alpha, rgba_dir, mat_dir, stat_dir, want_dds, want_mat, u_rgb2=None,
+             hint=None):
     """Returns (stem, picture for texconv or None, its levels as in texconv(), failed)."""
     src = load_src(src_dir, stem)
     img = finish(kind, stem, src, u_rgb, u_alpha, u_rgb2)
     srcname = os.path.basename(source_file(src_dir, stem))
     if img is None:
         if want_mat:            # material from the original instead
-            material(Image.fromarray(src, 'RGBA'), stem, mat_dir, stat_dir, 'original', 'original:' + srcname)
+            material(Image.fromarray(src, 'RGBA'), stem, mat_dir, stat_dir, 'original', 'original:' + srcname, hint)
         return stem, None, 0, True
     if want_mat:
-        material(img, stem, mat_dir, stat_dir, 'hd', 'upscale:' + srcname)
+        material(img, stem, mat_dir, stat_dir, 'hd', 'upscale:' + srcname, hint)
     if not want_dds:
         return stem, None, 0, False
     ak = alpha_kind(src[..., 3])
@@ -559,31 +591,31 @@ def w_fx(task, src_dir, out_dir, tc):
     return hd_fx.build_all_fx({task})
 
 
-def w_material_remake(stem, kind, hd_dir, src_dir, mat_dir, stat_dir):
+def w_material_remake(stem, kind, hd_dir, src_dir, mat_dir, stat_dir, hint=None):
     """The material map of one texture again: from the installed HD texture (kind 'hd'), else from the original. True when
     made; on False the old map stays."""
     if kind == 'hd':
         p = os.path.join(hd_dir, stem + '.dds')
         try:
             if os.path.exists(p):
-                material(hd_materials.load(p), stem, mat_dir, stat_dir, 'hd', 'installed:' + stem + '.dds')
+                material(hd_materials.load(p), stem, mat_dir, stat_dir, 'hd', 'installed:' + stem + '.dds', hint)
                 return True
         except Exception:       # noqa: BLE001  (not a picture: try the original)
             pass
     p = source_file(src_dir, stem)
     if p:
         try:
-            material(hd_materials.load(p), stem, mat_dir, stat_dir, 'original', 'original:' + os.path.basename(p))
+            material(hd_materials.load(p), stem, mat_dir, stat_dir, 'original', 'original:' + os.path.basename(p), hint)
             return True
         except Exception:       # noqa: BLE001
             pass
     return False
 
 
-def w_material_orig(stem, src_dir, mat_dir, stat_dir):
+def w_material_orig(stem, src_dir, mat_dir, stat_dir, hint=None):
     p = source_file(src_dir, stem)
     if p:
-        material(hd_materials.load(p), stem, mat_dir, stat_dir, 'original', 'original:' + os.path.basename(p))
+        material(hd_materials.load(p), stem, mat_dir, stat_dir, 'original', 'original:' + os.path.basename(p), hint)
     return []
 
 
@@ -630,7 +662,7 @@ def plan_chunks(todo, recipe, kinds):
     return chunks
 
 
-def run_gan(todo, recipe, src_dir, work, hd_dir, mat_dir, stat_dir, prog, pool):
+def run_gan(todo, recipe, src_dir, work, hd_dir, mat_dir, stat_dir, prog, pool, hints=None):
     """GPU and CPU overlap: while the upscaler works on chunk n, the workers finish chunk n-1 and prepare n+1.
     One upscaler process at a time; at most IN_FLIGHT chunks in the work folder."""
     gan = os.path.join(work, 'gan')
@@ -668,7 +700,7 @@ def run_gan(todo, recipe, src_dir, work, hd_dir, mat_dir, stat_dir, prog, pool):
                 d = dirs(i)
                 futs = [pool.submit(w_finish, kind, s, src_dir, d['up'], d['up_a'], d['rgba'], mat_dir, stat_dir,
                                     recipe['hd'].get(s) == kind, kind == 'pack' and recipe['materials'].get(s) == 'hd',
-                                    d['up2'] if len(MODELS[model]) > 1 else None)
+                                    d['up2'] if len(MODELS[model]) > 1 else None, (hints or {}).get(s))
                         for s in stems]
                 batches = {}
                 for f in futs:
@@ -718,7 +750,7 @@ def run_gan(todo, recipe, src_dir, work, hd_dir, mat_dir, stat_dir, prog, pool):
     return failed
 
 
-def side_tasks(pool, limit, fx, orig, src_dir, work, hd_dir, mat_dir, stat_dir, prog):
+def side_tasks(pool, limit, fx, orig, src_dir, work, hd_dir, mat_dir, stat_dir, prog, hints=None):
     """Effect textures and the material maps of the textures without an HD source (CPU only)."""
     fx_dir = os.path.join(work, 'fx')
     os.makedirs(fx_dir, exist_ok=True)
@@ -747,7 +779,8 @@ def side_tasks(pool, limit, fx, orig, src_dir, work, hd_dir, mat_dir, stat_dir, 
 
     def feeder():
         try:
-            for fn, args, names, stage in [(w_fx, (t, src_dir, fx_dir, TEXCONV), n, 'effects') for t, n in tasks] +                                           [(w_material_orig, (s, src_dir, mat_dir, stat_dir), [s], 'materials') for s in todo_m]:
+            for fn, args, names, stage in [(w_fx, (t, src_dir, fx_dir, TEXCONV), n, 'effects') for t, n in tasks] +                                           [(w_material_orig, (s, src_dir, mat_dir, stat_dir, (hints or {}).get(s)), [s], 'materials')
+                                            for s in todo_m]:
                 gate.acquire()
                 f = pool.submit(fn, *args)
                 futs.append(f)
@@ -887,12 +920,14 @@ def remake_materials(hd_dir, recipe, prog):
     arcs = archives(data) if need_orig and os.path.exists(os.path.join(data, 'always.dat')) else []
     prog.total = max(1, len(arcs) + len(mats))
     failed, made = [], 0
+    hints = material_hints(data, mats) if os.path.exists(os.path.join(data, 'always.dat')) else {}
     try:
         if arcs:
             extract(data, src_dir, need_orig, prog)
         pool, n = make_pool()
         try:
-            futs = [(s, pool.submit(w_material_remake, s, mats[s], hd_dir, src_dir, mat_dir, stat_dir)) for s in sorted(mats)]
+            futs = [(s, pool.submit(w_material_remake, s, mats[s], hd_dir, src_dir, mat_dir, stat_dir, hints.get(s)))
+                    for s in sorted(mats)]
             for s, fut in futs:
                 if fut.result():
                     made += 1
@@ -1193,11 +1228,13 @@ def main():
         if not a.keep_work:
             shutil.rmtree(work, ignore_errors=True)
         return 2
+    hints = material_hints(data, mats)
     pool, n = make_pool()
     print(f'make_hd: {n} worker processes', flush=True)
     try:
-        th, side = side_tasks(pool, max(1, n // 3) if todo else n, fx, orig, src_dir, work, hd_dir, mat_dir, stat_dir, prog)
-        failed = run_gan(todo, recipe, src_dir, work, hd_dir, mat_dir, stat_dir, prog, pool) if todo else []
+        th, side = side_tasks(pool, max(1, n // 3) if todo else n, fx, orig, src_dir, work, hd_dir, mat_dir, stat_dir, prog,
+                              hints)
+        failed = run_gan(todo, recipe, src_dir, work, hd_dir, mat_dir, stat_dir, prog, pool, hints) if todo else []
         th.join()
         for f in side:
             if isinstance(f, Exception):

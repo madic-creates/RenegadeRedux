@@ -224,10 +224,58 @@ class CompressionChoice(unittest.TestCase):
         # version 16 changed only the meshes (campaign buildings): textures and maps of version 15 stay current
         # version 17 changed only the meshes (terrain files as overlays): textures and maps of version 15 stay current
         # version 18 changed only the meshes (hole fills of the bevel take one mapping): textures and maps of 15 stay current
-        self.assertEqual(self.m.VERSION, 18)
+        # version 19 changed only the material maps (unknown names by neighbouring usage): they are made again
+        self.assertEqual(self.m.VERSION, 19)
         self.assertEqual(self.m.TEXTURES_SAME_FROM, 9)
-        self.assertEqual(self.m.MATERIALS_SAME_FROM, 15)
+        self.assertEqual(self.m.MATERIALS_SAME_FROM, 19)
         self.assertEqual(self.m.REPAIR_FROM, 9)
+
+
+def write_mix(path, entries):
+    """A MIX1 archive (Code/wwlib/mixfile.cpp) of {name: bytes}."""
+    import struct
+    names = list(entries)
+    data, table, off = b"", b"", 12
+    for n in names:
+        table += struct.pack("<III", 0, off + len(data), len(entries[n]))
+        data += entries[n]
+    hoff = off + len(data)
+    noff = hoff + 4 + len(table)
+    nt = b"".join(bytes([len(n) + 1]) + n.encode("latin-1") + b"\0" for n in names)
+    Path(path).write_bytes(struct.pack("<4sII", b"MIX1", hoff, noff) + data + struct.pack("<I", len(names)) + table +
+                           struct.pack("<I", len(names)) + nt)
+
+
+def w3d_mesh(*textures):
+    import struct
+
+    def ch(t, b):
+        return struct.pack("<II", t, len(b) | 0x80000000) + b
+    texs = b"".join(ch(0x31, ch(0x32, t.encode() + b"\0")) for t in textures)
+    return ch(0x00, ch(0x1F, bytes(116)) + ch(0x30, texs))
+
+
+class MaterialHints(unittest.TestCase):
+    """material_hints: the meshes of every .w3d in the game's archives give the unknown names a category."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.m = load()
+
+    def test_hints_from_the_archives(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write_mix(os.path.join(tmp, "always.dat"), {"v_gdi_tank.w3d": w3d_mesh("v_gdi_tank.tga", "zzq_hatch.tga"),
+                                                       "v_gdi_tank.tga": b"not a mesh"})
+            write_mix(os.path.join(tmp, "C&C_Field.mix"), {"field.w3d": w3d_mesh("ref_cemnt.tga", "stp_tarmak.tga",
+                                                                                 "zzq_side.tga")})
+            Path(tmp, "broken.mix").write_bytes(b"XXXX")
+            h = self.m.material_hints(tmp, {"zzq_hatch", "zzq_side", "v_gdi_tank"})
+        self.assertEqual(h, {"zzq_hatch": "painted", "zzq_side": "concrete"})
+
+    def test_no_archives_no_hints(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(self.m.material_hints(tmp, {"zzq_hatch"}), {})
+            self.assertEqual(self.m.material_hints(os.path.join(tmp, "missing"), {"zzq_hatch"}), {})
 
 
 class RecipeHud(unittest.TestCase):

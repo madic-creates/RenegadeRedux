@@ -9,6 +9,9 @@ No artist data exists for Renegade, so the maps are estimated:
               at most UNKNOWN_METAL_MAX, and only on clearly metal-looking pixels.
   ao        : cavity from a height field derived from luminance (the same idea as the engine's
               generated bump maps): pixels darker than their surroundings are treated as recessed.
+  category  : by the name (RULES, OVERRIDES); unknown names, and names whose words match several surface categories,
+              take the category of the other textures on the same W3D meshes where most of them agree
+              (neighbour_hints; make_hd.py reads the meshes of the game's archives once, material_hints).
   skin      : faces, hands and other bare skin of character pictures (SKIN_CATEGORIES), for the game's skin shading
               (SkinShading, subsurface scattering): skin-coloured pixels (red the largest, then green, then blue; a hue
               of about 2 to 38 degrees, saturation 0.15 to 0.72, not dark), kept only inside coherent areas of them, so
@@ -26,7 +29,7 @@ Output (Data/HD/materials/):
   materials.json   the same plus source, size and pixel statistics
 
 """
-import argparse, json, os, sys
+import argparse, json, os, struct, sys
 import numpy as np
 from PIL import Image
 
@@ -160,9 +163,10 @@ CATEGORY_NAMES = sorted({r[0] for r in RULES} | {UNKNOWN[0]})
 CATEGORY_WORDS = {}
 for _cat, _words, *_ in RULES:
     CATEGORY_WORDS.setdefault(_cat, []).extend(_words)
-_FIRST_RULE = {}
+_FIRST_RULE, _GENERAL_RULE = {}, {}
 for _rule in RULES:
     _FIRST_RULE.setdefault(_rule[0], _rule)
+    _GENERAL_RULE[_rule[0]] = _rule     # the last: a category's specific rules (treads, tyres) come before its general one
 
 
 def word_matches(stem, word):
@@ -190,15 +194,144 @@ def _result(rule, stem):
     return cat, rng, metal, mode
 
 
-def classify_name(stem):
-    """(category, roughness range, metal base, metal mode) of a lower case texture stem."""
+def classify_name(stem, hint=None):
+    """(category, roughness range, metal base, metal mode) of a lower case texture stem. hint: the category its
+    neighbouring usage gives (neighbour_hints); it replaces what the name says, except for the names in OVERRIDES."""
     stem = stem.lower()
     if stem in OVERRIDES:
         return _result(_FIRST_RULE[OVERRIDES[stem]], stem)
+    if hint:
+        return _result(_GENERAL_RULE[hint], stem)
     for rule in RULES:
         if any(word_matches(stem, w) for w in rule[1]):
             return _result(rule, stem)
     return UNKNOWN + (None,)
+
+
+def name_categories(stem):
+    """The categories of every rule whose words match a lower case stem, in rule order (classify_name takes the first)."""
+    stem = stem.lower()
+    out = []
+    for rule in RULES:
+        if rule[0] not in out and any(word_matches(stem, w) for w in rule[1]):
+            out.append(rule[0])
+    return out
+
+
+# ---------------------------------------------------------------- neighbouring usage
+# Textures that share a W3D mesh are mostly of one kind: the unknown names on a vehicle's meshes are its paint, those on
+# a bunker's meshes its concrete. neighbour_hints() takes the categories of the other textures of every mesh a texture is
+# on (the meshes of the game's .w3d files, mesh_textures) and gives
+#   an unknown name   the category most of its neighbours have (NEIGHBOUR_SHARE of the votes of all its named
+#                     neighbours or more: a schematic among screens stays unknown, screens do not spread);
+#   an ambiguous name (its words match several SURFACE categories, e.g. 'metal_wall': concrete before metal) the one of
+#                     those its neighbours have most, with NEIGHBOUR_SHARE of the votes among them and at least
+#                     NEIGHBOUR_MIN_AMBIGUOUS votes (it overturns what the name says, so it needs more than one).
+# Only categories whose look is a plain surface spread (SURFACE, vehicle paint included); effects, screens, glass, water,
+# rust and trim are of single parts (a texture next to glass is not glass), and characters and skin would give a prop
+# the skin channel. Names in OVERRIDES keep their
+# category; a name whose first match is not a SURFACE category (a vehicle's v_, rust, an effect) is not ambiguous.
+# Each different set of textures counts once (the LODs and damage states of a model repeat their meshes).
+SURFACE = ('fabric', 'plastic', 'metal', 'painted', 'grass', 'snow', 'sand', 'concrete', 'dirt', 'rock',
+           'roof', 'wood', 'polished', 'floor')
+AMBIGUOUS_SURFACE = ('fabric', 'plastic', 'metal', 'concrete', 'dirt', 'rock', 'roof', 'wood', 'polished', 'floor',
+                     'grass', 'snow', 'sand')
+NEIGHBOUR_SHARE = 0.6
+NEIGHBOUR_MIN_AMBIGUOUS = 2
+NEIGHBOUR_ROUNDS = 3
+
+# W3D chunks (Code/ww3d2/w3d_file.h): a mesh, its textures, one texture, the texture's file name
+_W3D_MESH, _W3D_TEXTURES, _W3D_TEXTURE, _W3D_TEXTURE_NAME = 0x00, 0x30, 0x31, 0x32
+
+
+def _chunks(data, off, end):
+    while off + 8 <= end:
+        t, s = struct.unpack_from('<II', data, off)
+        s &= 0x7FFFFFFF
+        if off + 8 + s > end:
+            return
+        yield t, off + 8, off + 8 + s
+        off += 8 + s
+
+
+def texture_stem(name):
+    """Lower case stem of a texture file name as a W3D file lists it ('Tex\\V_GDI_Tank.tga' -> 'v_gdi_tank')."""
+    name = name.replace('\\', '/').rsplit('/', 1)[-1].lower()
+    return os.path.splitext(name)[0]
+
+
+def mesh_textures(raw):
+    """[set of texture stems] per mesh of a .w3d file's bytes (meshes without textures left out)."""
+    out = []
+    for t, a, b in _chunks(raw, 0, len(raw)):
+        if t != _W3D_MESH:
+            continue
+        stems = set()
+        for t2, a2, b2 in _chunks(raw, a, b):
+            if t2 != _W3D_TEXTURES:
+                continue
+            for t3, a3, b3 in _chunks(raw, a2, b2):
+                if t3 != _W3D_TEXTURE:
+                    continue
+                for t4, a4, b4 in _chunks(raw, a3, b3):
+                    if t4 == _W3D_TEXTURE_NAME:
+                        s = texture_stem(raw[a4:b4].split(b'\0')[0].decode('latin-1'))
+                        if s:
+                            stems.add(s)
+        if stems:
+            out.append(stems)
+    return out
+
+
+def neighbour_hints(meshes, stems=None):
+    """{stem: category} for the unknown and ambiguous names among stems (default: every texture of the meshes) whose
+    neighbours on the same meshes decide (see above). meshes: iterable of sets of lower case texture stems. An unknown
+    name decided in one round votes with its new category in the next (NEIGHBOUR_ROUNDS), so a group of unknown names
+    on one model follows the named textures of that model; ambiguous names go by the names alone."""
+    groups = {frozenset(m) for m in meshes if len(m) > 1}
+    by_stem = {}
+    for g in groups:
+        for s in g:
+            by_stem.setdefault(s, []).append(g)
+    name_cat = {s: classify_name(s)[0] for g in groups for s in g}
+    wanted = sorted(s for s in (by_stem if stems is None else set(stems) & set(by_stem)) if s not in OVERRIDES)
+
+    def decide(s, cats, allowed, need, among):
+        """The allowed category with NEIGHBOUR_SHARE of the votes of s's neighbours in among (every named category, or
+        only the allowed ones), and at least need of them; UI pictures do not vote."""
+        votes = {}
+        for g in by_stem[s]:
+            for t in g:
+                c = cats[t] if t != s and not t.startswith(UI_PREFIXES) else None
+                if c is not None and c != UNKNOWN[0] and (among is None or c in among):
+                    votes[c] = votes.get(c, 0) + 1
+        total = sum(votes.values())
+        best = max(sorted(c for c in votes if c in allowed), key=votes.get, default=None)
+        if best is None or votes[best] < need or votes[best] < NEIGHBOUR_SHARE * total:
+            return None
+        return best
+
+    hints = {}
+    for s in wanted:
+        own = name_cat[s]
+        if own in AMBIGUOUS_SURFACE:
+            allowed = [c for c in name_categories(s) if c in AMBIGUOUS_SURFACE]
+            best = decide(s, name_cat, allowed, NEIGHBOUR_MIN_AMBIGUOUS, allowed) if len(allowed) > 1 else None
+            if best and best != own:
+                hints[s] = best
+    unknown = [s for s in wanted if name_cat[s] == UNKNOWN[0]]
+    for _ in range(NEIGHBOUR_ROUNDS):
+        cats = dict(name_cat, **{s: c for s, c in hints.items() if name_cat[s] == UNKNOWN[0]})
+        found = {}
+        for s in unknown:
+            if s not in hints:
+                best = decide(s, cats, SURFACE, 1, None)
+                if best:
+                    found[s] = best
+        if not found:
+            break
+        hints.update(found)
+    return hints
 
 
 def rubber_region_mask(stem, shape):
@@ -286,7 +419,8 @@ def paint_coat(rgb, mask, r):
     return _ramp(share, 0.12, 0.24).astype(np.float32)
 
 
-def analyse(im, stem):
+def analyse(im, stem, hint=None):
+    """(RGBA float map, stats) of a texture; hint: its category by neighbouring usage (neighbour_hints) or None."""
     w, h = im.size
     scale = min(1.0, ANALYSIS_SIZE / max(w, h))
     if scale < 1.0:
@@ -309,7 +443,7 @@ def analyse(im, stem):
     busy = np.clip(0.5 * np.clip(hf / 0.05, 0, 1) + 0.5 * np.clip(var / 0.12, 0, 1), 0, 1)
     smooth = 1.0 - busy
 
-    cat, (lo, hi), metal_base, mode = classify_name(stem)
+    cat, (lo, hi), metal_base, mode = classify_name(stem, hint)
     rough = hi - (hi - lo) * smooth
     # very dark texels read as grime/shadowed cavities: a bit rougher
     rough = np.clip(rough + 0.08 * np.clip(0.15 - lum, 0, 0.15) / 0.15, 0.02, 1.0)
@@ -387,6 +521,8 @@ def analyse(im, stem):
         'busy': float(busy[mask].mean()),
         'opaque': float(mask.mean()),
     }
+    if hint and stem.lower() not in OVERRIDES:
+        stats['category_from'] = 'neighbours'      # the name alone says classify_name(stem)
     out = np.stack([rough, metal, ao, skin], -1)
     return out, stats
 
