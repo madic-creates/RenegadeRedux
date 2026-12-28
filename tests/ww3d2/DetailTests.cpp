@@ -141,6 +141,26 @@ int main()
 	// must stay above black at the eye, or the veins turn into black holes.
 	Check(1.0f + DETAIL_STRENGTH * DETAIL_BUSY_POLISHED_SCALE * (2.0f * DETAIL_POLISHED_TILE_MIN - 1.0f) > 0.15f,
 		"busy polished factor stays above black at the darkest tile texel");
+	// Dark polished floors (the l11_redflr halls) are dark from their light, not their picture: a factor on the tile moves
+	// them by a few levels at most, so they get an additive sheen after the light (ffp.frag). Every other name gets none.
+	Check(Detail_Sheen_For_Name("l11_redflr.tga") == DETAIL_DARK_POLISHED_SHEEN, "l11_redflr gets the sheen");
+	for (const char *plain : { "cht_tile01.tga", "cht_terraflr.tga", "cht_marblgrn.tga", "l05_bthtle01.tga", "l11_woodflr.tga",
+			 "hnd_wall01.tga", "l01_grass.tga", "v_redflr.tga", "", "x" }) {
+		Check(Detail_Sheen_For_Name(plain) == 0.0f, plain);
+	}
+	Check(Detail_Sheen_For_Name(nullptr) == 0.0f, "no name: no sheen");
+	// The sheen at the tile's 1st and 99th percentile (0.38 and 0.60, setup/hd/build_detail.py polished) moves the colour
+	// clearly (over 6/255 on a full-light pixel) but stays a sheen (under 32/255), never a glow.
+	Check(Detail_Sheen(DETAIL_DARK_POLISHED_SHEEN, 0.60f, 1.0f, 1.0f) > 6.0f / 255.0f, "sheen visible at a bright tile texel");
+	Check(Detail_Sheen(DETAIL_DARK_POLISHED_SHEEN, 0.60f, 1.0f, 1.0f) < 32.0f / 255.0f, "sheen stays faint at a bright tile texel");
+	Check(Detail_Sheen(DETAIL_DARK_POLISHED_SHEEN, 0.38f, 1.0f, 1.0f) < -6.0f / 255.0f, "sheen darkens at a dark tile texel");
+	Check(Detail_Sheen(DETAIL_DARK_POLISHED_SHEEN, 0.5f, 1.0f, 1.0f) == 0.0f, "mean tile texel: no change");
+	Check(Detail_Sheen(DETAIL_DARK_POLISHED_SHEEN, 0.60f, 0.0f, 1.0f) == 0.0f, "faded out: no sheen");
+	Check(Detail_Sheen(0.0f, 0.60f, 1.0f, 1.0f) == 0.0f, "no sheen amount: none");
+	// Dark light keeps part of it (the halls' light is about a quarter), unlit pixels none (no glow in black corners).
+	Check(Detail_Sheen(DETAIL_DARK_POLISHED_SHEEN, 0.60f, 1.0f, 0.25f) > 0.5f * Detail_Sheen(DETAIL_DARK_POLISHED_SHEEN, 0.60f, 1.0f, 1.0f),
+		"dim light keeps most of the sheen");
+	Check(Detail_Sheen(DETAIL_DARK_POLISHED_SHEEN, 0.60f, 1.0f, 0.0f) == 0.0f, "no light: no sheen");
 	// Every other name: the tile of its surface type.
 	for (const char *other : { "l01_grass.tga", "cliff_rock2.tga", "hnd_wall01.tga", "bchsnd01.tga", "l05_snow01.tga", "l12_ice01.tga",
 			 "asphalt_road.tga" }) {

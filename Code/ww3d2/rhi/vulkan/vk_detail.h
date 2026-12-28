@@ -26,6 +26,13 @@ constexpr float DETAIL_BUSY_POLISHED_SCALE = 2.25f;
 // The polished tile's darkest texel (setup/hd/build_detail.py polished, 75/255): with the busy scale the factor must stay
 // above black there.
 constexpr float DETAIL_POLISHED_TILE_MIN = 75.0f / 255.0f;
+// Additive sheen on dark polished floors (the l11_redflr halls; Detail_Sheen_For_Name, ffp.frag): their picture is a mid red
+// but their light is about a quarter, so a factor on the tile moves them by a few levels at most (td-7c1ed7: 0.04 % of pixels
+// over 8/255 at DETAIL_BUSY_POLISHED_SCALE). The sheen is added to the lit colour: amount x (2 x tile - 1), so the tile's
+// 99th percentile (0.60) adds 0.06, its 1st (0.38) takes 0.07 away, its mean leaves the colour as it was.
+constexpr float DETAIL_DARK_POLISHED_SHEEN = 0.3f;
+// Light (lit colour over picture) from which the sheen is whole; below it fades to none at black (no glow in unlit corners).
+constexpr float DETAIL_SHEEN_FULL_LIGHT = 0.3f;
 
 enum DetailTile {
 	DETAIL_TILE_GRAVEL = 0,		// gravel and dirt (dirt, mud, grass ground, tiberium fields)
@@ -228,6 +235,23 @@ inline float Detail_Strength_Scale_For_Name(const char *name)
 {
 	static const char *const busy[] = { "terraflr", "marbl", "redflr" };
 	return Detail_Name_Class(name) == DETAIL_NAME_POLISHED && detail_names::Has_Any(name, busy) ? DETAIL_BUSY_POLISHED_SCALE : 1.0f;
+}
+
+// The additive sheen for a texture's (lower case) file name: DETAIL_DARK_POLISHED_SHEEN for the dark polished red floor
+// (l11_redflr), 0 for every other name.
+inline float Detail_Sheen_For_Name(const char *name)
+{
+	static const char *const dark[] = { "redflr" };
+	return Detail_Name_Class(name) == DETAIL_NAME_POLISHED && detail_names::Has_Any(name, dark) ? DETAIL_DARK_POLISHED_SHEEN : 0.0f;
+}
+
+// What the sheen adds to the lit colour (ffp.frag Detail_Sheen, keep in step): amount x (2 x tile - 1) x blend (Detail_Blend)
+// x a smoothstep of the light from 0 to DETAIL_SHEEN_FULL_LIGHT.
+inline float Detail_Sheen(float amount, float tile, float blend, float light)
+{
+	float t = light / DETAIL_SHEEN_FULL_LIGHT;
+	t = t < 0.0f ? 0.0f : t > 1.0f ? 1.0f : t;
+	return amount * (2.0f * tile - 1.0f) * blend * (t * t * (3.0f - 2.0f * t));
 }
 
 // A draw blends its tile in only with the option on, a tile for its picture and that tile read from disk (no tiles: the

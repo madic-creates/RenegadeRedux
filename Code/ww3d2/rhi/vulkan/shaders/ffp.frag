@@ -263,6 +263,9 @@ vec3 Detail_Plane(vec2 p, vec2 dx, vec2 dy)
 	return mix(coarse_texel, fine_texel, 0.4);
 }
 
+float g_detail_tile = 0.5;		// Detail_Factor: the tile's brightness at this pixel (0.5: no change)
+float g_detail_blend = 0.0;		// Detail_Factor: Detail_Blend at this pixel
+
 vec3 Detail_Factor()
 {
 	vec3 world = (inverse_view * vec4(in_view_position, 1.0)).xyz * detail.y;		// in tiles
@@ -285,6 +288,8 @@ vec3 Detail_Factor()
 	tile /= max(dot(w, vec3(greaterThan(w, vec3(0.02)))), 1e-6);
 	float blend = 1.0 - smoothstep(0.0, 1.0, length(in_view_position) * detail.w);		// Detail_Blend
 	vec3 factor = mix(vec3(1.0), 2.0 * tile, blend * detail.x);
+	g_detail_tile = dot(tile, vec3(1.0 / 3.0));
+	g_detail_blend = blend;
 	return any(isnan(factor)) || any(isinf(factor)) ? vec3(1.0) : factor;
 }
 
@@ -933,6 +938,15 @@ void main()
 		vec3 reflected = sky * (f0 * ab.x + ab.y) * clamp(light, 0.0, 1.0) * material_sun_color.w * texel_material.b;
 		if (!isnan(highlight) && !isinf(highlight) && !any(isnan(reflected))) {
 			color.rgb += clamp((material_sun_color.rgb * highlight + reflected) * tint, 0.0, 0.6);		// Material_Added, MATERIAL_MAX_ADDED
+		}
+	}
+	if (DETAIL && detail_sheen.x > 0.0) {
+		// Dark polished floors: the tile as an additive sheen on the lit colour (vk_detail.h Detail_Sheen, keep in step), so it
+		// shows where the light is dim; whole from DETAIL_SHEEN_FULL_LIGHT (0.3) of light on, none on unlit pixels.
+		float light = Luma(color.rgb) / max(Luma(albedo), 0.04);
+		float sheen = detail_sheen.x * (2.0 * g_detail_tile - 1.0) * g_detail_blend * smoothstep(0.0, 0.3, light);
+		if (!isnan(sheen) && !isinf(sheen)) {
+			color.rgb = max(color.rgb + vec3(sheen), vec3(0.0));
 		}
 	}
 	color.rgb *= sun_shadow;

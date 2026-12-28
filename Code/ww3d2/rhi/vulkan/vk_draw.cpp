@@ -123,8 +123,9 @@ struct DrawConstants
 	Vec4 material_sun_color;	// rgb sun colour (SetSunColor), 0
 
 	Vec4 detail;				// close-range detail tile (vk_detail.h, ffp.frag DETAIL): strength (0 off), tiles per metre, fine scale, 1 / fade end
+	Vec4 detail_sheen;			// additive sheen of dark polished floors (vk_detail.h Detail_Sheen): amount (0 none), 0, 0, 0
 };
-static_assert(sizeof(DrawConstants) == 64 * 5 + 16 * 13 + 16 * 11 + 112 * 4 + 64 + 16 + 64 + 48 + 48 + 48 + 16, "DrawConstants must match the std140 layout");
+static_assert(sizeof(DrawConstants) == 64 * 5 + 16 * 13 + 16 * 11 + 112 * 4 + 64 + 16 + 64 + 48 + 48 + 48 + 16 + 16, "DrawConstants must match the std140 layout");
 
 // Inverse of a rigid (rotation + translation) D3D row-vector matrix.
 D3DMATRIX Rigid_Inverse(const D3DMATRIX &m)
@@ -2072,6 +2073,9 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 			const float scale = t->DetailScale == DETAIL_BUSY_POLISHED_SCALE ? busy : t->DetailScale;
 			detail_draw = true;
 			c.detail = { strength * scale, DETAIL_TILES_PER_METRE, DETAIL_FINE_SCALE, 1.0f / DETAIL_FADE_END };
+			// Dark polished floors: an additive sheen on the lit colour (OPENW3D_DETAIL_SHEEN overrides the amount, 0 = none).
+			static const float sheen = getenv("OPENW3D_DETAIL_SHEEN") ? float(atof(getenv("OPENW3D_DETAIL_SHEEN"))) : DETAIL_DARK_POLISHED_SHEEN;
+			c.detail_sheen = { t->DetailSheen > 0.0f ? sheen : 0.0f, 0.0f, 0.0f, 0.0f };
 			c.inverse_view = Rigid_Inverse(view);		// camera -> world: the tiles are mapped in world space
 		}
 	}

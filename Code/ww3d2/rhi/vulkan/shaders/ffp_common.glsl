@@ -74,6 +74,8 @@ layout(set = 0, binding = 0, std140) uniform DrawState
 	// Close-range detail tile (vk_detail.h, ffp.frag DETAIL; detail_tile): x strength (0: none), y tiles per metre, z scale
 	// of the fine layer, w 1 / fade end (m); inverse_view is valid when x > 0
 	vec4 detail;
+	// Additive sheen of dark polished floors (vk_detail.h Detail_Sheen, ffp.frag): x amount (0: none), yzw 0
+	vec4 detail_sheen;
 };
 
 // vs_flags.x bits

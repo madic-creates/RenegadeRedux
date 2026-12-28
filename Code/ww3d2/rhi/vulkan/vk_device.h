@@ -154,6 +154,7 @@ public:
 	bool Material = false;		// has a generated material (HDTextures::Find_Material, SetTextureName): ffp.frag's sun highlight
 	int DetailTile = -1;		// close-range detail tile (vk_detail.h, SetTextureName from the name): -1 none
 	float DetailScale = 1.0f;	// factor on the detail strength (vk_detail.h Detail_Strength_Scale_For_Name)
+	float DetailSheen = 0.0f;	// additive sheen of dark polished floors (vk_detail.h Detail_Sheen_For_Name): 0 none
 
 	// The generated per-pixel material map (Data\HD\materials\<stem>_mat.png, vk_png.h), made on first use (main thread,
 	// outside rendering); nullptr when the texture has none or it cannot be read.
