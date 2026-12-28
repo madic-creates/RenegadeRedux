@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace vkrhi {
@@ -165,6 +166,19 @@ inline float Displace_Normal_Search(float height_metres, float distance_metres, 
 	return 2.0f * (reach + std::max(tolerance_metres, 0.0f));
 }
 
+// How far a place may move out by its distance to the nearest place on an open edge (DisplaceEdges::Open_Distance), in
+// metres (td-ff62b8). The open edge stays put, so a neighbour that moves shears the face between them: on M08 a rock strip
+// 0.6 m tall and 10 m long (a sliver triangle, so its long edges gave Displace_Place_Reach metres), pinned at its foot on
+// the sand, moved 70 cm at its top, swelled sideways over a door and stretched its texture into a curb. A share of the
+// distance bounds the shear (about 14 degrees): the full default height from 2.8 m on, so big cliffs pinned at their foot
+// keep it a few metres up.
+constexpr float DISPLACE_OPEN_SHARE = 0.25f;
+
+inline float Displace_Open_Reach(float open_distance_metres, float share = DISPLACE_OPEN_SHARE)
+{
+	return std::max(open_distance_metres, 0.0f) * share;
+}
+
 // Which sums a rock draw feeds (vk_rocks.cpp Rock_Normals; td-098764). A rock picture blended by alpha over another base
 // (sand under rock in the M01 intro canyon) lies on triangles that are not displaced: fed into the open edges and the reach,
 // it closed the real rock's edge to the sand and was itself lifted up to 70 cm off its base, a translucent, swirled layer
@@ -195,11 +209,12 @@ constexpr bool Displace_Layer(bool blended, bool other_base)
 // whose vertices do not meet it), so such places must not move: pushed out, the edge lifted off and opened gaps to the
 // sky and floating rock bases (user report M01, 2026-12-28). Each triangle counts once, whatever its corner order or how
 // many passes and index ranges draw it; triangles with two corners in one place are ignored. Version() changes whenever
-// a place's state may have changed.
+// a place's state may have changed. The edges' lengths (a-b, b-c, c-a; optional, the first sighting counts) give
+// Open_Distance (td-ff62b8).
 class DisplaceEdges
 {
 public:
-	void Add_Triangle(uint32_t a, uint32_t b, uint32_t c)
+	void Add_Triangle(uint32_t a, uint32_t b, uint32_t c, float ab = 0.0f, float bc = 0.0f, float ca = 0.0f)
 	{
 		if (a == b || b == c || a == c) {
 			return;
@@ -209,14 +224,34 @@ public:
 		if (!Triangles.insert(Triangle{ s[0], s[1], s[2] }).second) {
 			return;
 		}
-		Add_Edge(s[0], s[1]);
-		Add_Edge(s[1], s[2]);
-		Add_Edge(s[0], s[2]);
+		auto length = [&](uint32_t x, uint32_t y) {
+			return (x == a && y == b) || (x == b && y == a) ? ab : (x == b && y == c) || (x == c && y == b) ? bc : ca;
+		};
+		Add_Edge(s[0], s[1], length(s[0], s[1]));
+		Add_Edge(s[1], s[2], length(s[1], s[2]));
+		Add_Edge(s[0], s[2], length(s[0], s[2]));
 		++Changes;
 	}
 	bool Open(uint32_t place) const
 	{
 		return place < OpenEdges.size() && OpenEdges[place] != 0;
+	}
+	// The length of the shortest edge from the place to a place on an open edge: 0 on an open edge itself, very large with
+	// no open neighbour. Asked now, so it follows the edges as they close.
+	float Open_Distance(uint32_t place) const
+	{
+		if (Open(place)) {
+			return 0.0f;
+		}
+		float nearest = 1e30f;
+		if (place < Neighbours.size()) {
+			for (const auto &n : Neighbours[place]) {
+				if (Open(n.first)) {
+					nearest = std::min(nearest, n.second);
+				}
+			}
+		}
+		return nearest;
 	}
 	uint32_t Version() const { return Changes; }
 	void Clear()
@@ -224,6 +259,7 @@ public:
 		Triangles.clear();
 		Edges.clear();
 		OpenEdges.clear();
+		Neighbours.clear();
 		++Changes;
 	}
 
@@ -241,7 +277,7 @@ private:
 			return size_t(h ^ (h >> 29));
 		}
 	};
-	void Add_Edge(uint32_t low, uint32_t high)		// low < high
+	void Add_Edge(uint32_t low, uint32_t high, float length)		// low < high
 	{
 		const uint32_t uses = ++Edges[(uint64_t(low) << 32) | high];
 		if (uses > 2) {
@@ -249,10 +285,13 @@ private:
 		}
 		if (OpenEdges.size() <= high) {
 			OpenEdges.resize(size_t(high) + 1, 0);
+			Neighbours.resize(size_t(high) + 1);
 		}
 		if (uses == 1) {
 			++OpenEdges[low];
 			++OpenEdges[high];
+			Neighbours[low].emplace_back(high, length);
+			Neighbours[high].emplace_back(low, length);
 		} else {
 			--OpenEdges[low];
 			--OpenEdges[high];
@@ -261,6 +300,7 @@ private:
 	std::unordered_set<Triangle, Triangle_Hash> Triangles;
 	std::unordered_map<uint64_t, uint32_t> Edges;		// (low place, high place) -> rock triangles using it
 	std::vector<uint32_t> OpenEdges;					// per place: its edges with one triangle
+	std::vector<std::vector<std::pair<uint32_t, float>>> Neighbours;	// per place: the places it shares an edge with, and its length
 	uint32_t Changes = 0;
 };
 

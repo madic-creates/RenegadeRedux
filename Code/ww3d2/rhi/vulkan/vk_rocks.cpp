@@ -210,7 +210,19 @@ const float *Device::Rock_Normals(size_t vertex_begin, UINT num_vertices, UINT m
 				continue;
 			}
 			if (add_solid) {
-				rocks.Edges.Add_Triangle(mesh.Cell[corner[0]], mesh.Cell[corner[1]], mesh.Cell[corner[2]]);
+				// With the edges' world lengths: how far a place lies from an open edge (vk_displace.h Displace_Open_Reach).
+				float side[3];
+				for (int c = 0; c < 3; ++c) {
+					const float *p0 = p[c], *p1 = p[(c + 1) % 3];
+					const float d[3] = { p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2] };
+					float sum = 0.0f;
+					for (int k = 0; k < 3; ++k) {
+						const float at = d[0] * world.m[0][k] + d[1] * world.m[1][k] + d[2] * world.m[2][k];
+						sum += at * at;
+					}
+					side[c] = std::sqrt(sum);
+				}
+				rocks.Edges.Add_Triangle(mesh.Cell[corner[0]], mesh.Cell[corner[1]], mesh.Cell[corner[2]], side[0], side[1], side[2]);
 			}
 			const float a[3] = { p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2] }, b[3] = { p[2][0] - p[0][0], p[2][1] - p[0][1], p[2][2] - p[0][2] };
 			const float n[3] = { a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0] };
@@ -260,11 +272,16 @@ const float *Device::Rock_Normals(size_t vertex_begin, UINT num_vertices, UINT m
 			}
 			// w: how far the place may move out (rock displacement, metres): not at all on an open edge of opaque rock,
 			// where rock meets what is not displaced, nor where no opaque rock lies (a rock layer blended over sand);
-			// elsewhere by how round the rock is there (vk_displace.h Displace_Place_Reach).
+			// elsewhere by how round the rock is there (vk_displace.h Displace_Place_Reach) and by how far the nearest open
+			// edge is (Displace_Open_Reach: no shear from the pinned edge to its neighbours).
+			// (OPENW3D_ROCK_DISPLACEMENT_OPEN for experiments: the share of the distance to an open edge, 100 = no limit)
+			static const float open_share = getenv("OPENW3D_ROCK_DISPLACEMENT_OPEN") ? std::max(float(atof(getenv("OPENW3D_ROCK_DISPLACEMENT_OPEN"))), 0.0f) :
+				DISPLACE_OPEN_SHARE;
 			const RockState::Cell &cell = rocks.Cells[mesh.Cell[v]];
 			const float solid = std::sqrt(cell.Solid[0] * cell.Solid[0] + cell.Solid[1] * cell.Solid[1] + cell.Solid[2] * cell.Solid[2]);
 			mesh.Normals[size_t(v) * 4 + 3] = rocks.Edges.Open(mesh.Cell[v]) || cell.Corners == 0 ? 0.0f :
-				Displace_Place_Reach(cell.Edges / float(cell.Corners), cell.Weight > 1e-12f ? solid / cell.Weight : 0.0f);
+				std::min(Displace_Place_Reach(cell.Edges / float(cell.Corners), cell.Weight > 1e-12f ? solid / cell.Weight : 0.0f),
+					Displace_Open_Reach(rocks.Edges.Open_Distance(mesh.Cell[v]), open_share));
 		}
 	}
 	return mesh.Normals.data();

@@ -172,6 +172,37 @@ int main()
 		Check(!Displace_Layer(true, true), "rock blended over another base: drawn flat like its base");
 	}
 
+	// Near an open edge a place moves at most a share of its distance to it (td-ff62b8): on M08 a rock strip 0.6 m tall and
+	// 10 m long, pinned at its foot on the sand, moved 70 cm at its top, swelled over a door and stretched its texture.
+	{
+		// A lone sliver: all its corners lie on open edges. A closed fan whose centre has an open ring place 0.6 m away.
+		DisplaceEdges strip;
+		const float foot = 0.6f, along = 10.0f;
+		strip.Add_Triangle(0, 1, 2, along, std::sqrt(along * along + foot * foot), foot);
+		Check(strip.Open_Distance(2) == 0.0f, "lone triangle: its corners are open themselves");
+		DisplaceEdges fan;
+		const float spoke[4] = { 0.6f, 3.0f, 3.0f, 3.0f };		// centre 4 to ring places 0..3
+		for (uint32_t i = 0; i < 4; ++i) {
+			const uint32_t j = (i + 1) % 4;
+			fan.Add_Triangle(4, i, j, spoke[i], 4.0f, spoke[j]);
+		}
+		Check(!fan.Open(4), "closed fan: centre not open");
+		Check(Near(fan.Open_Distance(4), 0.6f), "closed fan: the shortest edge to an open ring place");
+		Check(fan.Open_Distance(0) == 0.0f, "an open place: distance 0");
+		fan.Add_Triangle(4, 1, 0, 3.0f, 4.0f, 0.6f);		// the same triangle again, other order: lengths unchanged
+		Check(Near(fan.Open_Distance(4), 0.6f), "a triangle seen twice keeps its lengths");
+		Check(fan.Open_Distance(99) > 1e6f, "a place no triangle uses: no open neighbour");
+		DisplaceEdges plain;
+		plain.Add_Triangle(0, 1, 2);
+		Check(plain.Open(0), "lengths are optional");
+
+		Check(Near(Displace_Open_Reach(0.0f), 0.0f), "open reach: none on the edge");
+		Check(Near(Displace_Open_Reach(1.0f), DISPLACE_OPEN_SHARE), "open reach: a share of the distance");
+		Check(Displace_Open_Reach(0.6f) <= 0.2f, "M08 strip, 0.6 m tall: at most 20 cm at its top");
+		Check(Displace_Open_Reach(4.0f) >= DISPLACE_HEIGHT_DEFAULT_CM * 0.01f, "4 m from an open edge: the full default height");
+		Check(Displace_Open_Reach(1e9f) >= DISPLACE_HEIGHT_MAX_CM * 0.01f, "no open edge near: not limited");
+	}
+
 	// Close to the camera (td-635f25): a low rock wall right under the M01 intro camera, lifted by its full 70 cm toward
 	// it, rose over the tank and the soldiers behind it. A place moves at most a share of its distance from the camera, so
 	// the bulge covers at most a fixed angle of the view: full height from a few metres on, less the closer it is.
