@@ -1242,8 +1242,10 @@ the other passes); `OPENW3D_FIRE=0` turns all of it off, `OPENW3D_FIRE_SHIMMER` 
   scorch marks, 1.15 x the radius in half size (at most 4.5 m), 300 s life, in the scorch ring. No atlas picture: `trace.frag`
   shades the ground as if it had the profile of `Crater_Height` (bowl 0.15, rim 0.055 half sizes, uneven outline and thrown-out
   lumps from noise), with the relief light drawn out 2.2 x, the rim's shadow in the bowl (six steps toward the light) and churned
-  earth (dark in the bowl, mottled clods and a light crest on the rim). Stricter facing test than other marks (0.8 to 0.94), so it
-  does not climb wall feet. The game reads the switch at each blast; craters already made stay. Captures:
+  earth (dark in the bowl, mottled clods and a light crest on the rim). It stays on the ground it was made on: `Crater_Facing_Fade`
+  (surface within about 10 degrees of the mark's plane full, past about 26 nothing; other marks take 0.25 to 0.6) and
+  `Crater_Plane_Fade` (full up to the rim's height + 4 cm above the mark's plane, gone 12 cm higher), so a ramp or building base
+  next to the blast keeps its look (the first version left a dark half-disc on the Field refinery's sloped base). The game reads the switch at each blast; craters already made stay. Captures:
   `~/renegade-captures/td-d2285d/` (`OPENW3D_TRACE_TEST` booms on Field and Islands, the effects view after the smoke at frame 777).
 - **Tiberium** (2026-12-16, with the `Grass` option; `vk_grass.cpp` `Tib_*`, `tiberium.vert/.frag`, `tibmist.vert/.frag`,
   `crystal.glsl`, `cracks.glsl`, `ffp.frag` `Cracked_Soil` / `Crystal_Mesh`): ground whose texture is `l03_tibgrnd` becomes dry,

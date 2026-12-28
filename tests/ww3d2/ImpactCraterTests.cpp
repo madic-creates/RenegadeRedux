@@ -23,12 +23,13 @@ void Check(bool ok, const char *what)
 int main()
 {
 	// Only heavy blasts on ground that faces up, and only with the option on.
-	Check(Crater_Wanted(true, CRATER_MIN_RADIUS, 1.0f), "a heavy blast on flat ground leaves a crater");
-	Check(Crater_Wanted(true, 6.0f, 0.7f), "on a slope too");
-	Check(!Crater_Wanted(false, 6.0f, 1.0f), "none with the option off");
-	Check(!Crater_Wanted(true, CRATER_MIN_RADIUS * 0.9f, 1.0f), "none from a light blast (grenades: radius 0)");
-	Check(!Crater_Wanted(true, 6.0f, 0.5f), "none on a wall");
-	Check(!Crater_Wanted(true, 6.0f, -1.0f), "none on a ceiling");
+	Check(Crater_Wanted(true, CRATER_MIN_RADIUS, 1.0f, true), "a heavy blast on flat ground leaves a crater");
+	Check(Crater_Wanted(true, 6.0f, 0.7f, true), "on a slope too");
+	Check(!Crater_Wanted(false, 6.0f, 1.0f, true), "none with the option off");
+	Check(!Crater_Wanted(true, CRATER_MIN_RADIUS * 0.9f, 1.0f, true), "none from a light blast (grenades: radius 0)");
+	Check(!Crater_Wanted(true, 6.0f, 0.5f, true), "none on a wall");
+	Check(!Crater_Wanted(true, 6.0f, -1.0f, true), "none on a ceiling");
+	Check(!Crater_Wanted(true, 6.0f, 1.0f, false), "none in concrete or metal (a building's ramp or base)");
 
 	// Size follows the blast and stays bounded.
 	// Tank shells, rockets and barrels have a decal radius of 2 m (seen in the effects capture set): a crater of over 4 m

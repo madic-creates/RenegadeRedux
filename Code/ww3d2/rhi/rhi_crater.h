@@ -39,10 +39,12 @@ inline float Crater_Facing_Fade(float facing)
 	return Crater_Smoothstep(0.9f, 0.985f, facing);
 }
 
-// option: the switch; blast_radius: the explosion's decal radius (m); ground_up: z of the hit surface's normal.
-inline bool Crater_Wanted(bool option, float blast_radius, float ground_up)
+// option: the switch; blast_radius: the explosion's decal radius (m); ground_up: z of the hit surface's normal; soft:
+// the surface can be dug (earth, sand, gravel, snow; not concrete, metal or wood: a ramp or the base of a building keeps
+// its look).
+inline bool Crater_Wanted(bool option, float blast_radius, float ground_up, bool soft)
 {
-	return option && blast_radius >= CRATER_MIN_RADIUS && ground_up >= 0.6f;
+	return option && soft && blast_radius >= CRATER_MIN_RADIUS && ground_up >= 0.6f;
 }
 
 inline float Crater_Half_Size(float blast_radius)

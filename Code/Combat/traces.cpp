@@ -108,6 +108,24 @@ bool Craters_On( void )
 	return Env_Switch_On( env != nullptr && env[0] != 0 ? env : nullptr, Rhi_Get_Enhancement( RhiEnhancement::IMPACT_CRATERS ) );
 }
 
+// Ground a blast can dig a crater in. The level designers' "rock" is mostly the gravel and stony ground of the maps;
+// concrete, metal and wood are buildings, ramps and bridges.
+bool Soft_Ground( int surface )
+{
+	switch ( surface ) {
+		case SURFACE_TYPE_SAND:
+		case SURFACE_TYPE_DIRT:
+		case SURFACE_TYPE_MUD:
+		case SURFACE_TYPE_GRASS:
+		case SURFACE_TYPE_ROCK:
+		case SURFACE_TYPE_SNOW:
+		case SURFACE_TYPE_TIBERIUM_FIELD:
+			return true;
+		default:
+			return false;
+	}
+}
+
 // The level designers' "rock" is also the gravel of roads and yards, their "ice" also packed snow: where those are
 // flat, wheels leave faint tracks.
 bool Is_Gravel( int surface, const Vector3 & normal )
@@ -422,7 +440,7 @@ bool Traces::Scorch( const Matrix3D & tm, const char * decal, float radius )
 	}
 	// A heavy blast digs a shallow crater first (under the scorch marks; both multiply the picture). Round, turned at
 	// random: its outline gets its unevenness in trace.frag from the mark's random number.
-	if ( Crater_Wanted( Craters_On(), radius, sum.Z ) ) {
+	if ( Crater_Wanted( Craters_On(), radius, sum.Z, Soft_Ground( int( result.SurfaceType ) ) ) ) {
 		const float turn = FreeRandom.Get_Float( 0.0f, 6.2831853f );
 		Add_Square( RhiTraceKind::CRATER, RhiTraceGround::NEUTRAL, point, sum, side * cosf( turn ) + up * sinf( turn ), Crater_Half_Size( radius ) * FreeRandom.Get_Float( 0.9f, 1.1f ),
 			thickness + Crater_Half_Size( radius ) * CRATER_DEPTH, 1.0f, CRATER_LIFE, FreeRandom.Get_Int( 0, 2 ) == 1 );
