@@ -2,7 +2,9 @@
 
 // Whether a particle emitter's particles are a gas (smoke, dust, steam), from its name: only those become volumes
 // with volumetric smoke on (ParticleBufferClass::Is_Smoke_Emitter_Name, pointgr.cpp). Rocks, glass, wood chips and
-// leaves share the blend mode, so the name decides. Portable: the tests use it.
+// leaves share the blend mode, so the name decides. Not the explosions' dirt trails (e_exp_trail01, E_EXPTRAIL): the
+// clods come down and their dust lies on the ground, where a volume cut by the ground is a flat grey blob; as sprites
+// they are faint dust puffs. Portable: the tests use it.
 
 #include <cstring>
 
@@ -17,7 +19,8 @@ inline bool Smoke_Emitter_Name(const char *name)
 		lower[n] = char((name[n] >= 'A' && name[n] <= 'Z') ? name[n] - 'A' + 'a' : name[n]);
 	}
 	lower[n] = 0;
-	static const char *const excluded[] = { "rock", "wood", "glass", "foliage", "grass", "debris", "mud", "fire", "flame", "lava", "blob", "tire", "metal", "slag", "bullet", "gun" };
+	static const char *const excluded[] = { "rock", "wood", "glass", "foliage", "grass", "debris", "mud", "fire", "flame", "lava", "blob", "tire", "metal", "slag", "bullet", "gun",
+		"exp_trail", "exptrail" };
 	for (const char *word : excluded) {
 		if (strstr(lower, word) != nullptr) {
 			return false;

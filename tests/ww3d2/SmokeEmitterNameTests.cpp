@@ -34,6 +34,13 @@ int main()
 	Check(!Smoke_Emitter_Name("e_tk_roll_dirt"), "track dirt (no gas word)");
 	Check(!Smoke_Emitter_Name("e_trailfire_1"), "a fire trail is fire");
 
+	// The dust trails of the clods an explosion throws: they come down and lie on the ground, where a volume is a flat
+	// grey blob (M01 intro); as sprites they are faint dust puffs.
+	Check(!Smoke_Emitter_Name("e_exp_trail01"), "an explosion's dirt trail");
+	Check(!Smoke_Emitter_Name("E_EXP_TRAIL01"), "an explosion's dirt trail, upper case");
+	Check(!Smoke_Emitter_Name("E_EXPTRAIL"), "an explosion's dirt trail, other name");
+	Check(!Smoke_Emitter_Name("E_EXPTRAIL2"), "an explosion's second dirt trail");
+
 	if (Failures != 0) {
 		std::cerr << Failures << " failure(s)\n";
 		return 1;
