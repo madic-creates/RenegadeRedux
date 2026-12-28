@@ -51,6 +51,20 @@ int main()
 	}
 	Check(lowest >= -0.2f && highest <= 0.1f, "shallow: depth and rim within a fifth of the size");
 
+	// Only the ground the crater was made on: a ramp or the foot of a building that rises above the mark's plane keeps
+	// its look (a dark half-disc on the refinery's sloped base in the first captures), the bowl and dips below stay.
+	for (float half : {Crater_Half_Size(2.0f), CRATER_MAX_HALF}) {
+		Check(Crater_Plane_Fade(0.0f, half) == 1.0f, "full on the plane");
+		Check(Crater_Plane_Fade(-CRATER_DEPTH * half - 0.3f, half) == 1.0f, "full in a dip below the plane");
+		Check(Crater_Plane_Fade(CRATER_RIM_HEIGHT * half, half) == 1.0f, "full on the rim's height");
+		Check(Crater_Plane_Fade(0.45f, half) == 0.0f, "nothing 45 cm above the plane (a ramp, a step, a building base)");
+		Check(Crater_Plane_Fade(0.3f, half) < Crater_Plane_Fade(0.2f, half), "fades with the height");
+	}
+	// Facing: only what lies like the ground under it, a few degrees off at most for the full mark.
+	Check(Crater_Facing_Fade(0.99f) == 1.0f, "full on ground lying as the mark");
+	Check(Crater_Facing_Fade(std::cos(20.0f * 3.14159265f / 180.0f)) < 0.5f, "weak on a 20 degree tilt");
+	Check(Crater_Facing_Fade(std::cos(30.0f * 3.14159265f / 180.0f)) == 0.0f, "nothing on a 30 degree ramp");
+
 	if (Failures != 0) {
 		std::cerr << Failures << " failure(s)\n";
 		return 1;

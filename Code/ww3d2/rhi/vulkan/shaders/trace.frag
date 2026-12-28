@@ -135,8 +135,15 @@ void main()
 			n /= size;
 			float facing = dot(n, normal) * (dot(n, to_eye) < 0.0 ? -1.0 : 1.0);
 			// Craters only on what lies like the ground under them: not up the foot of a wall.
-			strength *= mix(kind == 16 ? smoothstep(0.8, 0.94, facing) : smoothstep(0.25, 0.6, facing), 1.0, smoothstep(40.0, 80.0, distance));
+			// (Crater_Facing_Fade in rhi_crater.h.)
+			strength *= mix(kind == 16 ? smoothstep(0.9, 0.985, facing) : smoothstep(0.25, 0.6, facing), 1.0, smoothstep(40.0, 80.0, distance));
 		}
+	}
+	if (kind == 16) {
+		// Only the ground it was made on: what rises above its plane (a ramp, a building base) keeps its look
+		// (Crater_Plane_Fade in rhi_crater.h).
+		float full = 0.055 * t.start.w + 0.04;
+		strength *= 1.0 - smoothstep(full, full + 0.12, up);
 	}
 	if (strength <= 0.003) {
 		discard;

@@ -101,8 +101,6 @@ bool Cast( const Vector3 & from, const Vector3 & to, CastResultStruct & result, 
 	return true;
 }
 
-// The level designers' "rock" is also the gravel of roads and yards, their "ice" also packed snow: where those are
-// flat, wheels leave faint tracks.
 // Lasting impact craters (rhi_crater.h): the option, or OPENW3D_IMPACT_CRATERS over it; read at each blast.
 bool Craters_On( void )
 {
@@ -110,6 +108,8 @@ bool Craters_On( void )
 	return Env_Switch_On( env != nullptr && env[0] != 0 ? env : nullptr, Rhi_Get_Enhancement( RhiEnhancement::IMPACT_CRATERS ) );
 }
 
+// The level designers' "rock" is also the gravel of roads and yards, their "ice" also packed snow: where those are
+// flat, wheels leave faint tracks.
 bool Is_Gravel( int surface, const Vector3 & normal )
 {
 	return ( surface == SURFACE_TYPE_ROCK || surface == SURFACE_TYPE_ICE ) && normal.Z > 0.93f;
@@ -423,7 +423,8 @@ bool Traces::Scorch( const Matrix3D & tm, const char * decal, float radius )
 	// A heavy blast digs a shallow crater first (under the scorch marks; both multiply the picture). Round, turned at
 	// random: its outline gets its unevenness in trace.frag from the mark's random number.
 	if ( Crater_Wanted( Craters_On(), radius, sum.Z ) ) {
-		Add_Square( RhiTraceKind::CRATER, RhiTraceGround::NEUTRAL, point, sum, side * cosf( radius ) + up * sinf( radius ), Crater_Half_Size( radius ) * FreeRandom.Get_Float( 0.9f, 1.1f ),
+		const float turn = FreeRandom.Get_Float( 0.0f, 6.2831853f );
+		Add_Square( RhiTraceKind::CRATER, RhiTraceGround::NEUTRAL, point, sum, side * cosf( turn ) + up * sinf( turn ), Crater_Half_Size( radius ) * FreeRandom.Get_Float( 0.9f, 1.1f ),
 			thickness + Crater_Half_Size( radius ) * CRATER_DEPTH, 1.0f, CRATER_LIFE, FreeRandom.Get_Int( 0, 2 ) == 1 );
 	}
 	// The ground: turned, stretched and mirrored at random, with a smaller second pattern and a burn off the middle.
