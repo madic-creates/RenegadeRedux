@@ -327,6 +327,7 @@ void Context::Destroy(void)
 		// Streamline must still go now: left to process exit, its DLL frees its samplers after the driver
 		// has torn down (AV in vkDestroySampler, exit code 3, sometimes a hang that holds the single instance).
 		for (Device *device : Devices) {
+			device->Log_Leaked_Resources();
 			device->Shutdown_Streamline_Leaked();
 		}
 		return;
@@ -665,6 +666,63 @@ void Device::Shutdown_Streamline_Leaked(void)
 		vkDeviceWaitIdle(Dev);
 	}
 	Dlss_Shutdown();	// idempotent; the VkDevice stays alive until process exit
+}
+
+void Device::Track_Texture(Texture *texture, bool alive)
+{
+	std::lock_guard<std::mutex> lock(LiveMutex);
+	if (alive) {
+		LiveTextures.insert(texture);
+	} else {
+		LiveTextures.erase(texture);
+	}
+}
+
+void Device::Track_Surface(Surface *surface, bool alive)
+{
+	std::lock_guard<std::mutex> lock(LiveMutex);
+	if (alive) {
+		LiveSurfaces.insert(surface);
+	} else {
+		LiveSurfaces.erase(surface);
+	}
+}
+
+void Device::Log_Leaked_Resources(void)
+{
+	std::lock_guard<std::mutex> lock(LiveMutex);
+	Log("Vulkan: leaked device holds %u reference(s): %u texture(s), %u surface(s) still alive\n", unsigned(Refs),
+		unsigned(LiveTextures.size()), unsigned(LiveSurfaces.size()));
+	unsigned listed = 0;
+	for (const Texture *texture : LiveTextures) {
+		if (++listed > 32) {
+			break;
+		}
+		// The device's own references: a texture still bound to a stage, or a tiberium field's soil (vk_grass.cpp).
+		std::string held;
+		for (unsigned stage = 0; stage < sizeof(Textures) / sizeof(Textures[0]); ++stage) {
+			if (Textures[stage] == static_cast<const RhiBaseTexture *>(texture)) {
+				held += ", bound to stage " + std::to_string(stage);
+			}
+		}
+		for (const TibSoil &soil : TibSoils) {
+			if (soil.Image == texture) {
+				held += ", a tiberium soil";
+				break;
+			}
+		}
+		Log("  texture '%s' %ux%u format %d usage 0x%x pool %d levels %u: %u reference(s)%s\n",
+			texture->Name.empty() ? "(unnamed)" : texture->Name.c_str(), texture->Width, texture->Height,
+			int(texture->Format), unsigned(texture->Usage), int(texture->Pool), texture->Levels, unsigned(texture->Ref_Count()),
+			held.c_str());
+	}
+	for (const Surface *surface : LiveSurfaces) {
+		if (++listed > 48) {
+			break;
+		}
+		Log("  surface %ux%u format %d usage 0x%x pool %d: %u reference(s)\n", surface->Desc.Width, surface->Desc.Height,
+			int(surface->Desc.Format), unsigned(surface->Desc.Usage), int(surface->Desc.Pool), unsigned(surface->Ref_Count()));
+	}
 }
 
 Device::~Device()

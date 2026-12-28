@@ -85,9 +85,11 @@ const float _INSTANT_BULLET_THRESHHOLD	= 400;  // If speed is >= _INSTANT_BULLET
 ** subdivided beams re-randomise their shape every pass). The glow and core use a smooth cross-section
 ** made here (a soft core and a long falloff), so they look the same with or without HD textures.
 */
+static TextureClass * BeamProfile = nullptr;	// made on first use, freed by BulletManager::Free_Beams
+
 static TextureClass * Beam_Profile_Texture(void)
 {
-	static TextureClass * profile = nullptr;
+	TextureClass *& profile = BeamProfile;
 	if (profile == nullptr) {
 		const int width = 64;
 		const int height = 8;
@@ -206,6 +208,8 @@ void	BeamEffectManagerClass::Shutdown( void )
 void	BulletManager::Free_Beams( void )
 {
 	_TheBeamEffectManager.Shutdown();
+	// Its texture holds the render device, which would otherwise outlive the shutdown (leaked device, exit code 3).
+	REF_PTR_RELEASE(BeamProfile);
 }
 
 void BeamEffectManagerClass::Create_Beam_Effect(const AmmoDefinitionClass * ammo_def,const Vector3 & p0,const Vector3 & p1)

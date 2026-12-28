@@ -37,6 +37,10 @@ namespace BlastEffects
 
 	// The level is unloaded: drop the lingering smoke columns.
 	void Reset(void);
+
+	// Program exit, before the renderer goes: drops the columns and the smoke prototype. Its texture holds the
+	// render device, which would otherwise outlive the shutdown (leaked device, exit code 3).
+	void Shutdown(void);
 }
 
 #endif

@@ -447,8 +447,10 @@ void Game_Shutdown(void)
 	PathMgrClass::Shutdown();
 	WWMath::Shutdown();
 	WWSaveLoad::Shutdown();
-	WW3D::Shutdown();
+	// Before WW3D: the physics resources hold textures (stealth effect, shadow blob), and every texture holds the
+	// render device; released after WW3D::Shutdown they would leave the device alive at exit (exit code 3).
 	WWPhys::Shutdown();
+	WW3D::Shutdown();
 
 //	WW3DAssetManager::Get_Instance()->Free_Assets();
 	Debug_Refs();

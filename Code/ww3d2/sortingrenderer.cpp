@@ -719,12 +719,23 @@ void SortingRendererClass::Deinit()
 	SortingNodeStruct *head = nullptr;
 
 	//
-	//	Flush the sorted list
+	//	Flush the sorted list. Nodes left on it or in the pool (inserted by a pass that was never flushed) still hold
+	//	their textures and buffers; release them, or the textures outlive the render device they hold (leaked device
+	//	at exit, exit code 3). Deinit runs before DX8Wrapper releases the device.
 	//
 	while ((head = sorted_list.Head ()) != nullptr) {
 		sorted_list.Remove_Head ();
+		Release_Refs (head);
 		delete head;
 	}
+	for (unsigned node_id = 0; node_id < overlapping_node_count; ++node_id) {
+		Release_Refs (overlapping_nodes[node_id]);
+		delete overlapping_nodes[node_id];
+		overlapping_nodes[node_id] = nullptr;
+	}
+	overlapping_node_count = 0;
+	overlapping_polygon_count = 0;
+	overlapping_vertex_count = 0;
 
 	//
 	//	Flush the clean list

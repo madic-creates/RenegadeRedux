@@ -232,6 +232,11 @@ void	CombatManager::Shutdown( void )
 	ScreenFadeManager::Shutdown();
 	HUDClass::Shutdown();
 
+	// Their cached models and emitters hold textures, and every texture holds the render device: freed here, or the
+	// device outlives the renderer's shutdown (leaked device, Streamline shut down late, exit code 3).
+	DebrisManager::Shutdown();
+	BlastEffects::Shutdown();
+
 	if ( GameScene != nullptr ) {
 		// Debug_Say(( "Releasing the PScene with %d Refs\n", GameScene->Num_Refs() ));
 		GameScene->Release_Ref();

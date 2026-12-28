@@ -259,6 +259,7 @@ Surface::Surface(Device *device, const D3DSURFACE_DESC &desc, bool gpu_only, boo
 {
 	if (!OwnedByDevice) {
 		Dev->AddRef();
+		Dev->Track_Surface(this, true);
 	}
 	if (GpuOnly) {
 		Create_Surface_Image(Dev, Gpu, Desc);
@@ -282,6 +283,7 @@ Surface::~Surface()
 	if (!Parent) {
 		Dev->Destroy_Image_Deferred(Gpu);
 		if (!OwnedByDevice) {
+			Dev->Track_Surface(this, false);
 			Dev->Release();
 		}
 	}
@@ -386,6 +388,7 @@ Texture::Texture(Device *device, UINT width, UINT height, UINT levels, DWORD usa
 	Dev(device)
 {
 	Dev->AddRef();
+	Dev->Track_Texture(this, true);
 	if (Levels == 0) {
 		Levels = 1;
 		for (UINT size = std::max(width, height); size > 1; size >>= 1) {
@@ -424,6 +427,7 @@ Texture::~Texture()
 	if (MaterialGpu.Image != VK_NULL_HANDLE) {
 		Dev->Destroy_Image_Deferred(MaterialGpu);
 	}
+	Dev->Track_Texture(this, false);
 	Dev->Release();
 }
 

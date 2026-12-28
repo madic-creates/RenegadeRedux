@@ -93,6 +93,7 @@ public:
 
 	ULONG AddRef(void) override;
 	ULONG Release(void) override;
+	ULONG Ref_Count(void) const { return Refs; }
 
 	HRESULT GetDesc(D3DSURFACE_DESC *desc) override { *desc = Desc; return D3D_OK; }
 	HRESULT LockRect(D3DLOCKED_RECT *locked, const RECT *rect, DWORD flags) override;
@@ -133,6 +134,7 @@ public:
 
 	ULONG AddRef(void) override { return ++Refs; }
 	ULONG Release(void) override;
+	ULONG Ref_Count(void) const { return Refs; }
 
 	D3DRESOURCETYPE GetType(void) override { return D3DRTYPE_TEXTURE; }
 	DWORD GetLevelCount(void) override { return Levels; }
@@ -288,6 +290,11 @@ public:
 	// Context::Destroy with this device leaked (still referenced at exit): waits for the GPU and shuts
 	// Streamline down while the VkDevice still exists, since ~Device never runs to do it.
 	void Shutdown_Streamline_Leaked(void);
+	// Textures and standalone surfaces that hold a reference to this device (not the back buffer and auto depth,
+	// which do not). Context::Destroy lists the ones still alive when the device leaks, so the holder can be found.
+	void Track_Texture(Texture *texture, bool alive);
+	void Track_Surface(Surface *surface, bool alive);
+	void Log_Leaked_Resources(void);
 
 	HRESULT TestCooperativeLevel(void) override { return DeviceLost ? D3DERR_DEVICELOST : D3D_OK; }
 	bool DeviceLost = false;		// for good: the driver was reset, or refused a frame (Check_Lost)
@@ -1659,6 +1666,9 @@ private:
 	std::vector<VkSemaphore> RenderDone;	// per swapchain image
 	Frame Frames[FRAME_COUNT];
 	std::mutex DeferredMutex;	// resources may be released on other threads
+	std::mutex LiveMutex;		// LiveTextures, LiveSurfaces: created and released on any thread
+	std::unordered_set<Texture *> LiveTextures;
+	std::unordered_set<Surface *> LiveSurfaces;
 	unsigned FrameIndex = 0;
 	uint64_t FrameNumber = 0;
 

@@ -52,6 +52,10 @@ namespace DebrisManager
 
 	// Removes every chunk (level unload).
 	void Reset(void);
+
+	// Program exit, before the renderer goes: removes the chunks and frees the cached retextured pieces. Their
+	// textures hold the render device, which would otherwise outlive the shutdown (leaked device, exit code 3).
+	void Shutdown(void);
 }
 
 #endif

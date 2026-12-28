@@ -82,7 +82,7 @@ namespace
 		float Born;
 		float Life;
 	};
-	Column Columns[SMOKE_COLUMNS_MAX] = {};	// never released at exit (as debris chunks)
+	Column Columns[SMOKE_COLUMNS_MAX] = {};	// released by Reset (level unload) and Shutdown
 
 	// OPENW3D_SMOKE_COLUMN=0: none (measuring and comparing).
 	bool Columns_Enabled(void)
@@ -92,12 +92,14 @@ namespace
 	}
 
 	// The stock smoke emitter whose texture, frame mode and smoke cell the column uses; null if none loads.
+	ParticleEmitterClass *SmokeProto = nullptr;	// kept until BlastEffects::Shutdown
+	bool SmokeProtoTried = false;
+
 	ParticleEmitterClass *Smoke_Prototype(void)
 	{
-		static ParticleEmitterClass *proto = nullptr;		// kept for the life of the program
-		static bool tried = false;
-		if (!tried) {
-			tried = true;
+		ParticleEmitterClass *&proto = SmokeProto;
+		if (!SmokeProtoTried) {
+			SmokeProtoTried = true;
 			for (const char *name : { "e_smk_black1", "e_19_smoke1", "e_smoke2" }) {
 				RenderObjClass *obj = WW3DAssetManager::Get_Instance()->Create_Render_Obj(name);
 				if (obj != nullptr && obj->Class_ID() == RenderObjClass::CLASSID_PARTICLEEMITTER) {
@@ -275,6 +277,16 @@ void BlastEffects::Reset(void)
 	for (Column &column : Columns) {
 		Remove_Column(column);
 	}
+}
+
+void BlastEffects::Shutdown(void)
+{
+	Reset();
+	if (SmokeProto != nullptr) {
+		SmokeProto->Release_Ref();
+		SmokeProto = nullptr;
+	}
+	SmokeProtoTried = true;	// no new prototype after the asset manager is gone
 }
 
 void BlastEffects::Submit(void)

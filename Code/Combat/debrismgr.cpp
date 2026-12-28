@@ -69,7 +69,7 @@ namespace
 		const float				Scale;				// drawn size; pieces at another scale than 1 are made once and cloned
 		const char * const	Texture;				// nullptr: the pieces' own; else every piece is made once with it and cloned
 		std::vector<char>		Missing;
-		std::vector<RenderObjClass *> Scaled;		// kept for the life of the program
+		std::vector<RenderObjClass *> Scaled;		// kept until DebrisManager::Shutdown
 
 		PieceListClass(bool vehicle_death, float scale, const char *texture) :
 			Set(Debris_Pieces(vehicle_death)), Scale(scale), Texture(texture), Missing(size_t(Set.Count), 0), Scaled(size_t(Set.Count), nullptr) {}
@@ -85,6 +85,13 @@ namespace
 			return vehicle_pieces;
 		}
 		return ground == DEBRIS_GROUND_DIRT ? dirt_pieces : ground == DEBRIS_GROUND_CONCRETE ? concrete_pieces : rock_pieces;
+	}
+
+	void Release_Scaled(PieceListClass &list)
+	{
+		for (RenderObjClass *&piece : list.Scaled) {
+			REF_PTR_RELEASE(piece);
+		}
 	}
 
 	/*
@@ -347,7 +354,7 @@ namespace
 		bool			Done;
 	};
 
-	std::vector<DebrisChunkClass *> Chunks;	// one reference each; never released at exit
+	std::vector<DebrisChunkClass *> Chunks;	// one reference each; released by Reset (level unload) and Shutdown
 
 	// Drops chunks that finished or that the scene let go of (level unload).
 	void Prune(void)
@@ -704,4 +711,13 @@ void DebrisManager::Reset(void)
 	Chunks.clear();
 	LastBurstVehicle = 0;
 	LastBurstTime = -100.0f;
+}
+
+void DebrisManager::Shutdown(void)
+{
+	Reset();
+	Release_Scaled(Piece_List(true));
+	Release_Scaled(Piece_List(false, DEBRIS_GROUND_ROCK));
+	Release_Scaled(Piece_List(false, DEBRIS_GROUND_DIRT));
+	Release_Scaled(Piece_List(false, DEBRIS_GROUND_CONCRETE));
 }
