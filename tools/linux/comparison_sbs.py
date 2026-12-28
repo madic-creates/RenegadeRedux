@@ -3,14 +3,14 @@
 Usage: python -I tools/linux/comparison_sbs.py <before_run_dir> <after_run_dir> <out_dir> <key/view[=name]> [...]
 Example: python -I tools/linux/comparison_sbs.py build/rrtest/showcase_orig build/rrtest/showcase_new docs/images/comparison field/field_obelisk effects/seq_005=effects_explosion
 
-Needs Pillow. Writes <out_dir>/<name>_before.jpg and <name>_after.jpg (name defaults to the view), scaled to 1720 px wide.
+Needs Pillow. Writes <out_dir>/<name>_before.jpg and <name>_after.jpg (name defaults to the view), scaled to 860 px wide.
 """
 import os
 import sys
 
 from PIL import Image
 
-WIDTH = 1720
+WIDTH = 860
 
 
 def main():
