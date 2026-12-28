@@ -86,11 +86,14 @@ constexpr bool Displace_Failed(bool wanted, bool tessellation_usable)
 }
 
 // Walkable rock stays where its collision is (td-d406e0): the share of the displacement by the world normal's up part
-// (z). Walls and overhangs get all of it, rock facing up flatter than about 37 degrees (z 0.8, floors and gentle slopes
-// players walk on) none, smoothstep from z 0.55 (about 57 degrees) on. ffp_disp.tese mirrors it.
+// (z). Walls and steep overhangs get all of it, rock facing up flatter than about 37 degrees (z 0.8, floors and gentle
+// slopes players walk on) none, smoothstep from z 0.55 (about 57 degrees) on. Rock facing down alike (td-175228): ceilings
+// and the undersides of ledges stay where their collision is over the space below; moved down, a C&C_Canyon overhang over
+// a brick wall grew thicker and its lip, where the face turns into the underside, stretched into a band of streaks.
+// ffp_disp.tese mirrors it.
 inline float Displace_Slope_Share(float up)
 {
-	float t = (up - 0.55f) / (0.8f - 0.55f);
+	float t = (std::fabs(up) - 0.55f) / (0.8f - 0.55f);
 	t = std::min(std::max(t, 0.0f), 1.0f);
 	return 1.0f - t * t * (3.0f - 2.0f * t);
 }

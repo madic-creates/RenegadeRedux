@@ -105,10 +105,15 @@ int main()
 		Check(!fan.Open(0) && !fan.Open(4), "cleared: nothing open");
 	}
 
-	// Walkable rock (floors, gentle slopes) stays where its collision is: full displacement on walls and overhangs, none
-	// facing up flatter than about 37 degrees (world normal z 0.8), smooth in between.
+	// Walkable rock (floors, gentle slopes) and the ceilings over it stay where their collision is: full displacement on
+	// walls and steep overhangs, none facing up or down flatter than about 37 degrees (world normal |z| 0.8), smooth in
+	// between. A ceiling moved down (td-175228, C&C_Canyon overhang over a brick wall): the overhang grew thicker and its
+	// lip, where the face meets the underside, stretched into a band of streaks.
 	Check(Near(Displace_Slope_Share(0.0f), 1.0f), "wall: full");
-	Check(Near(Displace_Slope_Share(-1.0f), 1.0f), "overhang: full");
+	Check(Near(Displace_Slope_Share(-0.5f), 1.0f), "steep overhang, 60 degrees: full");
+	Check(Near(Displace_Slope_Share(-1.0f), 0.0f), "ceiling: none");
+	Check(Near(Displace_Slope_Share(-0.85f), 0.0f), "underside of a ledge: none");
+	Check(Near(Displace_Slope_Share(-0.7f), Displace_Slope_Share(0.7f)), "facing down as facing up");
 	Check(Near(Displace_Slope_Share(1.0f), 0.0f), "floor: none");
 	Check(Near(Displace_Slope_Share(0.85f), 0.0f), "gentle slope: none");
 	Check(Near(Displace_Slope_Share(0.5f), 1.0f), "60 degree slope: full");

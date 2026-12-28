@@ -9,7 +9,7 @@
 // that are not displaced it pushes into them; at open edges (one rock triangle, w = 0 from vk_rocks.cpp) it does not move at
 // all, so rock stays on the water, ground or mesh it meets; nowhere further than the rock's roundness there allows
 // (Displace_Place_Reach), nor by more than a share of its distance from the camera (Displace_View_Reach). Fades out with
-// distance as Displace_Fade and on walkable rock as Displace_Slope_Share.
+// distance as Displace_Fade and on walkable rock and ceilings as Displace_Slope_Share.
 
 #include "ffp_common.glsl"
 
@@ -130,8 +130,8 @@ void main()
 		float segment = distance * PIXELS_PER_SEGMENT / max(proj[1][1] * 0.5 * float(stage_misc[1].w), 1.0);
 		float lod = clamp(log2(max(segment * ROCK_TEXELS / ROCK_TILE, 1.0)), 0.0, 10.0);
 		float height = Rock_Relief_Height(world, n, lod);
-		// Walkable rock stays where its collision is (vk_displace.h Displace_Slope_Share).
-		float slope = 1.0 - smoothstep(0.55, 0.8, n.z);
+		// Walkable rock and the ceilings over it stay where their collision is (vk_displace.h Displace_Slope_Share).
+		float slope = 1.0 - smoothstep(0.55, 0.8, abs(n.z));
 		rock_normal.w = height * reach * fade * slope;
 		position += n_view * rock_normal.w;
 	}
