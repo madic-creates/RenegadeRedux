@@ -53,6 +53,7 @@
 #include "vk_rt_targets.h"
 #include "vk_water_raster.h"
 #include "vk_terrain.h"
+#include "vk_skin.h"
 #include "../../hdtexture.h"
 #include "rt_debug_comp.h"
 #include "rt_lighting_comp.h"
@@ -273,7 +274,7 @@ struct RtMaterial
 	uint32_t texture;		// slot in rt_textures[] (0: white)
 	float alpha_ref;
 	uint32_t alpha_func;	// D3DCMP_*
-	uint32_t flags;			// RT_MATERIAL_*
+	uint32_t flags;			// RT_MATERIAL_* (bits 0-10); bits 16-23 the skin share (vk_skin.h Skin_Pack)
 	uint32_t reflect;		// RT_REFLECT_*
 	float diffuse[3];		// FFP material diffuse (RT_MATERIAL_GI)
 	float ambient[3];		// FFP ambient term: global ambient x material ambient (RT_MATERIAL_GI)
@@ -1168,6 +1169,7 @@ bool Device::Rt_Record_Draw(D3DPRIMITIVETYPE type, INT base_vertex, UINT min_ind
 		}
 	}
 	record.BumpScale = texture != nullptr ? texture->BumpScale : 1.0f;
+	record.Skin = texture != nullptr && Skin_Active(SkinOn, texture->Skin) ? texture->Skin : 0.0f;
 	// Material pass: shiny surfaces by texture name get glossy reflections.
 	if (record.Reflect == 0 && RtGlossy && texture != nullptr && texture->SurfaceClass != 0 && !alpha) {
 		record.Reflect = RT_REFLECT_GLOSSY;
@@ -2003,6 +2005,12 @@ void Device::SetTextureName(RhiBaseTexture *texture, const char *name)
 		// The sun highlight of the raster draws (ffp.frag MATERIALS, per pixel from the material map): kept whatever the
 		// option, the draw reads MaterialsOn. Glass keeps none (its look is the reflection's).
 		material_texture->Material = name != nullptr && name_class != RT_SURFACE_GLASS && HDTextures::Find_Material(name, nullptr, nullptr, nullptr);
+		// Skin shading (vk_skin.h): the share of skin in its map, whatever the option (the draws and RT instances read SkinOn).
+		material_texture->Skin = material_texture->Material ? HDTextures::Find_Skin(name) : 0.0f;
+		if (material_texture->Skin >= SKIN_MIN_SHARE && (++SkinTextures == 1 || SkinTextures % 20 == 0)) {
+			Log("Skin shading: %u textures named with skin in their material map (%s, share %.3f; option %s)%c", SkinTextures, name,
+				material_texture->Skin, SkinOn ? "on" : "off", 10);
+		}
 		if (material_texture->Material && (++MaterialTextures == 1 || MaterialTextures % 100 == 0)) {
 			Log("Materials: %u textures named with a generated material (sun highlight %s)%c", MaterialTextures, MaterialsOn ? "on" : "off", 10);
 		}
@@ -2374,6 +2382,7 @@ void Device::Rt_Write_Materials(std::vector<RtInstanceRecord> &records, std::vec
 		}
 		material.sun_ratio = record.SunRatio;
 		material.bump_scale = record.BumpScale;
+		material.flags |= Skin_Pack(record.Skin);		// (vk_skin.h, skin.glsl Skin_Unpack: bits 16-23)
 		memcpy(material.to_world, record.Transform.matrix, sizeof(material.to_world));
 		if (record.Gi) {
 			material.flags |= RT_MATERIAL_GI | record.GiFlags;

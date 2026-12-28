@@ -88,7 +88,7 @@ int main()
 				CHECK(envs.insert(info.env).second);
 			}
 		}
-		CHECK(with_env == 29);
+		CHECK(with_env == 30);
 	}
 
 	// New rows of the visual upgrade, appended in this order.
@@ -102,7 +102,8 @@ int main()
 	CHECK(int(RhiEnhancement::SMOOTH_CHARACTERS) == int(RhiEnhancement::TERRAIN_MAPPING) + 1);
 	CHECK(int(RhiEnhancement::CONTACT_SHADOWS) == int(RhiEnhancement::SMOOTH_CHARACTERS) + 1);
 	CHECK(int(RhiEnhancement::HD_MOVIES) == int(RhiEnhancement::CONTACT_SHADOWS) + 1);
-	CHECK(int(RhiEnhancement::HD_MOVIES) + 1 == int(RhiEnhancement::COUNT));
+	CHECK(int(RhiEnhancement::SKIN_SHADING) == int(RhiEnhancement::HD_MOVIES) + 1);
+	CHECK(int(RhiEnhancement::SKIN_SHADING) + 1 == int(RhiEnhancement::COUNT));
 	Check_Row(RhiEnhancement::FILMIC, "Filmic", "--filmic", true);
 	Check_Row(RhiEnhancement::CLOUDS, "Clouds", "--clouds", true);
 	Check_Row(RhiEnhancement::AERIAL_HAZE, "AerialHaze", "--aerial-haze", true);
@@ -156,6 +157,12 @@ int main()
 		std::strcmp(Rhi_Enhancement_Info(RhiEnhancement::HD_MOVIES).env, "OPENW3D_HD_MOVIES") == 0);
 	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::HD_MOVIES).needs_ray_query);
 	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::HD_MOVIES).restart);
+	// Skin shading (vk_skin.h): subsurface scattering on skin found by the generated material maps; raster and RT, on by default.
+	Check_Row(RhiEnhancement::SKIN_SHADING, "SkinShading", "--skin-shading", true);
+	CHECK(Rhi_Enhancement_Info(RhiEnhancement::SKIN_SHADING).env != nullptr &&
+		std::strcmp(Rhi_Enhancement_Info(RhiEnhancement::SKIN_SHADING).env, "OPENW3D_SKIN_SHADING") == 0);
+	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::SKIN_SHADING).needs_ray_query);
+	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::SKIN_SHADING).restart);
 
 	// Flag lookup.
 	CHECK(Rhi_Enhancement_By_Flag("--ssao") != nullptr && Rhi_Enhancement_By_Flag("--ssao")->which == RhiEnhancement::SCREEN_SPACE_AO);

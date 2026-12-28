@@ -17,6 +17,7 @@
 */
 
 #include "hdtexture.h"
+#include "hdmaterial_line.h"
 #include "wwdebug.h"
 
 #include <algorithm>
@@ -47,7 +48,7 @@ namespace
 	std::unordered_set<std::string> Index;		// lower case stems of the .dds files in Directory
 	std::atomic<unsigned> LoggedLoads{0};
 
-	struct Material { float Roughness, Metalness, Ao; };
+	struct Material { float Roughness, Metalness, Ao, Skin; };
 	std::once_flag MaterialsOnce;
 	std::unordered_map<std::string, Material> Materials;	// lower case stem -> materials.txt entry
 
@@ -242,7 +243,8 @@ bool HDTextures::Find(const char* texture_name, std::string* path)
 	return true;
 }
 
-// materials.txt: "stem<TAB>roughness<TAB>metalness<TAB>ao<TAB>category" (stems may contain spaces).
+// materials.txt: "stem<TAB>roughness<TAB>metalness<TAB>ao<TAB>category[<TAB>skin]" (stems may contain spaces;
+// hdmaterial_line.h: the skin share since HD version 12, 0 without it).
 static void Load_Materials()
 {
 	Read_Environment();
@@ -255,9 +257,9 @@ static void Load_Materials()
 		char* tab = strchr(line, '\t');
 		if (!tab || tab == line) continue;
 		*tab = 0;
-		float r, m, ao;
-		if (sscanf(tab + 1, "%f %f %f", &r, &m, &ao) != 3) continue;
-		Materials[Lower(line)] = { std::clamp(r, 0.0f, 1.0f), std::clamp(m, 0.0f, 1.0f), std::clamp(ao, 0.0f, 1.0f) };
+		HDMaterialLine entry;
+		if (!Parse_HD_Material_Line(tab + 1, entry)) continue;
+		Materials[Lower(line)] = { entry.Roughness, entry.Metalness, entry.Ao, entry.Skin };
 	}
 	fclose(f);
 	char text[512];
@@ -275,6 +277,14 @@ bool HDTextures::Find_Material(const char* texture_name, float* roughness, float
 	if (metalness) *metalness = it->second.Metalness;
 	if (ao) *ao = it->second.Ao;
 	return true;
+}
+
+float HDTextures::Find_Skin(const char* texture_name)
+{
+	if (!texture_name || !*texture_name) return 0.0f;
+	std::call_once(MaterialsOnce, Load_Materials);
+	const auto it = Materials.find(Stem_Of(texture_name));
+	return it == Materials.end() ? 0.0f : it->second.Skin;
 }
 
 std::string HDTextures::Detail_Tile_Path(const char* stem)

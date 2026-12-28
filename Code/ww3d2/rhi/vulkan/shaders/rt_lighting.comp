@@ -3,6 +3,7 @@
 #extension GL_GOOGLE_include_directive : require
 
 #include "rt_common.glsl"
+#include "skin.glsl"
 
 // Ray traced sun shadows and ambient occlusion (OPENW3D_RT_SHADOWS, OPENW3D_RT_AO). Writes a mask that
 // rt_denoise filters and rt_composite applies to the world image:
@@ -283,6 +284,10 @@ void main()
 			strength = min(2.0 * pc.sun.w, 1.0);
 		}
 		shadow = strength * share * blocked / float(SHADOW_SAMPLES);
+		// Skin (skin.glsl, vk_skin.h): light passes through thin parts and scatters past the shadow's edge, so less of it goes.
+		if (own_material >= 0) {
+			shadow = Skin_Rt_Shadow(shadow, Skin_Unpack(rt_materials[own_material].flags));
+		}
 	}
 
 	// Local light shadows: the level's point and spot lights (rt_lights), binned into a world grid.

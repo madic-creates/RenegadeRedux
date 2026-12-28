@@ -1701,8 +1701,8 @@ static const DialogResource dialog_IDD_CONFIG_ENHANCEMENTS = {
 // (setup option)" or when a change applies.
 // Rock displacement (row 88) with its height slider beside it (middle and right columns, like the sharpening sliders)
 // and its note under it (row 100): "Needs Bump maps" while Bump maps is off. Terrain mapping (row 112), Contact shadows
-// beside it (middle column).
-// Last row bottom 112 + 10 = 122, forced note 124..134, i.e. dialog y 59 + 134 = 193, far inside the 400x300 options
+// beside it (middle column), HD movies (right column). Skin shading (row 124).
+// Last row bottom 124 + 10 = 134, forced note 136..146, i.e. dialog y 59 + 146 = 205, far inside the 400x300 options
 // screen and the tab control (59..255).
 static const DialogResourceControl controls_IDD_CONFIG_VISUAL_UPGRADE[] = {
 	{ CONTROL_BUTTON,     4,   0,  84,  10, IDC_FILMIC_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Filmic look") },
@@ -1742,11 +1742,13 @@ static const DialogResourceControl controls_IDD_CONFIG_VISUAL_UPGRADE[] = {
 	{ CONTROL_BUTTON,    92, 112,  84,  10, IDC_CONTACT_SHADOWS_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Contact shadows") },
 	// HD movies (HdMovies, BinkMovie/hdmovie.h): the cutscenes the setup upscaled, when it made them.
 	{ CONTROL_BUTTON,   180, 112,  84,  10, IDC_HD_MOVIES_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("HD movies") },
-	{ CONTROL_STATIC,     0, 124, 265,  10, IDC_FORCED_NOTE, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("Greyed out: set by the command line or an environment variable.") },
+	// Skin shading (SkinShading, vk_skin.h): subsurface scattering on skin found by the generated material maps.
+	{ CONTROL_BUTTON,     4, 124,  84,  10, IDC_SKIN_SHADING_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Skin shading") },
+	{ CONTROL_STATIC,     0, 136, 265,  10, IDC_FORCED_NOTE, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("Greyed out: set by the command line or an environment variable.") },
 };
 static const DialogResource dialog_IDD_CONFIG_VISUAL_UPGRADE = {
 	(int)RenegadeDialogID::IDD_CONFIG_VISUAL_UPGRADE,
-	  0,   0, 265, 147,
+	  0,   0, 265, 159,
 	U_CHAR("Visual upgrade"),
 	controls_IDD_CONFIG_VISUAL_UPGRADE, ARRAYSIZE(controls_IDD_CONFIG_VISUAL_UPGRADE)
 };

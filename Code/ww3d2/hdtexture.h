@@ -61,7 +61,11 @@ namespace HDTextures
 	// false when there is no entry; values are 0..1 (roughness, metalness, ambient occlusion).
 	bool Find_Material(const char* texture_name, float* roughness, float* metalness, float* ao);
 
-	// The per-pixel material map of a texture (<dir>\materials\<stem>_mat.png: R roughness, G metalness, B AO). True
+	// Share of skin texels of a texture (materials.txt sixth column, the material map's alpha; HD version 12): 0 without an
+	// entry or the column (older sets, whose maps carry 255 in alpha everywhere).
+	float Find_Skin(const char* texture_name);
+
+	// The per-pixel material map of a texture (<dir>\materials\<stem>_mat.png: R roughness, G metalness, B AO, A skin). True
 	// when materials.txt has an entry for it; path receives where the PNG should be (it may still be missing).
 	bool Find_Material_Map(const char* texture_name, std::string* path);
 

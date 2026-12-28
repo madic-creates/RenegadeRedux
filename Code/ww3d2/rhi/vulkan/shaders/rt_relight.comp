@@ -3,6 +3,7 @@
 #extension GL_GOOGLE_include_directive : require
 
 #include "rt_common.glsl"
+#include "skin.glsl"
 
 // Ray traced lighting of the prelit level geometry (OPENW3D_RT_RELIGHT, --rt-relight). The level's
 // light is baked into its vertex colours: colour = texture x vertex colour. Here the light at each such
@@ -362,7 +363,7 @@ void main()
 			if (dot(hn, direction) > 0.0) {
 				hn = -hn;
 			}
-			float sun = pc.sun.w > 0.5 ? max(dot(hn, pc.sun.xyz), 0.0) : 0.0;
+			vec3 sun = pc.sun.w > 0.5 ? Skin_Sun_Rt(dot(hn, pc.sun.xyz), Skin_Unpack(h.flags)) : vec3(0.0);		// (skin: the scattered band)
 			radiance += albedo * (sky + rt_sun_color.rgb * sun);
 		}
 	}

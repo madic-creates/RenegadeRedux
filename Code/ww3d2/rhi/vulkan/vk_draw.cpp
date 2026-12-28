@@ -33,6 +33,7 @@
 #include "vk_device.h"
 #include "vk_pipeline_manifest.h"
 #include "vk_materials.h"
+#include "vk_skin.h"
 #include "vk_particle_light.h"
 #include "vk_tessellation.h"
 
@@ -118,7 +119,7 @@ struct DrawConstants
 
 	Vec4 fall[3];				// waterfalls (vk_water.cpp)
 
-	Vec4 material;				// generated material (ffp.frag MATERIALS): roughness scale, 0, strength (0 off), Fresnel weight
+	Vec4 material;				// generated material (ffp.frag MATERIALS): roughness scale, skin strength (0 off, vk_skin.h), strength (0 off), Fresnel weight
 	Vec4 material_sun;			// camera-space direction towards the sun, 0
 	Vec4 material_sun_color;	// rgb sun colour (SetSunColor), 0
 
@@ -1123,7 +1124,7 @@ VkPipeline Device::Get_Pipeline(D3DPRIMITIVETYPE type)
 		| (uint32_t(reactive) << vkrhi::FFP_REACTIVE_SHIFT) | (vertex_motion ? vkrhi::FFP_VERTEX_MOTION : 0)
 		| (PnDraw ? vkrhi::FFP_PN : 0) | (ParticleLitDraw ? vkrhi::FFP_PARTICLE_LIT : 0) | (RockDrawOn ? vkrhi::FFP_ROCK : 0)
 		| (lean ? vkrhi::FFP_LEAN : 0) | (ShadowMapsActive ? vkrhi::FFP_SHADOW_MAPS : 0)
-		| (MaterialsOn ? vkrhi::FFP_MATERIALS : 0) | (DetailOn ? vkrhi::FFP_DETAIL : 0) | (DisplaceDraw ? vkrhi::FFP_DISPLACE : 0);
+		| (MaterialsOn || SkinOn ? vkrhi::FFP_MATERIALS : 0) | (DetailOn ? vkrhi::FFP_DETAIL : 0) | (DisplaceDraw ? vkrhi::FFP_DISPLACE : 0);
 	const uint64_t key = vkrhi::Ffp_Pipeline_Key(desc);
 
 	auto found = Pipelines.find(key);
@@ -1493,8 +1494,10 @@ void Device::Prepare_Textures(void)
 	}
 	// Generated material map (vk_materials.h): opaque draws whose stage 0 picture has one; DrawIndexedPrimitive narrows it down.
 	DrawMaterialMap = nullptr;
-	if (MaterialsOn && RenderStates[D3DRS_ALPHABLENDENABLE] == 0 && Textures[0] != nullptr && Textures[0]->GetType() == D3DRTYPE_TEXTURE &&
-		StageStates[0][D3DTSS_COLOROP] != D3DTOP_DISABLE && static_cast<Texture *>(Textures[0])->Material) {
+	// Skin shading (vk_skin.h) reads the same map, for pictures with skin in it, whatever MaterialsOn.
+	if ((MaterialsOn || SkinOn) && RenderStates[D3DRS_ALPHABLENDENABLE] == 0 && Textures[0] != nullptr && Textures[0]->GetType() == D3DRTYPE_TEXTURE &&
+		StageStates[0][D3DTSS_COLOROP] != D3DTOP_DISABLE && static_cast<Texture *>(Textures[0])->Material &&
+		(MaterialsOn || vkrhi::Skin_Active(SkinOn, static_cast<Texture *>(Textures[0])->Skin))) {
 		DrawMaterialMap = static_cast<Texture *>(Textures[0])->Get_Material_Map();
 	}
 	// Close-range detail tile (vk_detail.h): draws whose stage 0 picture stands for ground, rock, sand, snow, ice or concrete;
@@ -2036,16 +2039,35 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 	// Generated materials (vk_materials.h): the sun's highlight on opaque world surfaces whose picture has a material. Not on
 	// blended draws (particles, decals, glass), the special materials, foliage, water, the sky, lamps and screens.
 	bool material_draw = false;
-	if (DrawMaterialMap != nullptr && SunValid && World_Redirect() && c.fall[0].x == 0.0f &&
+	if (DrawMaterialMap != nullptr && World_Redirect() && c.fall[0].x == 0.0f &&
 		particle_kind == 0 && !particle_raster_lit && !rock && Textures[0] != nullptr && Textures[0]->GetType() == D3DRTYPE_TEXTURE &&
 		c.stage_color[0].x > 1 && (StageStates[0][D3DTSS_TEXCOORDINDEX] >> 16) == 0) {
 		const Texture *t = static_cast<const Texture *>(Textures[0]);
-		if (Materials_Active(MaterialsOn, DrawMaterialMap != nullptr) && t->Tree <= 0 && !t->Water && !t->Fall && t->Sky == 0 && !t->Halo &&
-			!t->Glow && !t->SelfLit && !t->Crystal) {
-			float sun[3];
+		const bool surface_ok = t->Tree <= 0 && !t->Water && !t->Fall && t->Sky == 0 && !t->Halo && !t->Glow && !t->SelfLit && !t->Crystal;
+		float sun[3] = { 0.0f, 0.0f, 0.0f };
+		if (SunValid) {
 			for (int j = 0; j < 3; ++j) {		// world -> camera (D3D row vectors: rotation part of the view matrix)
 				sun[j] = SunDirection[0] * view.m[0][j] + SunDirection[1] * view.m[1][j] + SunDirection[2] * view.m[2][j];
 			}
+		}
+		// Skin shading (vk_skin.h, skin.glsl): the softened light on every light, the sun's scattered band where there is a
+		// sun (material_sun 0 without). material.y: the strength (0 off). OPENW3D_SKIN_STRENGTH overrides SKIN_STRENGTH.
+		if (surface_ok && Skin_Active(SkinOn, t->Skin)) {
+			static const float skin_strength = getenv("OPENW3D_SKIN_STRENGTH") ? float(atof(getenv("OPENW3D_SKIN_STRENGTH"))) : SKIN_STRENGTH;
+			static bool skin_logged = false;
+			if (!skin_logged) {
+				skin_logged = true;
+				Log("Skin shading: first draw with skin (%s, share %.3f), strength %.2f, sun %s%c", t->Name.c_str(), t->Skin, skin_strength,
+					SunValid ? "on" : "none", 10);
+			}
+			if (skin_strength > 0.0f) {
+				material_draw = true;
+				c.material.y = skin_strength;
+				c.material_sun = { sun[0], sun[1], sun[2], 0.0f };
+				c.material_sun_color = { SunValid ? SunColor[0] : 0.0f, SunValid ? SunColor[1] : 0.0f, SunValid ? SunColor[2] : 0.0f, 0.0f };
+			}
+		}
+		if (SunValid && Materials_Active(MaterialsOn, DrawMaterialMap != nullptr) && surface_ok) {
 			// Tuning overrides of the vk_materials.h constants: OPENW3D_MATERIALS_STRENGTH, OPENW3D_MATERIALS_ROUGHNESS (scale),
 			// OPENW3D_MATERIALS_FRESNEL (weight), OPENW3D_MATERIALS_ENV (sky reflection).
 			static const float strength = getenv("OPENW3D_MATERIALS_STRENGTH") ? float(atof(getenv("OPENW3D_MATERIALS_STRENGTH"))) : MATERIAL_STRENGTH;
@@ -2059,7 +2081,7 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 					strength, rough_scale, fresnel, env, 10);
 			}
 			material_draw = true;
-			c.material = { rough_scale, 0.0f, strength, fresnel };
+			c.material = { rough_scale, c.material.y, strength, fresnel };
 			c.material_sun = { sun[0], sun[1], sun[2], 0.0f };
 			c.material_sun_color = { SunColor[0], SunColor[1], SunColor[2], env };
 			c.particle_ambient = To_Vec4(D3DCOLOR(RtGlobalAmbient));		// (unused by material draws otherwise) the sky's light

@@ -7,12 +7,13 @@
 #include "ffp_common.glsl"
 #include "crystal.glsl"
 #include "cracks.glsl"
+#include "skin.glsl"
 
 layout(set = 0, binding = 1) uniform sampler2D tex0;
 layout(set = 0, binding = 2) uniform sampler2D tex1;
 layout(set = 0, binding = 3) uniform sampler2D normal_map;	// stage 0's generated normal map (stage_misc[0].z)
 layout(set = 0, binding = 4) uniform sampler2D particle_depth;	// soft particles: the world depth before blended draws
-layout(set = 0, binding = 7) uniform sampler2D material_map;	// stage 0's generated material map: R roughness, G metalness, B AO
+layout(set = 0, binding = 7) uniform sampler2D material_map;	// stage 0's generated material map: R roughness, G metalness, B AO, A skin
 layout(set = 0, binding = 8) uniform sampler2D detail_tile;	// close-range detail tile of stage 0's surface type (vk_detail.h)
 
 layout(location = 0) in vec4 in_diffuse;
@@ -926,6 +927,25 @@ void main()
 		color = vec4(color.rgb * rock.light, rock.alpha < 1.0 ? rock.alpha : color.a);
 	}
 #endif
+	if (MATERIALS && material.y > 0.0) {
+		// Skin shading (skin.glsl, vk_skin.h): where the material map's alpha says skin, the light the texel got is softened and
+		// reddened (any light: sun, lamps, the baked ambient), and with a sun (material_sun, 0 without) its light scatters past
+		// the edge of the sunlit side in the colour of skin. Before the specular add and the sun highlight: they stay sharp.
+		float skin = texture(material_map, albedo_uv).a * material.y;
+		vec3 sun_scatter = vec3(0.0);
+		if (dot(material_sun.xyz, material_sun.xyz) > 0.25) {
+			vec3 n = dot(bumped_normal, bumped_normal) > 0.5 ? bumped_normal :
+				dot(in_view_normal, in_view_normal) > 1e-8 ? normalize(in_view_normal) : normalize(material_face);
+			if (dot(n, -in_view_position) < 0.0) {
+				n = -n;
+			}
+			sun_scatter = material_sun_color.rgb * Skin_Sun_Scatter(dot(n, normalize(material_sun.xyz)));
+		}
+		vec3 shaded = Skin_Shade(color.rgb, albedo, skin, sun_scatter);
+		if (!any(isnan(shaded)) && !any(isinf(shaded))) {
+			color.rgb = shaded;
+		}
+	}
 	if (ps_flags.z != 0) {
 		color.rgb = clamp(color.rgb + in_specular.rgb, 0.0, 1.0);
 	}

@@ -108,6 +108,10 @@ int main()
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::SMOOTH_VEHICLES), true) == 0);
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::SMOOTH_CHARACTERS), true) == 0);
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::SMOOTH_CHARACTERS), false) == 0);
+	// Skin shading: the draws read the flag (pipelines are keyed by FFP_MATERIALS, which it also sets); the skin share of a
+	// texture is read when it is named, whatever the option: nothing else is made again.
+	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::SKIN_SHADING), true) == REBUILD_FLAGS);
+	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::SKIN_SHADING), false) == REBUILD_FLAGS);
 	// Rock displacement: displaced rock draws use their own pipelines (keyed by FFP_DISPLACE, made on first use); the
 	// draws read the flag again (REBUILD_FLAGS), nothing else is made again. The height is a uniform: no rebuild.
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::ROCK_DISPLACEMENT), true) == REBUILD_FLAGS);

@@ -265,6 +265,59 @@ class AnalyseTests(unittest.TestCase):
         self.assertEqual(stats["category"], "concrete")
         self.assertEqual(stats["metalness"], 0.0)
 
+    # Skin (alpha channel of the map, game option SkinShading): skin-coloured, coherent areas of character pictures.
+    def test_face_of_a_character_is_skin_and_its_uniform_is_not(self):
+        size = 128
+        face = np.asarray(self.picture((200, 140, 110), size)).copy()           # light skin
+        cloth = np.asarray(self.picture((80, 95, 60), size, seed=2))            # olive uniform
+        face[:, size // 2:] = cloth[:, size // 2:]
+        out, stats = self.hm.analyse(Image.fromarray(face, "RGBA"), "c_gdi_en_head")
+        skin = out[..., 3]
+        inner = slice(16, size - 16)
+        self.assertGreater(skin[inner, 16:size // 2 - 16].mean(), 0.9)
+        self.assertLess(skin[inner, size // 2 + 16:size - 16].mean(), 0.02)
+        self.assertGreater(stats["skin"], 0.35)
+        self.assertLess(stats["skin"], 0.6)
+
+    def test_dark_skin_is_skin(self):
+        out, stats = self.hm.analyse(self.picture((110, 70, 50), amp=3), "c_gunner")
+        self.assertGreater(stats["skin"], 0.9)
+
+    def test_leather_camouflage_and_visor_are_not_skin(self):
+        # dark brown leather (too dark), a speckled tan and brown camouflage (skin-coloured specks, no coherent area) and an
+        # orange visor (too saturated)
+        self.assertLess(self.hm.analyse(self.picture((45, 32, 16), amp=3), "c_havoc")[1]["skin"], 0.05)
+        size = 128
+        rng = np.random.default_rng(7)
+        specks = rng.random((size, size)) < 0.3
+        camo = np.where(specks[..., None], np.array([150, 100, 75]), np.array([85, 80, 55])).astype(np.float64)
+        rgba = np.dstack([camo, np.full((size, size), 255.0)]).astype(np.uint8)
+        self.assertLess(self.hm.analyse(Image.fromarray(rgba, "RGBA"), "c_gdi_mgo")[1]["skin"], 0.05)
+        self.assertLess(self.hm.analyse(self.picture((240, 120, 10), amp=3), "c_gdi_rkt")[1]["skin"], 0.05)
+
+    def test_only_character_pictures_have_skin(self):
+        # a sand or wood picture of skin colour is no skin: only the character and skin names get the channel
+        for stem in ("beach_sand", "l01_wood"):
+            out, stats = self.hm.analyse(self.picture((200, 140, 110)), stem)
+            self.assertEqual(stats["skin"], 0.0)
+            self.assertEqual(float(out[..., 3].max()), 0.0)
+        self.assertGreater(self.hm.analyse(self.picture((200, 140, 110)), "civ1_head")[1]["skin"], 0.9)
+
+
+class MaterialsIndexTests(unittest.TestCase):
+    """materials.txt: the skin share is a sixth column, after the category (older games read the first five)."""
+
+    @unittest.skipIf(np is None, "numpy and Pillow not installed")
+    def test_skin_column(self):
+        mh = load_make_hd()
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest = {"c_havoc": {"roughness": 0.7, "metalness": 0.0, "ao": 0.9, "category": "character", "skin": 0.1294},
+                        "old_entry": {"roughness": 0.9, "metalness": 0.0, "ao": 1.0, "category": "unknown"}}
+            mh.write_materials_index(tmp, manifest)
+            lines = dict(l.split("\t", 1) for l in (Path(tmp) / "materials.txt").read_text().splitlines()[1:])
+            self.assertEqual(lines["c_havoc"], "0.700\t0.000\t0.900\tcharacter\t0.129")
+            self.assertEqual(lines["old_entry"], "0.900\t0.000\t1.000\tunknown\t0.000")
+
 
 def load_make_hd():
     spec = importlib.util.spec_from_file_location("make_hd", ROOT / "setup" / "hd" / "make_hd.py")
@@ -313,8 +366,8 @@ class RemakeMaterialsTests(unittest.TestCase):
             self.assertNotEqual((hd / "materials" / "v_gdi_medtnk_mat.png").read_bytes(), b"PNG old")
             self.assertEqual((hd / "materials" / "gdi_trim_mat.png").read_bytes(), b"PNG old")
             lines = dict(l.split("\t", 1) for l in (hd / "materials" / "materials.txt").read_text().splitlines()[1:])
-            self.assertTrue(lines["v_gdi_medtnk"].endswith("\tpainted"))
-            self.assertTrue(lines["gdi_trim"].endswith("\tunknown"))      # the old entry, kept
+            self.assertTrue(lines["v_gdi_medtnk"].endswith("\tpainted\t0.000"))
+            self.assertTrue(lines["gdi_trim"].endswith("\tunknown\t0.000"))      # the old entry, kept
             self.assertFalse((hd / "_materials").exists())
 
     def test_repair_of_a_set_with_current_textures_makes_the_maps_and_stamps(self):

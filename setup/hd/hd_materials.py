@@ -9,13 +9,19 @@ No artist data exists for Renegade, so the maps are estimated:
               at most UNKNOWN_METAL_MAX, and only on clearly metal-looking pixels.
   ao        : cavity from a height field derived from luminance (the same idea as the engine's
               generated bump maps): pixels darker than their surroundings are treated as recessed.
+  skin      : faces, hands and other bare skin of character pictures (SKIN_CATEGORIES), for the game's skin shading
+              (SkinShading, subsurface scattering): skin-coloured pixels (red the largest, then green, then blue; a hue
+              of about 2 to 38 degrees, saturation 0.15 to 0.72, not dark), kept only inside coherent areas of them, so
+              brown camouflage specks, leather and single texels of hair drop out. 0 for every other picture.
 
 Called by make_hd.py: analyse() + write_png() per texture (the HD replacement at full resolution, or the
 original texture), materials.txt / materials.json written by make_hd.py.
 
 Output (Data/HD/materials/):
-  <stem>_mat.png   RGBA8, R = roughness, G = metalness, B = AO, A = 255; at most MAX_SIZE px
-  materials.txt    one tab-separated line per texture: stem, roughness, metalness, ao, category, the
+  <stem>_mat.png   RGBA8, R = roughness, G = metalness, B = AO, A = skin (0 none; until HD version 11 A was 255
+                   everywhere: the game reads A only from maps whose materials.txt line has the skin column); at most
+                   MAX_SIZE px
+  materials.txt    one tab-separated line per texture: stem, roughness, metalness, ao, category, skin, the
                    averages over its opaque pixels (what the engine's per-instance RT material uses)
   materials.json   the same plus source, size and pixel statistics
 
@@ -27,6 +33,9 @@ from PIL import Image
 MAX_SIZE = 256
 ANALYSIS_SIZE = 512          # textures are analysed at most this large (detail scale stays comparable)
 UNKNOWN_METAL_MAX = 0.25
+# Pictures that can show bare skin (the name rules' categories): characters (bodies, heads, first person hands) and the
+# 'skin' names (faces, heads, hands). Only these get the skin channel; sand, wood or rust of skin colour stay 0.
+SKIN_CATEGORIES = ('character', 'skin')
 
 UI_PREFIXES = ('hud_', 'hd_', 'if_', 'pog_', 'loadscreen', 'map_', 'mapicons', 'cursor', 'mul_',
                'i_', 'font', 'button', 'dialog', 'x00_', 'ren_', 'mp_', 'o_emoticons', 'gdilogo',
@@ -223,6 +232,27 @@ def load(path):
     return im.convert('RGBA')
 
 
+def _ramp(x, lo, hi):
+    """0 at lo, 1 at hi, linear between (hi may be below lo: then falling)."""
+    return np.clip((x - lo) / (hi - lo), 0.0, 1.0)
+
+
+def skin_mask(rgb):
+    """Skin weight 0..1 per pixel of an RGB array (0..1): skin-coloured pixels inside a coherent area of them."""
+    r, g, b = rgb[..., 0], rgb[..., 1], rgb[..., 2]
+    mx, mn = rgb.max(-1), rgb.min(-1)
+    c = mx - mn
+    sat = np.where(mx > 1e-3, c / np.maximum(mx, 1e-3), 0.0)
+    # hue in degrees where red is the largest (skin of every tone: red over green over blue)
+    hue = np.where((mx == r) & (c > 1e-4), 60.0 * (g - b) / np.maximum(c, 1e-4), -100.0)
+    tone = _ramp(hue, 2.0, 8.0) * _ramp(hue, 38.0, 30.0) * _ramp(sat, 0.15, 0.24) * _ramp(sat, 0.72, 0.62) * \
+        _ramp(mx, 0.20, 0.30)
+    # coherent areas only: the share of skin-coloured texels around a texel (about 1/64 of the picture) must be about
+    # half or more (camouflage specks, leather seams and stray hair texels are below)
+    near = blur(tone, max(2, max(tone.shape) // 64))
+    return (tone * _ramp(near, 0.45, 0.70)).astype(np.float32)
+
+
 def analyse(im, stem):
     w, h = im.size
     scale = min(1.0, ANALYSIS_SIZE / max(w, h))
@@ -303,6 +333,7 @@ def analyse(im, stem):
 
     rough = np.clip(rough, 0.0, 1.0)
     metal = np.clip(metal, 0.0, 1.0)
+    skin = skin_mask(rgb) if cat in SKIN_CATEGORIES else np.zeros_like(lum)
     mask = alpha > 0.5
     if mask.sum() < 16:
         mask = np.ones_like(mask)
@@ -311,10 +342,11 @@ def analyse(im, stem):
         'roughness': float(rough[mask].mean()),
         'metalness': float(metal[mask].mean()),
         'ao': float(ao[mask].mean()),
+        'skin': float(skin[mask].mean()),
         'busy': float(busy[mask].mean()),
         'opaque': float(mask.mean()),
     }
-    out = np.stack([rough, metal, ao, np.ones_like(rough)], -1)
+    out = np.stack([rough, metal, ao, skin], -1)
     return out, stats
 
 

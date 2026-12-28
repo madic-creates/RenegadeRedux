@@ -38,6 +38,9 @@ enum class RhiEnhancement {
 	// Cutscene movies the setup upscaled from the player's own Bink files (BinkMovie/hdmovie.h, setup/hd/make_movies.py);
 	// the movie player picks the file when a movie starts, nothing for the device. Does nothing without the files.
 	HD_MOVIES,
+	// Subsurface scattering on the bare skin of characters (vk_skin.h, skin.glsl): skin found by the alpha channel of the
+	// generated material maps (HD version 12); raster and RT. Without the maps nothing changes.
+	SKIN_SHADING,
 	COUNT
 };
 
@@ -81,6 +84,7 @@ inline constexpr RhiEnhancementInfo RhiEnhancementTable[] = {
 	{ RhiEnhancement::SMOOTH_CHARACTERS,   "SmoothCharacters",  "--smooth-characters",  "OPENW3D_SMOOTH_CHARACTERS", true, false, false },
 	{ RhiEnhancement::CONTACT_SHADOWS,     "ContactShadows",    "--contact-shadows",    "OPENW3D_CONTACT_SHADOWS", true,  false, false },
 	{ RhiEnhancement::HD_MOVIES,           "HdMovies",          "--hd-movies",          "OPENW3D_HD_MOVIES",       true,  false, false },
+	{ RhiEnhancement::SKIN_SHADING,        "SkinShading",       "--skin-shading",       "OPENW3D_SKIN_SHADING",    true,  false, false },
 };
 
 static_assert(sizeof(RhiEnhancementTable) / sizeof(RhiEnhancementTable[0]) == size_t(RhiEnhancement::COUNT),

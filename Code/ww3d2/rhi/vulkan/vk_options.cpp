@@ -327,6 +327,7 @@ void Device::Read_Surface_Flags(void)
 	if (const char *materials = getenv("OPENW3D_MATERIALS")) {
 		MaterialsOn = atoi(materials) != 0;
 	}
+	SkinOn = Enhancement_Wanted(RhiEnhancement::SKIN_SHADING);		// (vk_skin.h; reads the material maps whatever MaterialsOn)
 	// Water: the ray traced pass reads it again with its pipelines (Create_Water_Weather); the raster water (vk_water_raster.h)
 	// takes over where that is not running, with the same wave and clarity settings.
 	WaterWanted = Enhancement_Wanted(RhiEnhancement::WATER);

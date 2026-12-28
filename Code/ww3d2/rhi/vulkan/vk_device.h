@@ -155,6 +155,7 @@ public:
 	void Mark_Dirty(void) { Dirty = true; }
 	uint32_t SurfaceClass = 0;	// RT_SURFACE_* from the file name (SetTextureName): glossy reflections
 	bool Material = false;		// has a generated material (HDTextures::Find_Material, SetTextureName): ffp.frag's sun highlight
+	float Skin = 0.0f;			// share of skin texels in its material map (HDTextures::Find_Skin, SetTextureName; vk_skin.h)
 	int DetailTile = -1;		// close-range detail tile (vk_detail.h, SetTextureName from the name): -1 none
 	float DetailScale = 1.0f;	// factor on the detail strength (vk_detail.h Detail_Strength_Scale_For_Name)
 	float DetailSheen = 0.0f;	// additive sheen of dark polished floors (vk_detail.h Detail_Sheen_For_Name): 0 none
@@ -822,6 +823,7 @@ private:
 		uint32_t GiFlags = 0;		// RT_MATERIAL_*_VERTEX: material colours taken from the vertex colour
 		float BumpScale = 1.0f;
 		float SunRatio = 0.0f;		// sunlit dynamic draws: sun diffuse / the rest of the draw's light
+		float Skin = 0.0f;			// skin share of its picture (vk_skin.h; 0 with SkinShading off): RtMaterial.flags bits 16-23
 		float Diffuse[3] = {}, Ambient[3] = {};	// FFP material diffuse, ambient term (global ambient x material ambient)
 	};
 	struct RtFrameData
@@ -1036,6 +1038,8 @@ private:
 	bool GrassOn = false;
 	bool MaterialsOn = false;		// RhiEnhancement::MATERIALS / OPENW3D_MATERIALS: generated materials in shading (vk_materials.h)
 	unsigned MaterialTextures = 0;	// textures named so far that have a generated material (logged)
+	bool SkinOn = false;			// RhiEnhancement::SKIN_SHADING / OPENW3D_SKIN_SHADING: subsurface scattering on skin (vk_skin.h)
+	unsigned SkinTextures = 0;		// textures named so far whose material map has skin (logged)
 	bool DetailOn = false;			// RhiEnhancement::DETAIL_TEXTURES / OPENW3D_DETAIL_TEXTURES: close-range detail tiles (vk_detail.h)
 	unsigned DetailTextures = 0;	// textures named so far that get a detail tile (logged)
 	float GroundDetail = 0.0f;		// OPENW3D_GROUND_DETAIL: strength of the fine detail on soil and rock up close

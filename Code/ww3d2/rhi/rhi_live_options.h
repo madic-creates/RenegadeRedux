@@ -91,6 +91,9 @@ constexpr uint32_t Live_Enhancement_Rebuild(RhiEnhancement which)
 		// Generated models the asset manager loads (hdmesh.h): nothing for the renderer; applies from the next map.
 		case RhiEnhancement::SMOOTH_VEHICLES:    return 0;
 		case RhiEnhancement::SMOOTH_CHARACTERS:  return 0;		// the same for the c_* models
+		// The draws read SkinOn (pipelines are keyed by FFP_MATERIALS, which it sets too); a texture's skin share is read when
+		// it is named, whatever the option; the RT instances take it every frame.
+		case RhiEnhancement::SKIN_SHADING:       return REBUILD_FLAGS;
 		// Displaced rock draws pick their own pipelines (keyed by FFP_DISPLACE, made on first use, like Smooth
 		// silhouettes' PN pipelines); the draws read the flag again. The tessellation modules exist whenever the GPU has
 		// tessellation, so nothing else is made again.

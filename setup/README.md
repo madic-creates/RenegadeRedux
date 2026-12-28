@@ -57,6 +57,7 @@ The setup recognises an installation by its uninstall entry in Windows or when i
   be repaired: an update makes the set again.
 - **Version 10** changed only the material maps (`hd/hd_materials.py`): on vehicles, near-black grey texels (the tyres in the atlases, shadowed grime) get no metal and rubber roughness (0.9) instead of the glossy paint range, weapons keep their dark gunmetal; the humvee's grey tyre tread block and tyre ring are listed as rubber (`RUBBER_REGIONS`); the buggy, APC and car tyre treads (`*_trd`) are rubber, not tank tread metal; the terrazzo floor `cht_terraflr` is polished stone, not dirt. Version 9 textures stay current; their maps are made again (`MATERIALS_SAME_FROM` 10).
 - **Version 11** added only the character meshes (`c_*`, game option Smooth characters) to `--meshes`: textures and material maps of version 10 stay current, so an update of a complete version 10 set writes the new stamp and, when the option is ticked, makes the meshes again.
+- **Version 12** adds the skin channel to the material maps (`hd/hd_materials.py`, alpha: faces, hands and other bare skin of the character pictures, for the game option Skin shading) and the skin share as a sixth column of `materials.txt`. Version 9 textures stay current; their maps are made again (`MATERIALS_SAME_FROM` 12, CPU only, about half a minute).
 - The uninstaller removes the files on the lists and what the game writes (logs, thumbnails), and keeps the rest, unless the
   player chooses to delete everything. It does not follow links that lead out of the folder.
 

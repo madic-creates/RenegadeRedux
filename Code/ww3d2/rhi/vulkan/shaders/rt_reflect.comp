@@ -3,6 +3,7 @@
 #extension GL_GOOGLE_include_directive : require
 
 #include "rt_common.glsl"
+#include "skin.glsl"
 
 // Ray traced reflections (OPENW3D_RT_REFLECTIONS) of the surfaces the scene flags as reflective:
 //   water    large flat animated-UV planes: Fresnel blend towards the reflection (with a light ripple);
@@ -190,7 +191,7 @@ void main()
 		if (!have) {
 			int material_index = rt_material_index(rayQueryGetIntersectionInstanceCustomIndexEXT(ray, true));
 			vec3 albedo = vec3(0.5);
-			float light = 0.75;
+			vec3 light = vec3(0.75);
 			if (material_index >= 0) {
 				RtMaterial m = rt_materials[material_index];
 				uvec3 tri = rt_triangle(m, rayQueryGetIntersectionPrimitiveIndexEXT(ray, true));
@@ -203,14 +204,14 @@ void main()
 				bool dynamic_lit = (m.flags & RT_MATERIAL_DYNAMIC) != 0u;
 				if ((m.flags & RT_MATERIAL_COLOR) != 0u && !dynamic_lit) {
 					albedo *= rt_color(m, tri, w).rgb;	// prelit: the vertex colour is the baked lighting
-					light = 1.0;
+					light = vec3(1.0);
 				} else {
 					mat4x3 to_world = rayQueryGetIntersectionObjectToWorldEXT(ray, true);
 					vec3 n = normalize(transpose(inverse(mat3(to_world))) * rt_object_normal(m, tri));
 					if (dot(n, direction) > 0.0) {
 						n = -n;
 					}
-					light = pc.sun.w > 0.5 ? 0.45 + 0.6 * max(dot(n, pc.sun.xyz), 0.0) : 0.75;
+					light = pc.sun.w > 0.5 ? 0.45 + 0.6 * Skin_Sun_Rt(dot(n, pc.sun.xyz), Skin_Unpack(m.flags)) : vec3(0.75);		// (skin: the scattered band)
 				}
 			}
 			reflection = albedo * light;

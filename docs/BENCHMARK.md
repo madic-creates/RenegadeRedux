@@ -1228,6 +1228,19 @@ Generation (all 449 vehicle and prop files of `always.dat` / `Always2.dat`): lev
 - Captures (`capture-set td-9497d7_<old_l2|new_l2> --only geo_vehicles`, `capture td-9497d7_nod_<old_l2|new_l2>`): by eye identical, tyres round, hub decal intact, no cracks along the decal (`sidebyside/geo_veh_buggy_old_new_l2_zoom.png`, old left); diff at most 0.46 % of pixels over 8/255 (`geo_veh_buggy`, mean 0.13), the other views 0.25 % or less.
 - Copies: `~/renegade-captures/td-9497d7/` (`before/`, `after/`, `rendiff/`, `bench/`, `sidebyside/`, `bench_summary.md`, `run_all.sh`).
 
+## Skin shading (SkinShading) (2026-12-28)
+
+Subsurface scattering on character skin found by the material maps' alpha (`docs/RHI_DESIGN.md` "Skin shading"). Cross build of branch `td/td-eb358b` (exe `renegade_td-eb358b.exe`), version 12 material maps made from the installed set in a hardlinked variant (`OPENW3D_HD_TEXTURES_DIR`), player INI (RT on), `--skin-shading off|on`.
+
+| Scene | Views | Mean error / pixels > 8/255 | By eye |
+|---|---|---:|---|
+| 24 soldiers on C&C_Field (night: lamps, moonlight) | `close1`, `head`, `near2` (`OPENW3D_CAPTURE_SOLDIERS_AT="56 -36 128"`) | 0.13 / 0.7 % (`head`) | dark grey faces turn warm brown (`night_field_face_off_on.png`) |
+| 8 soldiers on C&C_Hourglass (day, sun), RT | `dayface`, `dayface3q`, `daybody` (soldiers at x -15, y -122 .. -108) | 1.4 / 0.4 % | grey-green stone-like faces become warm skin, red on the shaded cheek and jaw (`day_face_center_off_on.png`) |
+| same, `OPENW3D_RT=0` | the same | 1.5 / 0.2 % | the same change (`dayraster_face_center_off_on.png`) |
+| M01 intro cutscene (`OPENW3D_CAPTURE_CAMPAIGN=1`, frames 200 + 80 n) | 14 frames | up to 6.6 % (timing noise of the intro) | officer's face and raised arm warmer (`cutscene_m01_seq9_off_on.png`) |
+
+The day views' mean error over the whole frame is cloud animation noise; the pixels over 8/255 lie on the characters. **Cost:** 64 soldiers in view on C&C_Field (`crowd`, `rrtest.py bench --seconds 30`, twice each): 7.89 / 7.89 ms frame average, p99 9.40 / 9.40 ms, CPU in draws 1.36 / 1.35 ms (off / on): noise. Captures `~/renegade-captures/td-eb358b/`.
+
 ## Smooth characters (SmoothCharacters) (2026-12-28)
 
 The character models (`c_*`) through the smooth mesh generator with their own switch (`docs/RHI_DESIGN.md` "Smooth characters"). Cross build of branch `td/td-4d4931` (exe `renegade_td-4d4931.exe`), generated files in test HD folders (`OPENW3D_HD_TEXTURES_DIR`, links to the installed set plus a `meshes/` folder of level 1 or 2; the installed set untouched), `--smooth-vehicles off` in every run so only the characters change, RT on (the player's INI). Captures, side-by-sides, rendiff reports, bench summaries and scripts: `~/renegade-captures/td-4d4931/`.
