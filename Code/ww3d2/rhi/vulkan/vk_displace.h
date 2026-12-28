@@ -101,17 +101,33 @@ inline float Displace_Slope_Share(float up)
 // over and showed the sky through culled back faces. The radius at a place: its faces' edges over the spread of their
 // normals around the smooth one (a polygon round a circle of radius R has edges L = 2 R sin(a), a its faces' angle to the
 // vertex normal); coherence is the weighted mean cosine of that angle (|sum of unit normals| / sum of weights). A share of
-// it is the reach: gently curved cliffs keep the full height, boulders get a few centimetres. Subdividing a mesh halves
-// both edges and angles, so the reach stays.
+// it is the reach: gently curved cliffs keep the full height, boulders get a few centimetres. Subdividing a smooth mesh
+// halves both edges and angles, so the reach stays.
+// Hard edges keep a smaller share (td-2c8beb): faces at 45 degrees or more to the normal do not round a smooth surface but
+// make an edge, which stays one however finely the mesh is cut. By size alone the big M02 boulders (3.6-4.5 m faces, edges
+// of about 45 degrees, closed meshes without open edges) got half a metre: every corner pushed out along its bisector by a
+// different relief, so they swelled round and their faces tilted into smeared flaps. The share falls from 0.2 at 30
+// degrees (sin 0.5) to 0.04 from 45 degrees (sin 0.707) on, smoothstep: such boulders keep about 12 cm, mountain ridges
+// with 8-10 m faces at 40 degrees still half a metre and more.
 constexpr float DISPLACE_REACH_SHARE = 0.2f;
+constexpr float DISPLACE_REACH_SHARE_HARD = 0.04f;
+constexpr float DISPLACE_HARD_SPREAD_START = 0.5f;		// sin 30 degrees
+constexpr float DISPLACE_HARD_SPREAD_END = 0.7071f;		// sin 45 degrees
 constexpr float DISPLACE_REACH_MAX_METRES = 10.0f;
+
+inline float Displace_Reach_Share(float spread)
+{
+	float t = (spread - DISPLACE_HARD_SPREAD_START) / (DISPLACE_HARD_SPREAD_END - DISPLACE_HARD_SPREAD_START);
+	t = std::min(std::max(t, 0.0f), 1.0f);
+	return DISPLACE_REACH_SHARE + (DISPLACE_REACH_SHARE_HARD - DISPLACE_REACH_SHARE) * t * t * (3.0f - 2.0f * t);
+}
 
 inline float Displace_Place_Reach(float mean_edge_metres, float coherence)
 {
 	const float c = std::min(std::max(coherence, 0.0f), 1.0f);
 	const float spread = std::sqrt(1.0f - c * c);
 	const float radius = std::max(mean_edge_metres, 0.0f) / std::max(2.0f * spread, 1e-3f);
-	return std::min(DISPLACE_REACH_SHARE * radius, DISPLACE_REACH_MAX_METRES);
+	return std::min(Displace_Reach_Share(spread) * radius, DISPLACE_REACH_MAX_METRES);
 }
 
 // How far a place may move out by its distance from the camera, in metres (td-635f25). Displacement moves rock toward

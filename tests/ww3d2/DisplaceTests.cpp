@@ -123,11 +123,18 @@ int main()
 		const float gentle = Displace_Place_Reach(3.0f, std::cos(0.26f));		// cliff, faces 15 degrees apart from the normal
 		Check(gentle >= DISPLACE_HEIGHT_MAX_CM * 0.01f, "gently curved cliff, 3 m edges: the full height");
 		const float corner = Displace_Place_Reach(0.8f, 0.577f);					// box corner of a small boulder
-		Check(corner > 0.03f && corner <= 0.15f, "boulder corner, 80 cm edges: a few centimetres, at most 15");
+		Check(corner > 0.0f && corner <= 0.05f, "boulder corner, 80 cm edges: a few centimetres at most");
 		const float crease = Displace_Place_Reach(0.8f, 0.707f);					// 90 degree edge of that boulder
-		Check(crease > corner && crease <= 0.2f, "boulder edge: little, a bit more than its corner");
+		Check(crease > corner && crease <= 0.05f, "boulder edge: little, a bit more than its corner");
+		// Big hard-edged boulders (td-2c8beb, M02): 3.6-4.5 m faces meeting at about 45 degrees to the normal. Their size
+		// alone allowed half a metre, which swelled them round and pulled their faces into flaps; hard edges keep a smaller
+		// share of their radius.
+		Check(Displace_Place_Reach(3.6f, 0.732f) <= 0.15f, "big boulder, 43 degree edge: at most 15 cm");
+		Check(Displace_Place_Reach(4.46f, 0.678f) <= 0.15f, "big boulder, 47 degree corner: at most 15 cm");
+		Check(Displace_Place_Reach(10.0f, std::cos(0.70f)) >= 0.5f, "mountain ridge, 10 m faces at 40 degrees: half a metre or more");
+		Check(Displace_Place_Reach(8.0f, std::cos(0.52f)) >= DISPLACE_HEIGHT_MAX_CM * 0.01f, "craggy cliff, 8 m faces at 30 degrees: the full height");
 		// A smoothed mesh (edges halved, the faces' angle to the normal halved) is as round as before: about the same reach.
-		const float coarse = Displace_Place_Reach(2.0f, std::cos(0.6f)), fine = Displace_Place_Reach(1.0f, std::cos(0.3f));
+		const float coarse = Displace_Place_Reach(2.0f, std::cos(0.5f)), fine = Displace_Place_Reach(1.0f, std::cos(0.25f));
 		Check(std::fabs(coarse - fine) < 0.1f * coarse, "subdivided mesh: the same reach");
 		Check(Displace_Place_Reach(0.8f, 0.5f) < Displace_Place_Reach(0.8f, 0.8f), "sharper: less");
 		Check(Displace_Place_Reach(0.4f, 0.7f) < Displace_Place_Reach(0.8f, 0.7f), "smaller: less");

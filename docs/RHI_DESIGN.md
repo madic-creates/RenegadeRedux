@@ -2374,6 +2374,15 @@ The rules above were made and checked on M01 only. Checked on five other maps (m
 - M08 captures twice hung at shutdown after all pictures were written (td-cb83b5), not related to displacement as far as seen (the "off" run exited normally, two other "on" runs too).
 - Captures, rendiff reports, side-by-sides (off left, on right) and crops: `~/renegade-captures/td-b97ec7/` (`views/` has the views files, `scout/` the search montages, `*.sh` / `*.py` the run scripts).
 
+### Rock displacement: hard edges keep a smaller share of their radius (2026-12-28)
+
+Found by the other-maps check (td-b97ec7, M02 view `m02_v11_out`, bump maps on): the big snow boulders by the road swelled round and the near one pulled its left side into a flap with a smeared texture. A probe of the per-place values showed why: they are closed meshes without open edges, 3.6-4.5 m faces meeting at about 45 degrees to the vertex normal (coherence 0.68-0.73), so `Displace_Place_Reach` gave every corner a rounding radius of 2.6-3 m and 0.5-0.6 m of reach, nearly the full 70 cm. Each corner then moved along its bisector by a different relief, so the box inflated and its faces tilted into flaps.
+
+- **The share of the radius falls with the faces' angle to the normal** (`Displace_Reach_Share` in `vk_displace.h`): 0.2 up to 30 degrees (spread sin a 0.5), smoothstep down to 0.04 from 45 degrees (0.707) on. Faces at 45 degrees and more make an edge and not a rounded surface, and that edge stays however finely the mesh is cut, so the subdivision argument above only holds below that. Result: the M02 boulders keep about 12 cm, small hard boulders 2-3 cm (before: 3-10 cm). Mountain ridges with 8-10 m faces at 40 degrees still get half a metre and more, craggy cliffs at 30 degrees the full height. No shader change: the reach still comes in the rock normal's w.
+- Sharpness on the checked maps (all closed rock places in the views, binned by the faces' angle to the normal): most rock lies at 10-40 degrees; at 40-50 degrees M02 has 99 + 16 places, M08 245 + 49, Canyon 58 + 36, which now move less where their faces are short.
+- Checked (captures, rendiff and side-by-sides off/before/after in `~/renegade-captures/td-2c8beb/`): `m02_v11_out` and `_close` match the silhouette of displacement off again with the relief still on the faces (before vs after mean 10.4, 24.7 % pixels); Canyon and M08 cliff views are about as displaced as before (before vs after mean 0.9-1.9, off vs after 4-10); noise 0.
+- Remaining: a seam low on the near boulder where two of its meshes meet is there with displacement off too (original data).
+
 ## Geometry probe: displaced rock (experimental, OPENW3D_GEO_DISPLACE, off by default) (2026-12-27)
 
 Superseded by "Rock displacement (RockDisplacement)" above (the env variables below are gone).
