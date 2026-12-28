@@ -2320,6 +2320,16 @@ User report after the fix above (M01, main `7508c9b3`): small grey boulders turn
 - Checked (captures, rendiff and side-by-sides in `~/renegade-captures/td-0998e0/`): the canyon boulder looks like displacement off, cliffs in the canyon and at the M01 bridge are as displaced as before. Remaining artefact: where two rock meshes cut into each other and only one of them is round, they now move by different amounts and their cut line shifts (a hard-edged patch on the spawn rock in `spawn_w`).
 - Not checked: the user's exact ledge and ground-seam spots (no savegame of that run); folds there should be gone with the reach, unverified.
 
+### Rock displacement: rock layers blended over sand stay flat (2026-12-28)
+
+User report after the fix above (M01 intro cutscene, main `a0895162`, displacement on): rock ground swirled like marble, small boulders and grass seen through a semi-transparent ground layer, sky-coloured planes under a ledge; later also "overlapping textures on the rocks flicker in motion". Reproduced with the campaign intro (`OPENW3D_CAPTURE_CAMPAIGN=1`, `OPENW3D_CAPTURE_SEQUENCE="20 40 5"`: the camera's flight over the canyon rim, the user's frames are `seq_018` to `seq_039`). Cause: the canyon rim is sand with a rock picture blended over it by alpha. `Rock_Draw` takes such a layer as rock, so it was tessellated and lifted up to 70 cm while its sand base stayed flat: a translucent, swirled sheet floating over the boulders and vehicles. Its triangles also counted as rock for the open edges, so the real rock next to it was not pinned there.
+
+- **Only opaque rock feeds the open edges and the reach** (`Displace_Feeds` in `vk_displace.h`, `Rock_Normals` in `vk_rocks.cpp`): a blended rock layer adds to the smooth normals only (its shading lays the relief by them) and takes its movement from the opaque rock under it; the coherence for the reach is summed from opaque rock alone (`Cell::Solid`).
+- **A rock layer blended over a surface that has another base is not displaced at all** (`Displace_Layer`, `vk_draw.cpp`): left in place but tessellated it z-fought with its flat base (patches, flicker in motion). A layer over rock alone still moves with the rock.
+- The sky-coloured planes under the ledge (`seq_018`) are the same with displacement off: the cutscene camera looks under the map's edge there (original data).
+- Checked (captures, rendiff and side-by-sides in `~/renegade-captures/td-098764/`): intro frames before/after/off; the floating layer, the swirl and the see-through boulders are gone, the rock-over-sand layers look like displacement off; the td-0998e0 canyon views are unchanged (sky noise only).
+- Remaining: where a low rock wall stands right next to a parked vehicle (the tank at the canyon rim, `seq_034` to `seq_039`) the wall still bulges out over part of it, as displacement only moves outward. Not checked: flicker in motion elsewhere (a single capture per frame cannot show z-fighting that changes with the camera).
+
 ## Geometry probe: displaced rock (experimental, OPENW3D_GEO_DISPLACE, off by default) (2026-12-27)
 
 Superseded by "Rock displacement (RockDisplacement)" above (the env variables below are gone).

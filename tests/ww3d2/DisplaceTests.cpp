@@ -136,6 +136,30 @@ int main()
 		Check(Displace_Place_Reach(1e6f, 1.0f) <= DISPLACE_REACH_MAX_METRES, "bounded");
 	}
 
+	// Rock blended over another base (td-098764): a rock picture laid by alpha over sand. Its base does not move, so the
+	// layer must not either: only opaque rock feeds the open edges and the reach; blended rock only the smooth normals (its
+	// shading needs them) and takes its movement from the opaque rock under it (none over sand).
+	{
+		const DisplaceFeeds solid = Displace_Feeds(true, false), layer = Displace_Feeds(true, true), soil = Displace_Feeds(false, false);
+		Check(solid.Normals && solid.Reach, "opaque rock: normals and reach");
+		Check(layer.Normals && !layer.Reach, "rock blended over a base: normals only");
+		Check(!soil.Normals && !soil.Reach && !Displace_Feeds(false, true).Reach, "not rock: nothing");
+		// Opaque rock 0-1-2, a blended rock triangle 1-3-2 over the sand next to it: the shared edge stays open, the rock
+		// stays on the sand there.
+		DisplaceEdges edges;
+		const uint32_t tris[2][3] = { { 0, 1, 2 }, { 1, 3, 2 } };
+		for (int t = 0; t < 2; ++t) {
+			if (Displace_Feeds(true, t == 1).Reach) {
+				edges.Add_Triangle(tris[t][0], tris[t][1], tris[t][2]);
+			}
+		}
+		Check(edges.Open(1) && edges.Open(2), "rock next to a blended rock layer over sand: its edge stays pinned");
+		Check(!edges.Open(3), "a place only the blended layer uses: no rock triangle, does not move");
+		Check(Displace_Layer(false, false) && Displace_Layer(false, true), "opaque rock: displaced");
+		Check(Displace_Layer(true, false), "rock blended over rock alone: moves with it");
+		Check(!Displace_Layer(true, true), "rock blended over another base: drawn flat like its base");
+	}
+
 	if (Failures == 0) {
 		std::cout << "DisplaceTests: all passed\n";
 	}

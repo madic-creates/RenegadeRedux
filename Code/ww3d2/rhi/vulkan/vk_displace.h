@@ -114,6 +114,31 @@ inline float Displace_Place_Reach(float mean_edge_metres, float coherence)
 	return std::min(DISPLACE_REACH_SHARE * radius, DISPLACE_REACH_MAX_METRES);
 }
 
+// Which sums a rock draw feeds (vk_rocks.cpp Rock_Normals; td-098764). A rock picture blended by alpha over another base
+// (sand under rock in the M01 intro canyon) lies on triangles that are not displaced: fed into the open edges and the reach,
+// it closed the real rock's edge to the sand and was itself lifted up to 70 cm off its base, a translucent, swirled layer
+// floating over boulders and vehicles (user report M01, 2026-12-28). So only opaque rock feeds the edges and the reach;
+// blended rock feeds the smooth normals alone (its shading lays the relief by them) and moves by the opaque rock under it:
+// as that over rock, not at all over anything else (no rock triangle there, or an open edge).
+struct DisplaceFeeds
+{
+	bool Normals = false;		// the smooth normal at its places
+	bool Reach = false;			// open edges and how far its places may move
+};
+
+constexpr DisplaceFeeds Displace_Feeds(bool rock_picture, bool blended)
+{
+	return DisplaceFeeds{ rock_picture, rock_picture && !blended };
+}
+
+// Is a rock draw displaced (tessellated)? Not a layer blended over a surface that has another base (Rock_Draw's other_base):
+// that base is drawn flat, and the layer, even left in place (w 0), would z-fight with it on its tessellated triangles. A
+// layer over rock alone moves with the rock, or the rock would cover it.
+constexpr bool Displace_Layer(bool blended, bool other_base)
+{
+	return !blended || !other_base;
+}
+
 // Open edges of the rock (td-d406e0): places (welded vertex cells, vk_rocks.cpp) on an edge that only one rock triangle
 // uses. There rock meets something that is not displaced (water, ground, the open base of a boulder, a neighbour mesh
 // whose vertices do not meet it), so such places must not move: pushed out, the edge lifted off and opened gaps to the

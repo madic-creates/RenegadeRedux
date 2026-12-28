@@ -54,16 +54,18 @@ struct RockState
 	std::unordered_map<uint64_t, Layers> Shapes;
 	// The levels' meshes come without normals. Smooth ones, the sum of all rock triangles at a place whatever mesh they
 	// belong to, only decide from which sides the relief is laid on: it then runs on over edges and from mesh to mesh.
-	// Weight and Edges (rock displacement, vk_displace.h Displace_Place_Reach): the summed weights of the unit normals in
-	// Sum and the summed world lengths of the faces' edges at the place, over Corners of them.
-	struct Cell { float Sum[3]; float Weight; float Edges; uint32_t Corners; };
+	// Solid, Weight and Edges (rock displacement, vk_displace.h Displace_Place_Reach): of opaque rock only (Displace_Feeds),
+	// the sum of its weighted normals, the summed weights of those unit normals and the summed world lengths of the faces'
+	// edges at the place, over Corners of them.
+	struct Cell { float Sum[3]; float Solid[3]; float Weight; float Edges; uint32_t Corners; };
 	std::unordered_map<uint64_t, uint32_t> CellOf;		// place (cm)
 	std::vector<Cell> Cells;
 	uint32_t Version = 0;		// counts added triangle lists
 	struct Mesh { uint64_t Data = 0; uint32_t Version = 0; std::vector<uint32_t> Cell; std::vector<float> Normals; };
 	std::unordered_map<uint64_t, Mesh> Meshes;		// by buffer and vertex range
-	std::unordered_set<uint64_t> Added;				// index ranges already in the sums
-	DisplaceEdges Edges;							// rock displacement: which places lie on an open edge (vk_displace.h)
+	std::unordered_set<uint64_t> Added;				// index ranges already in the normals
+	std::unordered_set<uint64_t> AddedSolid;		// index ranges already in Solid, Weight, Edges and the open edges
+	DisplaceEdges Edges;							// rock displacement: which places lie on an open edge of opaque rock (vk_displace.h)
 };
 
 bool Rock_Kind(const std::string &name, RockKind &kind)
@@ -149,6 +151,7 @@ const float *Device::Rock_Normals(size_t vertex_begin, UINT num_vertices, UINT m
 		rocks.Cells.clear();
 		rocks.Meshes.clear();
 		rocks.Added.clear();
+		rocks.AddedSolid.clear();
 		rocks.Edges.Clear();
 	}
 	const D3DMATRIX &world = Transforms[D3DTS_WORLD];
@@ -170,13 +173,17 @@ const float *Device::Rock_Normals(size_t vertex_begin, UINT num_vertices, UINT m
 			}
 			const auto cell = rocks.CellOf.emplace(place, uint32_t(rocks.Cells.size()));
 			if (cell.second) {
-				rocks.Cells.push_back({ { 0.0f, 0.0f, 0.0f }, 0.0f, 0.0f, 0u });
+				rocks.Cells.push_back({ { 0.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 0.0f }, 0.0f, 0.0f, 0u });
 			}
 			mesh.Cell[v] = cell.first->second;
 		}
 	}
 	const uint64_t range = (key ^ (uint64_t(index_begin) * 0x9E3779B97F4A7C15ull)) + index_count + (Indices->Storage.Id << 40);
-	if (static_cast<Texture *>(Textures[0])->Rock.Rock && rocks.Added.insert(range).second) {
+	// Rock blended over a base feeds only the normals: its base may not be rock and does not move (Displace_Feeds).
+	const DisplaceFeeds feeds = Displace_Feeds(static_cast<Texture *>(Textures[0])->Rock.Rock, RenderStates[D3DRS_ALPHABLENDENABLE] != 0);
+	const bool add_normals = feeds.Normals && rocks.Added.insert(range).second;
+	const bool add_solid = feeds.Reach && rocks.AddedSolid.insert(range).second;
+	if (add_normals || add_solid) {
 		++rocks.Version;
 		const uint8_t *indices = Indices->Storage.Data.data() + index_begin, *vertices = Stream->Storage.Data.data() + vertex_begin;
 		for (UINT i = 0; i + 2 < index_count; i += 3) {
@@ -200,7 +207,9 @@ const float *Device::Rock_Normals(size_t vertex_begin, UINT num_vertices, UINT m
 			if (!good) {
 				continue;
 			}
-			rocks.Edges.Add_Triangle(mesh.Cell[corner[0]], mesh.Cell[corner[1]], mesh.Cell[corner[2]]);
+			if (add_solid) {
+				rocks.Edges.Add_Triangle(mesh.Cell[corner[0]], mesh.Cell[corner[1]], mesh.Cell[corner[2]]);
+			}
 			const float a[3] = { p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2] }, b[3] = { p[2][0] - p[0][0], p[2][1] - p[0][1], p[2][2] - p[0][2] };
 			const float n[3] = { a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0] };
 			const float length = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
@@ -223,8 +232,14 @@ const float *Device::Rock_Normals(size_t vertex_begin, UINT num_vertices, UINT m
 			}
 			for (int c = 0; c < 3; ++c) {
 				RockState::Cell &cell = rocks.Cells[mesh.Cell[corner[c]]];
-				for (int k = 0; k < 3; ++k) {
+				for (int k = 0; k < 3 && add_normals; ++k) {
 					cell.Sum[k] += w[k];
+				}
+				if (!add_solid) {
+					continue;
+				}
+				for (int k = 0; k < 3; ++k) {
+					cell.Solid[k] += w[k];
 				}
 				cell.Weight += w_length;
 				cell.Edges += edge[c] + edge[(c + 2) % 3];		// the corner's two edges
@@ -241,11 +256,13 @@ const float *Device::Rock_Normals(size_t vertex_begin, UINT num_vertices, UINT m
 			for (int k = 0; k < 3; ++k) {
 				mesh.Normals[size_t(v) * 4 + k] = (sum[0] * world.m[k][0] + sum[1] * world.m[k][1] + sum[2] * world.m[k][2]) * scale;
 			}
-			// w: how far the place may move out (rock displacement, metres): not at all on an open edge, where rock meets
-			// what is not displaced; elsewhere by how round the rock is there (vk_displace.h Displace_Place_Reach).
+			// w: how far the place may move out (rock displacement, metres): not at all on an open edge of opaque rock,
+			// where rock meets what is not displaced, nor where no opaque rock lies (a rock layer blended over sand);
+			// elsewhere by how round the rock is there (vk_displace.h Displace_Place_Reach).
 			const RockState::Cell &cell = rocks.Cells[mesh.Cell[v]];
+			const float solid = std::sqrt(cell.Solid[0] * cell.Solid[0] + cell.Solid[1] * cell.Solid[1] + cell.Solid[2] * cell.Solid[2]);
 			mesh.Normals[size_t(v) * 4 + 3] = rocks.Edges.Open(mesh.Cell[v]) || cell.Corners == 0 ? 0.0f :
-				Displace_Place_Reach(cell.Edges / float(cell.Corners), cell.Weight > 1e-12f ? length / cell.Weight : 0.0f);
+				Displace_Place_Reach(cell.Edges / float(cell.Corners), cell.Weight > 1e-12f ? solid / cell.Weight : 0.0f);
 		}
 	}
 	return mesh.Normals.data();

@@ -1665,8 +1665,10 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 	// Rock displacement: rock (and the soil blended over it, so it stays on it) tessellated and displaced; rock.glsl
 	// learns where (fall[1].w: the cut-off distance) and takes its parallax back there. Bump maps off or no tessellation:
 	// today's draw, no displaced pipeline bound.
+	// A rock layer blended over another base stays flat like that base (vk_displace.h Displace_Layer).
 	const bool displaced = rock && vkrhi::Displace_Effective(Displace.On, BumpStrength > 0.0f, DispControlShader != VK_NULL_HANDLE) &&
-		RenderStates[D3DRS_FILLMODE] == D3DFILL_SOLID;
+		RenderStates[D3DRS_FILLMODE] == D3DFILL_SOLID &&
+		vkrhi::Displace_Layer(RenderStates[D3DRS_ALPHABLENDENABLE] != 0, rock_data.Params[1][2] != 0.0f);
 	if (displaced) {
 		rock_data.Params[1][3] = Displace.FarMetres;
 	}
