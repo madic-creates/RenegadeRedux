@@ -745,14 +745,19 @@ def hierarchies(raw):
     return out
 
 
+HMODEL, HMODEL_HEADER = 0x300, 0x301
+
+
 def _hlod_hierarchy(raw):
-    """{upper HLOD name: upper hierarchy name} of the file's HLODs."""
+    """{upper model name: upper hierarchy name} of the file's HLODs and old HModel chunks (W3dHModelHeaderStruct:
+    version, name, hierarchy name; c_nod_sk_l0..l3 have only those)."""
     out = {}
     for n in parse(raw):
-        if n.typ == HLOD and n.sub:
-            h = next((k for k in n.kids if k.typ == HLOD_HEADER), None)
-            if h is not None and len(h.data) >= 40:
-                out[cstr(h.data[8:24]).upper()] = cstr(h.data[24:40]).upper()
+        if n.typ in (HLOD, HMODEL) and n.sub:
+            want, at = (HLOD_HEADER, 8) if n.typ == HLOD else (HMODEL_HEADER, 4)
+            h = next((k for k in n.kids if k.typ == want), None)
+            if h is not None and len(h.data) >= at + 32:
+                out[cstr(h.data[at:at + 16]).upper()] = cstr(h.data[at + 16:at + 32]).upper()
     return out
 
 
@@ -766,7 +771,7 @@ def process_w3d(raw, levels=1, crease_deg=35.0, max_tris=200000, split_collision
     added next to it and to every HLOD level that used it, on the same bone. Only for meshes an HLOD of the
     file refers to (otherwise the copy would never be instantiated).
 
-    Skins use the hierarchy of the HLOD named like their container (or the hierarchy of that name), from this
+    Skins use the hierarchy of the HLOD or HModel named like their container (or the hierarchy of that name), from this
     file or from extra_hierarchies ({upper name: bones} of other files, see hierarchies()); skins=False skips
     them; skip_blended leaves meshes the engine sorts as they are unless their blended part is small
     (blended_share)."""

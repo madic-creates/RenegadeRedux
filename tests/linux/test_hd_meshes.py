@@ -527,6 +527,23 @@ class SubdivProbeTests(unittest.TestCase):
             by_spot.setdefault(k, set()).add(i)
         self.assertTrue(all(len(v) == 1 for v in by_spot.values()), by_spot)
 
+    def test_skin_finds_hierarchy_through_old_hmodel_chunk(self):
+        # c_nod_sk_l0..l3 have no HLOD; an old HModel chunk (0x300, header 0x301: version, name, hierarchy name,
+        # connection count) names the model's hierarchy, which lives in a file of its own.
+        raw, world, _ = self.skin_file(with_hierarchy=False)
+        skel = hierarchy("SKEL", [("ROOTTRANSFORM", -1, [0, 0, 0], [0, 0, 0, 1]), ("B1", 0, [0, 0, 0], [0, 0, 0, 1]),
+                                  ("B2", 1, [0, 0, 0], [0, 0, 0, 1])])
+        bones = self.sp.hierarchies(skel)
+        hdr = struct.pack('<I16s16sH', 0x40001, b'BOX', b'SKEL', 1)
+        hmodel = chunk(0x300, chunk(0x301, hdr) + chunk(0x304, struct.pack('<H', 0) + b'BOX.SKIN'.ljust(32, b'\0')),
+                       True)
+        out, info = self.sp.process_w3d(raw + hmodel, levels=1, crease_deg=80, extra_hierarchies=bones)
+        self.assertIsNone(info["SKIN"]["skipped"])
+        self.assertEqual(self.sp._hlod_hierarchy(raw + hmodel), {"BOX": "SKEL"})
+        # Without the HModel chunk the skin is still left as it is.
+        self.assertEqual(self.sp.process_w3d(raw, levels=1, crease_deg=80, extra_hierarchies=bones)[1]["SKIN"]
+                         ["skipped"], "skin: hierarchy not found")
+
     def test_skins_off_leaves_skins_unchanged(self):
         # --no-skins (Task 2's skins=False): skins keep their bytes and are reported "skin"; rigid meshes still change.
         raw, _, _ = self.skin_file()
