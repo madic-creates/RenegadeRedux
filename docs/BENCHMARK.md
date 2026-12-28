@@ -1816,3 +1816,7 @@ Do static BLASes churn when the player looks around at high frame rates? Cross b
 - **Memory:** keeping the off-screen geometry costs 0.4 MB of BLAS here (1.1 -> 1.5 MB resident); the 15 s window drops to 2.5 s while a device-local heap runs at 90 % of its VMA budget (did not happen: 1558 of 14620 MB).
 - Close rule of the issue (< 1 rebuild of the same BLAS per minute uncapped): met with the new window, 0 rebuilds.
 - Not measured: a real 144/240 Hz setup (uncapped here is 94 fps), other maps, a memory pressure case. Runs in `build/rrtest/td-7ebbe1_{old,new}_{unc,60}/` of the main checkout.
+
+## Ambient life (AmbientLife) (2026-12-28)
+
+C&C_Islands, 30 s `--capture-play`, 3440x1440 output, same build with `OPENW3D_AMBIENT_LIFE=0` and `1` (`OPENW3D_AMBIENT_FLOCK_DELAY=1`), two runs each: off 8.34 / 8.34 ms average (p99 8.7 / 9.7), on 8.32 / 8.32 ms (p99 8.6 / 8.7). Within noise: a few hundred particles at most (90 per moving vehicle, 180 leaves or 40 dust wisps, a flock, short spark bursts) drawn as ordinary sprites. Summaries in `~/renegade-captures/td-ab5121/bench/`.
