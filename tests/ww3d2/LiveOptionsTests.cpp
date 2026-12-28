@@ -140,6 +140,8 @@ int main()
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::IMPACT_CRATERS), true) == 0);
 	// Ambient life: the game reads the switch every frame; nothing for the device.
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::AMBIENT_LIFE), true) == 0);
+	// Metal glint: the trace pass reads the switch every frame; nothing rebuilt.
+	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::METAL_GLINT), true) == 0);
 	{
 		RhiOptionState high = a;
 		high.rock_displacement_height = 100;

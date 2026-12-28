@@ -88,7 +88,7 @@ int main()
 				CHECK(envs.insert(info.env).second);
 			}
 		}
-		CHECK(with_env == 35);
+		CHECK(with_env == 36);
 	}
 
 	// New rows of the visual upgrade, appended in this order.
@@ -108,7 +108,8 @@ int main()
 	CHECK(int(RhiEnhancement::SMOOTH_BUILDINGS) == int(RhiEnhancement::IMPACT_CRATERS) + 1);
 	CHECK(int(RhiEnhancement::HD_HUD) == int(RhiEnhancement::SMOOTH_BUILDINGS) + 1);
 	CHECK(int(RhiEnhancement::AMBIENT_LIFE) == int(RhiEnhancement::HD_HUD) + 1);
-	CHECK(int(RhiEnhancement::AMBIENT_LIFE) + 1 == int(RhiEnhancement::COUNT));
+	CHECK(int(RhiEnhancement::METAL_GLINT) == int(RhiEnhancement::AMBIENT_LIFE) + 1);
+	CHECK(int(RhiEnhancement::METAL_GLINT) + 1 == int(RhiEnhancement::COUNT));
 	Check_Row(RhiEnhancement::FILMIC, "Filmic", "--filmic", true);
 	Check_Row(RhiEnhancement::CLOUDS, "Clouds", "--clouds", true);
 	Check_Row(RhiEnhancement::AERIAL_HAZE, "AerialHaze", "--aerial-haze", true);
@@ -198,6 +199,12 @@ int main()
 		std::strcmp(Rhi_Enhancement_Info(RhiEnhancement::AMBIENT_LIFE).env, "OPENW3D_AMBIENT_LIFE") == 0);
 	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::AMBIENT_LIFE).needs_ray_query);
 	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::AMBIENT_LIFE).restart);
+	// Metal glint (rhi_metal_glint.h, 2026-12-28): on by default, the trace pass reads it every frame.
+	Check_Row(RhiEnhancement::METAL_GLINT, "MetalGlint", "--metal-glint", true);
+	CHECK(Rhi_Enhancement_Info(RhiEnhancement::METAL_GLINT).env != nullptr &&
+		std::strcmp(Rhi_Enhancement_Info(RhiEnhancement::METAL_GLINT).env, "OPENW3D_METAL_GLINT") == 0);
+	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::METAL_GLINT).needs_ray_query);
+	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::METAL_GLINT).restart);
 
 	// Flag lookup.
 	CHECK(Rhi_Enhancement_By_Flag("--ssao") != nullptr && Rhi_Enhancement_By_Flag("--ssao")->which == RhiEnhancement::SCREEN_SPACE_AO);

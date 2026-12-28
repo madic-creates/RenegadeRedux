@@ -1702,7 +1702,7 @@ static const DialogResource dialog_IDD_CONFIG_ENHANCEMENTS = {
 // Rock displacement (row 100) with its height slider beside it (middle and right columns, like the sharpening sliders)
 // and its note under it (row 112): "Needs Bump maps" while Bump maps is off. Terrain mapping (row 124), Contact shadows
 // beside it (middle column), HD movies (right column). Skin shading (row 136), Impact craters beside it (middle column),
-// Vehicle headlights (right column). HD HUD (row 148), Ambient life beside it (middle column).
+// Vehicle headlights (right column). HD HUD (row 148), Ambient life beside it (middle column), Metal glint (right column).
 // Last row bottom 148 + 10 = 158, forced note 160..170, i.e. dialog y 59 + 170 = 229, inside the 400x300 options
 // screen and the tab control (59..255).
 static const DialogResourceControl controls_IDD_CONFIG_VISUAL_UPGRADE[] = {
@@ -1756,6 +1756,8 @@ static const DialogResourceControl controls_IDD_CONFIG_VISUAL_UPGRADE[] = {
 	{ CONTROL_BUTTON,     4, 148,  84,  10, IDC_HD_HUD_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("HD HUD") },
 	// Ambient life (AmbientLife, rhi_ambient_life.h): dust behind vehicles, sparks on metal, leaves in the wind, birds.
 	{ CONTROL_BUTTON,    92, 148,  84,  10, IDC_AMBIENT_LIFE_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Ambient life") },
+	// Metal glint (MetalGlint, rhi_metal_glint.h): bare metal at fresh bullet holes catches the light; traces, so with Bump maps on.
+	{ CONTROL_BUTTON,   180, 148,  84,  10, IDC_METAL_GLINT_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Metal glint") },
 	{ CONTROL_STATIC,     0, 160, 265,  10, IDC_FORCED_NOTE, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("Greyed out: set by the command line or an environment variable.") },
 };
 static const DialogResource dialog_IDD_CONFIG_VISUAL_UPGRADE = {

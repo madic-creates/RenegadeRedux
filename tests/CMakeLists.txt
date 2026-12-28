@@ -360,6 +360,11 @@ w3d_add_test(ww3d2_impact_crater_tests
     SOURCES ww3d2/ImpactCraterTests.cpp)
 target_include_directories(ww3d2_impact_crater_tests PRIVATE "${code_dir}/ww3d2/rhi")
 
+# Glinting bare metal at fresh bullet holes: where, how long, how strong, the option row (portable, header only).
+w3d_add_test(ww3d2_metal_glint_tests
+    SOURCES ww3d2/MetalGlintTests.cpp)
+target_include_directories(ww3d2_metal_glint_tests PRIVATE "${code_dir}/ww3d2/rhi")
+
 # Ambient life: dust per ground and speed, sparks on metal, wind drift, birds (portable, header only).
 w3d_add_test(ww3d2_ambient_life_tests
     SOURCES ww3d2/AmbientLifeTests.cpp)

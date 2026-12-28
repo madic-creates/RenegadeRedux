@@ -149,6 +149,7 @@ cRegistryInt cUserOptions::ImpactCraters(						APPLICATION_SUB_KEY_NAME_OPTIONS,
 cRegistryInt cUserOptions::SmoothBuildings(						APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(SMOOTH_BUILDINGS));
 cRegistryInt cUserOptions::HdHud(									APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(HD_HUD));
 cRegistryInt cUserOptions::AmbientLife(							APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(AMBIENT_LIFE));
+cRegistryInt cUserOptions::MetalGlint(							APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(METAL_GLINT));
 cRegistryInt cUserOptions::RockDisplacementHeight(				APPLICATION_SUB_KEY_NAME_OPTIONS,	"RockDisplacementHeight",			DEFAULT_ROCK_DISPLACEMENT_HEIGHT);
 cRegistryInt cUserOptions::SharpenStrength(						APPLICATION_SUB_KEY_NAME_OPTIONS,	"SharpenStrength",					DEFAULT_SHARPEN_STRENGTH);
 cRegistryInt cUserOptions::ClarityStrength(						APPLICATION_SUB_KEY_NAME_OPTIONS,	"ClarityStrength",					DEFAULT_CLARITY_STRENGTH);
@@ -185,7 +186,7 @@ cRegistryInt &cUserOptions::Enhancement_Option(RhiEnhancement which)
 		&Filmic, &Clouds, &AerialHaze, &ShadowMaps, &ScreenSpaceAO, &Materials, &DetailTextures, &Lens,
 		&Sharpen, &GroundClutter, &SmoothVehicles, &RockDisplacement, &SharpHudText, &TerrainMapping, &SmoothCharacters,
 		&ContactShadows, &HdMovies, &SkinShading, &Headlights, &ImpactCraters,
-		&SmoothBuildings, &HdHud, &AmbientLife,
+		&SmoothBuildings, &HdHud, &AmbientLife, &MetalGlint,
 	};
 	static_assert(sizeof(options) / sizeof(options[0]) == size_t(RhiEnhancement::COUNT), "one option per enhancement");
 	return *options[int(which)];
@@ -759,7 +760,7 @@ void cUserOptions::Print_Command_Line_Help(bool error)
 	fprintf(file, "    [--bump-maps|--smooth-silhouettes|--soft-particles|--volumetric-fog on|off]\n");
 	fprintf(file, "    [--dynamic-lights|--emissive-lights|--water|--hdr|--lit-decals on|off]\n");
 	fprintf(file, "    [--motion-blur|--depth-of-field|--volumetric-smoke|--grass on|off]\n");
-	fprintf(file, "    [--filmic|--clouds|--aerial-haze|--shadow-maps|--ssao|--contact-shadows|--headlights|--materials|--detail-textures|--lens|--impact-craters|--ambient-life on|off]\n");
+	fprintf(file, "    [--filmic|--clouds|--aerial-haze|--shadow-maps|--ssao|--contact-shadows|--headlights|--materials|--detail-textures|--lens|--impact-craters|--ambient-life|--metal-glint on|off]\n");
 	fprintf(file, "    [--visual-defaults (code defaults instead of the saved video options)]\n");
 	fprintf(file, "    [--draw-distance PERCENT (100..300)] [--max-lod on|off] [--reflex off|on|boost]\n");
 	fprintf(file, "    [--raw-mouse|--headphone-audio|--reverb|--debris|--lock-mouse on|off]\n");

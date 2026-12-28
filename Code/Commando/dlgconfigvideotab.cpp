@@ -241,6 +241,7 @@ static const struct { int Id; RhiEnhancement Which; } VisualUpgradeChecks[] = {
 	{ IDC_SMOOTH_BUILDINGS_CHECK, RhiEnhancement::SMOOTH_BUILDINGS },
 	{ IDC_HD_HUD_CHECK, RhiEnhancement::HD_HUD },
 	{ IDC_AMBIENT_LIFE_CHECK, RhiEnhancement::AMBIENT_LIFE },
+	{ IDC_METAL_GLINT_CHECK, RhiEnhancement::METAL_GLINT },
 };
 
 // Rock displacement height slider (RockDisplacementHeight): cm, 35..100. The device reads it per draw, so it applies live

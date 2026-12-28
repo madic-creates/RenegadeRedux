@@ -56,6 +56,10 @@ enum class RhiEnhancement {
 	// Ambient life (rhi_ambient_life.h, Combat/ambientlife.cpp): dust behind vehicles, sparks on metal hits, leaves and
 	// dust in the wind, birds. Game-side particle emitters, read by the game every frame; turning it off ends them.
 	AMBIENT_LIFE,
+	// Glinting bare metal at fresh bullet holes (rhi_metal_glint.h): the trace pass (vk_traces.cpp, trace.frag) brightens
+	// the bare ring of metal hole pictures with a sheen and a sun highlight; read by the device every frame, so it applies
+	// to holes already made. Needs traces, i.e. Bump maps on.
+	METAL_GLINT,
 	COUNT
 };
 
@@ -105,6 +109,7 @@ inline constexpr RhiEnhancementInfo RhiEnhancementTable[] = {
 	{ RhiEnhancement::SMOOTH_BUILDINGS,    "SmoothBuildings",   "--smooth-buildings",   "OPENW3D_SMOOTH_BUILDINGS", true, false, false },
 	{ RhiEnhancement::HD_HUD,              "HdHud",             "--hd-hud",             "OPENW3D_HD_HUD",          true,  false, false },
 	{ RhiEnhancement::AMBIENT_LIFE,        "AmbientLife",       "--ambient-life",       "OPENW3D_AMBIENT_LIFE",    true,  false, false },
+	{ RhiEnhancement::METAL_GLINT,         "MetalGlint",        "--metal-glint",        "OPENW3D_METAL_GLINT",     true,  false, false },
 };
 
 static_assert(sizeof(RhiEnhancementTable) / sizeof(RhiEnhancementTable[0]) == size_t(RhiEnhancement::COUNT),

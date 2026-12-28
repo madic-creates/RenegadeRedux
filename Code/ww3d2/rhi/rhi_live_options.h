@@ -117,6 +117,8 @@ constexpr uint32_t Live_Enhancement_Rebuild(RhiEnhancement which)
 		case RhiEnhancement::HD_HUD:             return 0;
 		// The game reads it every frame (Combat/ambientlife.cpp) and stops its emitters when it is off.
 		case RhiEnhancement::AMBIENT_LIFE:       return 0;
+		// The trace pass reads it every frame (vk_traces.cpp) into its frame uniform; no pipeline depends on it.
+		case RhiEnhancement::METAL_GLINT:        return 0;
 		default:                                 return 0;
 	}
 }

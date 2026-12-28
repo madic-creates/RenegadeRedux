@@ -27,11 +27,15 @@
 **
 ** Four rings of fixed size (tracks, footprints, scorch marks and craters, holes): the oldest mark makes room for a new
 ** one, so the budget is bounded; every mark also fades by its life (craters CRATER_LIFE, rhi_crater.h).
+**
+** Fresh holes in metal glint (MetalGlint, rhi_metal_glint.h): the multiply may brighten their bare ring up to
+** METAL_GLINT_MAX_GAIN times, with a sheen and a sun highlight, until the hole has dulled.
 */
 
 #include "vk_device.h"
 #include "trace_vert.h"
 #include "trace_frag.h"
+#include "../rhi_metal_glint.h"
 
 #include <algorithm>
 #include <chrono>
@@ -499,6 +503,9 @@ void Device::Traces_Draw(void)
 	}
 	const bool grass = GrassHeightFrame == FrameNumber && GrassHeight.View != VK_NULL_HANDLE && GrassHeight.Width == SceneColor.Width;
 	frame.extra[0] = grass ? 1.0f : 0.0f;
+	// Glinting bare metal at fresh bullet holes (rhi_metal_glint.h): the option every frame, OPENW3D_METAL_GLINT_STRENGTH once.
+	static const float glint_setting = getenv("OPENW3D_METAL_GLINT_STRENGTH") != nullptr ? float(atof(getenv("OPENW3D_METAL_GLINT_STRENGTH"))) : 1.0f;
+	frame.extra[1] = Metal_Glint_Strength(Enhancement_Wanted(RhiEnhancement::METAL_GLINT), glint_setting);
 	memcpy(data, &frame, sizeof(frame));
 
 	End_Rendering();

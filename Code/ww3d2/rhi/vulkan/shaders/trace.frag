@@ -3,6 +3,7 @@
 // Traces (vk_traces.cpp): how a mark changes the surface under it, before the light of the frame is worked out.
 // The result multiplies the picture (2 x source x destination), so light, shadow and colour of the ground stay.
 // Second pass (embers): the glow of a fresh scorch mark, added.
+// Fresh holes in metal glint (rhi_metal_glint.h, extra.y = strength): their bare ring is brightened in the multiply.
 
 struct Trace { vec4 start, end, start_side, end_side, start_normal, end_normal, look, state; };
 layout(set = 0, binding = 0, std140) uniform Frame
@@ -277,6 +278,7 @@ void main()
 		factor = mix(pow(factor, vec3(ground == 1 ? 1.35 : 1.0)), vec3(1.0), ground == 5 ? 0.30 : 0.0) * tint;
 	}
 	vec3 result = mix(vec3(1.0), factor, cover);
+	float top = 2.0;		// the multiply's top
 
 	// Relief: the light on the bent surface against that on the flat one.
 	if (grass <= 0.0) {
@@ -289,9 +291,23 @@ void main()
 		const float ambient = 0.30;
 		float flat_light = max(dot(normal, light), 0.0) + ambient, bent_light = max(dot(bent, light), 0.0) + ambient;
 		result *= clamp(bent_light / flat_light, 0.45, 1.7);
+		// Fresh holes in metal: the bare metal torn free of paint catches the light (rhi_metal_glint.h, which this
+		// mirrors). Scratches break the highlight into streaks; in a shadow the multiply has nothing to brighten.
+		if ((kind == 8 || kind == 9) && extra.y > 0.0) {
+			float fresh = 1.0 - smoothstep(40.0, 150.0, eye.w - t.state.x);
+			float bare = smoothstep(0.50, 0.64, m.z) * clamp(cover, 0.0, 1.0);
+			if (fresh * bare > 0.0) {
+				vec3 h = normalize(light + to_eye);
+				float lit = smoothstep(0.0, 0.2, dot(normal, light));
+				float scratches = 0.55 + 0.9 * noise(world * vec3(140.0, 140.0, 140.0) + t.state.y * 31.0);
+				float glint = 0.55 * (0.4 + 0.6 * lit) + 3.0 * lit * pow(max(dot(bent, h), 0.0), 28.0) * scratches;
+				result *= 1.0 + extra.y * bare * fresh * glint;
+				top = 4.0;
+			}
+		}
 	} else {
 		result = mix(result, vec3(1.0), 0.25);
 	}
-	out_color = vec4(clamp(mix(vec3(1.0), result, strength * clear), 0.0, 2.0) * 0.5, 1.0);
+	out_color = vec4(clamp(mix(vec3(1.0), result, strength * clear), 0.0, top) * 0.5, 1.0);
 	out_reactive = vec4(0.0);
 }
