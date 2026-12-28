@@ -126,6 +126,10 @@ int main()
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::CONTACT_SHADOWS), false) == (REBUILD_FLAGS | REBUILD_HDR | REBUILD_HISTORY));
 	// HD movies: the movie player picks the file when a movie starts; nothing for the device.
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::HD_MOVIES), true) == 0);
+	// Headlights: the pass is made with the HDR resources and applies in place; the device reads the option for its dynamic
+	// light list every frame.
+	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::HEADLIGHTS), true) == (REBUILD_FLAGS | REBUILD_HDR | REBUILD_HISTORY));
+	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::HEADLIGHTS), false) == (REBUILD_FLAGS | REBUILD_HDR | REBUILD_HISTORY));
 	{
 		RhiOptionState high = a;
 		high.rock_displacement_height = 100;

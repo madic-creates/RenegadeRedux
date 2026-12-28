@@ -134,6 +134,7 @@ class cUserOptions
 		static cRegistryInt SkinShading;			// rhi_enhancements.h SKIN_SHADING (vk_skin.h)
 		static cRegistryInt RockDisplacementHeight;	// cm, 35..100 (default 70)
 		static cRegistryInt ContactShadows;			// rhi_enhancements.h CONTACT_SHADOWS, vk_contact_shadows.h
+		static cRegistryInt Headlights;				// rhi_enhancements.h HEADLIGHTS, vk_headlights.h
 		static cRegistryInt SharpenStrength;		// percent, CAS sharpness (0 = CAS off)
 		static cRegistryInt ClarityStrength;		// percent, Clarity local contrast (0 = off)
 		// The registry option of an enhancement table row (key and default from rhi_enhancements.h).

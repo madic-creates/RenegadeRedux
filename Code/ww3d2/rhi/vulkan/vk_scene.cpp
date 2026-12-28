@@ -317,6 +317,7 @@ void Device::SetRenderPhase(RhiRenderPhase phase)
 		Shadow_End_World(cmd);	// sun shadow maps without RT: this frame's casters, sampled by the next frame
 		Ssao_Pass(cmd);			// screen-space AO without RT AO (in place, before the RT passes and the haze)
 		Contact_Pass(cmd);		// screen-space contact shadows without RT sun shadows (in place, reads this frame's shadow map)
+		Headlight_Pass(cmd);	// vehicle headlights on screen: surfaces without the RT dynamic light pass, the beam in the air
 		Rt_End_World(cmd);		// acceleration structures for this frame + ray traced passes
 		Hdr_Resolve(cmd);		// HDR: bloom + tone map back into 0..1
 		if (!Run_Temporal_Upscaler(cmd)) {

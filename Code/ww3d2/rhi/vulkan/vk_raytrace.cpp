@@ -54,6 +54,7 @@
 #include "vk_water_raster.h"
 #include "vk_terrain.h"
 #include "vk_skin.h"
+#include "vk_headlights.h"
 #include "../../hdtexture.h"
 #include "rt_debug_comp.h"
 #include "rt_lighting_comp.h"
@@ -2127,9 +2128,11 @@ void Device::Rt_Add_Emissive(Texture *texture, const D3DMATRIX &world, const flo
 void Device::SetDynamicLights(UINT count, const RhiLightSource *lights)
 {
 	RtDynamicLights.clear();
+	// The SPOT ones are the vehicles' headlights (TransientLights::Add_Headlight): gone with the option off (vk_headlights.h).
+	const bool headlights = Headlights_Wanted();
 	for (UINT i = 0; i < count && lights != nullptr && RtDynamicLights.size() < RT_MAX_DYNAMIC_LIGHTS; ++i) {
 		const RhiLightSource &source = lights[i];
-		if (!(source.atten_end > source.atten_start)) {
+		if (!(source.atten_end > source.atten_start) || !Headlight_Keep(source.type == RhiLightSource::SPOT, headlights)) {
 			continue;
 		}
 		RtLight light = {};
@@ -2439,6 +2442,14 @@ void Device::Rt_Write_Materials(std::vector<RtInstanceRecord> &records, std::vec
 	extra.clear();
 	if (DynamicLightsOn) {
 		extra.assign(RtDynamicLights.begin(), RtDynamicLights.begin() + std::min(RtDynamicLights.size(), RT_MAX_DYNAMIC_LIGHTS));
+	} else if (RtDynLightPipeline != VK_NULL_HANDLE) {
+		// Weapon lights off, the pass there for the glowing surfaces: the headlights (their own option, already filtered by
+		// SetDynamicLights) still go through it, with their shadow rays (Device::Rt_Lights_Headlights).
+		for (const RtLight &light : RtDynamicLights) {
+			if (light.spot_cos > -1.5f && extra.size() < RT_MAX_DYNAMIC_LIGHTS) {
+				extra.push_back(light);
+			}
+		}
 	}
 	D3DMATRIX emissive_view;
 	if (EmissiveLightsOn && !RtEmissive.empty() && Rt_Invert(WorldView, emissive_view)) {

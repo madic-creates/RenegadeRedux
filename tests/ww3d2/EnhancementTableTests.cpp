@@ -88,7 +88,7 @@ int main()
 				CHECK(envs.insert(info.env).second);
 			}
 		}
-		CHECK(with_env == 30);
+		CHECK(with_env == 31);
 	}
 
 	// New rows of the visual upgrade, appended in this order.
@@ -103,7 +103,8 @@ int main()
 	CHECK(int(RhiEnhancement::CONTACT_SHADOWS) == int(RhiEnhancement::SMOOTH_CHARACTERS) + 1);
 	CHECK(int(RhiEnhancement::HD_MOVIES) == int(RhiEnhancement::CONTACT_SHADOWS) + 1);
 	CHECK(int(RhiEnhancement::SKIN_SHADING) == int(RhiEnhancement::HD_MOVIES) + 1);
-	CHECK(int(RhiEnhancement::SKIN_SHADING) + 1 == int(RhiEnhancement::COUNT));
+	CHECK(int(RhiEnhancement::HEADLIGHTS) == int(RhiEnhancement::SKIN_SHADING) + 1);
+	CHECK(int(RhiEnhancement::HEADLIGHTS) + 1 == int(RhiEnhancement::COUNT));
 	Check_Row(RhiEnhancement::FILMIC, "Filmic", "--filmic", true);
 	Check_Row(RhiEnhancement::CLOUDS, "Clouds", "--clouds", true);
 	Check_Row(RhiEnhancement::AERIAL_HAZE, "AerialHaze", "--aerial-haze", true);
@@ -163,6 +164,12 @@ int main()
 		std::strcmp(Rhi_Enhancement_Info(RhiEnhancement::SKIN_SHADING).env, "OPENW3D_SKIN_SHADING") == 0);
 	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::SKIN_SHADING).needs_ray_query);
 	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::SKIN_SHADING).restart);
+	// Vehicle headlights as spot lights (2026-12-28): on by default, for every GPU (screen-space without RT), live.
+	Check_Row(RhiEnhancement::HEADLIGHTS, "Headlights", "--headlights", true);
+	CHECK(Rhi_Enhancement_Info(RhiEnhancement::HEADLIGHTS).env != nullptr &&
+		std::strcmp(Rhi_Enhancement_Info(RhiEnhancement::HEADLIGHTS).env, "OPENW3D_HEADLIGHTS") == 0);
+	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::HEADLIGHTS).needs_ray_query);
+	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::HEADLIGHTS).restart);
 
 	// Flag lookup.
 	CHECK(Rhi_Enhancement_By_Flag("--ssao") != nullptr && Rhi_Enhancement_By_Flag("--ssao")->which == RhiEnhancement::SCREEN_SPACE_AO);

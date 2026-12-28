@@ -624,6 +624,23 @@ private:
 	bool Create_Contact_Resources(void);
 	void Destroy_Contact_Resources(void);
 	void Contact_Pass(VkCommandBuffer cmd);
+	// Vehicle headlights as spot lights on screen (vk_headlights.cpp, RhiEnhancement::HEADLIGHTS, vk_headlights.h): with HDR;
+	// after the contact shadows, in place on SceneColor. Lights the surfaces when the RT dynamic light pass does not, and
+	// draws the beam in the air.
+	bool HeadlightsActive = false;		// option on, HDR on (Headlights_Pass_Active)
+	float HeadlightStrength = 0.0f;		// OPENW3D_HEADLIGHT_STRENGTH
+	float HeadlightBeam = 0.0f;			// OPENW3D_HEADLIGHT_BEAM
+	bool HeadlightShadows = true;		// OPENW3D_HEADLIGHT_SHADOWS=0: no screen-space shadow march
+	bool HeadlightDebug = false;		// OPENW3D_HEADLIGHT_DEBUG=1: the added light alone
+	uint32_t HeadlightFrame = 0;		// noise seed under a temporal upscaler
+	VkDescriptorSetLayout HeadlightSetLayout = VK_NULL_HANDLE;
+	VkPipelineLayout HeadlightLayout = VK_NULL_HANDLE;
+	VkPipeline HeadlightPipeline = VK_NULL_HANDLE;
+	bool Headlights_Wanted(void);			// the option with its environment override
+	bool Rt_Lights_Headlights(void) const;	// the RT dynamic light pass lights the beams on the surfaces
+	bool Create_Headlight_Resources(void);
+	void Destroy_Headlight_Resources(void);
+	void Headlight_Pass(VkCommandBuffer cmd);
 	// Sun shadow maps without ray tracing (vk_shadowmap.cpp, RhiEnhancement::SHADOW_MAPS, vk_shadowmap.h): the world pass's
 	// opaque casters are drawn into a cascaded map when it ends; the next frame's ffp.frag samples it (SHADOW_MAPS).
 	struct ShadowCaster {

@@ -1,0 +1,320 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// Vehicle headlights as spot lights on screen (RhiEnhancement::HEADLIGHTS, vk_headlights.cpp / vk_headlights.h). In place on
+// the HDR world image, per render pixel, in view space (the lights are moved there on the CPU):
+//   - surfaces (flags.x, not when the RT dynamic light pass lights them with shadow rays): the pixel's view position from the
+//     depth, its normal from the depth neighbours (grass: world up), its albedo from its colour divided by the scene's light
+//     level (emissive share spared); per beam W3D linear fall-off x the cone (as rt_dynlight.comp) x N.L x a screen-space
+//     shadow march toward the lamp (Headlight_Shadow_Hit; grass and leaves never occlude);
+//   - the beam in the air (flags.y; in every mode, the RT volumetric fog leaves the beams to it): the view ray's stretch inside the light's
+//     range and cone (Headlight_Ray_Sphere, Headlight_Ray_Cone), BEAM_STEPS dithered samples of fall-off x cone x
+//     Henyey-Greenstein phase x the beam density, added to the colour (no shadow).
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(constant_id = 0) const int SHADOW_STEPS = 12;			// HEADLIGHT_SHADOW_STEPS
+layout(constant_id = 1) const int BEAM_STEPS = 10;				// HEADLIGHT_BEAM_STEPS
+layout(constant_id = 2) const float BEAM_G = 0.35;				// HEADLIGHT_BEAM_G
+layout(constant_id = 3) const float BEAM_NEAR = 2.0;			// HEADLIGHT_BEAM_NEAR (m)
+layout(constant_id = 4) const float THICKNESS = 1.2;			// HEADLIGHT_SHADOW_THICKNESS (m)
+layout(constant_id = 5) const float THICKNESS_PER_M = 0.02;	// HEADLIGHT_SHADOW_THICKNESS_PER_METRE
+layout(constant_id = 6) const float BIAS = 0.05;				// HEADLIGHT_SHADOW_BIAS (m)
+layout(constant_id = 7) const float BIAS_PER_M = 0.004;		// HEADLIGHT_SHADOW_BIAS_PER_METRE
+layout(constant_id = 8) const float LAMP_GAP = 0.6;			// HEADLIGHT_SHADOW_LAMP_GAP (m)
+layout(constant_id = 9) const float SHADOW_FLOOR = 0.1;		// HEADLIGHT_SHADOW_FLOOR
+layout(constant_id = 10) const int MAX_LIGHTS = 16;			// HEADLIGHT_MAX
+
+layout(push_constant) uniform Constants
+{
+	mat4 inverse_proj;	// clip -> view (D3D row-vector layout, read as column-major: inverse_proj * clip works)
+	mat4 proj;			// view -> clip (same layout)
+	vec4 size;			// x, y = render size, z = light count, w = noise seed (0: fixed dither)
+	vec4 params;		// x = surface strength, y = light level (albedo divisor), z = beam density per metre, w = 1: shadow march
+	vec4 flags;			// x = 1: light the surfaces, y = 1: the beam in the air, z = 1: debug (the added light alone), w = 0
+	vec4 up;			// xyz = world up in view space (grass normal), w = 0
+} pc;
+
+struct Headlight
+{
+	vec4 position;		// view space xyz, w = fall-off start (m)
+	vec4 direction;		// view space unit axis xyz, w = cos of the half angle
+	vec4 color;			// rgb, w = range (m)
+};
+
+layout(set = 0, binding = 0) uniform sampler2D depth;			// point clamp, render size
+layout(set = 0, binding = 1) uniform sampler2D grass_height;	// render size, R16F (1 x 1 dummy without grass this frame)
+layout(set = 0, binding = 2, rgba16f) uniform image2D scene;	// render size, read and written
+layout(set = 0, binding = 3, std140) uniform Lights
+{
+	Headlight lights[16];
+} hl;
+
+vec3 view_at(vec2 render_pixel, float d)
+{
+	vec2 uv = render_pixel / pc.size.xy;
+	vec4 v = pc.inverse_proj * vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, d, 1.0);
+	return v.xyz / v.w;
+}
+
+float depth_at(ivec2 q)
+{
+	return texelFetch(depth, clamp(q, ivec2(0), ivec2(pc.size.xy) - 1), 0).r;
+}
+
+bool foliage_at(ivec2 q)
+{
+	ivec2 size = textureSize(grass_height, 0);
+	if (size.x <= 1) {
+		return false;
+	}
+	return texelFetch(grass_height, clamp(q, ivec2(0), size - 1), 0).r != 0.0;
+}
+
+// Neighbour difference on one axis, preferring the side whose depth continues the surface (as contact_shadows.comp).
+vec3 neighbour(ivec2 p, ivec2 step_dir, vec3 centre, float d)
+{
+	float da = depth_at(p + step_dir);
+	float db = depth_at(p - step_dir);
+	if (abs(da - d) <= abs(db - d)) {
+		return view_at(vec2(p + step_dir) + 0.5, da) - centre;
+	}
+	return centre - view_at(vec2(p - step_dir) + 0.5, db);
+}
+
+// Interleaved gradient noise (Jimenez 2014), moved per frame under a temporal upscaler.
+float ign(vec2 p)
+{
+	return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+}
+
+float luma(vec3 c)
+{
+	return dot(c, vec3(0.299, 0.587, 0.114));
+}
+
+// Headlight_Cone
+float cone(float cos_angle, float spot_cos)
+{
+	return smoothstep(0.0, 0.75, clamp((cos_angle - spot_cos) / max(1.0 - spot_cos, 1e-3), 0.0, 1.0));
+}
+
+// Headlight_Attenuation
+float attenuation(float distance, float start, float end)
+{
+	return clamp((end - distance) / max(end - start, 1e-3), 0.0, 1.0);
+}
+
+// Headlight_Phase
+float phase_hg(float cos_theta, float g)
+{
+	float d = 1.0 + g * g - 2.0 * g * cos_theta;
+	return (1.0 - g * g) / (4.0 * 3.14159265 * d * sqrt(max(d, 1e-6)));
+}
+
+// Headlight_Shadow_Hit
+float shadow_hit(float ray_m, float scene_m)
+{
+	float in_front = ray_m - scene_m;
+	if (!(in_front > BIAS + BIAS_PER_M * scene_m)) {
+		return 0.0;
+	}
+	float thickness = THICKNESS + THICKNESS_PER_M * scene_m;
+	return 1.0 - smoothstep(thickness, thickness * 1.5, in_front);
+}
+
+// Screen-space march from the surface toward the lamp: the strongest hit, weaker toward the lamp end.
+float shadow_factor(vec3 surface, vec3 lamp, float jitter)
+{
+	vec3 to = lamp - surface;
+	float len = length(to) - LAMP_GAP;
+	if (len <= 0.1) {
+		return 1.0;
+	}
+	vec3 dir = to / length(to);
+	float occlusion = 0.0;
+	int steps = max(SHADOW_STEPS, 1);
+	for (int i = 0; i < steps; ++i) {
+		// Quadratic spacing: dense near the surface (contact), coarse toward the lamp.
+		float f = (float(i) + 1.0 - jitter) / float(steps);
+		vec3 x = surface + dir * (0.1 + len * f * f);
+		vec4 clip = pc.proj * vec4(x, 1.0);
+		if (clip.w <= 1e-3) {
+			break;		// behind the eye
+		}
+		vec2 ndc = clip.xy / clip.w;
+		if (any(greaterThan(abs(ndc), vec2(1.0)))) {
+			break;		// off screen: nothing known
+		}
+		vec2 qf = vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5) * pc.size.xy;
+		ivec2 q = ivec2(qf);
+		if (foliage_at(q)) {
+			continue;
+		}
+		float d = depth_at(q);
+		if (d >= 0.999999) {
+			continue;		// sky
+		}
+		// View depths as positive distances along the axis (as contact_shadows.comp, whatever the handedness).
+		float scene_m = abs(view_at(qf, d).z);
+		float hit = shadow_hit(abs(x.z), scene_m) * (1.0 - 0.5 * f);
+		occlusion = max(occlusion, hit);
+		if (occlusion >= 0.999) {
+			break;
+		}
+	}
+	return max(1.0 - occlusion, SHADOW_FLOOR);
+}
+
+bool in_cone(vec3 x, Headlight l)
+{
+	vec3 v = x - l.position.xyz;
+	float along = dot(v, l.direction.xyz);
+	return along > 0.0 && along * along >= l.direction.w * l.direction.w * dot(v, v);
+}
+
+// Headlight_Ray_Cone: clips [t0, t1] of the ray (origin 0, unit d) to the light's forward cone.
+bool beam_cone(vec3 d, Headlight l, inout float t0, inout float t1)
+{
+	float c2 = l.direction.w * l.direction.w;
+	vec3 v = -l.position.xyz;
+	vec3 axis = l.direction.xyz;
+	float da = dot(d, axis), va = dot(v, axis), dv = dot(d, v), vv = dot(v, v);
+	float a = da * da - c2;
+	float b = 2.0 * (da * va - c2 * dv);
+	float c = va * va - c2 * vv;
+	float lo = -1e30, hi = 1e30;
+	float disc = b * b - 4.0 * a * c;
+	if (abs(a) < 1e-6 || disc < -1e-5 * b * b) {
+		if (!in_cone(d * (0.5 * (t0 + t1)), l)) {
+			return false;
+		}
+	} else {
+		float s = sqrt(max(disc, 0.0));
+		float r1 = (-b - s) / (2.0 * a), r2 = (-b + s) / (2.0 * a);
+		if (r1 > r2) {
+			float t = r1; r1 = r2; r2 = t;
+		}
+		if (in_cone(d * (0.5 * (r1 + r2)), l)) {
+			lo = r1;
+			hi = r2;
+		} else if (in_cone(d * (r2 + 1.0 + abs(r2)), l)) {
+			lo = r2;
+		} else if (in_cone(d * (r1 - 1.0 - abs(r1)), l)) {
+			hi = r1;
+		} else {
+			return false;
+		}
+	}
+	t0 = max(t0, lo);
+	t1 = min(t1, hi);
+	return t1 > t0;
+}
+
+void main()
+{
+	ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+	if (p.x >= int(pc.size.x) || p.y >= int(pc.size.y)) {
+		return;
+	}
+	int count = min(int(pc.size.z), min(MAX_LIGHTS, 16));
+	if (count <= 0) {
+		return;
+	}
+	float d = texelFetch(depth, p, 0).r;
+	bool sky = d >= 0.999999;
+	vec3 centre = view_at(vec2(p) + 0.5, sky ? 0.5 : d);
+	float distance = sky ? 1e4 : length(centre);
+	vec3 view_dir = normalize(centre);
+	float jitter = pc.size.w > 0.0 ? fract(ign(vec2(p)) + pc.size.w * 0.618034) : ign(vec2(p));
+	vec4 c = imageLoad(scene, p);
+	vec3 added = vec3(0.0);
+
+	if (pc.flags.x > 0.5 && !sky) {
+		// Most of the screen is out of every light's reach.
+		bool reached = false;
+		for (int k = 0; k < count && !reached; ++k) {
+			reached = length(hl.lights[k].position.xyz - centre) < hl.lights[k].color.w;
+		}
+		if (reached) {
+			vec3 normal = normalize(cross(neighbour(p, ivec2(0, 1), centre, d), neighbour(p, ivec2(1, 0), centre, d)));
+			if (any(isnan(normal)) || dot(normal, normal) < 0.5) {
+				normal = -view_dir;
+			}
+			if (foliage_at(p)) {
+				normal = pc.up.xyz;
+			}
+			if (dot(normal, view_dir) > 0.0) {
+				normal = -normal;
+			}
+			float share = min(abs(1.0 - c.a), 1.0);		// emissive share (Ao_Share_From_Alpha): its own light, not lit
+			vec3 albedo = clamp(c.rgb / max(pc.params.y, 0.05), 0.0, 1.0) * (1.0 - share);
+			vec3 origin = centre + normal * (0.03 + distance * 0.002);
+			vec3 light = vec3(0.0);
+			for (int k = 0; k < count; ++k) {
+				Headlight l = hl.lights[k];
+				vec3 to_light = l.position.xyz - centre;
+				float dist = length(to_light);
+				if (dist >= l.color.w || dist < 1e-3) {
+					continue;
+				}
+				vec3 dir = to_light / dist;
+				float n_dot_l = dot(normal, dir);
+				if (n_dot_l <= 0.0) {
+					continue;
+				}
+				vec3 lit = l.color.rgb * attenuation(dist, l.position.w, l.color.w) * cone(dot(l.direction.xyz, -dir), l.direction.w) * n_dot_l;
+				if (luma(lit) < 0.004) {
+					continue;
+				}
+				if (pc.params.w > 0.5) {
+					lit *= shadow_factor(origin, l.position.xyz, jitter);
+				}
+				light += lit;
+			}
+			added += albedo * light * pc.params.x;
+		}
+	}
+
+	if (pc.flags.y > 0.5) {
+		vec3 beam = vec3(0.0);
+		for (int k = 0; k < count; ++k) {
+			Headlight l = hl.lights[k];
+			// Headlight_Ray_Sphere: the stretch within the light's range, from BEAM_NEAR to the surface.
+			vec3 oc = -l.position.xyz;
+			float b = dot(oc, view_dir);
+			float disc = b * b - (dot(oc, oc) - l.color.w * l.color.w);
+			if (disc <= 0.0) {
+				continue;
+			}
+			float s = sqrt(disc);
+			float t0 = max(-b - s, BEAM_NEAR), t1 = min(-b + s, distance);
+			if (t1 <= t0 || !beam_cone(view_dir, l, t0, t1)) {
+				continue;
+			}
+			int steps = max(BEAM_STEPS, 1);
+			float dt = (t1 - t0) / float(steps);
+			vec3 sum = vec3(0.0);
+			for (int i = 0; i < steps; ++i) {
+				vec3 x = view_dir * (t0 + (float(i) + jitter) * dt);
+				vec3 from_lamp = x - l.position.xyz;
+				float dist = max(length(from_lamp), 1e-3);
+				vec3 dir = from_lamp / dist;
+				float w = attenuation(dist, l.position.w, l.color.w) * cone(dot(l.direction.xyz, dir), l.direction.w) *
+					phase_hg(dot(dir, -view_dir), BEAM_G);
+				sum += vec3(w);
+			}
+			beam += l.color.rgb * sum * dt;
+		}
+		added += beam * pc.params.z;
+	}
+
+	if (pc.flags.z > 0.5) {
+		imageStore(scene, p, vec4(added, c.a));
+		return;
+	}
+	if (any(isnan(added)) || any(isinf(added)) || dot(added, vec3(1.0)) <= 0.0) {
+		return;
+	}
+	imageStore(scene, p, vec4(c.rgb + added, c.a));
+}

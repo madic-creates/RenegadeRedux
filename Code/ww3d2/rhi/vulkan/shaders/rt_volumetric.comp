@@ -507,10 +507,15 @@ void main()
 			}
 		}
 
-		// Dynamic lights (muzzle flashes, explosions): unshadowed, their own colour.
+		// Dynamic lights (muzzle flashes, explosions): unshadowed, their own colour. Headlights (spot.w > -1.5) are left out:
+		// their cone in the air is drawn by headlights.comp in every mode (vk_headlights.h); counted here as points they lit a
+		// ball of fog round the vehicle. Glowing surfaces (spot.w < -2.5) are points here.
 		vec3 flash = vec3(0.0);
 		for (int d = 0; d < dynamic_count; ++d) {
 			RtLight l = rt_lights[dynamic_first + d];
+			if (l.spot.w > -1.5) {
+				continue;
+			}
 			vec3 to_light = l.position.xyz - x;
 			float dist = length(to_light);
 			if (dist < l.color.w) {

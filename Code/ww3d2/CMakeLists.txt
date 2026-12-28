@@ -283,6 +283,7 @@ set(WW3D2_VULKAN_SRC
     rhi/vulkan/vk_shadowmap.cpp
     rhi/vulkan/vk_ssao.cpp
     rhi/vulkan/vk_contact_shadows.cpp
+    rhi/vulkan/vk_headlights.cpp
     rhi/vulkan/vk_post.cpp
     rhi/vulkan/vk_sharpen.cpp
     rhi/vulkan/vk_lens.cpp
@@ -303,7 +304,7 @@ set(WW3D2_SHADER_OUT "${CMAKE_CURRENT_BINARY_DIR}/rhi_shaders")
 file(MAKE_DIRECTORY "${WW3D2_SHADER_OUT}")
 set(WW3D2_SHADER_HEADERS)
 # <name>.<stage> -> <name>_<stage>.h with the array <name>_<stage>_spv
-set(WW3D2_SHADERS ffp.vert ffp.frag motion.comp taau.comp rt_debug.comp rt_lighting.comp rt_denoise.comp rt_accumulate.comp rt_composite.comp rt_reflect.comp rt_gi.comp rt_gi_apply.comp rt_relight.comp rt_relight_apply.comp gamma.comp ffp_pn.tesc ffp_pn.tese ffp_disp.tesc ffp_disp.tese rt_volumetric.comp rt_smoke.comp ffp_particle.vert grass.vert grass.frag tiberium.vert tiberium.frag tibmist.vert tibmist.frag tree.vert tree.frag scatter.vert scatter.frag scatter_shadow.frag rt_dynlight.comp hdr_bloom_down.comp hdr_bloom_up.comp hdr_tonemap.comp aerial_haze.comp rt_water.comp post_focus.comp post_dof.comp post_mblur.comp rt_weather.comp rt_sparks.comp spark.vert spark.frag trace.vert trace.frag rt_surface.comp rt_copy_tiles.comp shadow.vert shadow.frag ssao.comp ssao_blur.comp ssao_apply.comp contact_shadows.comp contact_shadows_apply.comp sharpen_blur.comp sharpen.comp lens.comp)
+set(WW3D2_SHADERS ffp.vert ffp.frag motion.comp taau.comp rt_debug.comp rt_lighting.comp rt_denoise.comp rt_accumulate.comp rt_composite.comp rt_reflect.comp rt_gi.comp rt_gi_apply.comp rt_relight.comp rt_relight_apply.comp gamma.comp ffp_pn.tesc ffp_pn.tese ffp_disp.tesc ffp_disp.tese rt_volumetric.comp rt_smoke.comp ffp_particle.vert grass.vert grass.frag tiberium.vert tiberium.frag tibmist.vert tibmist.frag tree.vert tree.frag scatter.vert scatter.frag scatter_shadow.frag rt_dynlight.comp hdr_bloom_down.comp hdr_bloom_up.comp hdr_tonemap.comp aerial_haze.comp rt_water.comp post_focus.comp post_dof.comp post_mblur.comp rt_weather.comp rt_sparks.comp spark.vert spark.frag trace.vert trace.frag rt_surface.comp rt_copy_tiles.comp shadow.vert shadow.frag ssao.comp ssao_blur.comp ssao_apply.comp contact_shadows.comp contact_shadows_apply.comp headlights.comp sharpen_blur.comp sharpen.comp lens.comp)
 foreach(shader ${WW3D2_SHADERS})
     string(REPLACE "." "_" symbol "${shader}")
     set(header "${WW3D2_SHADER_OUT}/${symbol}.h")

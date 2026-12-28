@@ -1,0 +1,161 @@
+// Vehicle headlights as spot lights (vk_headlights.h): who lights what (RT dynamic light pass or the screen-space pass),
+// the option dropping the beams, and the portable math of headlights.comp (cone, fall-off, albedo estimate, shadow march,
+// beam stretch).
+
+#include "vk_headlights.h"
+#include "rhi_enhancements.h"
+
+#include <cmath>
+#include <cstring>
+#include <iostream>
+
+namespace {
+
+int Failures = 0;
+
+void Check(bool ok, const char *what)
+{
+	if (!ok) {
+		std::cerr << "FAIL: " << what << "\n";
+		++Failures;
+	}
+}
+
+bool Near(float a, float b, float eps = 1e-4f)
+{
+	return std::fabs(a - b) <= eps;
+}
+
+} // namespace
+
+int main()
+{
+	using namespace vkrhi;
+
+	// The option row: on by default, every GPU, live.
+	const RhiEnhancementInfo &row = Rhi_Enhancement_Info(RhiEnhancement::HEADLIGHTS);
+	Check(std::strcmp(row.ini_key, "Headlights") == 0, "INI key");
+	Check(std::strcmp(row.flag, "--headlights") == 0, "flag");
+	Check(row.env != nullptr && std::strcmp(row.env, "OPENW3D_HEADLIGHTS") == 0, "environment override");
+	Check(row.default_on, "on by default");
+	Check(!row.needs_ray_query, "works without RT");
+	Check(!row.restart, "applies live");
+
+	// The pass works in place on the HDR image.
+	Check(Headlights_Pass_Active(true, true), "on with HDR");
+	Check(!Headlights_Pass_Active(false, true), "off when the option is off");
+	Check(!Headlights_Pass_Active(true, false), "off without HDR");
+
+	// RT dynamic light pass lights the surfaces with shadow rays; otherwise the screen-space pass does.
+	Check(Headlight_Surfaces_On_Screen(false), "no RT dynamic light pass: surfaces on screen");
+	Check(!Headlight_Surfaces_On_Screen(true), "RT dynamic light pass: not twice");
+	// The beam in the air: in every mode (the RT volumetric fog leaves the beams out), off with a strength of 0.
+	Check(Headlight_Beam_On_Screen(HEADLIGHT_BEAM), "beam on by default");
+	Check(!Headlight_Beam_On_Screen(0.0f), "beam strength 0: none");
+
+	// Option off drops the beams (SPOT dynamic lights) only; flashes stay.
+	Check(Headlight_Keep(true, true), "spot kept with the option on");
+	Check(!Headlight_Keep(true, false), "spot dropped with the option off");
+	Check(Headlight_Keep(false, false), "point lights stay");
+
+	// Cone: full on the axis, none outside the half angle, soft in between (as rt_dynlight.comp).
+	const float spot_cos = 0.82f;
+	Check(Near(Headlight_Cone(1.0f, spot_cos), 1.0f), "full on the axis");
+	Check(Headlight_Cone(spot_cos, spot_cos) == 0.0f, "none at the edge");
+	Check(Headlight_Cone(0.5f, spot_cos) == 0.0f, "none outside");
+	const float mid = Headlight_Cone(0.5f * (1.0f + spot_cos), spot_cos);
+	Check(mid > 0.0f && mid < 1.0f, "soft towards the edge");
+	Check(Headlight_Cone(0.95f, spot_cos) > Headlight_Cone(0.9f, spot_cos), "brighter towards the axis");
+
+	// Linear fall-off of the game's range (start = 0.15 x range).
+	Check(Headlight_Attenuation(3.0f, 5.7f, 38.0f) == 1.0f, "full near the lamp");
+	Check(Headlight_Attenuation(38.0f, 5.7f, 38.0f) == 0.0f, "none at the range");
+	Check(Near(Headlight_Attenuation(21.85f, 5.7f, 38.0f), 0.5f), "half way");
+
+	// Light level and albedo: dark nights are clamped (no blown-up colours), the albedo never exceeds 1.
+	const float black[3] = { 0.0f, 0.0f, 0.0f };
+	const float dim[3] = { 0.3f, 0.3f, 0.3f };
+	const float bright[3] = { 1.5f, 1.5f, 1.5f };
+	Check(Near(Headlight_Light_Level(black, black), HEADLIGHT_LIGHT_LEVEL_MIN), "black night: the floor");
+	Check(Near(Headlight_Light_Level(dim, dim), 0.45f), "ambient + half the sun");
+	Check(Near(Headlight_Light_Level(bright, bright), HEADLIGHT_LIGHT_LEVEL_MAX), "day: the ceiling");
+	Check(Near(Headlight_Albedo(0.1f, 0.25f), 0.4f), "colour / light level");
+	Check(Headlight_Albedo(0.9f, 0.25f) == 1.0f, "albedo at most 1");
+	Check(Headlight_Albedo(-0.1f, 0.5f) == 0.0f, "no negative albedo");
+
+	// Shadow march tap: nothing in front, a soldier in front, a far wall behind which the ray passes (thickness).
+	Check(Headlight_Shadow_Hit(10.0f, 10.0f) == 0.0f, "the surface itself does not shadow");
+	Check(Headlight_Shadow_Hit(10.0f, 9.5f) == 1.0f, "an occluder half a metre in front");
+	Check(Headlight_Shadow_Hit(10.0f, 4.0f) == 0.0f, "much nearer: the ray passes behind it");
+	Check(Headlight_Shadow_Hit(10.0f, 10.5f) == 0.0f, "the scene behind the ray point");
+	Check(Near(Headlight_Shadow_Factor(0.0f), 1.0f), "open: full light");
+	Check(Near(Headlight_Shadow_Factor(1.0f), HEADLIGHT_SHADOW_FLOOR), "blocked: the floor");
+
+	// Phase: forward peaked, a probability density (integral over the sphere 1).
+	Check(Headlight_Phase(1.0f, HEADLIGHT_BEAM_G) > Headlight_Phase(-1.0f, HEADLIGHT_BEAM_G), "forward peaked");
+	{
+		double sum = 0.0;
+		const int n = 2000;
+		for (int i = 0; i < n; ++i) {
+			const float mu = -1.0f + 2.0f * (float(i) + 0.5f) / float(n);
+			sum += Headlight_Phase(mu, HEADLIGHT_BEAM_G) * 2.0 * 3.14159265 * (2.0 / n);
+		}
+		Check(std::fabs(sum - 1.0) < 1e-3, "phase integrates to 1");
+	}
+
+	// The view ray's stretch inside a light's range.
+	{
+		const float o[3] = { 0.0f, 0.0f, 0.0f }, d[3] = { 1.0f, 0.0f, 0.0f };
+		const float c[3] = { 10.0f, 0.0f, 0.0f };
+		float t0 = 0.0f, t1 = 0.0f;
+		Check(Headlight_Ray_Sphere(o, d, c, 3.0f, 0.0f, 100.0f, t0, t1) && Near(t0, 7.0f) && Near(t1, 13.0f), "through the sphere");
+		Check(Headlight_Ray_Sphere(o, d, c, 3.0f, 0.0f, 9.0f, t0, t1) && Near(t1, 9.0f), "clipped by the surface");
+		Check(!Headlight_Ray_Sphere(o, d, c, 3.0f, 0.0f, 6.0f, t0, t1), "the surface before the sphere");
+		const float side[3] = { 10.0f, 5.0f, 0.0f };
+		Check(!Headlight_Ray_Sphere(o, d, side, 3.0f, 0.0f, 100.0f, t0, t1), "missed");
+		const float around[3] = { 1.0f, 0.0f, 0.0f };
+		Check(Headlight_Ray_Sphere(o, d, around, 5.0f, HEADLIGHT_BEAM_NEAR, 100.0f, t0, t1) && Near(t0, HEADLIGHT_BEAM_NEAR) && Near(t1, 6.0f),
+			"eye inside: from the near limit");
+	}
+
+	// The view ray's stretch inside the cone (apex at 0, axis +x, 35 degrees half angle).
+	{
+		const float apex[3] = { 0.0f, 0.0f, 0.0f }, axis[3] = { 1.0f, 0.0f, 0.0f };
+		const float sc = 0.82f;
+		const float tan_half = std::sqrt(1.0f - sc * sc) / sc;
+		// Across the cone at x = 10: inside where |y| < 10 tan.
+		const float o[3] = { 10.0f, -20.0f, 0.0f }, d[3] = { 0.0f, 1.0f, 0.0f };
+		float t0 = 0.0f, t1 = 100.0f;
+		Check(Headlight_Ray_Cone(o, d, apex, axis, sc, t0, t1) && Near(t0, 20.0f - 10.0f * tan_half, 1e-3f) && Near(t1, 20.0f + 10.0f * tan_half, 1e-3f),
+			"across the cone");
+		// Along the axis from behind the lamp: inside from the apex on.
+		const float back[3] = { -5.0f, 0.0f, 0.0f }, fwd[3] = { 1.0f, 0.0f, 0.0f };
+		t0 = 0.0f;
+		t1 = 100.0f;
+		Check(Headlight_Ray_Cone(back, fwd, apex, axis, sc, t0, t1) && Near(t0, 5.0f, 1e-3f) && Near(t1, 100.0f), "along the axis, from behind");
+		// Looking into the lamp from in front: inside until the apex.
+		const float front[3] = { 20.0f, 0.0f, 0.0f }, into[3] = { -1.0f, 0.0f, 0.0f };
+		t0 = 0.0f;
+		t1 = 100.0f;
+		Check(Headlight_Ray_Cone(front, into, apex, axis, sc, t0, t1) && Near(t0, 0.0f) && Near(t1, 20.0f, 1e-3f), "into the lamp");
+		// Beside the cone, parallel to the axis: never inside.
+		const float beside[3] = { 0.0f, 0.0f, 30.0f };
+		t0 = 0.0f;
+		t1 = 20.0f;
+		Check(!Headlight_Ray_Cone(beside, fwd, apex, axis, sc, t0, t1), "parallel beside: outside over the stretch");
+		// Behind the lamp only (the backward nappe): nothing.
+		const float behind[3] = { -10.0f, -20.0f, 0.0f };
+		t0 = 0.0f;
+		t1 = 100.0f;
+		Check(!Headlight_Ray_Cone(behind, d, apex, axis, sc, t0, t1), "the backward nappe is no light");
+		const float xin[3] = { 5.0f, 0.0f, 0.0f }, xout[3] = { -5.0f, 0.0f, 0.0f };
+		Check(Headlight_In_Cone(xin, apex, axis, sc) && !Headlight_In_Cone(xout, apex, axis, sc), "in cone");
+	}
+
+	if (Failures != 0) {
+		std::cerr << Failures << " failure(s)\n";
+		return 1;
+	}
+	std::cout << "headlight tests passed\n";
+	return 0;
+}

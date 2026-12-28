@@ -535,6 +535,11 @@ static void Spawn_Test_Beam(const Vector3 &where)
 */
 static VehicleGameObj *TestVehicle = nullptr;
 GameObjReference TestVehicleRef;	// cleared by the game when the vehicle is destroyed
+// OPENW3D_CAPTURE_VEHICLES: placed vehicle game objects (headlight beams at night) and the frames they have been kept awake.
+// A plain array: a referencer is a node of its target's list and must not be copied (as a vector would when it grows).
+static GameObjReference PlacedVehicles[12];
+static int PlacedVehicleCount = 0;
+static int PlacedVehicleFrames = 0;
 static float TestVehicleSpeed = 0.0f;
 static float TestVehicleTurn = 0.0f;
 static int TestVehicleFrames = 0;
@@ -557,7 +562,7 @@ static void Spawn_Test_Models(void)
 {
 	static int calls = 0;
 	const char *list = getenv("OPENW3D_CAPTURE_MODELS") ? getenv("OPENW3D_CAPTURE_MODELS") :
-		((getenv("OPENW3D_CAPTURE_VEHICLE") || getenv("OPENW3D_CAPTURE_SOLDIERS")) ? "" : nullptr);
+		((getenv("OPENW3D_CAPTURE_VEHICLE") || getenv("OPENW3D_CAPTURE_SOLDIERS") || getenv("OPENW3D_CAPTURE_VEHICLES")) ? "" : nullptr);
 	if (list == nullptr || COMBAT_STAR == nullptr || COMBAT_CAMERA == nullptr || calls >= 2) {
 		return;
 	}
@@ -789,6 +794,46 @@ static void Spawn_Test_Models(void)
 		snprintf(line, sizeof(line), "soldiers %d of %s", spawned, preset);
 		Manifest.push_back(line);
 	}
+	// OPENW3D_CAPTURE_VEHICLES="<preset> x y facing_degrees; ...": real vehicle game objects at those places (on the ground,
+	// facing that way), e.g. several vehicles whose headlight beams light the ground and each other at night
+	// (VehicleGameObj::Update_Headlight_Beam). Engine on, nobody steers them; they are kept awake while they settle.
+	if (const char *placed_text = getenv("OPENW3D_CAPTURE_VEHICLES")) {
+		std::string all(placed_text);
+		for (size_t start = 0; start < all.size() && PlacedVehicleCount < int(sizeof(PlacedVehicles) / sizeof(PlacedVehicles[0]));) {
+			size_t end = all.find(';', start);
+			if (end == std::string::npos) {
+				end = all.size();
+			}
+			char preset[96] = {};
+			float x = 0.0f, y = 0.0f, deg = 0.0f;
+			const std::string entry = all.substr(start, end - start);
+			start = end + 1;
+			if (sscanf(entry.c_str(), "%95s %f %f %f", preset, &x, &y, &deg) != 4) {
+				continue;
+			}
+			PhysicalGameObj *obj = ObjectLibraryManager::Create_Object(preset);
+			if (obj == nullptr || obj->As_VehicleGameObj() == nullptr) {
+				Manifest.push_back(std::string("placed vehicle ") + preset + " not found");
+				continue;
+			}
+			obj->Start_Observers();
+			CastResultStruct result;
+			LineSegClass ray(Vector3(x, y, 500.0f), Vector3(x, y, -500.0f));
+			PhysRayCollisionTestClass test(ray, &result, TERRAIN_ONLY_COLLISION_GROUP, COLLISION_TYPE_PROJECTILE);
+			COMBAT_SCENE->Cast_Ray(test);
+			Vector3 ground;
+			ray.Compute_Point(result.Fraction, &ground);
+			Matrix3D tm(true);
+			tm.Rotate_Z(deg * 3.14159265f / 180.0f);
+			tm.Set_Translation(ground + Vector3(0.0f, 0.0f, 1.0f));	// above its collision box, so it drops and settles
+			obj->Set_Transform(tm);
+			obj->As_VehicleGameObj()->Enable_Engine(true);		// headlights shine with the engine on (a stand-in driver sits in)
+			PlacedVehicles[PlacedVehicleCount++] = obj;
+			char line[200];
+			snprintf(line, sizeof(line), "placed vehicle %s at %.1f %.1f %.1f facing %.0f", preset, ground.X, ground.Y, ground.Z, deg);
+			Manifest.push_back(line);
+		}
+	}
 	// OPENW3D_CAPTURE_VEHICLE="<preset> [metres per frame] [turret degrees per frame]": a real vehicle game object in
 	// front of the camera, side on. In sequence mode it slides forward and aims its turret round (Update_Test_Vehicle),
 	// so tread scrolling, suspension and turret/barrel bones can be checked.
@@ -880,6 +925,16 @@ static void Update_Test_Soldiers(float frame_seconds)
 
 static void Update_Test_Vehicle(void)
 {
+	// The placed vehicles (OPENW3D_CAPTURE_VEHICLES) settle like the test vehicle: awake for their first 90 frames.
+	if (PlacedVehicleCount > 0 && PlacedVehicleFrames < 90) {
+		++PlacedVehicleFrames;
+		for (int i = 0; i < PlacedVehicleCount; ++i) {
+			PhysicalGameObj *obj = PlacedVehicles[i].Get_Ptr() != nullptr ? PlacedVehicles[i].Get_Ptr()->As_PhysicalGameObj() : nullptr;
+			if (obj != nullptr && obj->Peek_Physical_Object() != nullptr) {
+				obj->Peek_Physical_Object()->Force_Awake();
+			}
+		}
+	}
 	if (TestVehicleRef.Get_Ptr() == nullptr) {	// none, or destroyed (an empty helicopter that crashed)
 		TestVehicle = nullptr;
 	}
