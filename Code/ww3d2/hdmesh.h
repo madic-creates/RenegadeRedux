@@ -24,7 +24,8 @@
 
 // ----------------------------------------------------------------------------
 //
-// Smooth vehicle and character meshes (RhiEnhancement::SMOOTH_VEHICLES, GEO-02; RhiEnhancement::SMOOTH_CHARACTERS).
+// Smooth vehicle, character and building meshes (RhiEnhancement::SMOOTH_VEHICLES, GEO-02; SMOOTH_CHARACTERS;
+// SMOOTH_BUILDINGS).
 //
 // The setup option "Smooth vehicle and character shapes" runs setup/hd/make_hd.py --meshes 1|2, which writes
 // subdivided copies of the vehicle, prop and character models (v_*, dsp_*, p_*, w_rock*, c_*) to
@@ -33,9 +34,16 @@
 // such a file from there instead of from the archives. The index is read once (hdmesh_index.h); without it the options
 // do nothing.
 //
+// Buildings (mg<xxx>_* / mn<xxx>_* files, and the building shells in the map terrain files that meshes.json lists under
+// "buildings", e.g. mp_field.w3d; SmoothBuildings) are bevelled, not subdivided: their hard edges get a narrow
+// rounded strip, so the shape differs from the original by a few centimetres. Building shells are terrain the level
+// places mesh by mesh and that collides, so the vehicles' hidden-copy trick does not apply; instead the asset manager
+// reads the archive's file too and gives each colliding replacement mesh the original model as its collision shape
+// (MeshModelClass::Set_Collision_Model): collision, hits and building damage stay exactly as before.
+//
 // Switches: --smooth-vehicles on|off, OPENW3D_SMOOTH_VEHICLES=1|0, --smooth-characters on|off,
-// OPENW3D_SMOOTH_CHARACTERS=1|0 (explicit), the INI values SmoothVehicles and SmoothCharacters (default on; count as off
-// in capture runs). OPENW3D_HD_MESHES_LOG=1 logs each replacement to _hdtextures.log.
+// OPENW3D_SMOOTH_CHARACTERS=1|0, --smooth-buildings on|off, OPENW3D_SMOOTH_BUILDINGS=1|0 (explicit), the INI values
+// SmoothVehicles, SmoothCharacters and SmoothBuildings (default on; count as off in capture runs). OPENW3D_HD_MESHES_LOG=1 logs each replacement to _hdtextures.log.
 //
 // When a change applies: models are loaded on first use and freed when a level ends (WW3DAssetManager::Free_Assets
 // from the level unload), so a change made during a map applies to the models loaded after it, fully from the next map.
@@ -57,5 +65,7 @@ namespace HDMeshes
 
 	// meshes.json lists at least one file of the group (the options screen greys its checkbox out otherwise).
 	bool Is_Generated(Group group = Group::VEHICLES);
+	// The switch a model file follows (hdmesh::Index::Group_Of: by name, and the map terrain files with building shells).
+	Group Group_Of(const char *w3d_name);
 	unsigned Get_Count();
 }

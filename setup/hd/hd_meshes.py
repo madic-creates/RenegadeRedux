@@ -6,8 +6,10 @@ characters, made on the player's PC from the player's own files.
 make() is what setup/hd/make_hd.py --meshes 1|2 runs: it reads the vehicle, prop and character models (v_*, dsp_*, p_*,
 w_rock*, c_*)
 from <game>/Data/always.dat and Always2.dat, subdivides their render meshes and writes the changed files to
-<game>/Data/HD/meshes/<file>.w3d plus meshes.json, the index the game reads (Code/ww3d2/hdmesh.h). Nothing of the
-game's data goes into the repo or the setup.
+<game>/Data/HD/meshes/<file>.w3d plus meshes.json, the index the game reads (Code/ww3d2/hdmesh.h). It also bevels the
+base buildings (bevel(), docs/RHI_DESIGN.md "Smooth buildings"): the structure files of always.dat (mg<xxx>_*,
+mn<xxx>_*) and the building shells in the map terrain files (mp_field.w3d ...). Nothing of the game's data goes into
+the repo or the setup.
 
 The command line is the subdivision probe this grew from (docs/geometry-audit.md), kept for measurements:
 
@@ -44,6 +46,7 @@ import argparse
 import fnmatch
 import json
 import os
+import re
 import struct
 import sys
 import time
@@ -811,6 +814,860 @@ def process_w3d(raw, levels=1, crease_deg=35.0, max_tris=200000, split_collision
     return b''.join(out), report
 
 
+# -------------------------------------------------------------- bevelled buildings (SmoothBuildings)
+
+# Base buildings (docs/RHI_DESIGN.md "Smooth buildings"): the GDI and Nod structures of always.dat (mg<xxx>_* and
+# mn<xxx>_*: exteriors, interiors, MCTs; hdmesh_index.h Is_Building_Name is the same rule). Their shells are boxes with
+# large flat walls and 90 degree edges: subdivision either keeps every edge hard (creases) or melts the walls, so they
+# get a bevel instead. Building shells are terrain that collides; the game keeps the original meshes as collision shapes
+# (MeshModelClass::Set_Collision_Model), so the bevelled meshes keep their collision flags.
+BUILDING_PATTERNS = ('mg*.w3d', 'mn*.w3d')
+BUILDING_RE = re.compile(r'^m[gn][a-z]{3}_')
+# The outer shells are not in those files: each multiplayer map's terrain file (mp_field.w3d, mp_city.w3d, ...) holds
+# them as meshes named after the structure (MGBAR..., MNHND...). In such a terrain file only these meshes are bevelled;
+# make() lists the file under "buildings" in meshes.json so the game switches it with SmoothBuildings.
+BUILDING_MESH_RE = re.compile(r'^m[gn][a-z]{3}', re.IGNORECASE)
+# Edges whose faces meet at more than this get a bevel: box edges, roof rims, door and window frames; the facets of
+# round towers, silos and pipes (12 to 16 sides: 22 to 30 degrees) stay as they are.
+BEVEL_DEG = 40.0
+# Bevel width per setup level (metres, measured on each face from the edge): level 1 a clearly rounded edge from 2 to
+# 30 m, level 2 a heavy one. 12 cm was tried first and was hardly visible even at 3 m (td-da644b captures). Never more
+# than BEVEL_MAX_SHARE of the height of a triangle at the edge, so small details (steps, frames, trims) keep their shape
+# and no triangle flips.
+BEVEL_WIDTH = {1: 0.25, 2: 0.45}
+BEVEL_MAX_SHARE = 0.3
+# Long edges (a building's corners and roof rims) get more: BEVEL_RUN_SHARE of the straight run of hard edges, up to
+# BEVEL_MAX_WIDTH, so the rounding reads at the distance a whole building is seen from (25 cm was only visible within a
+# few metres, td-da644b review).
+BEVEL_RUN_SHARE = 0.06
+BEVEL_MAX_WIDTH = {1: 0.6, 2: 0.9}
+
+
+def is_building(name):
+    return bool(BUILDING_RE.match(os.path.basename(name).lower()))
+
+
+def _repaired(name, raw):
+    """The building file as make_hd.py installs it: mgwep_ag_2.w3d gets the Weapons Factory monitor repair
+    (hd_monitor.py) that make_hd.py writes to Data/, since the bevelled copy in Data/HD/meshes is loaded instead of it."""
+    if name != 'mgwep_ag_2.w3d':
+        return raw
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        'hd_monitor', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'hd_monitor.py'))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.build(raw)
+
+
+def _mesh_names(raw):
+    """Names of the top-level mesh chunks of a .w3d file (from their headers, without reading the arrays)."""
+    names = []
+    for t, o, s in chunks(raw):
+        if t == MESH and s >= 8 + 24:
+            sub, ln = struct.unpack_from('<II', raw, o + 8)
+            if sub == HEADER3 and (ln & 0x7FFFFFFF) >= 24:
+                names.append(cstr(raw[o + 16 + 8:o + 16 + 24]))
+    return names
+
+
+def holds_buildings(name, raw):
+    """A terrain file with building shells: not itself a building, vehicle, prop or character model."""
+    if is_building(name) or any(fnmatch.fnmatch(name, p) for p in SOURCES):
+        return False
+    return any(BUILDING_MESH_RE.match(n) for n in _mesh_names(raw))
+
+
+def _labels(n, pairs):
+    """Connected components of n items joined by pairs (k, 2): the smallest member's index per item."""
+    lab = np.arange(n)
+    if len(pairs) == 0:
+        return lab
+    u, v = pairs[:, 0], pairs[:, 1]
+    while True:
+        m = np.minimum(lab[u], lab[v])
+        new = lab.copy()
+        np.minimum.at(new, u, m)
+        np.minimum.at(new, v, m)
+        new = new[new]
+        while True:
+            nn = new[new]
+            if np.array_equal(nn, new):
+                break
+            new = nn
+        if np.array_equal(new, lab):
+            return lab
+        lab = new
+
+
+def _closest_bary(p, a, b, c):
+    """Barycentric coordinates (n, 3) of the point of each triangle abc nearest to p, and the distance to it."""
+    e1, e2 = b - a, c - a
+    g11, g12, g22 = (e1 * e1).sum(1), (e1 * e2).sum(1), (e2 * e2).sum(1)
+    det = g11 * g22 - g12 * g12
+    dp = p - a
+    s1, s2 = (dp * e1).sum(1), (dp * e2).sum(1)
+    inv = 1 / np.where(det > 1e-20, det, 1)
+    be = (g22 * s1 - g12 * s2) * inv
+    ga = (g11 * s2 - g12 * s1) * inv
+    bary = np.stack([1 - be - ga, be, ga], 1)
+    inside = (bary >= 0).all(1) & (det > 1e-20)
+    best = np.where(inside[:, None], bary, 0.0)
+    # Outside: the nearest point on the three sides.
+    corners = (a, b, c)
+    dist_best = np.full(len(p), np.inf)
+    for i in range(3):
+        j = (i + 1) % 3
+        x, y = corners[i], corners[j]
+        d = y - x
+        t = np.clip(((p - x) * d).sum(1) / np.maximum((d * d).sum(1), 1e-30), 0, 1)
+        q = x + t[:, None] * d
+        dist = np.linalg.norm(p - q, axis=1)
+        take = ~inside & (dist < dist_best)
+        dist_best = np.where(take, dist, dist_best)
+        bb = np.zeros((len(p), 3))
+        bb[:, i] = 1 - t
+        bb[:, j] = t
+        best = np.where(take[:, None], bb, best)
+    q = best[:, 0:1] * a + best[:, 1:2] * b + best[:, 2:3] * c
+    return best, np.linalg.norm(p - q, axis=1)
+
+
+def _uv_lookup(pos, tris, pid, fnu, part, P, src, uvt):
+    """Where each new vertex (P, with src and uv_tri from bevel) takes its UVs from, without leaving the input triangles:
+    (host_tri, host_bary): the input triangle at its place, around the same welded vertex, in the plane of uv_tri and
+    of the same mesh (clamped to the nearest when none contains it); (own_tri, own_bary): the same among the triangles
+    that use the vertex src itself, whose UVs at src are src's. -1 where uv_tri is -1."""
+    n = len(P)
+    host_t, own_t = np.full(n, -1, np.int64), np.full(n, -1, np.int64)
+    host_b, own_b = np.zeros((n, 3)), np.zeros((n, 3))
+    sel = np.where(uvt >= 0)[0]
+    if not len(sel):
+        return host_t, host_b, own_t, own_b
+    nt = len(tris)
+    # Triangles per welded vertex (CSR).
+    wv = pid[tris].reshape(-1)
+    wt = np.repeat(np.arange(nt), 3)
+    order = np.argsort(wv, kind='stable')
+    wv, wt = wv[order], wt[order]
+    start = np.searchsorted(wv, np.arange(pid.max() + 2))
+    key = pid[src[sel]]
+    cnt = start[key + 1] - start[key]
+    rows = np.repeat(np.arange(len(sel)), cnt)
+    first = np.repeat(start[key], cnt)
+    idx = first + (np.arange(cnt.sum()) - np.repeat(np.cumsum(cnt) - cnt, cnt))
+    cand = wt[idx]
+    v = sel[rows]
+    ok = ((fnu[cand] * fnu[uvt[v]]).sum(1) > 0.999) & (part[tris[cand, 0]] == part[src[v]])
+    ok |= cand == uvt[v]
+    rows, cand, v = rows[ok], cand[ok], v[ok]
+    # Several entries of one triangle (two corners welded together) only repeat.
+    tc = tris[cand]
+    bary, dist = _closest_bary(P[v], pos[tc[:, 0]], pos[tc[:, 1]], pos[tc[:, 2]])
+    uses_src = (tc == src[v][:, None]).any(1)
+    # Prefer a triangle that uses src (same UV chart there), then uv_tri, at equal distance.
+    rank = dist + 1e-7 * (~uses_src) + 1e-8 * (cand != uvt[v])
+    for want, t_out, b_out in ((np.ones(len(v), bool), host_t, host_b), (uses_src | (cand == uvt[v]), own_t, own_b)):
+        r = np.where(want, rank, np.inf)
+        o = np.lexsort((r, rows))
+        o = o[np.isfinite(r[o])]
+        firsts = o[np.r_[True, rows[o][1:] != rows[o][:-1]]] if len(o) else o
+        t_out[v[firsts]] = cand[firsts]
+        b_out[v[firsts]] = bary[firsts]
+    return host_t, host_b, own_t, own_b
+
+
+def _edge_runs(va, vb, pa, pb, n1, n2):
+    """Per hard edge (welded ends va, vb at pa, pb; face normals n1, n2): the length of the straight run of hard edges it
+    belongs to (edges joined at a shared end, in one line, between the same two planes)."""
+    k = len(va)
+    ln = np.linalg.norm(pb - pa, axis=1)
+    d = (pb - pa) / np.maximum(ln, 1e-30)[:, None]
+    by_v = {}
+    for e in range(k):
+        by_v.setdefault(int(va[e]), []).append(e)
+        by_v.setdefault(int(vb[e]), []).append(e)
+    pairs = []
+    for es in by_v.values():
+        for i in range(len(es)):
+            for j in range(i + 1, len(es)):
+                x, y = es[i], es[j]
+                if abs(np.dot(d[x], d[y])) < 0.999:
+                    continue
+                same = np.dot(n1[x], n1[y]) > 0.999 and np.dot(n2[x], n2[y]) > 0.999
+                swap = np.dot(n1[x], n2[y]) > 0.999 and np.dot(n2[x], n1[y]) > 0.999
+                if same or swap:
+                    pairs.append((x, y))
+    lab = _labels(k, np.array(pairs, np.int64).reshape(-1, 2))
+    total = np.zeros(k)
+    np.add.at(total, lab, ln)
+    return total[lab]
+
+
+def _weld_near(P, tol):
+    """Welded vertex id per vertex: points closer than tol (through chains of such) share one."""
+    _, pid = np.unique(np.round(P, 5), axis=0, return_inverse=True)
+    pid = pid.reshape(-1)
+    first = np.zeros(pid.max() + 1, np.int64)
+    first[pid] = np.arange(len(P))
+    Q = P[first]
+    cell = np.floor(Q / tol).astype(np.int64)
+    grid = {}
+    for i, c in enumerate(map(tuple, cell)):
+        grid.setdefault(c, []).append(i)
+    pairs = []
+    offs = [(x, y, z) for x in (-1, 0, 1) for y in (-1, 0, 1) for z in (-1, 0, 1)]
+    for i, c in enumerate(map(tuple, cell)):
+        for o in offs:
+            for j in grid.get((c[0] + o[0], c[1] + o[1], c[2] + o[2]), ()):
+                if j > i and np.linalg.norm(Q[i] - Q[j]) < tol:
+                    pairs.append((i, j))
+    return _labels(len(Q), np.array(pairs, np.int64).reshape(-1, 2))[pid]
+
+
+def _holes(P, T, origin, opos, tol=1e-3, max_len=8):
+    """Triangles that close the small holes of a bevelled mesh (P, T): around each input vertex (origin: the welded input
+    vertex each new vertex was made from, at opos[origin]), the open edges between its new vertices that form a closed
+    loop, or a chain whose ends are joined along other open edges, straight or through a vertex left at the input
+    vertex's place (a corner moved along a concave edge beside one that stayed: the T-junction is closed). Yields
+    (three vertex ids, index of the triangle of T at the first edge, whose values the fill takes)."""
+    # Welded to a centimetre: strip ends of two edges at one corner can miss each other by millimetres (their arcs are
+    # computed apart); such a sliver is no hole, and it would branch the chain around the real one.
+    wp = _weld_near(P, 0.01)
+    a = T.reshape(-1)
+    b = T[:, [1, 2, 0]].reshape(-1)
+    owner = np.repeat(np.arange(len(T)), 3)
+    wa, wb = wp[a], wp[b]
+    key = np.stack([np.minimum(wa, wb), np.maximum(wa, wb)], 1)
+    _, inv, cnt = np.unique(key, axis=0, return_inverse=True, return_counts=True)
+    open_e = (cnt[inv.reshape(-1)] == 1) & (wa != wb)
+    if not open_e.any():
+        return
+    oa, ob = P[a[open_e]], P[b[open_e]]                      # every open edge, for the T-junction test
+
+    def on_open_edge(x):
+        d = ob - oa
+        t = np.clip(((x - oa) * d).sum(1) / np.maximum((d * d).sum(1), 1e-30), 0, 1)
+        return (np.linalg.norm(oa + t[:, None] * d - x, axis=1) < tol).any()
+
+    def along_open(p, q):
+        return all(on_open_edge(p + f * (q - p)) for f in (0.25, 0.5, 0.75))
+    at_place = {}                                             # rounded position -> a vertex there
+    for i, k in enumerate(map(tuple, np.round(P, 4))):
+        at_place.setdefault(k, i)
+    local = open_e & (origin[a] == origin[b])
+    groups = {}
+    for r in np.where(local)[0]:
+        groups.setdefault(int(origin[a[r]]), []).append(r)
+    for rows in groups.values():
+        nxt = {}
+        for r in rows:
+            nxt.setdefault(int(wa[r]), []).append(r)
+
+        def closing(chain):
+            """The hole's loop of vertex ids when the chain of open edges closes, else None."""
+            vs = [int(a[chain[0]])] + [int(b[r]) for r in chain]
+            if wp[vs[0]] == wp[vs[-1]]:
+                return vs[:-1]
+            p0, pk = P[vs[0]], P[vs[-1]]
+            v = opos[origin[vs[0]]]
+            there = at_place.get(tuple(np.round(v, 4)))
+            if along_open(pk, p0):
+                return vs
+            if (there is not None and np.linalg.norm(pk - v) > tol and np.linalg.norm(p0 - v) > tol
+                    and along_open(pk, v) and along_open(v, p0)):
+                return vs + [there]
+            return None
+        used = set()
+        for h in rows:
+            if h in used:
+                continue
+            # The shortest chain from h that closes (several holes can share a corner: try each way on).
+            found, paths = None, [[h]]
+            while paths and found is None:
+                grown = []
+                for chain in paths:
+                    if len(chain) >= 2:
+                        loop = closing(chain)
+                        if loop is not None:
+                            found = (chain, loop)
+                            break
+                    if len(chain) < max_len:
+                        for r in nxt.get(int(wb[chain[-1]]), ()):
+                            if r not in used and r not in chain:
+                                grown.append(chain + [r])
+                paths = grown[:64]
+            if found is None:
+                continue
+            chain, loop = found
+            used.update(chain)
+            if len(loop) < 3:
+                continue
+            # Every loop edge i -> i+1 is matched by i+1 -> i in a fan from loop[0].
+            fan = [(loop[i + 1], loop[i], loop[0]) for i in range(1, len(loop) - 1)]
+            for t in fan:
+                q = P[list(t)]
+                if np.linalg.norm(np.cross(q[1] - q[0], q[2] - q[0])) > 1e-10:
+                    yield t, int(owner[chain[0]])
+
+
+def bevel(pos, nrm, tris, width, min_deg=BEVEL_DEG, max_share=BEVEL_MAX_SHARE, part=None, max_width=None,
+          run_share=None):
+    """Bevels the hard edges of a mesh. Returns None when it has none, else a dict:
+    pos, nrm (new vertices), tris (new triangles), src (per new vertex: the input vertex whose per-vertex values it
+    copies), uv_tri (per new vertex: the input triangle it was made from, -1: it stays where src is and copies its
+    UVs), host_tri / host_bary and own_tri / own_bary (where its UVs come from, _uv_lookup), mix (per new vertex: up to four input vertices whose colours it averages), parent (per new triangle: the input
+    triangle whose per-triangle values it takes), edges (number of bevelled edges).
+
+    Hard edge: a convex edge of two triangles of consistent winding whose face normals differ by more than min_deg
+    (concave ones, inner corners, stay sharp but still separate sectors). Around each welded vertex the triangles form
+    sectors separated by such bent edges; a sector's corners move into the sector, `width` away
+    from each hard edge bounding it (in the plane of the triangles), so flat walls stay in their planes and keep their
+    texture in place. A strip of four triangles fills each hard edge (two halves, each mapped like its own face, the
+    middle on the quarter-circle arc between the faces: rounded) and a
+    fan fills the corners where several strips end. Sectors at an open or non-manifold edge, or crossed by a hard edge
+    that ends inside them, do not move (the bevel tapers to nothing there), so nothing opens where the mesh is not closed.
+    Strip and corner vertices take normals between the faces': the edge shades round.
+
+    part: per input vertex, the mesh it belongs to, when several meshes in one space are bevelled together (a building
+    shell is split by material, and its edges lie on the seams between the meshes). Every new triangle and its vertices
+    belong to one side's mesh (src and parent of that mesh); colours are only averaged within a mesh.
+
+    max_width: when given, an edge's width is run_share (BEVEL_RUN_SHARE) of the straight run of hard edges it is part
+    of, between `width` and max_width."""
+    pos = np.asarray(pos, np.float64)
+    tris = np.asarray(tris, np.int64)
+    nt = len(tris)
+    if nt == 0:
+        return None
+    run_share = BEVEL_RUN_SHARE if run_share is None else run_share
+    part = np.zeros(len(pos), np.int64) if part is None else np.asarray(part)
+    pid = _weld(pos)
+    fn = _face_normals(pos, tris)
+    area2 = np.linalg.norm(fn, axis=1)
+    fnu = fn / np.maximum(area2, 1e-30)[:, None]
+    good = area2 > 1e-10
+    a = tris.reshape(-1)
+    b = tris[:, [1, 2, 0]].reshape(-1)
+    face = np.repeat(np.arange(nt), 3)
+    corner_a = np.arange(3 * nt)                                    # corner of a row's start
+    corner_b = (face * 3 + (np.arange(3 * nt) % 3 + 1) % 3)         # corner of a row's end
+    wa, wb = pid[a], pid[b]
+    wkey = np.stack([np.minimum(wa, wb), np.maximum(wa, wb)], 1)
+    _, wid = np.unique(wkey, axis=0, return_inverse=True)
+    wid = wid.reshape(-1)
+    count = np.bincount(wid)
+    order = np.argsort(wid, kind='stable')
+    start = np.concatenate([[0], np.cumsum(count)[:-1]])
+    two = np.where(count == 2)[0]
+    r1, r2 = order[start[two]], order[start[two] + 1]
+    consistent = wa[r1] == wb[r2]                                   # opposite directions: same winding
+    t1, t2 = face[r1], face[r2]
+    cosang = (fnu[t1] * fnu[t2]).sum(1)
+    bent = consistent & good[t1] & good[t2] & (cosang < np.cos(np.radians(min_deg))) & (t1 != t2)
+    # Only convex edges get a strip. Concave ones (floor against wall, baseboards, inner corners) stay sharp: a fillet
+    # there pulls one face's texture onto the other. They still separate sectors, so neither face moves across them.
+    tri_pos = pos[tris]
+    cx = (tri_pos[t2].mean(1) - pos[tris.reshape(-1)[r1]]) * fnu[t1]
+    hard = bent & (cx.sum(1) < 0)
+    if not hard.any():
+        return None
+
+    # Corners of the two triangles at each end of a two-triangle edge (r2 runs the other way when consistent).
+    c1a, c1b = corner_a[r1], corner_b[r1]
+    c2a = np.where(consistent, corner_b[r2], corner_a[r2])          # r2's corner at r1's start
+    c2b = np.where(consistent, corner_a[r2], corner_b[r2])
+    soft = ~bent
+    pairs = np.concatenate([np.stack([c1a[soft], c2a[soft]], 1), np.stack([c1b[soft], c2b[soft]], 1)])
+    sector = _labels(3 * nt, pairs)
+    pinned = np.zeros(3 * nt, bool)
+    loose = np.where(count[wid] > 2)[0]                             # rows of non-manifold edges
+    pinned[corner_a[loose]] = True
+    pinned[corner_b[loose]] = True
+    rim = np.where(count[wid] == 1)[0]                              # rows of open edges
+    bad2 = ~consistent | (t1 == t2)                                 # two triangles, but no clean surface
+    for cc in (c1a, c1b, c2a, c2b):
+        pinned[cc[bad2]] = True
+    pinned[np.repeat(~good, 3)] = True
+
+    # Inward directions of the hard edges per sector (at each end, in each of the two triangles).
+    tri_corner_pos = pos[tris].reshape(-1, 3)                      # corner k at tri_corner_pos[k]
+    third = face * 3 + (np.arange(3 * nt) % 3 + 2) % 3
+
+    def inward(corner, other_corner, tri_third):
+        x = tri_corner_pos[corner]
+        e = tri_corner_pos[other_corner] - x
+        e /= np.maximum(np.linalg.norm(e, axis=1, keepdims=True), 1e-30)
+        z = tri_corner_pos[tri_third] - x
+        d = z - (z * e).sum(1, keepdims=True) * e
+        return d / np.maximum(np.linalg.norm(d, axis=1, keepdims=True), 1e-30)
+    hr1, hr2 = r1[hard], r2[hard]
+    h1a, h1b, h2a, h2b = c1a[hard], c1b[hard], c2a[hard], c2b[hard]
+    third1, third2 = third[hr1], third[hr2]
+    # Width per hard edge: grows with the straight run of hard edges it is part of (a long building corner is cut
+    # into several triangle edges), from `width` to max_width.
+    run = _edge_runs(pid[tris.reshape(-1)[h1a]], pid[tris.reshape(-1)[h1b]], tri_corner_pos[h1a],
+                     tri_corner_pos[h1b], fnu[t1[hard]], fnu[t2[hard]])
+    wh = np.full(len(h1a), float(width)) if max_width is None else np.clip(run_share * run, width, max(width, max_width))
+    hard_dirs = [(h1a, inward(h1a, h1b, third1)), (h1b, inward(h1b, h1a, third1)),
+                 (h2a, inward(h2a, h2b, third2)), (h2b, inward(h2b, h2a, third2))]
+    # Concave edges and open rims bounding a sector hold its corner on their line (width 0): moved straight in from a
+    # hard edge, a corner whose face meets the hard edge at another angle than 90 degrees would leave them and open a
+    # crack (a ramp against a wall, td-da644b), and on a rim the bevel now runs down to the end instead of tapering off.
+    cc = bent & ~hard
+    k1a, k1b, k2a, k2b = c1a[cc], c1b[cc], c2a[cc], c2b[cc]
+    kt1, kt2 = third[r1[cc]], third[r2[cc]]
+    held = []
+    for x, y, z in ((k1a, k1b, kt1), (k1b, k1a, kt1), (k2a, k2b, kt2), (k2b, k2a, kt2),
+                    (corner_a[rim], corner_b[rim], third[rim]), (corner_b[rim], corner_a[rim], third[rim])):
+        held.append((x, inward(x, y, z), np.zeros(len(x))))
+    # A hard edge with both sides in one sector at an end (it ends inside a smooth region): that sector stays.
+    for x1, x2 in ((h1a, h2a), (h1b, h2b)):
+        same = sector[x1] == sector[x2]
+        pinned[x1[same]] = True
+        pinned[x2[same]] = True
+    spin = np.zeros(3 * nt, bool)
+    np.logical_or.at(spin, sector, pinned)
+    # Room per sector: a share of the smallest height of its triangles over the moving corner.
+    p0, p1, p2 = tri_corner_pos[corner_a], tri_corner_pos[corner_b], tri_corner_pos[third]
+    opp = np.linalg.norm(p2 - p1, axis=1)
+    height = np.repeat(area2, 3) / np.maximum(opp, 1e-30)
+    room = np.full(3 * nt, np.inf)
+    np.minimum.at(room, sector, height)
+
+    def offsets(wa, wb):
+        """Corner offset per sector for hard edge widths wa (end a) and wb (end b), and the share of them each sector
+        could take (1, or less where its room or its other edges hold it)."""
+        dirs = {}
+        for (cs, ds), ws in zip(hard_dirs, (wa, wb, wa, wb)):
+            for c, d, w in zip(cs, ds, ws):
+                dirs.setdefault(sector[c], []).append((d, w))
+        for cs, ds, ws in held:
+            for c, d, w in zip(cs, ds, ws):
+                dirs.setdefault(sector[c], []).append((d, w))
+        off = np.zeros((3 * nt, 3))
+        share = np.ones(3 * nt)
+        for s_, ds in dirs.items():
+            if spin[s_]:
+                share[s_] = 0
+                continue
+            uniq = []                               # [direction, width]: parallel edges take the wider
+            for d, w in ds:
+                for u in uniq:
+                    if np.dot(d, u[0]) > 0.9999:
+                        u[1] = max(u[1], w)
+                        break
+                else:
+                    uniq.append([d, w])
+            if len(uniq) == 1:
+                o = uniq[0][1] * uniq[0][0]
+            elif len(uniq) == 2:
+                (d1, w1), (d2, w2) = uniq
+                c = float(np.dot(d1, d2))
+                if 1 + c < 0.2:
+                    share[s_] = 0
+                    continue
+                # The point w1 in from the first edge and w2 from the second: o.d1 = w1, o.d2 = w2.
+                o = ((w1 - c * w2) * d1 + (w2 - c * w1) * d2) / (1 - c * c)
+            else:
+                share[s_] = 0
+                continue
+            lim = max_share * room[s_]
+            ln = np.linalg.norm(o)
+            if ln > lim:
+                share[s_] = lim / ln
+                o *= lim / ln
+            off[s_] = o
+        return off, share
+    # Both halves of a strip as wide as the narrower side allows: where one side cannot move as far (a thin trim beside a
+    # wall), the other would stretch a sliver of the trim's texture over a wide half (streaks, td-da644b).
+    _, share = offsets(wh, wh)
+    wa = wh * np.minimum(share[sector[h1a]], share[sector[h2a]])
+    wb = wh * np.minimum(share[sector[h1b]], share[sector[h2b]])
+    offset, _ = offsets(wa, wb)
+
+    # Moved corners: one new vertex per (input vertex, sector).
+    vert = tris.reshape(-1)
+    key = np.stack([vert, sector], 1)
+    uk, first_corner, cvid = np.unique(key, axis=0, return_index=True, return_inverse=True)
+    cvid = cvid.reshape(-1)
+    nv0 = len(uk)
+    moved = np.linalg.norm(offset[uk[:, 1]], axis=1) > 0
+    out_pos = [pos[uk[:, 0]] + offset[uk[:, 1]]]
+    out_nrm = [np.asarray(nrm, np.float64)[uk[:, 0]]]
+    out_src = [uk[:, 0]]
+    out_uvt = [np.where(moved, face[first_corner], -1)]
+    out_mix = [np.repeat(uk[:, 0:1], 4, 1)]
+    out_tris = [cvid.reshape(-1, 3)]
+    out_parent = [np.arange(nt)]
+    nrm_in = np.asarray(nrm, np.float64)
+    nxt = [nv0]
+
+    def add(p, n, src, uvt, mix):
+        k = len(p)
+        mix = np.asarray(mix).reshape(k, -1)
+        mix = np.concatenate([mix, np.repeat(mix[:, :1], 4 - mix.shape[1], 1)], 1) if mix.shape[1] < 4 else mix[:, :4]
+        out_pos.append(np.asarray(p, np.float64).reshape(k, 3))
+        nn = np.asarray(n, np.float64).reshape(k, 3)
+        out_nrm.append(nn / np.maximum(np.linalg.norm(nn, axis=1, keepdims=True), 1e-30))
+        out_src.append(np.asarray(src).reshape(k))
+        out_uvt.append(np.asarray(uvt).reshape(k))
+        out_mix.append(mix)
+        ids = np.arange(nxt[0], nxt[0] + k)
+        nxt[0] += k
+        return ids
+    P = np.concatenate(out_pos)
+    N = nrm_in[uk[:, 0]]
+
+    # Strips: per hard edge and end, the moved corners of both sides and the middle on the arc, twice (one per side).
+    n1, n2 = fnu[t1[hard]], fnu[t2[hard]]
+    ref = n1 + n2
+    refu = ref / np.maximum(np.linalg.norm(ref, axis=1, keepdims=True), 1e-30)
+    convex = ((pos[tris[t2[hard]]].mean(1) - tri_corner_pos[h1a]) * n1).sum(1) < 0
+    half = np.arccos(np.clip((n1 * n2).sum(1), -1, 1)) / 2           # half the bend
+    ends = []
+    for x1, x2 in ((h1a, h2a), (h1b, h2b)):
+        v1, v2 = cvid[x1], cvid[x2]
+        q1, q2 = P[v1], P[v2]
+        w = 0.5 * (np.linalg.norm(q1 - tri_corner_pos[x1], axis=1) + np.linalg.norm(q2 - tri_corner_pos[x2], axis=1))
+        r = w / np.maximum(np.tan(half), 1e-6)
+        h = r * (1 - np.cos(half))
+        mid = (q1 + q2) / 2 + np.where(convex, 1.0, -1.0)[:, None] * h[:, None] * refu
+        mn = N[v1] + N[v2]
+        same = part[vert[x1]] == part[vert[x2]]
+        m1 = add(mid, mn, vert[x1], face[x1], np.stack([vert[x1], np.where(same, vert[x2], vert[x1])], 1))
+        m2 = add(mid, mn, vert[x2], face[x2], np.stack([vert[x2], np.where(same, vert[x1], vert[x2])], 1))
+        ends.append((v1, v2, m1, m2))
+    (a1, a2, ma1, ma2), (b1, b2, mb1, mb2) = ends
+    tt1, tt2 = t1[hard], t2[hard]
+    strip = [(np.stack([a1, b1, mb1], 1), tt1), (np.stack([a1, mb1, ma1], 1), tt1),
+             (np.stack([ma2, mb2, b2], 1), tt2), (np.stack([ma2, b2, a2], 1), tt2)]
+    new_tris, new_parent, new_ref = [], [], []
+    for tri, par in strip:
+        new_tris.append(tri)
+        new_parent.append(par)
+        new_ref.append(ref)
+
+    # Corner fans: around each welded vertex, a centre joined to every strip end there.
+    seg_v = np.concatenate([pid[tris.reshape(-1)[h1a]], pid[tris.reshape(-1)[h1b]]])
+    seg = list(zip(np.concatenate([a1, b1]), np.concatenate([ma1, mb1]), np.concatenate([tt1, tt1]),
+                   np.concatenate([a2, b2]), np.concatenate([ma2, mb2]), np.concatenate([tt2, tt2]),
+                   np.concatenate([ref, ref])))
+    by_v = {}
+    for k, v in enumerate(seg_v):
+        by_v.setdefault(int(v), []).append(k)
+    Pall = np.concatenate(out_pos)
+    Nall = np.concatenate(out_nrm)
+    Sall = np.concatenate(out_src)
+    for v, ks in by_v.items():
+        # Strip ends that coincide (a straight hard edge running on through v, split in two) need no corner.
+        seen, distinct = set(), []
+        for k in ks:
+            key = tuple(np.round(np.concatenate([Pall[seg[k][0]], Pall[seg[k][1]], Pall[seg[k][3]]]), 6))
+            if key not in seen:
+                seen.add(key)
+                distinct.append(k)
+        ks = distinct
+        if len(ks) < 2:
+            continue
+        ring = sorted({int(x) for k in ks for x in (seg[k][0], seg[k][1], seg[k][3], seg[k][4])})
+        cen = Pall[ring].mean(0)
+        refv = sum(seg[k][6] for k in ks)
+        nc = sum(Nall[seg[k][0]] + Nall[seg[k][3]] for k in ks)
+        srcs = [int(x) for x in Sall[[seg[k][0] for k in ks] + [seg[k][3] for k in ks]]]
+
+        def centre(src, tri):
+            mix = [x for x in srcs if part[x] == part[src]]
+            return add(cen[None], nc[None], src, tri, [(mix * 4)[:4]])[0]
+        for k in ks:
+            p1, m1, tp1, p2, m2, tp2, _ = seg[k]
+            c1 = centre(int(Sall[p1]), tp1)
+            c2 = centre(int(Sall[p2]), tp2)
+            new_tris.append(np.array([[c1, p1, m1]]))
+            new_parent.append(np.array([tp1]))
+            new_ref.append(refv[None])
+            new_tris.append(np.array([[c2, m2, p2]]))
+            new_parent.append(np.array([tp2]))
+            new_ref.append(refv[None])
+
+    Pall = np.concatenate(out_pos)
+    T = np.concatenate(new_tris)
+    R = np.concatenate(new_ref)
+    par = np.concatenate(new_parent)
+    tn = _face_normals(Pall, T)
+    flip = (tn * R).sum(1) < 0
+    T[flip] = T[flip][:, [0, 2, 1]]
+    keep = np.linalg.norm(tn, axis=1) > 1e-10
+    out_tris.append(T[keep])
+    out_parent.append(par[keep])
+
+    # Holes where a strip ends beside a corner that did not move (a concave neighbour, a pinned sector): fanned shut.
+    allT, allpar = np.concatenate(out_tris), np.concatenate(out_parent)
+    Pall, Nall, Sall = np.concatenate(out_pos), np.concatenate(out_nrm), np.concatenate(out_src)
+    fill_t, fill_p = [], []
+    opos = np.zeros((pid.max() + 1, 3))
+    opos[pid] = pos
+    for tri_ids, owner in _holes(Pall, allT, pid[Sall], opos):
+        pt = allpar[owner]
+        own = part[tris[pt, 0]]
+        s0 = int(Sall[allT[owner, 0]])
+        ids = []
+        for x in tri_ids:
+            if part[Sall[x]] == own:
+                ids.append(x)
+            else:                                    # a corner of another mesh: a copy of it in this one
+                ids.append(add(Pall[x][None], Nall[x][None], s0, pt, [[s0]])[0])
+        fill_t.append(ids)
+        fill_p.append(pt)
+    if fill_t:
+        out_tris.append(np.array(fill_t, np.int64))
+        out_parent.append(np.array(fill_p, np.int64))
+    Pall = np.concatenate(out_pos)
+    src_all, uvt_all = np.concatenate(out_src), np.concatenate(out_uvt)
+    host_t, host_b, own_t, own_b = _uv_lookup(pos, tris, pid, fnu, part, Pall, src_all, uvt_all)
+    return {"pos": Pall, "nrm": np.concatenate(out_nrm), "tris": np.concatenate(out_tris),
+            "src": src_all, "uv_tri": uvt_all, "mix": np.concatenate(out_mix),
+            "host_tri": host_t, "host_bary": host_b, "own_tri": own_t, "own_bary": own_b,
+            "parent": np.concatenate(out_parent), "edges": int(hard.sum())}
+
+
+def _alpha_tested(root):
+    sh = next((n for n in root.kids if n.typ == SHADERS), None)
+    if sh is None:
+        return False
+    return any(sh.data[i * SHADER_SIZE + SHADER_ALPHA_TEST] != 0 for i in range(len(sh.data) // SHADER_SIZE))
+
+
+def _bevel_check(raw):
+    """(mesh, None) for a mesh chunk bevel_meshes may change, else (mesh, reason)."""
+    m = read_mesh(raw)
+    root = m["node"]
+    nt, nv = len(m["tris"]), len(m["pos"])
+    if m["attr"] & FLAG_HIDDEN:
+        return m, "hidden"
+    geo = m["attr"] & FLAG_GEOMETRY_MASK
+    if geo != 0:
+        return m, f"geometry type 0x{geo >> 16:X}"
+    if nt == 0 or m["nrm"] is None or len(m["nrm"]) != nv:
+        return m, "no triangles or normals"
+    if blended_tris(root).any():
+        return m, "blended"
+    if _alpha_tested(root):
+        return m, "alpha test"
+    try:
+        _check_supported(root, nv, nt)
+    except Unsupported as e:
+        return m, str(e)
+    return m, None
+
+
+def _bevel_write(m, newp, nrm, tris, src, uvt, mix, parent, host, own):
+    """The mesh chunk of m with the bevelled geometry (local indices); per-vertex and per-triangle arrays follow.
+    host, own: (triangle, barycentrics) per new vertex, local, as bevel's host_tri / own_tri."""
+    root = m["node"]
+    pos_in, tris_in = m["pos"], m["tris"]
+    nt, nv = len(tris_in), len(pos_in)
+    v_avg, v_first, t_rep = [], [], []
+    for p in _passes(root.kids):
+        for n in p.kids:
+            if n.typ == VMAT_IDS and len(n.data) == 4 * nv and nv != 1:
+                v_first.append(n)
+            elif n.typ == SHADER_IDS and len(n.data) == 4 * nt and nt != 1:
+                t_rep.append(n)
+            elif n.typ in (DCG, DIG, SCG):
+                v_avg.append(n)
+            elif n.typ == STAGE and n.sub:
+                for s in n.kids:
+                    if s.typ == TEXCOORDS:
+                        v_avg.append(s)
+                    elif s.typ == TEX_IDS and len(s.data) == 4 * nt and nt != 1:
+                        t_rep.append(s)
+    sel = np.where(uvt >= 0)[0]
+    for node in v_avg:
+        if node.typ == TEXCOORDS:
+            uv = np.frombuffer(node.data, '<f4').reshape(-1, 2).astype(np.float64)
+            out = uv[src].copy()
+            if len(sel):
+                # The triangle at the new place gives the UVs when its patch runs on from src's (texture stays in
+                # place). Else, in an atlas (the lightmaps: a patch per few triangles, where a triangle's mapping
+                # extended over its plane reads the next patch or empty atlas), the nearest point of a triangle that
+                # uses src; in a tiled picture the plane mapping of the triangle the vertex was made from.
+                ht, hb = host[0][sel], host[1][sel]
+                ot, ob = own[0][sel], own[1][sel]
+                at_host = (uv[tris_in[ht]] * hb[:, :, None]).sum(1)
+                at_own = (uv[tris_in[ot]] * ob[:, :, None]).sum(1)
+                # The mapping of src's triangle, extended: equal to the host's where the patch runs on.
+                tt = tris_in[ot]
+                q0, q1, q2 = pos_in[tt[:, 0]], pos_in[tt[:, 1]], pos_in[tt[:, 2]]
+                e1, e2 = q1 - q0, q2 - q0
+                d1, d2 = uv[tt[:, 1]] - uv[tt[:, 0]], uv[tt[:, 2]] - uv[tt[:, 0]]
+                g11, g12, g22 = (e1 * e1).sum(1), (e1 * e2).sum(1), (e2 * e2).sum(1)
+                det = g11 * g22 - g12 * g12
+                hp = (pos_in[tris_in[ht]] * hb[:, :, None]).sum(1)
+                dp = hp - q0
+                s1, s2 = (dp * e1).sum(1), (dp * e2).sum(1)
+                inv = 1 / np.where(det > 1e-12, det, 1)
+                al = (g22 * s1 - g12 * s2) * inv
+                be = (g11 * s2 - g12 * s1) * inv
+                ext = uv[tt[:, 0]] + al[:, None] * d1 + be[:, None] * d2
+                runs_on = (det > 1e-12) & (np.abs(ext - at_host).max(1) < 1e-3)
+                # A tiled picture (UVs beyond 0..1) wraps: src's triangle's mapping extended over its plane is right there,
+                # and clamping into a triangle would smear the picture across the strip (streaks on a plain wall).
+                # Only an atlas (every UV in 0..1: the lightmaps) is clamped.
+                atlas = bool(((uv >= -1e-3) & (uv <= 1 + 1e-3)).all())
+                tri_e = tris_in[uvt[sel]]
+                r0, r1, r2 = pos_in[tri_e[:, 0]], pos_in[tri_e[:, 1]], pos_in[tri_e[:, 2]]
+                f1, f2 = r1 - r0, r2 - r0
+                h11, h12, h22 = (f1 * f1).sum(1), (f1 * f2).sum(1), (f2 * f2).sum(1)
+                hdet = h11 * h22 - h12 * h12
+                hinv = 1 / np.where(hdet > 1e-12, hdet, 1)
+                dq = newp[sel] - r0
+                t1, t2 = (dq * f1).sum(1), (dq * f2).sum(1)
+                ga = (h22 * t1 - h12 * t2) * hinv
+                gb = (h11 * t2 - h12 * t1) * hinv
+                u0 = uv[tri_e[:, 0]]
+                plane = u0 + ga[:, None] * (uv[tri_e[:, 1]] - u0) + gb[:, None] * (uv[tri_e[:, 2]] - u0)
+                fallback = at_own if atlas else np.where((hdet > 1e-12)[:, None], plane, at_own)
+                out[sel] = np.where(runs_on[:, None], at_host, fallback)
+            node.data = out.astype('<f4').tobytes()
+        else:
+            col = np.frombuffer(node.data, np.uint8).reshape(-1, 4).astype(np.int64)
+            node.data = np.round(col[mix].mean(1)).clip(0, 255).astype(np.uint8).tobytes()
+    for node in v_first:
+        node.data = np.frombuffer(node.data, '<u4')[src].astype('<u4').tobytes()
+    for node in t_rep:
+        node.data = np.frombuffer(node.data, '<u4')[parent].tobytes()
+    p32 = newp.astype(np.float32)
+    fn = _face_normals(p32.astype(np.float64), tris)
+    fn /= np.maximum(np.linalg.norm(fn, axis=1, keepdims=True), 1e-30)
+    tri = np.zeros(len(tris), TRI_DTYPE)
+    tri['v'] = tris
+    tri['a'] = m["surface"][parent]
+    tri['n'] = fn
+    tri['d'] = (fn * p32[tris[:, 0]]).sum(1)
+    hdr = bytearray(next(n for n in root.kids if n.typ == HEADER3).data)
+    struct.pack_into('<II', hdr, 40, len(tris), len(newp))
+    lo, hi = p32.min(0), p32.max(0)
+    cen = (lo + hi) / 2
+    struct.pack_into('<3f3f3ff', hdr, 76, *lo, *hi, *cen, float(np.linalg.norm(p32 - cen, axis=1).max()))
+    data = {HEADER3: bytes(hdr), VERTICES: p32.tobytes(), NORMALS: nrm.astype('<f4').tobytes(),
+            TRIANGLES: tri.tobytes(), SHADE: np.arange(len(newp), dtype='<u4').tobytes()}
+    kids = []
+    for n in root.kids:
+        if n.typ == AABTREE:          # indexes the old triangles; the game builds one for a colliding mesh without
+            continue
+        if n.typ in data:
+            n.data = data[n.typ]
+        kids.append(n)
+    root.kids = kids
+    return root.bytes()
+
+
+def bevel_meshes(raws, width, min_deg=BEVEL_DEG, max_width=None):
+    """Bevels mesh chunks that lie in one space together (the meshes of one building: their edges run along the seams
+    between them). Returns [(bytes, info)] in order, as subdivide_mesh; a mesh is returned unchanged when skipped (info
+    "skipped": reason) or when no bevel touched it ("no hard edges"). Collision flags are kept (the game takes the
+    collision shape from the original file)."""
+    results = [None] * len(raws)
+    meshes, live = [], []
+    for i, raw in enumerate(raws):
+        m, reason = _bevel_check(raw)
+        nt = len(m["tris"])
+        info = {"tris_in": nt, "tris_out": nt, "skipped": reason}
+        if width <= 0:
+            info["skipped"] = "width 0"
+        results[i] = (raw, info)
+        if info["skipped"] is None:
+            meshes.append(m)
+            live.append(i)
+    if not meshes:
+        return results
+    offs = np.concatenate([[0], np.cumsum([len(m["pos"]) for m in meshes])])
+    toffs = np.concatenate([[0], np.cumsum([len(m["tris"]) for m in meshes])])
+    pos = np.vstack([m["pos"] for m in meshes])
+    nrm = np.vstack([m["nrm"] for m in meshes])
+    tris = np.vstack([m["tris"] + offs[k] for k, m in enumerate(meshes)])
+    part = np.repeat(np.arange(len(meshes)), np.diff(offs))
+    res = bevel(pos, nrm, tris, width, min_deg, part=part, max_width=max_width)
+    for k, (m, i) in enumerate(zip(meshes, live)):
+        info = results[i][1]
+        if res is None:
+            info["skipped"] = "no hard edges"
+            continue
+        vsel = np.where(part[res["src"]] == k)[0]
+        tsel = np.where((res["parent"] >= toffs[k]) & (res["parent"] < toffs[k + 1]))[0]
+        local = np.full(len(res["pos"]), -1, np.int64)
+        local[vsel] = np.arange(len(vsel))
+        T = local[res["tris"][tsel]]
+        parent = res["parent"][tsel] - toffs[k]
+        if (T < 0).any():
+            raise AssertionError("bevel: a triangle uses another mesh's vertex")
+        # Unchanged: the same triangles and every vertex where it was.
+        moved = len(T) != len(m["tris"]) or not np.allclose(res["pos"][vsel], m["pos"][res["src"][vsel] - offs[k]])
+        if not moved:
+            info["skipped"] = "no hard edges"
+            continue
+        # Keep only the vertices the mesh's triangles use (a moved corner of a sector may be unused here).
+        used = np.unique(T)
+        remap = np.full(len(vsel), -1, np.int64)
+        remap[used] = np.arange(len(used))
+        g = vsel[used]
+        loc = lambda t: np.where(t >= 0, t - toffs[k], -1)
+        uvt = loc(res["uv_tri"][g])
+        out = _bevel_write(m, res["pos"][g], res["nrm"][g], remap[T], res["src"][g] - offs[k], uvt,
+                           res["mix"][g] - offs[k], parent, (loc(res["host_tri"][g]), res["host_bary"][g]),
+                           (loc(res["own_tri"][g]), res["own_bary"][g]))
+        info["tris_out"] = len(T)
+        info["edges"] = res["edges"]
+        results[i] = (out, info)
+    return results
+
+
+def bevel_mesh(raw, width, min_deg=BEVEL_DEG, max_width=None):
+    """bevel_meshes for one mesh chunk."""
+    return bevel_meshes([raw], width, min_deg, max_width)[0]
+
+
+def _structure(name):
+    """The structure a terrain mesh belongs to: MGBAR^005 -> MGBAR."""
+    return name[:5].upper()
+
+
+def bevel_w3d(raw, width, min_deg=BEVEL_DEG, only=None, max_width=None):
+    """Bevels the meshes of a building .w3d file (only: a pattern the mesh name must match, for terrain files: there the
+    meshes of each structure, by the first five letters of their names, are bevelled together; in a building file all
+    meshes on one bone of its HLOD). Other chunks are copied. Returns (bytes, {mesh name: info}); meshes left out by
+    `only` are not reported."""
+    pieces, groups, names = [], {}, {}
+    bones = {}
+    for t, o, s in chunks(raw):
+        if t == HLOD:
+            for n in parse(raw[o:o + 8 + s]):
+                for arr in n.kids:
+                    if arr.typ == HLOD_LOD_ARRAY:
+                        for sub in arr.kids:
+                            if sub.typ == HLOD_SUB_OBJECT:
+                                bone, = struct.unpack_from('<I', sub.data, 0)
+                                bones.setdefault(cstr(sub.data[4:36]).upper(), bone)
+    for t, o, s in chunks(raw):
+        piece = raw[o:o + 8 + s]
+        k = len(pieces)
+        pieces.append(piece)
+        if t == MESH:
+            m = read_mesh(piece)
+            if only is None or only.match(m["name"]):
+                full = (m["container"] + '.' + m["name"]).upper()
+                key = _structure(m["name"]) if only is not None else bones.get(full, 0)
+                groups.setdefault(key, []).append(k)
+                names[k] = m["name"]
+    report = {}
+    for key, ks in groups.items():
+        for k, (out, info) in zip(ks, bevel_meshes([pieces[k] for k in ks], width, min_deg, max_width)):
+            pieces[k] = out
+            report[names[k]] = info
+    return b''.join(pieces), report
+
+
 # -------------------------------------------------------------- archives (as make_hd.py)
 
 
@@ -832,10 +1689,10 @@ def mix_index(path):
     return [(name, off, size) for (crc, off, size), name in zip(infos, names)]
 
 
-def find_w3d(data_dir, patterns, shared_only=False):
+def find_w3d(data_dir, patterns, shared_only=False, keep=None):
     """{lower name: bytes} of the .w3d files matching the patterns: always*.dat (the later one wins, like the
     game), then the first map archive that has it (not with shared_only). Loose files in Data are not read (they
-    are the player's)."""
+    are the player's). keep(name, bytes): only files it accepts are returned (the others are not held in memory)."""
     arcs = sorted((f for f in os.listdir(data_dir) if f.lower().endswith(('.mix', '.dat'))
                    and (not shared_only or f.lower().startswith('always'))), key=str.lower)
     arcs.sort(key=lambda f: 0 if f.lower().startswith('always') else 1)
@@ -858,8 +1715,12 @@ def find_w3d(data_dir, patterns, shared_only=False):
                 continue
             with open(path, 'rb') as f:
                 f.seek(off)
-                found[key] = f.read(size)
+                raw = f.read(size)
             src[key] = (shared, arc)
+            if keep is None or keep(key, raw):
+                found[key] = raw
+            else:
+                found.pop(key, None)
     return found
 
 
@@ -949,6 +1810,10 @@ def make(game_dir, out_dir, level, skins=True, progress=None):
     t0 = time.monotonic()
     data_dir = os.path.join(game_dir, 'Data')
     sources = find_w3d(data_dir, list(SOURCES), shared_only=True)
+    sources.update({n: r for n, r in find_w3d(data_dir, list(BUILDING_PATTERNS), shared_only=True).items()
+                    if is_building(n)})
+    terrain = find_w3d(data_dir, ['*.w3d'], keep=holds_buildings)
+    sources.update(terrain)
     htrees = {}
     for raw in sources.values():
         htrees.update(hierarchies(raw))
@@ -978,11 +1843,17 @@ def make(game_dir, out_dir, level, skins=True, progress=None):
             entry["reason"] = "foreign file"
         else:
             character = any(fnmatch.fnmatch(name, p) for p in CHARACTER_FILES)
-            out, info = process_w3d(raw, level, split_collision=True, normal_only=True, extra_hierarchies=htrees,
-                                    skins=skins and any(fnmatch.fnmatch(name, p) for p in SKIN_FILES),
-                                    skip_blended=True,
-                                    **(dict(crease_deg=CHARACTER_CREASE_DEG, fold_ratio=CHARACTER_FOLD_RATIO)
-                                       if character else {}))
+            if is_building(name) or name in terrain:
+                raw = _repaired(name, raw)
+                lv = level if level in BEVEL_WIDTH else 1
+                out, info = bevel_w3d(raw, BEVEL_WIDTH[lv], only=BUILDING_MESH_RE if name in terrain else None,
+                                      max_width=BEVEL_MAX_WIDTH[lv])
+            else:
+                out, info = process_w3d(raw, level, split_collision=True, normal_only=True, extra_hierarchies=htrees,
+                                        skins=skins and any(fnmatch.fnmatch(name, p) for p in SKIN_FILES),
+                                        skip_blended=True,
+                                        **(dict(crease_deg=CHARACTER_CREASE_DEG, fold_ratio=CHARACTER_FOLD_RATIO)
+                                           if character else {}))
             for mesh, m in info.items():
                 if m["skipped"] is None:
                     entry["changed"] += 1
@@ -1004,7 +1875,8 @@ def make(game_dir, out_dir, level, skins=True, progress=None):
             os.remove(os.path.join(out_dir, present.get(name, name)))
         except FileNotFoundError:
             pass
-    _write_index(out_dir, {"version": HD_VERSION, "level": level, "skins": skins, "files": sorted(written)})
+    _write_index(out_dir, {"version": HD_VERSION, "level": level, "skins": skins, "files": sorted(written),
+                           "buildings": sorted(n for n in written if n in terrain)})
     report["seconds"] = round(time.monotonic() - t0, 3)
     report["bytes"] = total
     report["meshes_changed"] = sum(e["changed"] for e in report["files"].values())

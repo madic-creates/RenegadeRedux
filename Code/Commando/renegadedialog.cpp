@@ -1697,13 +1697,13 @@ static const DialogResource dialog_IDD_CONFIG_ENHANCEMENTS = {
 // checkbox, so the menu never offers an option that does nothing yet. TechOptionsMenuClass adds this tab only
 // once one checkbox is visible. The two sharpening strength sliders sit under the Sharpening checkbox, across the
 // middle and right columns so the slider has room (rows 36 and 48).
-// Smooth vehicle shapes (row 64) and smooth character shapes (row 76), each with its note beside it: "Not generated
-// (setup option)" or when a change applies.
-// Rock displacement (row 88) with its height slider beside it (middle and right columns, like the sharpening sliders)
-// and its note under it (row 100): "Needs Bump maps" while Bump maps is off. Terrain mapping (row 112), Contact shadows
-// beside it (middle column), HD movies (right column). Skin shading (row 124), Impact craters beside it (middle column),
+// Smooth vehicle shapes (row 64), smooth character shapes (row 76) and smooth building shapes (row 88), each with its
+// note beside it: "Not generated (setup option)" or when a change applies.
+// Rock displacement (row 100) with its height slider beside it (middle and right columns, like the sharpening sliders)
+// and its note under it (row 112): "Needs Bump maps" while Bump maps is off. Terrain mapping (row 124), Contact shadows
+// beside it (middle column), HD movies (right column). Skin shading (row 136), Impact craters beside it (middle column),
 // Vehicle headlights (right column).
-// Last row bottom 124 + 10 = 134, forced note 136..146, i.e. dialog y 59 + 146 = 205, far inside the 400x300 options
+// Last row bottom 136 + 10 = 146, forced note 148..158, i.e. dialog y 59 + 158 = 217, far inside the 400x300 options
 // screen and the tab control (59..255).
 static const DialogResourceControl controls_IDD_CONFIG_VISUAL_UPGRADE[] = {
 	{ CONTROL_BUTTON,     4,   0,  84,  10, IDC_FILMIC_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Filmic look") },
@@ -1731,29 +1731,32 @@ static const DialogResourceControl controls_IDD_CONFIG_VISUAL_UPGRADE[] = {
 	// Smooth character shapes (SmoothCharacters, hdmesh.h): the c_* models of the same setup option.
 	{ CONTROL_BUTTON,     4,  76,  84,  10, IDC_SMOOTH_CHARACTERS_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Smooth characters") },
 	{ CONTROL_STATIC,    92,  76, 172,  10, IDC_SMOOTH_CHARACTERS_NOTE, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("Applies from the next map.") },
+	// Smooth building shapes (SmoothBuildings, hdmesh.h): the bevelled mg*_ / mn*_ base structures of the same setup option.
+	{ CONTROL_BUTTON,     4,  88,  84,  10, IDC_SMOOTH_BUILDINGS_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Smooth buildings") },
+	{ CONTROL_STATIC,    92,  88, 172,  10, IDC_SMOOTH_BUILDINGS_NOTE, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("Applies from the next map.") },
 	// Rock displacement (RockDisplacement, vk_displace.h) and its height (RockDisplacementHeight, 35..100 cm).
-	{ CONTROL_BUTTON,     4,  88,  84,  10, IDC_ROCK_DISPLACEMENT_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Rock displacement") },
-	{ CONTROL_STATIC,    92,  88,  64,  10, -1, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("Rock height") },
-	{ CONTROL_SLIDER,   156,  88,  84,  10, IDC_ROCK_HEIGHT_SLIDER, WS_VISIBLE|TBS_BOTTOM|WS_TABSTOP|TBS_HORZ|TBS_BOTH|WS_CHILD|TBS_RIGHT|TBS_NOTICKS, nullptr },
-	{ CONTROL_STATIC,   240,  88,  24,  10, IDC_ROCK_HEIGHT_SETTING, WS_VISIBLE|WS_GROUP|SS_CENTERIMAGE|WS_CHILD|SS_RIGHT, U_CHAR("70 cm") },
-	{ CONTROL_STATIC,     4, 100, 260,  10, IDC_ROCK_DISPLACEMENT_NOTE, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("Rock displacement: needs Bump maps.") },
+	{ CONTROL_BUTTON,     4, 100,  84,  10, IDC_ROCK_DISPLACEMENT_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Rock displacement") },
+	{ CONTROL_STATIC,    92, 100,  64,  10, -1, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("Rock height") },
+	{ CONTROL_SLIDER,   156, 100,  84,  10, IDC_ROCK_HEIGHT_SLIDER, WS_VISIBLE|TBS_BOTTOM|WS_TABSTOP|TBS_HORZ|TBS_BOTH|WS_CHILD|TBS_RIGHT|TBS_NOTICKS, nullptr },
+	{ CONTROL_STATIC,   240, 100,  24,  10, IDC_ROCK_HEIGHT_SETTING, WS_VISIBLE|WS_GROUP|SS_CENTERIMAGE|WS_CHILD|SS_RIGHT, U_CHAR("70 cm") },
+	{ CONTROL_STATIC,     4, 112, 260,  10, IDC_ROCK_DISPLACEMENT_NOTE, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("Rock displacement: needs Bump maps.") },
 	// Terrain mapping (TerrainMapping, vk_terrain.h): ground laid on from the sides on steep slopes, layer edges.
-	{ CONTROL_BUTTON,     4, 112,  84,  10, IDC_TERRAIN_MAPPING_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Terrain mapping") },
+	{ CONTROL_BUTTON,     4, 124,  84,  10, IDC_TERRAIN_MAPPING_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Terrain mapping") },
 	// Screen-space contact shadows (ContactShadows, vk_contact_shadows.h).
-	{ CONTROL_BUTTON,    92, 112,  84,  10, IDC_CONTACT_SHADOWS_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Contact shadows") },
+	{ CONTROL_BUTTON,    92, 124,  84,  10, IDC_CONTACT_SHADOWS_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Contact shadows") },
 	// HD movies (HdMovies, BinkMovie/hdmovie.h): the cutscenes the setup upscaled, when it made them.
-	{ CONTROL_BUTTON,   180, 112,  84,  10, IDC_HD_MOVIES_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("HD movies") },
+	{ CONTROL_BUTTON,   180, 124,  84,  10, IDC_HD_MOVIES_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("HD movies") },
 	// Skin shading (SkinShading, vk_skin.h): subsurface scattering on skin found by the generated material maps.
-	{ CONTROL_BUTTON,     4, 124,  84,  10, IDC_SKIN_SHADING_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Skin shading") },
+	{ CONTROL_BUTTON,     4, 136,  84,  10, IDC_SKIN_SHADING_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Skin shading") },
 	// Lasting impact craters under heavy blasts (ImpactCraters, rhi_crater.h): traces, so with Bump maps on.
-	{ CONTROL_BUTTON,    92, 124,  84,  10, IDC_IMPACT_CRATERS_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Impact craters") },
+	{ CONTROL_BUTTON,    92, 136,  84,  10, IDC_IMPACT_CRATERS_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Impact craters") },
 	// Vehicle headlights as spot lights (Headlights, vk_headlights.h).
-	{ CONTROL_BUTTON,   180, 124,  84,  10, IDC_HEADLIGHTS_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Vehicle headlights") },
-	{ CONTROL_STATIC,     0, 136, 265,  10, IDC_FORCED_NOTE, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("Greyed out: set by the command line or an environment variable.") },
+	{ CONTROL_BUTTON,   180, 136,  84,  10, IDC_HEADLIGHTS_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Vehicle headlights") },
+	{ CONTROL_STATIC,     0, 148, 265,  10, IDC_FORCED_NOTE, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("Greyed out: set by the command line or an environment variable.") },
 };
 static const DialogResource dialog_IDD_CONFIG_VISUAL_UPGRADE = {
 	(int)RenegadeDialogID::IDD_CONFIG_VISUAL_UPGRADE,
-	  0,   0, 265, 159,
+	  0,   0, 265, 171,
 	U_CHAR("Visual upgrade"),
 	controls_IDD_CONFIG_VISUAL_UPGRADE, ARRAYSIZE(controls_IDD_CONFIG_VISUAL_UPGRADE)
 };

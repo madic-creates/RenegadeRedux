@@ -47,6 +47,9 @@ enum class RhiEnhancement {
 	// Lasting impact craters under heavy blasts (rhi_crater.h): a trace like the scorch marks, so effective only while traces
 	// are (Bump maps); the game reads the switch at each blast, only new marks follow a change.
 	IMPACT_CRATERS,
+	// Bevelled base buildings (hdmesh.h): the mg*_ / mn*_ models of the same generator with rounded hard edges; collision
+	// keeps the original shapes (MeshModelClass::Set_Collision_Model). Applies from the next map like SMOOTH_VEHICLES.
+	SMOOTH_BUILDINGS,
 	COUNT
 };
 
@@ -93,6 +96,7 @@ inline constexpr RhiEnhancementInfo RhiEnhancementTable[] = {
 	{ RhiEnhancement::SKIN_SHADING,        "SkinShading",       "--skin-shading",       "OPENW3D_SKIN_SHADING",    true,  false, false },
 	{ RhiEnhancement::HEADLIGHTS,          "Headlights",        "--headlights",         "OPENW3D_HEADLIGHTS",      true,  false, false },
 	{ RhiEnhancement::IMPACT_CRATERS,      "ImpactCraters",     "--impact-craters",     "OPENW3D_IMPACT_CRATERS",  true,  false, false },
+	{ RhiEnhancement::SMOOTH_BUILDINGS,    "SmoothBuildings",   "--smooth-buildings",   "OPENW3D_SMOOTH_BUILDINGS", true, false, false },
 };
 
 static_assert(sizeof(RhiEnhancementTable) / sizeof(RhiEnhancementTable[0]) == size_t(RhiEnhancement::COUNT),

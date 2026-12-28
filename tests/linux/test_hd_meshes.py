@@ -979,5 +979,381 @@ class HDMeshesTests(unittest.TestCase):
             self.assertEqual([p.name for p in hd.glob("*.dds")], [])
 
 
+def welded_edge_counts(sp, m):
+    """How many triangles use each welded edge of a mesh read with read_mesh."""
+    pid = sp._weld(m["pos"])
+    t = pid[m["tris"]]
+    e = np.sort(np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]]), 1)
+    _, counts = np.unique(e, axis=0, return_counts=True)
+    return counts
+
+
+def uncovered_open_edges(sp, m, tol=1e-4):
+    """Open edges of a mesh that no other open edge covers (a T-junction is closed, a crack is not)."""
+    pid = sp._weld(m["pos"])
+    t = pid[m["tris"]]
+    e = np.sort(np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]]), 1)
+    u, c = np.unique(e, axis=0, return_counts=True)
+    rp = np.zeros((pid.max() + 1, 3))
+    rp[pid] = m["pos"]
+    op = u[c == 1]
+    A, B = rp[op[:, 0]], rp[op[:, 1]]
+    bad = 0
+    for i in range(len(op)):
+        for f in (0.25, 0.5, 0.75):
+            x = A[i] + f * (B[i] - A[i])
+            d = B - A
+            tt = np.clip(((x - A) * d).sum(1) / np.maximum((d * d).sum(1), 1e-30), 0, 1)
+            dist = np.linalg.norm(A + tt[:, None] * d - x, axis=1)
+            dist[i] = np.inf
+            if dist.min() > tol:
+                bad += 1
+                break
+    return bad
+
+
+def l_block():
+    """An L-shaped prism (one concave edge along z at x=y=1) of unit squares, one vertex per face corner."""
+    outline = [(0, 0), (1, 0), (2, 0), (2, 1), (1, 1), (1, 2), (0, 2), (0, 1)]
+    pos, nrm, tris = [], [], []
+
+    def quad(q, n):
+        k = len(pos)
+        pos.extend(q)
+        nrm.extend([n] * 4)
+        tris.extend([(k, k + 1, k + 2), (k, k + 2, k + 3)])
+    for i in range(8):
+        (x0, y0), (x1, y1) = outline[i], outline[(i + 1) % 8]
+        n = np.array([y1 - y0, x0 - x1, 0.0])
+        quad([(x0, y0, 0), (x1, y1, 0), (x1, y1, 1), (x0, y0, 1)], n / np.linalg.norm(n))
+    # Caps of three unit squares each: the seams between them are flat (soft).
+    for z, n in ((1, (0, 0, 1.0)), (0, (0, 0, -1.0))):
+        for (x0, y0, x1, y1) in ((0, 0, 1, 1), (1, 0, 2, 1), (0, 1, 1, 2)):
+            q = [(x0, y0, z), (x1, y0, z), (x1, y1, z), (x0, y1, z)]
+            quad(q if z == 1 else q[::-1], n)
+    return np.array(pos, float), np.array(nrm, float), np.array(tris)
+
+
+def atlas_box(n=4, seed=7):
+    """A unit cube whose faces are n x n grids with jittered inner points (thin, slanted triangles at the edges), one
+    vertex per triangle corner, and every triangle mapped into its own cell of a texture atlas (as the lightmap UVs of a
+    building shell). Returns pos, nrm, tris, uv and the UV triangle of each input triangle."""
+    rng = np.random.default_rng(seed)
+    c = np.array([[x, y, z] for x in (0, 1) for y in (0, 1) for z in (0, 1)], float)
+    faces = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
+    pos, nrm, tris, uv = [], [], [], []
+    side = int(np.ceil(np.sqrt(6 * 2 * n * n)))
+    for f in faces:
+        q = c[list(f)]
+        o, du, dv = q[0], q[1] - q[0], q[3] - q[0]
+        fn = np.cross(du, dv)
+        fn /= np.linalg.norm(fn)
+        g = np.linspace(0, 1, n + 1)
+        st = np.stack(np.meshgrid(g, g, indexing='ij'), -1)
+        st[1:-1, 1:-1] += rng.uniform(-0.35, 0.35, (n - 1, n - 1, 2)) / n
+        for i in range(n):
+            for j in range(n):
+                for tri in (((i, j), (i + 1, j), (i + 1, j + 1)), ((i, j), (i + 1, j + 1), (i, j + 1))):
+                    k = len(pos)
+                    cell = len(tris)
+                    cu, cv = cell % side, cell // side
+                    for a, b in tri:
+                        s, t = st[a, b]
+                        pos.append(o + s * du + t * dv)
+                        nrm.append(fn)
+                        uv.append(((cu + 0.1 + 0.8 * s) / side, (cv + 0.1 + 0.8 * t) / side))
+                    tris.append((k, k + 1, k + 2))
+    tris = np.array(tris)
+    uv = np.array(uv, float)
+    return np.array(pos, float), np.array(nrm, float), tris, uv, uv[tris]
+
+
+def inside_some_uv_triangle(uv, uv_tris, eps=1e-4):
+    """Per UV point: whether it lies inside (or on) one of the UV triangles."""
+    a, b, c = uv_tris[:, 0], uv_tris[:, 1], uv_tris[:, 2]
+    out = np.zeros(len(uv), bool)
+    for k, p in enumerate(uv):
+        def cross(x, y):
+            return (y[:, 0] - x[:, 0]) * (p[1] - x[:, 1]) - (y[:, 1] - x[:, 1]) * (p[0] - x[:, 0])
+        d1, d2, d3 = cross(a, b), cross(b, c), cross(c, a)
+        area = np.abs(d1 + d2 + d3) + 1e-12
+        lo = np.minimum(np.minimum(d1, d2), d3) / area
+        hi = np.maximum(np.maximum(d1, d2), d3) / area
+        out[k] = ((lo > -eps) | (hi < eps)).any()
+    return out
+
+
+@unittest.skipIf(np is None, "numpy not installed")
+class BevelTests(unittest.TestCase):
+    """Bevelled buildings (SmoothBuildings): bevel(), bevel_mesh(), make() for mg*_ / mn*_ files."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.hm = load()
+
+    def bevelled(self, pos, nrm, tris, width=0.1, **kw):
+        out, info = self.hm.bevel_w3d(mesh_bytes("B", pos, nrm, tris, **kw), width)
+        return read_mesh(self.hm, out), info["B"]
+
+    def test_cube_edges_bevelled_inside_the_box_and_closed(self):
+        for shared in (False, True):
+            pos, nrm, tris = cube(shared_normals=shared)
+            m, info = self.bevelled(pos, nrm, tris, width=0.1)
+            self.assertIsNone(info["skipped"])
+            self.assertEqual(info["edges"], 12)
+            p = m["pos"]
+            # Only material taken away: everything stays inside the box, the corners are cut off.
+            self.assertTrue(((p > -1e-5) & (p < 1 + 1e-5)).all())
+            for c in pos:
+                self.assertGreater(np.linalg.norm(p - c, axis=1).min(), 0.05)
+            # No cracks: every welded edge belongs to exactly two triangles.
+            self.assertTrue((welded_edge_counts(self.hm, m) == 2).all())
+            # The faces keep their planes: the vertices of the original triangles lie on a face, 0.1 from each edge.
+            on_face = (np.abs(p) < 1e-5) | (np.abs(p - 1) < 1e-5)
+            face_v = np.unique(m["tris"][:12])
+            self.assertTrue(on_face[face_v].any(1).all())
+            inset = (np.abs(p[face_v] - 0.1) < 1e-4) | (np.abs(p[face_v] - 0.9) < 1e-4)
+            self.assertTrue((inset.sum(1) == 2).all())
+            # Header counts follow, normals are unit length and point outwards.
+            self.assertEqual(m["header_tris"], len(m["tris"]))
+            self.assertEqual(m["header_verts"], len(m["pos"]))
+            np.testing.assert_allclose(np.linalg.norm(m["nrm"], axis=1), 1, atol=1e-5)
+            self.assertTrue(((m["nrm"] * (p - 0.5)).sum(1) > 0).all())
+            fn = np.cross(p[m["tris"][:, 1]] - p[m["tris"][:, 0]], p[m["tris"][:, 2]] - p[m["tris"][:, 0]])
+            self.assertTrue(((fn * (p[m["tris"]].mean(1) - 0.5)).sum(1) > 0).all(), "a triangle faces inwards")
+            # The middle of a strip is rounded outwards past the flat chamfer.
+            r = np.abs(p - 0.5).max(1)
+            self.assertAlmostEqual(r.max(), 0.5, places=4)
+
+    def test_uvs_stay_in_place_on_the_faces(self):
+        # Top face mapped by XY: a moved corner of it keeps the texture where it was (planar mapping extended).
+        pos, nrm, tris = cube(shared_normals=False)
+        m, _ = self.bevelled(pos, nrm, tris, width=0.1, uv=pos[:, :2])
+        top = np.unique(m["tris"][:12][np.all(np.abs(m["pos"][m["tris"][:12]][:, :, 2] - 1) < 1e-5, 1)])
+        np.testing.assert_allclose(m["uv"][0][top], m["pos"][top, :2], atol=1e-5)
+
+    def test_uvs_never_leave_the_input_triangles(self):
+        # Lightmap UVs of a shell are an atlas: each patch only covers its own triangles. A new vertex's UVs come from an
+        # input triangle at its place (clamped to it), never from a triangle's mapping extended over the face plane, which
+        # reads a neighbouring patch or empty atlas (td-da644b review: black slit and cream strips on the Hand of Nod).
+        pos, nrm, tris, uv, uv_tris = atlas_box()
+        m, info = self.bevelled(pos, nrm, tris, width=0.15, uv=uv)
+        self.assertIsNone(info["skipped"])
+        self.assertTrue((welded_edge_counts(self.hm, m) == 2).all())
+        bad = ~inside_some_uv_triangle(m["uv"][0], uv_tris)
+        self.assertFalse(bad.any(), f"{bad.sum()} of {len(bad)} UVs outside every input UV triangle")
+
+    def test_long_edges_get_wider_bevels(self):
+        # A 12 x 3 x 3 m block: the long edges take run_share of their 12 m run (0.72, capped at max_width 0.6), the 3 m
+        # ones stay at the minimum width (0.06 * 3 < 0.25).
+        pos, nrm, tris = cube(shared_normals=False)
+        pos = pos * [12.0, 3.0, 3.0]
+        res = self.hm.bevel(pos, nrm, tris, 0.25, max_width=0.6, part=None)
+        p = res["pos"]
+        face = np.unique(res["tris"][:12])                      # the moved corners of the original faces
+        q = p[face]
+        top = q[np.isclose(q[:, 2], 3.0)]                       # top face: 0.6 in from the long edges (y), 0.25 from the ends
+        np.testing.assert_allclose(np.sort(np.unique(np.round(top[:, 1], 4))), [0.6, 2.4], atol=1e-4)
+        np.testing.assert_allclose(np.sort(np.unique(np.round(top[:, 0], 4))), [0.25, 11.75], atol=1e-4)
+        # Split along the length, the run is still the whole edge.
+        runs = self.hm._edge_runs(np.array([0, 1, 5]), np.array([1, 2, 6]),
+                                  np.array([[0, 0, 0], [4, 0, 0], [0, 5, 0.]]), np.array([[4, 0, 0], [12, 0, 0], [0, 6, 0.]]),
+                                  np.tile([0, 0, 1.0], (3, 1)), np.tile([0, -1, 0.0], (3, 1)))
+        np.testing.assert_allclose(runs, [12, 12, 1])
+
+    def test_concave_edge_stays_sharp_and_closed(self):
+        # Inner corners (floor against wall, baseboards) keep their sharp joint: a fillet there drags the floor's texture
+        # up the wall (td-da644b interior captures). The convex edges around them are still bevelled.
+        pos, nrm, tris = l_block()
+        m, info = self.bevelled(pos, nrm, tris, width=0.1)
+        self.assertIsNone(info["skipped"])
+        self.assertTrue((welded_edge_counts(self.hm, m) == 2).all())
+        p = m["pos"]
+        self.assertTrue(((p > -1e-5) & (p < 2 + 1e-5)).all())
+        inner = (p[:, 0] > 1 + 1e-4) & (p[:, 1] > 1 + 1e-4)
+        self.assertFalse(inner.any())                                   # nothing added in the inner corner
+        # The inner vertical edge (x = y = 1) is still there over the whole height, apart from the bevelled ends.
+        on_edge = np.isclose(p[:, 0], 1, atol=1e-6) & np.isclose(p[:, 1], 1, atol=1e-6)
+        self.assertTrue(on_edge.any())
+        self.assertGreater(len(m["tris"]), len(tris))                   # the outer edges did get strips
+
+    def test_sheared_concave_corner_stays_closed(self):
+        # The L block sheared: the concave edge meets the bevelled convex edges at other angles than 90 degrees (a ramp
+        # against a wall, the Hand of Nod). Corners slide along the concave edge, the holes where a strip ends beside a
+        # corner that stays are filled: the surface stays closed.
+        pos, nrm, tris = l_block()
+        shear = np.array([[1, 0, 0.6], [0, 1, 0.3], [0, 0, 1.0]])
+        pos = pos @ shear.T
+        fn = np.cross(pos[tris[:, 1]] - pos[tris[:, 0]], pos[tris[:, 2]] - pos[tris[:, 0]])
+        nrm = np.zeros_like(pos)
+        nrm[tris.reshape(-1)] = np.repeat(fn / np.linalg.norm(fn, axis=1, keepdims=True), 3, 0)
+        m, info = self.bevelled(pos, nrm, tris, width=0.1)
+        self.assertIsNone(info["skipped"])
+        self.assertGreater(len(m["tris"]), len(tris))
+        self.assertEqual(uncovered_open_edges(self.hm, m), 0)
+
+    def test_soft_and_open_meshes_unchanged(self):
+        # A flat plate (open edges, nothing bent) and a 16-sided tube (22.5 degree facets) have nothing to bevel.
+        plate = np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]], float)
+        raw = mesh_bytes("B", plate, np.tile([0, 0, 1.0], (4, 1)), np.array([[0, 1, 2], [0, 2, 3]]))
+        out, info = self.hm.bevel_w3d(raw, 0.1)
+        self.assertEqual(out, raw)
+        self.assertEqual(info["B"]["skipped"], "no hard edges")
+        pos, nrm, tris = cylinder(16)
+        raw = mesh_bytes("B", pos, nrm, tris)
+        out, info = self.hm.bevel_w3d(raw, 0.1)
+        self.assertEqual(out, raw)
+
+    def test_open_rim_keeps_its_line(self):
+        # A box without its top (x = 1): the walls' corners on the open rim slide along it, so the rim stays in its plane
+        # and on the square's outline (no gap opens), and the vertical edges are bevelled down to the rim.
+        pos, nrm, tris = cube(shared_normals=False)
+        keep = [i for i in range(len(tris)) if not np.all(np.abs(pos[tris[i]][:, 0] - 1) < 1e-9)]
+        m, info = self.bevelled(pos, nrm, tris[keep], width=0.1)
+        self.assertIsNone(info["skipped"])
+        p = m["pos"]
+        counts = welded_edge_counts(self.hm, m)
+        self.assertTrue(((counts == 1) | (counts == 2)).all())
+        pid = self.hm._weld(p)
+        t = pid[m["tris"]]
+        e = np.sort(np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]]), 1)
+        u, c = np.unique(e, axis=0, return_counts=True)
+        rp = np.zeros((pid.max() + 1, 3))
+        rp[pid] = p
+        rim_pts = rp[np.unique(u[c == 1])]
+        self.assertTrue(np.allclose(rim_pts[:, 0], 1, atol=1e-5), "an open edge left the rim plane")
+        on_outline = np.isclose(rim_pts[:, 1], 0, atol=1e-5) | np.isclose(rim_pts[:, 1], 1, atol=1e-5) | \
+            np.isclose(rim_pts[:, 2], 0, atol=1e-5) | np.isclose(rim_pts[:, 2], 1, atol=1e-5)
+        # The rim's corners are cut by the strips: only the strips' arc points leave the outline.
+        self.assertGreaterEqual(on_outline.sum(), len(rim_pts) - 4)
+        top_corner = np.linalg.norm(rim_pts[:, 1:] - [0, 0], axis=1).min()
+        self.assertGreater(top_corner, 0.02)                    # the vertical edge's strip reaches the rim
+
+    def test_collision_flags_kept_hidden_and_blended_skipped(self):
+        pos, nrm, tris = cube(shared_normals=False)
+        out, info = self.hm.bevel_w3d(mesh_bytes("B", pos, nrm, tris, attr=0x30), 0.1)
+        self.assertIsNone(info["B"]["skipped"])
+        self.assertEqual(read_mesh(self.hm, out)["attr"], 0x30)
+        raw = mesh_bytes("B", pos, nrm, tris, attr=0x1000 | 0x10)
+        out, info = self.hm.bevel_w3d(raw, 0.1)
+        self.assertEqual(out, raw)
+        self.assertEqual(info["B"]["skipped"], "hidden")
+        raw = mesh_bytes("B", pos, nrm, tris, shader=ALPHA_BLEND)
+        out, info = self.hm.bevel_w3d(raw, 0.1)
+        self.assertEqual(out, raw)
+        self.assertEqual(info["B"]["skipped"], "blended")
+
+    def test_vertex_colours_and_triangle_values_follow(self):
+        pos, nrm, tris = cube(shared_normals=False)
+        dcg = np.zeros((len(pos), 4), np.uint8)
+        dcg[:, 0] = np.arange(len(pos)) // 4 * 40      # one colour per face
+        dcg[:, 3] = 255
+        out, _ = self.hm.bevel_w3d(mesh_bytes("B", pos, nrm, tris, dcg=dcg, per_tri_tex=True), 0.1)
+        m = read_mesh(self.hm, out)
+        self.assertEqual(len(m["dcg"][0]), len(m["pos"]))
+        self.assertEqual(len(m["tex_ids"][0]), len(m["tris"]))
+        # The original triangles keep their own colours and texture ids; strip middles blend two faces.
+        np.testing.assert_array_equal(m["tex_ids"][0][:12], np.arange(12) % 2)
+        red = set(m["dcg"][0][:, 0].tolist())
+        self.assertTrue(set(range(0, 240, 40)) <= red)
+        self.assertTrue(any(r % 40 for r in red), "no blended colour on the strips")
+
+    def test_make_bevels_building_files_only(self):
+        pos, nrm, tris = cube(shared_normals=False)
+        pos = pos * 4.0 - 1.5                                   # 4 m box around 0.5: no level's width is clamped
+        box = mesh_bytes("WALL", pos, nrm, tris, attr=0x20, container="MGBAR_AG_2")
+        with tempfile.TemporaryDirectory() as tmp:
+            game = fake_game(tmp, always={"mgbar_ag_2.w3d": box, "mgsilo.w3d": box, "v_box.w3d": box})
+            out_dir = Path(tmp) / "out"
+            rep = self.hm.make(str(game), str(out_dir), 1)
+            index = json.loads((out_dir / "meshes.json").read_text())
+            self.assertIn("mgbar_ag_2.w3d", index["files"])
+            self.assertNotIn("mgsilo.w3d", index["files"])     # not a structure name (hdmesh_index.h)
+            m = read_mesh(self.hm, (out_dir / "mgbar_ag_2.w3d").read_bytes())
+            self.assertEqual(m["attr"], 0x20)                  # collision flags kept, no hidden copy
+            self.assertGreater(len(m["tris"]), 12)
+            self.assertEqual(rep["files"]["mgbar_ag_2.w3d"]["changed"], 1)
+            # Level 2 bevels wider.
+            self.hm.make(str(game), str(out_dir), 2)
+            m2 = read_mesh(self.hm, (out_dir / "mgbar_ag_2.w3d").read_bytes())
+            # On the walls the strip starts the width in from each edge; the arc points lie nearer the centre at level 2.
+            for mm, level in ((m, 1), (m2, 2)):
+                self.assertTrue(np.isclose(np.abs(mm["pos"] - 0.5), 2.0 - self.hm.BEVEL_WIDTH[level], atol=1e-4).any())
+            near = lambda mm: np.abs(mm["pos"] - 0.5).max(1).min()
+            self.assertLess(near(m2), near(m))
+
+    def test_make_bevels_building_shells_in_map_terrain(self):
+        # The shells are meshes of the map's terrain file: only those are bevelled, the rest of the terrain stays.
+        pos, nrm, tris = cube(shared_normals=False)
+        shell = mesh_bytes("MGBAR_WALL", pos, nrm, tris, attr=0x20, container="MP_X")
+        rock = mesh_bytes("ROCK01", pos, nrm, tris, attr=0x20, container="MP_X")
+        mount = mesh_bytes("MNT_V01", pos, nrm, tris, attr=0x20, container="MP_X")
+        with tempfile.TemporaryDirectory() as tmp:
+            game = fake_game(tmp, always={}, maps={"C&C_X.mix": {"mp_x.w3d": shell + rock + mount,
+                                                                 "mp_plain.w3d": rock}})
+            out_dir = Path(tmp) / "out"
+            rep = self.hm.make(str(game), str(out_dir), 1)
+            index = json.loads((out_dir / "meshes.json").read_text())
+            self.assertEqual(index["files"], ["mp_x.w3d"])
+            self.assertEqual(index["buildings"], ["mp_x.w3d"])
+            self.assertEqual(rep["files"]["mp_x.w3d"]["changed"], 1)
+            out = (out_dir / "mp_x.w3d").read_bytes()
+            meshes = [self.hm.read_mesh(out[o:o + 8 + s]) for t, o, s in self.hm.chunks(out) if t == 0]
+            self.assertEqual([m["name"] for m in meshes], ["MGBAR_WALL", "ROCK01", "MNT_V01"])
+            self.assertGreater(len(meshes[0]["tris"]), 12)
+            self.assertEqual(len(meshes[1]["tris"]), 12)
+            self.assertEqual(len(meshes[2]["tris"]), 12)
+            self.assertTrue(out.endswith(rock + mount))
+
+    def test_shell_split_into_meshes_bevelled_across_their_seams(self):
+        # A shell split by material, one mesh per face: the hard edges are the seams between meshes. Bevelled together,
+        # the meshes still close up, and each new triangle uses only its own mesh's vertices.
+        pos, nrm, tris = cube(shared_normals=False)
+        dcg = np.full((len(pos), 4), 255, np.uint8)
+        raw = b''.join(mesh_bytes(f"MGBAR^{f:03d}", pos[4 * f:4 * f + 4], nrm[4 * f:4 * f + 4],
+                                  tris[2 * f:2 * f + 2] - 4 * f, attr=0x20, container="MP_X", dcg=dcg[:4])
+                       for f in range(6))
+        raw += mesh_bytes("ROCK", pos, nrm, tris, container="MP_X")
+        out, info = self.hm.bevel_w3d(raw, 0.1, only=self.hm.BUILDING_MESH_RE)
+        self.assertEqual(sorted(info), [f"MGBAR^{f:03d}" for f in range(6)])
+        meshes = [self.hm.read_mesh(out[o:o + 8 + s]) for t, o, s in self.hm.chunks(out) if t == 0]
+        allp = np.vstack([m["pos"] for m in meshes[:6]])
+        offs = np.cumsum([0] + [len(m["pos"]) for m in meshes[:6]])
+        allt = np.vstack([m["tris"] + offs[k] for k, m in enumerate(meshes[:6])])
+        self.assertTrue((welded_edge_counts(self.hm, {"pos": allp, "tris": allt}) == 2).all())
+        self.assertTrue(((allp > -1e-5) & (allp < 1 + 1e-5)).all())
+        for m in meshes[:6]:
+            self.assertEqual(len(m["dcg"][0]), len(m["pos"]))
+            self.assertEqual(m["header_verts"], len(m["pos"]))
+            self.assertGreater(len(m["tris"]), 2)
+        self.assertEqual(len(meshes[6]["tris"]), 12)       # not a building mesh: untouched
+
+    def test_make_bevels_the_repaired_weapons_factory(self):
+        # The game loads the bevelled mgwep_ag_2.w3d instead of the monitor repair make_hd.py puts into Data/, so the
+        # repair goes into the bevelled file too.
+        pos, nrm, tris = cube(shared_normals=False)
+        box = mesh_bytes("WALL", pos, nrm, tris, container="MGWEP_AG_2")
+        seen = []
+        orig = self.hm._repaired
+
+        def fake(name, raw):
+            seen.append(name)
+            return raw
+        self.hm._repaired = fake
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                game = fake_game(tmp, always={"mgwep_ag_2.w3d": box, "mgbar_ag_2.w3d": box})
+                self.hm.make(str(game), str(Path(tmp) / "out"), 1)
+        finally:
+            self.hm._repaired = orig
+        self.assertEqual(sorted(seen), ["mgbar_ag_2.w3d", "mgwep_ag_2.w3d"])
+        self.assertEqual(self.hm._repaired("mgbar_ag_2.w3d", b"x"), b"x")
+
+    def test_is_building_matches_the_game(self):
+        for name, want in (("mgbar_ag_2.w3d", True), ("MNHND_INT_N.W3D", True), ("mnobl_ag_2.w3d", True),
+                           ("mg.w3d", False), ("mx_thing.w3d", False), ("mgsilo.w3d", False), ("c_gdi.w3d", False)):
+            self.assertEqual(self.hm.is_building(name), want, name)
+
+
 if __name__ == "__main__":
     unittest.main()

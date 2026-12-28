@@ -138,6 +138,59 @@ int main()
 		CHECK(old.Is_Enabled(Group::VEHICLES));
 	}
 
+	// Base buildings (mg*_ / mn*_ files: GDI and Nod structures, exteriors and interiors) follow SmoothBuildings.
+	{
+		using hdmesh::Group;
+		CHECK(hdmesh::Group_Of("mgbar_ag_2.w3d") == Group::BUILDINGS);
+		CHECK(hdmesh::Group_Of("Data\\MNHND_INT_N.W3D") == Group::BUILDINGS);
+		CHECK(hdmesh::Group_Of("mnobl_ag_2.w3d") == Group::BUILDINGS);
+		CHECK(hdmesh::Group_Of("mg.w3d") == Group::VEHICLES);		// prefix plus a structure name only
+		CHECK(hdmesh::Group_Of("mx_thing.w3d") == Group::VEHICLES);
+		CHECK(hdmesh::Group_Of("c_gdi_gr_l0.w3d") == Group::CHARACTERS);
+
+		const auto all = Parse_Index("{\"files\": [\"v_humvee.w3d\", \"c_gdi_gr_l0.w3d\", \"mgbar_ag_2.w3d\", \"mnhnd_int_n.w3d\"]}");
+		Index index;
+		index.Set_Files(all);
+		CHECK(index.Count(Group::BUILDINGS) == 2);
+		CHECK(index.Count(Group::VEHICLES) == 1 && index.Count(Group::CHARACTERS) == 1);
+		CHECK(index.Is_Enabled(Group::BUILDINGS));							// on by default
+		CHECK(index.Find("mgbar_ag_2.w3d") && index.Find("MNHND_INT_N.W3D"));
+		index.Set_Enabled(false, Group::BUILDINGS);							// --smooth-buildings off
+		CHECK(!index.Find("mgbar_ag_2.w3d"));
+		CHECK(index.Find("v_humvee.w3d") && index.Find("c_gdi_gr_l0.w3d"));
+		index.Set_Enabled(true, Group::BUILDINGS);
+		index.Set_Enabled(false);											// --smooth-vehicles off leaves buildings alone
+		CHECK(index.Find("mgbar_ag_2.w3d"));
+
+		Index cap;
+		cap.Set_Files(all);
+		cap.Set_Capture_Mode(true);
+		CHECK(!cap.Is_Enabled(Group::BUILDINGS));							// a default counts as off in capture runs
+		cap.Set_Enabled(true, Group::BUILDINGS);
+		CHECK(cap.Find("mnhnd_int_n.w3d") && !cap.Find("v_humvee.w3d"));
+
+		Index old;															// an index of an older setup run
+		old.Set_Files(files);
+		CHECK(!old.Has_Files(Group::BUILDINGS) && !old.Is_Enabled(Group::BUILDINGS));
+
+		// Map terrain files with bevelled building shells (mp_field.w3d) are listed under "buildings" too.
+		const std::string json = "{\"files\": [\"mp_field.w3d\", \"v_humvee.w3d\"], \"buildings\": [\"MP_Field.w3d\"]}";
+		CHECK(Parse_Index(json, "buildings").size() == 1);
+		CHECK(Parse_Index(json, "buildings").count("mp_field.w3d") == 1);
+		CHECK(Parse_Index("{\"files\": []}", "buildings").empty());
+		Index terrain;
+		terrain.Set_Files(Parse_Index(json), Parse_Index(json, "buildings"));
+		CHECK(terrain.Group_Of("Data\\MP_FIELD.W3D") == Group::BUILDINGS);
+		CHECK(terrain.Group_Of("mp_city.w3d") == Group::VEHICLES);			// not listed
+		CHECK(terrain.Group_Of("mgbar_ag_2.w3d") == Group::BUILDINGS);
+		CHECK(terrain.Count(Group::BUILDINGS) == 1 && terrain.Count(Group::VEHICLES) == 1);
+		terrain.Set_Enabled(false, Group::BUILDINGS);
+		CHECK(!terrain.Find("mp_field.w3d") && terrain.Find("v_humvee.w3d"));
+		terrain.Set_Enabled(true, Group::BUILDINGS);
+		terrain.Set_Enabled(false);
+		CHECK(terrain.Find("mp_field.w3d"));
+	}
+
 	if (Failures == 0) {
 		std::printf("HDMeshTests: all passed\n");
 	}

@@ -1633,6 +1633,8 @@ BuildingGameObj::Find_Closest_Poly_For_Model
 	if (model->Class_ID () == RenderObjClass::CLASSID_MESH) {
 		MeshModelClass *mesh_model = ((MeshClass *)model)->Peek_Model ();
 		if (mesh_model != nullptr) {
+			// The original shape when the mesh is a bevelled Smooth buildings replacement (damage stays as it was).
+			mesh_model = mesh_model->Peek_Collision_Model ();
 
 			const TriIndex *tri_array	= mesh_model->Get_Polygon_Array ();
 			Vector3 *vert_array			= mesh_model->Get_Vertex_Array ();

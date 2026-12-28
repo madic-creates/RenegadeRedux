@@ -88,7 +88,7 @@ int main()
 				CHECK(envs.insert(info.env).second);
 			}
 		}
-		CHECK(with_env == 32);
+		CHECK(with_env == 33);
 	}
 
 	// New rows of the visual upgrade, appended in this order.
@@ -105,7 +105,8 @@ int main()
 	CHECK(int(RhiEnhancement::SKIN_SHADING) == int(RhiEnhancement::HD_MOVIES) + 1);
 	CHECK(int(RhiEnhancement::HEADLIGHTS) == int(RhiEnhancement::SKIN_SHADING) + 1);
 	CHECK(int(RhiEnhancement::IMPACT_CRATERS) == int(RhiEnhancement::HEADLIGHTS) + 1);
-	CHECK(int(RhiEnhancement::IMPACT_CRATERS) + 1 == int(RhiEnhancement::COUNT));
+	CHECK(int(RhiEnhancement::SMOOTH_BUILDINGS) == int(RhiEnhancement::IMPACT_CRATERS) + 1);
+	CHECK(int(RhiEnhancement::SMOOTH_BUILDINGS) + 1 == int(RhiEnhancement::COUNT));
 	Check_Row(RhiEnhancement::FILMIC, "Filmic", "--filmic", true);
 	Check_Row(RhiEnhancement::CLOUDS, "Clouds", "--clouds", true);
 	Check_Row(RhiEnhancement::AERIAL_HAZE, "AerialHaze", "--aerial-haze", true);
@@ -177,6 +178,12 @@ int main()
 		std::strcmp(Rhi_Enhancement_Info(RhiEnhancement::IMPACT_CRATERS).env, "OPENW3D_IMPACT_CRATERS") == 0);
 	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::IMPACT_CRATERS).needs_ray_query);
 	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::IMPACT_CRATERS).restart);
+	// Bevelled base buildings (mg*_ / mn*_ files of the same generator): on by default, a switch of its own.
+	Check_Row(RhiEnhancement::SMOOTH_BUILDINGS, "SmoothBuildings", "--smooth-buildings", true);
+	CHECK(Rhi_Enhancement_Info(RhiEnhancement::SMOOTH_BUILDINGS).env != nullptr &&
+		std::strcmp(Rhi_Enhancement_Info(RhiEnhancement::SMOOTH_BUILDINGS).env, "OPENW3D_SMOOTH_BUILDINGS") == 0);
+	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::SMOOTH_BUILDINGS).needs_ray_query);
+	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::SMOOTH_BUILDINGS).restart);
 
 	// Flag lookup.
 	CHECK(Rhi_Enhancement_By_Flag("--ssao") != nullptr && Rhi_Enhancement_By_Flag("--ssao")->which == RhiEnhancement::SCREEN_SPACE_AO);

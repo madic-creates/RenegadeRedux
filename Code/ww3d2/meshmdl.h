@@ -127,6 +127,12 @@ public:
 
 	MeshModelClass & operator = (const MeshModelClass & that);
 	void							Reset(int polycount,int vertcount,int passcount);
+
+	// Smooth buildings (hdmesh.h): a generated replacement whose shape differs from the original (bevelled edges) keeps
+	// the original's model for collision, hit tests and the building damage distance, so gameplay does not change.
+	// nullptr (the default): this model is its own collision shape.
+	void							Set_Collision_Model(MeshModelClass * model);
+	MeshModelClass *			Peek_Collision_Model(void)														{ return CollisionModel != nullptr ? CollisionModel : this; }
 	void							Register_For_Rendering();
 	void							Shadow_Render(SpecialRenderInfoClass & rinfo,const Matrix3D & tm,const HTreeClass * htree);
 
@@ -301,6 +307,9 @@ protected:
 	// Jani: Adding this here temporarily... must fine better place
 	GapFillerClass *										GapFiller;
 	bool														HasBeenInUse;	// For debugging purposes!
+
+	// Set_Collision_Model; holds a reference
+	MeshModelClass *										CollisionModel;
 
 	friend class MeshClass;
 	friend class MeshDeformSetClass;

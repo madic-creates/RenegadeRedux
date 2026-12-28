@@ -48,17 +48,19 @@ namespace hdmesh
 		return out;
 	}
 
-	// The strings of the "files" array of meshes.json, as base names; empty when there is none or it is malformed.
-	// meshes.json is the generator's own simple JSON ({"version": n, "level": n, "skins": b, "files": [...], and
-	// "pending": [...] while a run is busy}); only "files" lists meshes the game may load.
-	inline std::unordered_set<std::string> Parse_Index(const std::string &json)
+	// The strings of the "files" array of meshes.json (or of another array, by its key), as base names; empty when there
+	// is none or it is malformed. meshes.json is the generator's own simple JSON ({"version": n, "level": n, "skins": b,
+	// "files": [...], "buildings": [...], and "pending": [...] while a run is busy}); only "files" lists meshes the game
+	// may load, "buildings" the map terrain files among them whose building shells were bevelled (SmoothBuildings).
+	inline std::unordered_set<std::string> Parse_Index(const std::string &json, const char *array = "files")
 	{
 		std::unordered_set<std::string> files;
-		const size_t key = json.find("\"files\"");
+		const std::string quoted = std::string("\"") + array + "\"";
+		const size_t key = json.find(quoted);
 		if (key == std::string::npos) {
 			return files;
 		}
-		size_t i = json.find_first_not_of(" \t\r\n", key + 7);
+		size_t i = json.find_first_not_of(" \t\r\n", key + quoted.size());
 		if (i == std::string::npos || json[i] != ':') {
 			return files;
 		}
@@ -89,32 +91,61 @@ namespace hdmesh
 		return files;	// unterminated: nothing
 	}
 
-	// Which switch a model file follows: characters (c_* files: bodies, heads, their LODs) follow SmoothCharacters,
-	// every other generated file (v_*, dsp_*, p_*, w_rock*) SmoothVehicles.
-	enum class Group { VEHICLES, CHARACTERS, COUNT };
+	// Which switch a model file follows: characters (c_* files: bodies, heads, their LODs) follow SmoothCharacters, the
+	// base buildings (mg<xxx>_* GDI and mn<xxx>_* Nod structures: exteriors, interiors, MCTs) SmoothBuildings, every other
+	// generated file (v_*, dsp_*, p_*, w_rock*) SmoothVehicles.
+	enum class Group { VEHICLES, CHARACTERS, BUILDINGS, COUNT };
+
+	inline bool Is_Building_Name(const std::string &base)
+	{
+		if (base.size() < 6 || base[0] != 'm' || (base[1] != 'g' && base[1] != 'n') || base[5] != '_') {
+			return false;
+		}
+		for (int i = 2; i < 5; ++i) {
+			if (!std::isalpha((unsigned char)base[i])) {
+				return false;
+			}
+		}
+		return true;
+	}
 
 	inline Group Group_Of(const char *w3d_name)
 	{
 		const std::string base = Base_Name(w3d_name);
-		return base.compare(0, 2, "c_") == 0 ? Group::CHARACTERS : Group::VEHICLES;
+		if (base.compare(0, 2, "c_") == 0) {
+			return Group::CHARACTERS;
+		}
+		return Is_Building_Name(base) ? Group::BUILDINGS : Group::VEHICLES;
 	}
 
-	// The SmoothVehicles and SmoothCharacters switches and the index. An explicit value (command line, environment,
+	// The SmoothVehicles, SmoothCharacters and SmoothBuildings switches and the index. An explicit value (command line, environment,
 	// options screen) wins; the INI value or --visual-defaults is a default, which capture runs (--capture-map) count as
 	// off, so regression baselines stay comparable whether or not the meshes are generated (as HDTextures::Is_Enabled).
 	// The group argument defaults to the vehicles, the switch this index had first.
 	class Index
 	{
 	public:
-		void Set_Files(std::unordered_set<std::string> files)
+		// buildings: the listed map terrain files with bevelled building shells (meshes.json "buildings").
+		void Set_Files(std::unordered_set<std::string> files, std::unordered_set<std::string> buildings = {})
 		{
 			Files = std::move(files);
+			Buildings = std::move(buildings);
 			for (size_t &n : Counts) {
 				n = 0;
 			}
 			for (const std::string &name : Files) {
 				++Counts[int(Group_Of(name.c_str()))];
 			}
+		}
+
+		// hdmesh::Group_Of, plus the terrain files listed under "buildings".
+		Group Group_Of(const char *w3d_name) const
+		{
+			const Group group = hdmesh::Group_Of(w3d_name);
+			if (group == Group::VEHICLES && !Buildings.empty() && Buildings.count(Base_Name(w3d_name)) != 0) {
+				return Group::BUILDINGS;
+			}
+			return group;
 		}
 		void Set_Default(bool on, Group group = Group::VEHICLES)
 		{
@@ -150,10 +181,11 @@ namespace hdmesh
 
 	private:
 		enum class Setting { DEFAULT_ON, DEFAULT_OFF, ON, OFF };
-		// The code defaults of RhiEnhancement::SMOOTH_VEHICLES and SMOOTH_CHARACTERS.
-		Setting Current[int(Group::COUNT)] = { Setting::DEFAULT_ON, Setting::DEFAULT_ON };
+		// The code defaults of RhiEnhancement::SMOOTH_VEHICLES, SMOOTH_CHARACTERS and SMOOTH_BUILDINGS.
+		Setting Current[int(Group::COUNT)] = { Setting::DEFAULT_ON, Setting::DEFAULT_ON, Setting::DEFAULT_ON };
 		bool Capture = false;
 		std::unordered_set<std::string> Files;
+		std::unordered_set<std::string> Buildings;
 		size_t Counts[int(Group::COUNT)] = {};
 	};
 }

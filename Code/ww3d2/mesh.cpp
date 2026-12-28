@@ -1169,7 +1169,7 @@ bool MeshClass::Cast_Ray(RayCollisionTestClass & raytest)
 
 	WWASSERT(Model);
 
-	bool hit = Model->Cast_Ray(objray);
+	bool hit = Model->Peek_Collision_Model()->Cast_Ray(objray);
 
 	// transform result back into original coordinate system
 	if (hit) {
@@ -1204,7 +1204,7 @@ bool MeshClass::Cast_AABox(AABoxCollisionTestClass & boxtest)
 	WWASSERT(Model);
 
 	// This function analyses the tranform to call optimized functions in certain cases
-	bool hit = Model->Cast_World_Space_AABox(boxtest, Get_Transform());
+	bool hit = Model->Peek_Collision_Model()->Cast_World_Space_AABox(boxtest, Get_Transform());
 
 	if (hit) {
 		boxtest.CollidedRenderObj = this;
@@ -1241,7 +1241,7 @@ bool MeshClass::Cast_OBBox(OBBoxCollisionTestClass & boxtest)
 
 	WWASSERT(Model);
 
-	bool hit = Model->Cast_OBBox(localtest);
+	bool hit = Model->Peek_Collision_Model()->Cast_OBBox(localtest);
 
 	/*
 	** If we hit, transform the result of the test back to the original coordinate system.
@@ -1282,7 +1282,7 @@ bool MeshClass::Intersect_AABox(AABoxIntersectionTestClass & boxtest)
 	Get_Transform().Get_Orthogonal_Inverse(inv_tm);
 	OBBoxIntersectionTestClass local_test(boxtest,inv_tm);
 	WWASSERT(Model);
-	return Model->Intersect_OBBox(local_test);
+	return Model->Peek_Collision_Model()->Intersect_OBBox(local_test);
 }
 
 
@@ -1309,7 +1309,7 @@ bool MeshClass::Intersect_OBBox(OBBoxIntersectionTestClass & boxtest)
 	Get_Transform().Get_Orthogonal_Inverse(inv_tm);
 	OBBoxIntersectionTestClass local_test(boxtest,inv_tm);
 	WWASSERT(Model);
-	return Model->Intersect_OBBox(local_test);
+	return Model->Peek_Collision_Model()->Intersect_OBBox(local_test);
 }
 
 

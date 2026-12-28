@@ -70,7 +70,8 @@ MeshModelClass::MeshModelClass(void) :
 	AlternateMatDesc(nullptr),
 	CurMatDesc(nullptr),
 	MatInfo(nullptr),
-	GapFiller(nullptr)
+	GapFiller(nullptr),
+	CollisionModel(nullptr)
 {
 	Set_Flag(DIRTY_BOUNDS,true);
 
@@ -89,8 +90,10 @@ MeshModelClass::MeshModelClass(const MeshModelClass & that) :
 	CurMatDesc(nullptr),
 	MatInfo(nullptr),
 	GapFiller(nullptr),
-	HasBeenInUse(false)
+	HasBeenInUse(false),
+	CollisionModel(nullptr)
 {
+	REF_PTR_SET(CollisionModel,that.CollisionModel);
 	DefMatDesc = new MeshMatDescClass(*(that.DefMatDesc));
 	if (that.AlternateMatDesc != nullptr) {
 		AlternateMatDesc = new MeshMatDescClass(*(that.AlternateMatDesc));
@@ -107,6 +110,7 @@ MeshModelClass::~MeshModelClass(void)
 
 	Reset(0,0,0);
 	REF_PTR_RELEASE(MatInfo);
+	REF_PTR_RELEASE(CollisionModel);
 
 	if (DefMatDesc != nullptr) {
 		delete DefMatDesc;
@@ -122,6 +126,7 @@ MeshModelClass & MeshModelClass::operator = (const MeshModelClass & that)
 	if (this != &that) {
 
 		MeshGeometryClass::operator = (that);
+		REF_PTR_SET(CollisionModel,that.CollisionModel);
 
 		*DefMatDesc = *(that.DefMatDesc);
 		CurMatDesc = DefMatDesc;
@@ -144,6 +149,11 @@ MeshModelClass & MeshModelClass::operator = (const MeshModelClass & that)
 		if (that.GapFiller) GapFiller=new GapFillerClass(*that.GapFiller);
 	}
 	return * this;
+}
+
+void MeshModelClass::Set_Collision_Model(MeshModelClass * model)
+{
+	REF_PTR_SET(CollisionModel,(model == this) ? nullptr : model);
 }
 
 void MeshModelClass::Reset(int polycount,int vertcount,int passcount)

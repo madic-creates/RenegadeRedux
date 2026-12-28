@@ -9,7 +9,8 @@ Reads <game>/Data/*.mix|*.dat (always.dat, Always2.dat, maps) and writes
   <game>/Data/HD/<stem>.dds                 HD textures (1239)
   <game>/Data/HD/materials/<stem>_mat.png   material maps (1333) + materials.txt + materials.json
   <game>/Data/HD/detail/<name>.png          close-range detail tiles (7, procedural: build_detail.py; also without a GPU)
-  <game>/Data/HD/meshes/<file>.w3d          smooth vehicle, prop and character meshes, only with --meshes 1|2 (hd_meshes.py; level 1
+  <game>/Data/HD/meshes/<file>.w3d          smooth vehicle, prop and character meshes and bevelled buildings (the base
+                                            structures and the map terrain files with their shells), only with --meshes 1|2 (hd_meshes.py; level 1
                                             or 2, no GPU needed) + meshes.json, the list the game loads
   <game>/Data/HD/version.txt                version of the generator (hd_version.txt), written last
   <game>/Data/mgwep_ag_2.w3d                repaired Weapons Factory monitor
@@ -19,8 +20,8 @@ Work files go to <game>/_hd_work (deleted at the end; a rerun after an interrupt
 there. It takes seconds, needs no GPU and can be interrupted and repeated. It also makes the detail tiles if they are missing. --listed leaves files alone that this generator
 does not make. A run with --game does the same first if it finds textures of version 1; if the set is complete, that is all.
 
---meshes 1|2 makes the smooth vehicle, prop and character meshes (the setup option "Smooth vehicle and character shapes",
-hd_meshes.py), with --game
+--meshes 1|2 makes the smooth vehicle, prop and character meshes and the bevelled buildings (the setup option "Smooth
+vehicle, character and building shapes", hd_meshes.py), with --game
 before anything else (no GPU needed; a failure costs only the meshes), with --repair after the repair. --no-textures (with
 --game) makes only them. Version 5 added only the meshes: textures of version 4 and later are current (TEXTURES_SAME_FROM),
 so a complete set of them gets the new version stamp (and the meshes when asked for), without texconv or the upscaler.
@@ -44,6 +45,7 @@ version 10 are current, so a complete version 10 set gets the new stamp and, whe
 Version 12 adds the skin channel to the material maps (alpha: faces, hands and other bare skin of character pictures, game
 option Skin shading) and the skin share as a sixth column of materials.txt: version 9 textures stay current, the maps are
 made again (MATERIALS_SAME_FROM).
+Version 13 added only the bevelled buildings (game option Smooth buildings) to --meshes, the same way.
 
 Prints "PROGRESS <done> <total> <stage>" lines (also written to --progress <file>, last line only).
 Exit code 0: done. 2: no usable Vulkan GPU for the upscaler: the monitor repair is written, no HD
@@ -960,7 +962,8 @@ def main():
     ap.add_argument('--keep-work', action='store_true')
     ap.add_argument('--force', action='store_true', help='start over (deletes the work folder)')
     ap.add_argument('--meshes', type=int, choices=(0, 1, 2), default=0,
-                    help='smooth vehicle, prop and character meshes at subdivision level 1 or 2 (0: none, the default)')
+                    help='smooth vehicle, prop and character meshes at subdivision level 1 or 2 and bevelled buildings '
+                         '(level 1: 25 cm, 2: 45 cm; 0: none, the default)')
     ap.add_argument('--no-textures', action='store_true', help='with --game: only the meshes of --meshes')
     a = ap.parse_args()
     t0 = time.time()

@@ -112,6 +112,8 @@ int main()
 	// texture is read when it is named, whatever the option: nothing else is made again.
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::SKIN_SHADING), true) == REBUILD_FLAGS);
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::SKIN_SHADING), false) == REBUILD_FLAGS);
+	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::SMOOTH_BUILDINGS), true) == 0);
+	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::SMOOTH_BUILDINGS), false) == 0);
 	// Rock displacement: displaced rock draws use their own pipelines (keyed by FFP_DISPLACE, made on first use); the
 	// draws read the flag again (REBUILD_FLAGS), nothing else is made again. The height is a uniform: no rebuild.
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::ROCK_DISPLACEMENT), true) == REBUILD_FLAGS);

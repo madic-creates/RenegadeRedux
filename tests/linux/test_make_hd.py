@@ -218,7 +218,8 @@ class CompressionChoice(unittest.TestCase):
     def test_version_9_remakes_older_textures(self):
         # version 10 changed only the material maps: version 9 textures stay current; version 11 added only the
         # character meshes; version 12 added the skin channel to the maps: they are made again, the textures stay
-        self.assertEqual(self.m.VERSION, 12)
+        # version 13 added only the bevelled buildings to the meshes
+        self.assertEqual(self.m.VERSION, 13)
         self.assertEqual(self.m.TEXTURES_SAME_FROM, 9)
         self.assertEqual(self.m.MATERIALS_SAME_FROM, 12)
         self.assertEqual(self.m.REPAIR_FROM, 9)

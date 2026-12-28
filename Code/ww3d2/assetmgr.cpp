@@ -112,6 +112,9 @@
 #include "wwprofile.h"
 #include "assetstatus.h"
 #include "hdmesh.h"
+#include "mesh.h"
+#include "meshmdl.h"
+#include "w3d_file.h"
 
 #include <filesystem>
 
@@ -516,6 +519,47 @@ void WW3DAssetManager::Release_Unused_Assets(void)
  * HISTORY:                                                                                    *
  *   10/22/98   BMG : Created.                                                                 *
  *=============================================================================================*/
+// Smooth buildings (hdmesh.h): the bevelled building meshes differ from the originals by a few centimetres at their
+// edges, and building shells are terrain that collides. So that collision, hits and building damage stay exactly as
+// they were (multiplayer), every colliding mesh of the archive's file is loaded once more, outside the prototype list,
+// and the replacement prototype of the same name, if it was bevelled, takes its model as collision shape
+// (MeshModelClass::Set_Collision_Model).
+// Returns the number of meshes that got one.
+static int Attach_Original_Collision( WW3DAssetManager & manager, const char * filename )
+{
+	int attached = 0;
+	FileClass * file = _TheFileFactory->Get_File( filename );
+	if ( file == nullptr ) {
+		return 0;
+	}
+	if ( file->Is_Available() && file->Open() ) {
+		ChunkLoadClass cload( file );
+		while ( cload.Open_Chunk() ) {
+			if ( cload.Cur_Chunk_ID() == W3D_CHUNK_MESH ) {
+				MeshClass * original = NEW_REF( MeshClass, () );
+				if ( original->Load_W3D( cload ) == WW3D_ERROR_OK && original->Get_Collision_Type() != 0 ) {
+					PrototypeClass * proto = manager.Find_Prototype( original->Get_Name() );
+					if ( proto != nullptr && proto->Get_Class_ID() == RenderObjClass::CLASSID_MESH ) {
+						MeshClass * replacement = static_cast<MeshClass *>( static_cast<PrimitivePrototypeClass *>( proto )->Proto );
+						// A terrain file's other meshes are the original ones: they need no second copy.
+						MeshModelClass * model = replacement != nullptr ? replacement->Peek_Model() : nullptr;
+						if ( model != nullptr && ( model->Get_Polygon_Count() != original->Peek_Model()->Get_Polygon_Count()
+								|| model->Get_Vertex_Count() != original->Peek_Model()->Get_Vertex_Count() ) ) {
+							replacement->Peek_Model()->Set_Collision_Model( original->Peek_Model() );
+							++attached;
+						}
+					}
+				}
+				original->Release_Ref();
+			}
+			cload.Close_Chunk();
+		}
+		file->Close();
+	}
+	_TheFileFactory->Return_File( file );
+	return attached;
+}
+
 bool WW3DAssetManager::Load_3D_Assets( const char * filename )
 {
 	bool result = false;
@@ -533,6 +577,10 @@ bool WW3DAssetManager::Load_3D_Assets( const char * filename )
 			hd_mesh_files.Return_File( hd_file );
 		}
 		if ( result ) {
+			if ( HDMeshes::Group_Of( filename ) == HDMeshes::Group::BUILDINGS ) {
+				const int attached = Attach_Original_Collision( *this, filename );
+				WWDEBUG_SAY(( "HD mesh %s: original collision for %d meshes\n", hd_path.c_str(), attached ));
+			}
 			return true;
 		}
 		WWDEBUG_SAY(( "HD mesh %s did not load, using the original\n", hd_path.c_str() ));

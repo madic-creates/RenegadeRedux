@@ -5,8 +5,8 @@
 ; Silent use:  OpenW3D-Setup.exe /VERYSILENT /SUPPRESSMSGBOXES [/DIR="D:\Games\OpenW3D"] [/LANG=en|de]
 ;                 [/SOURCE="D:\...\Command & Conquer Renegade"] [/MERGETASKS="!hd,!desktopicon,dlss,fsr,meshes\level2"]
 ;   /DIR = a folder with OpenW3D Renegade in it, or no /DIR and one is installed: updates it. Otherwise: new installation.
-;   dlss / fsr are off unless given; giving them counts as accepting the NVIDIA / AMD licence. meshes (smooth vehicle
-;   and character shapes, level 1; meshes\level2 for level 2) is off unless given, and so is movies
+;   dlss / fsr are off unless given; giving them counts as accepting the NVIDIA / AMD licence. meshes (smooth vehicle,
+;   character and building shapes, level 1; meshes\level2 for level 2) is off unless given, and so is movies
 ;   (HD cutscene movies, make_movies.py).
 ; Silent uninstall: unins000.exe /VERYSILENT /SUPPRESSMSGBOXES   keeps savegames and settings; /DELETEALL deletes the folder.
 ;
@@ -26,10 +26,11 @@
 #define RefAlwaysSize "578539390"
 #define RefAlways2Sha "6cec7388c51b5b8591d8aa0cce974243621701990576574eda28dcd03c5e1611"
 #define HDNeedMB "2500"
-; Smooth vehicle and character shapes (make_hd.py --meshes): about 75 / 201 MB for the 716 vehicle, prop and character
-; files written (vehicles and props 44 / 119 MB, characters 30 / 82 MB; docs/BENCHMARK.md "Smooth characters").
-#define MeshesL1NeedMB "85"
-#define MeshesL2NeedMB "215"
+; Smooth vehicle, character and building shapes (make_hd.py --meshes): about 140 / 266 MB for the 769 files written
+; (vehicles and props 44 / 119 MB, characters 30 / 82 MB, buildings 66 MB at either level: 6 MB building files and 60 MB
+; map terrain files with the shells; docs/BENCHMARK.md "Smooth buildings").
+#define MeshesL1NeedMB "155"
+#define MeshesL2NeedMB "285"
 #define BaseNeedMB "450"
 ; HD cutscene movies (make_movies.py): about 900 MB for the 14 movies, plus up to 1.5 GB of work files while it runs.
 #define MoviesNeedMB "2500"

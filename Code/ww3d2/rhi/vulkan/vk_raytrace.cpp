@@ -618,7 +618,7 @@ bool Device::Enhancement_Wanted(RhiEnhancement which)
 ** it (no ray queries) they stay off and nothing is made. Each returns the enhancements (Enhancement_Bit) that were wanted
 ** but could not be made; those are left off.
 */
-uint32_t Device::Create_Volumetric(void)
+uint64_t Device::Create_Volumetric(void)
 {
 	VolumetricOn = RtLayout != VK_NULL_HANDLE && Enhancement_Wanted(RhiEnhancement::VOLUMETRIC_FOG);
 	VolumetricFogQuality = Rhi_Get_Volumetric_Fog_Quality();
@@ -630,7 +630,7 @@ uint32_t Device::Create_Volumetric(void)
 	return 0;
 }
 
-uint32_t Device::Create_Smoke_Fire(void)
+uint64_t Device::Create_Smoke_Fire(void)
 {
 	SmokeOn = FireOn = false;
 	if (RtLayout == VK_NULL_HANDLE) {
@@ -648,9 +648,9 @@ uint32_t Device::Create_Smoke_Fire(void)
 	return 0;
 }
 
-uint32_t Device::Create_Dynamic_Lights(void)
+uint64_t Device::Create_Dynamic_Lights(void)
 {
-	uint32_t failed = 0;
+	uint64_t failed = 0;
 	DynamicLightsOn = RtLayout != VK_NULL_HANDLE && Enhancement_Wanted(RhiEnhancement::DYNAMIC_LIGHTS);
 	DynamicLightStrength = Rt_Env_Float("OPENW3D_DYNAMIC_LIGHT_STRENGTH", DynamicLightStrength, 0.0f, 8.0f);
 	if (DynamicLightsOn && !Create_Dynlight_Pipeline()) {
@@ -666,9 +666,9 @@ uint32_t Device::Create_Dynamic_Lights(void)
 	return failed;
 }
 
-uint32_t Device::Create_Water_Weather(void)
+uint64_t Device::Create_Water_Weather(void)
 {
-	uint32_t failed = 0;
+	uint64_t failed = 0;
 	WaterOn = RtLayout != VK_NULL_HANDLE && Enhancement_Wanted(RhiEnhancement::WATER);
 	WaterWaves = Rt_Env_Float("OPENW3D_WATER_WAVES", WaterWaves, 0.0f, 4.0f);
 	WaterClarity = Rt_Env_Float("OPENW3D_WATER_CLARITY", WaterClarity, 0.0f, 50.0f);

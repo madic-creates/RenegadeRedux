@@ -442,17 +442,17 @@ public:
 	bool Rebuild_Shadow_Maps(RhiApplyResult &result);
 	// The failure contract: each enhancement in 'failed' (Enhancement_Bit) is switched off in the options and marked in
 	// the result. False when there was one.
-	bool Fail_Enhancements(RhiApplyResult &result, uint32_t failed);
+	bool Fail_Enhancements(RhiApplyResult &result, uint64_t failed);
 	// OPENW3D_TEST_FAIL_GROUP=<name>: that group's live rebuild fails (test hook for the failure path).
 	static bool Test_Fail_Group(const char *name);
-	static constexpr uint32_t Enhancement_Bit(RhiEnhancement which) { return 1u << int(which); }
+	static constexpr uint64_t Enhancement_Bit(RhiEnhancement which) { return uint64_t(1) << int(which); }
 	static bool Enhancement_Wanted(RhiEnhancement which);	// the option, overridden by its environment variable
 	// The ray traced features (vk_raytrace.cpp), from Create_Rt_Resources and their group rebuild; each returns the
 	// enhancements that were wanted but could not be made.
-	uint32_t Create_Volumetric(void);
-	uint32_t Create_Smoke_Fire(void);
-	uint32_t Create_Dynamic_Lights(void);
-	uint32_t Create_Water_Weather(void);
+	uint64_t Create_Volumetric(void);
+	uint64_t Create_Smoke_Fire(void);
+	uint64_t Create_Dynamic_Lights(void);
+	uint64_t Create_Water_Weather(void);
 	uint32_t RequestedRebuild = 0;			// RequestOptionsRebuild, added to the next apply's set
 	RhiOptionState AppliedOptions = {};		// what the resources were made for (end of Create_Draw_Resources, each apply)
 	// Copies CPU data into a GPU image level (recorded into the upload command buffer).

@@ -91,6 +91,7 @@ constexpr uint32_t Live_Enhancement_Rebuild(RhiEnhancement which)
 		// Generated models the asset manager loads (hdmesh.h): nothing for the renderer; applies from the next map.
 		case RhiEnhancement::SMOOTH_VEHICLES:    return 0;
 		case RhiEnhancement::SMOOTH_CHARACTERS:  return 0;		// the same for the c_* models
+		case RhiEnhancement::SMOOTH_BUILDINGS:   return 0;		// and for the mg*_ / mn*_ buildings
 		// The draws read SkinOn (pipelines are keyed by FFP_MATERIALS, which it sets too); a texture's skin share is read when
 		// it is named, whatever the option; the RT instances take it every frame.
 		case RhiEnhancement::SKIN_SHADING:       return REBUILD_FLAGS;

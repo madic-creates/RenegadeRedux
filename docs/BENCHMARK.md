@@ -1243,6 +1243,32 @@ Subsurface scattering on character skin found by the material maps' alpha (`docs
 
 The day views' mean error over the whole frame is cloud animation noise; the pixels over 8/255 lie on the characters. **Cost:** 64 soldiers in view on C&C_Field (`crowd`, `rrtest.py bench --seconds 30`, twice each): 7.89 / 7.89 ms frame average, p99 9.40 / 9.40 ms, CPU in draws 1.36 / 1.35 ms (off / on): noise. Captures `~/renegade-captures/td-eb358b/`.
 
+## Smooth buildings (SmoothBuildings) (2026-12-28)
+
+Bevelled hard edges on the base structures (`docs/RHI_DESIGN.md` "Smooth buildings"), level 1 (25 to 60 cm by the length of the edge). Cross build of branch `td/td-da644b` (exe `renegade_td-da644b.exe`), generated meshes in a test HD folder (`OPENW3D_HD_TEXTURES_DIR`, hard links to the installed set plus a generated `meshes/`; the installed set untouched), only `--smooth-buildings off|on` differs, player INI otherwise (RT on). Captures of the reworked version (after the first review): `~/renegade-captures/td-da644b/r2/` (`before/` off, `after_r4/` the final meshes, `sbs_r4/` side-by-sides with a 1x crop in native pixels of the area that changed most, `rendiff_r4/`; `after/` and `after_r3/` are intermediate steps), views and scripts in `views/` (`islands_close` and `field_close` are corners at 7 m, picked from the shells' long hard edges). The first version's captures are one folder up (`after/`, `sbs/`), with `first_12cm/` and `second_25cm_with_fillets/`.
+
+**Look** (pixels over 8/255 from `rrtest.py diff`, `--grass off --ground-clutter off` so swaying grass does not count):
+
+| Scene | Views | Pixels > 8/255 | By eye |
+|---|---|---:|---|
+| Corners at 7 m, C&C_Islands (Hand of Nod, refinery, weapons factory, airstrip tower) | 6 | 0.4 to 8.4 % | rounded corners and trims plain at 1x (`sbs_r4/islands_close__isl_c_wep_0.jpg`: the weapons factory's corner and gold trims) |
+| Corners at 7 m, C&C_Field (night) | 6 | 0.0 to 4.4 % | visible on the Hand of Nod pillars and Obelisk, darker scene |
+| C&C_Islands bases | 7 | 1.1 to 14.1 % | the Hand of Nod's front corner and roof rims rounded (`sbs_r4/islands_bld__isl_hnd_corner.jpg`) |
+| C&C_Field exteriors | 7 | 0.4 to 11.5 % | corners and roof edges rounded at a few metres, a softer highlight further away |
+| C&C_Field interiors | 9 | 0.3 to 7.0 % | door frames, pillars, console edges rounded, floor joints unchanged |
+| C&C_Under | 3 | 1.1 to 1.2 % | distant views, small |
+
+Fixed in the rework: a black slit and cream strips on the Islands Hand of Nod's corner (lightmap UVs read outside their atlas patch, and holes where a strip ended beside a corner that stayed), streaks on a strip half beside a thin trim (both halves now as wide as the narrower side allows). Collision: walking into the GDI power plant's inner wall on C&C_Field stops the soldier at the same place with buildings off and on (x 82.33 to 82.38 in both, `walk/`); a walk into an outside corner was not possible with the test hooks (the console teleport does not run in a capture play).
+
+**Cost**: C&C_Islands, GDI base in view (`views/bench_isl.views`), `rrtest.py bench --seconds 40` (`r2/bench/` is `build/rrtest/td-da644b_bench_r4_{off,on}`; the first version's runs are in `bench/`):
+
+| Run | Frame avg / p99 | Fence wait | Triangles counted | Draws | CPU in draws |
+|---|---:|---:|---:|---:|---:|
+| off | 7.30 / 8.9 ms | 5.9 ms | 7.2k | 282 | 0.50 ms |
+| on | 7.30 / 9.4 ms | 6.0 ms | 10.9k | 284 | 0.45 ms |
+
+- No measurable frame cost: +51 % of the triangles counted in that view (building meshes are small to begin with), the same draws, GPU-bound either way. Files: about 60 MB more at level 1, a few seconds more generation time.
+
 ## Smooth characters (SmoothCharacters) (2026-12-28)
 
 The character models (`c_*`) through the smooth mesh generator with their own switch (`docs/RHI_DESIGN.md` "Smooth characters"). Cross build of branch `td/td-4d4931` (exe `renegade_td-4d4931.exe`), generated files in test HD folders (`OPENW3D_HD_TEXTURES_DIR`, links to the installed set plus a `meshes/` folder of level 1 or 2; the installed set untouched), `--smooth-vehicles off` in every run so only the characters change, RT on (the player's INI). Captures, side-by-sides, rendiff reports, bench summaries and scripts: `~/renegade-captures/td-4d4931/`.

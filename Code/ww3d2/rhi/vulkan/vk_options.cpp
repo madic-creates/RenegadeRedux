@@ -49,7 +49,7 @@ struct GroupEntry
 	GroupRebuild rebuild;
 };
 
-static_assert(int(RhiEnhancement::COUNT) <= 32, "Enhancement_Bit masks hold every RhiEnhancement");
+static_assert(int(RhiEnhancement::COUNT) <= 64, "Enhancement_Bit masks hold every RhiEnhancement");
 
 // In dependency order: CLOUDS before WATER_WEATHER (the weather pass is made for the clouds, vk_weather.cpp), HDR before
 // SMOKE_FIRE (the fire comes with HDR and the smoke pipeline reads FireOn, vk_smoke.cpp). REBUILD_FLAGS and REBUILD_HISTORY
@@ -78,7 +78,7 @@ bool Device::Test_Fail_Group(const char *name)
 	return group != nullptr && strcmp(group, name) == 0;
 }
 
-bool Device::Fail_Enhancements(RhiApplyResult &result, uint32_t failed)
+bool Device::Fail_Enhancements(RhiApplyResult &result, uint64_t failed)
 {
 	for (const RhiEnhancementInfo &info : RhiEnhancementTable) {
 		if (failed & Enhancement_Bit(info.which)) {
@@ -97,7 +97,7 @@ bool Device::Rebuild_Hdr(RhiApplyResult &result)
 	Destroy_Hdr_Resources();
 	HdrOn = HazeOn = false;
 	Create_Hdr_Resources();
-	uint32_t failed = 0;
+	uint64_t failed = 0;
 	if (Enhancement_Wanted(RhiEnhancement::HDR) && !HdrOn) {
 		failed |= Enhancement_Bit(RhiEnhancement::HDR);
 	} else if (HdrOn && Enhancement_Wanted(RhiEnhancement::AERIAL_HAZE) && !HazeOn) {
@@ -124,7 +124,7 @@ bool Device::Rebuild_Volumetric(RhiApplyResult &result)
 	Destroy_Image_Deferred(RtFogHistory[0]);
 	Destroy_Image_Deferred(RtFogHistory[1]);
 	RtFogHistoryValid = false;
-	uint32_t failed = Create_Volumetric();
+	uint64_t failed = Create_Volumetric();
 	if (VolumetricOn && Test_Fail_Group("volumetric")) {
 		Destroy_Volumetric_Pipeline();
 		VolumetricOn = false;

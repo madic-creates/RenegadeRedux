@@ -238,6 +238,7 @@ static const struct { int Id; RhiEnhancement Which; } VisualUpgradeChecks[] = {
 	{ IDC_SKIN_SHADING_CHECK, RhiEnhancement::SKIN_SHADING },
 	{ IDC_HEADLIGHTS_CHECK, RhiEnhancement::HEADLIGHTS },
 	{ IDC_IMPACT_CRATERS_CHECK, RhiEnhancement::IMPACT_CRATERS },
+	{ IDC_SMOOTH_BUILDINGS_CHECK, RhiEnhancement::SMOOTH_BUILDINGS },
 };
 
 // Rock displacement height slider (RockDisplacementHeight): cm, 35..100. The device reads it per draw, so it applies live
@@ -1179,6 +1180,7 @@ DlgConfigVisualUpgradeTabClass::On_Init_Dialog (void)
 	static const struct { int Check; int Note; HDMeshes::Group Group; } SmoothMeshChecks[] = {
 		{ IDC_SMOOTH_VEHICLES_CHECK, IDC_SMOOTH_VEHICLES_NOTE, HDMeshes::Group::VEHICLES },
 		{ IDC_SMOOTH_CHARACTERS_CHECK, IDC_SMOOTH_CHARACTERS_NOTE, HDMeshes::Group::CHARACTERS },
+		{ IDC_SMOOTH_BUILDINGS_CHECK, IDC_SMOOTH_BUILDINGS_NOTE, HDMeshes::Group::BUILDINGS },
 	};
 	for (const auto &mesh_check : SmoothMeshChecks) {
 		if (DialogControlClass *note = Get_Dlg_Item (mesh_check.Note)) {

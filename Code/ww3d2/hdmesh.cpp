@@ -61,12 +61,13 @@ namespace
 			}
 			fclose(f);
 		}
-		Meshes.Set_Files(hdmesh::Parse_Index(json));
+		Meshes.Set_Files(hdmesh::Parse_Index(json), hdmesh::Parse_Index(json, "buildings"));
 		char line[512];
-		snprintf(line, sizeof(line), "HD meshes: %u smooth models in %s, vehicles %u %s, characters %u %s",
+		snprintf(line, sizeof(line), "HD meshes: %u smooth models in %s, vehicles %u %s, characters %u %s, buildings %u %s",
 			unsigned(Meshes.Count()), path.c_str(),
 			unsigned(Meshes.Count(hdmesh::Group::VEHICLES)), Meshes.Is_Enabled(hdmesh::Group::VEHICLES) ? "enabled" : "disabled",
-			unsigned(Meshes.Count(hdmesh::Group::CHARACTERS)), Meshes.Is_Enabled(hdmesh::Group::CHARACTERS) ? "enabled" : "disabled");
+			unsigned(Meshes.Count(hdmesh::Group::CHARACTERS)), Meshes.Is_Enabled(hdmesh::Group::CHARACTERS) ? "enabled" : "disabled",
+			unsigned(Meshes.Count(hdmesh::Group::BUILDINGS)), Meshes.Is_Enabled(hdmesh::Group::BUILDINGS) ? "enabled" : "disabled");
 		Log(line);
 	}
 
@@ -112,6 +113,12 @@ bool HDMeshes::Is_Generated(Group group)
 {
 	Ensure_Index();
 	return Meshes.Has_Files(group);
+}
+
+HDMeshes::Group HDMeshes::Group_Of(const char *w3d_name)
+{
+	Ensure_Index();
+	return Meshes.Group_Of(w3d_name);
 }
 
 unsigned HDMeshes::Get_Count()

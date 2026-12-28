@@ -13,8 +13,8 @@ a Renegade installation or of its archives.
   pipelines the game prebuilds at the first level load (see below)
 - `hd/`: `make_hd.py`, the HD texture generator (`python make_hd.py --game <game folder>`); `hd_recipe.json` holds only
   names and settings, no image data
-- `hd/hd_meshes.py`: smooth vehicle and character shapes (setup option "Smooth vehicle and character shapes", unchecked, level
-  1 or 2). `make_hd.py --meshes 1|2` subdivides the round parts of the 449 vehicle and prop models (`v_*`, `dsp_*`, `p_*`,
+- `hd/hd_meshes.py`: smooth vehicle, character and building shapes (setup option "Smooth vehicle, character and building
+  shapes", unchecked, level 1 or 2). `make_hd.py --meshes 1|2` subdivides the round parts of the 449 vehicle and prop models (`v_*`, `dsp_*`, `p_*`,
   `w_rock*`) and of the 465 character models (`c_*`: bodies, heads and their LODs) of `always.dat` / `Always2.dat` and writes
   the files in which a mesh changed to `Data/HD/meshes/` plus `meshes.json`, the list the game loads (game options Smooth
   vehicles and Smooth characters, both on by default, do nothing without the files). No GPU needed; on the reference PC
@@ -26,6 +26,12 @@ a Renegade installation or of its archives.
   tread). Each file is written under a temporary name and renamed; files in `meshes/` that no `meshes.json` of the
   generator listed are never touched, and the uninstaller removes only the listed ones. Without the HD textures the setup runs
   `make_hd.py --game <folder> --no-textures --meshes n`.
+  The base buildings are bevelled, not subdivided (game option Smooth buildings, on by default): their hard edges get a 25 cm
+  (level 2: 45 cm) rounded strip, flat walls stay flat. That covers the structure files of `always.dat` (`mg<xxx>_*`,
+  `mn<xxx>_*`: interiors, MCTs, parts) and the shells, which are meshes of each map's terrain file (`mp_field.w3d` and so on,
+  read from the map archives too; only meshes named after a structure change, the file is listed under `"buildings"` in
+  `meshes.json`). Collision meshes keep their flags: the game takes the collision shape from the original file. About 66 MB
+  more at either level (60 MB of it the terrain files), under a second more.
 - `hd/make_movies.py`: HD cutscene movies (setup option "HD cutscene movies", unchecked; needs a Vulkan graphics card). It upscales the player's own `Data/Movies/*.BIK` (800 x 600, 15 pictures a second, 14 movies, 21,780 pictures) and writes `Data/HD/movies/<name>.mkv` at twice the size, plus `movies.json` (the files it made) and `version.txt` (last). Each picture goes through `4xLSDIRCompactC3` (4x, the model of the natural surfaces of the HD textures) and Lanczos down to 2x; `moviehd.exe` (`Code/MovieHD`, installed next to the game's FFmpeg DLLs) decodes the Bink files and encodes MPEG-4 video (quantizer 2) with the movie's own sound as FLAC, both with FFmpeg's built-in codecs only, so the setup needs no other program and ships nothing from the game. The sound ends with the last picture (the game's player counts pictures by the file's length). The game plays the `.mkv` instead of the `.BIK` when the option HD movies (`HdMovies`, `--hd-movies`, `OPENW3D_HD_MOVIES`, on by default) is on and the file exists (`Code/BinkMovie/hdmovie.h`); unticking the option plays the originals. On the reference PC (RTX 5060 Ti) the upscaler alone takes 0.11 s a picture (about 40 minutes for all movies; 0.22 s with the graphics card shared with a running game), and the movies take about 900 MB, with up to 1.5 GB of work files in `_movies_work` while it runs; a cancelled run keeps the finished movies and goes on with the rest next time. `hd/movies_version.txt` holds the version and a digest of `make_movies.py` and `moviehd.cpp` (`build.py` stops when they changed and the digest did not); an update keeps the movies, and ticking the option again remakes those of another version. The uninstaller removes the 14 names, the lists and the work folder.
 
 ## Update and uninstall
@@ -58,6 +64,7 @@ The setup recognises an installation by its uninstall entry in Windows or when i
 - **Version 10** changed only the material maps (`hd/hd_materials.py`): on vehicles, near-black grey texels (the tyres in the atlases, shadowed grime) get no metal and rubber roughness (0.9) instead of the glossy paint range, weapons keep their dark gunmetal; the humvee's grey tyre tread block and tyre ring are listed as rubber (`RUBBER_REGIONS`); the buggy, APC and car tyre treads (`*_trd`) are rubber, not tank tread metal; the terrazzo floor `cht_terraflr` is polished stone, not dirt. Version 9 textures stay current; their maps are made again (`MATERIALS_SAME_FROM` 10).
 - **Version 11** added only the character meshes (`c_*`, game option Smooth characters) to `--meshes`: textures and material maps of version 10 stay current, so an update of a complete version 10 set writes the new stamp and, when the option is ticked, makes the meshes again.
 - **Version 12** adds the skin channel to the material maps (`hd/hd_materials.py`, alpha: faces, hands and other bare skin of the character pictures, for the game option Skin shading) and the skin share as a sixth column of `materials.txt`. Version 9 textures stay current; their maps are made again (`MATERIALS_SAME_FROM` 12, CPU only, about half a minute).
+- **Version 13** added only the bevelled buildings (game option Smooth buildings) to `--meshes`, the same way as version 11: textures of version 9 and material maps of version 12 stay current.
 - The uninstaller removes the files on the lists and what the game writes (logs, thumbnails), and keeps the rest, unless the
   player chooses to delete everything. It does not follow links that lead out of the folder.
 

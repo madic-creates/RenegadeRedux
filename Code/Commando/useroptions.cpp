@@ -146,6 +146,7 @@ cRegistryInt cUserOptions::HdMovies(								APPLICATION_SUB_KEY_NAME_OPTIONS,	EN
 cRegistryInt cUserOptions::SkinShading(							APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(SKIN_SHADING));
 cRegistryInt cUserOptions::Headlights(							APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(HEADLIGHTS));
 cRegistryInt cUserOptions::ImpactCraters(						APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(IMPACT_CRATERS));
+cRegistryInt cUserOptions::SmoothBuildings(						APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(SMOOTH_BUILDINGS));
 cRegistryInt cUserOptions::RockDisplacementHeight(				APPLICATION_SUB_KEY_NAME_OPTIONS,	"RockDisplacementHeight",			DEFAULT_ROCK_DISPLACEMENT_HEIGHT);
 cRegistryInt cUserOptions::SharpenStrength(						APPLICATION_SUB_KEY_NAME_OPTIONS,	"SharpenStrength",					DEFAULT_SHARPEN_STRENGTH);
 cRegistryInt cUserOptions::ClarityStrength(						APPLICATION_SUB_KEY_NAME_OPTIONS,	"ClarityStrength",					DEFAULT_CLARITY_STRENGTH);
@@ -182,6 +183,7 @@ cRegistryInt &cUserOptions::Enhancement_Option(RhiEnhancement which)
 		&Filmic, &Clouds, &AerialHaze, &ShadowMaps, &ScreenSpaceAO, &Materials, &DetailTextures, &Lens,
 		&Sharpen, &GroundClutter, &SmoothVehicles, &RockDisplacement, &SharpHudText, &TerrainMapping, &SmoothCharacters,
 		&ContactShadows, &HdMovies, &SkinShading, &Headlights, &ImpactCraters,
+		&SmoothBuildings,
 	};
 	static_assert(sizeof(options) / sizeof(options[0]) == size_t(RhiEnhancement::COUNT), "one option per enhancement");
 	return *options[int(which)];
@@ -703,10 +705,11 @@ cUserOptions::ParseResult cUserOptions::Parse_Command_Line(int argc, char *argv[
 	}
 
 	// Smooth vehicle and character meshes (hdmesh.h) are read by the asset manager, not the device. A flag or
-	// OPENW3D_SMOOTH_VEHICLES / OPENW3D_SMOOTH_CHARACTERS is an explicit value (the variable wins, as for the other
+	// OPENW3D_SMOOTH_VEHICLES / _CHARACTERS / _BUILDINGS is an explicit value (the variable wins, as for the other
 	// enhancements); the INI value or --visual-defaults is a default, which capture runs count as off.
 	for (const auto &mesh_option : { std::make_pair(RhiEnhancement::SMOOTH_VEHICLES, HDMeshes::Group::VEHICLES),
-			std::make_pair(RhiEnhancement::SMOOTH_CHARACTERS, HDMeshes::Group::CHARACTERS) }) {
+			std::make_pair(RhiEnhancement::SMOOTH_CHARACTERS, HDMeshes::Group::CHARACTERS),
+			std::make_pair(RhiEnhancement::SMOOTH_BUILDINGS, HDMeshes::Group::BUILDINGS) }) {
 		const RhiEnhancementInfo &info = Rhi_Enhancement_Info(mesh_option.first);
 		const char *env = getenv(info.env);
 		const bool on = Env_Switch_On(env != nullptr && env[0] != 0 ? env : nullptr, Rhi_Get_Enhancement(mesh_option.first));
