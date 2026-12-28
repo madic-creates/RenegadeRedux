@@ -35,6 +35,7 @@
  * - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
 
 #include "surfaceeffects.h"
+#include "ambientlife.h"
 #include "w3d_file.h"
 #include "part_emt.h"
 #include "assets.h"
@@ -528,6 +529,11 @@ void	SurfaceEffectsManager::Apply_Effect
 		{
 			return;
 		}
+	}
+
+	// Sparks of lead on metal (ambient life, render only)
+	if ((allow_emitters) && (Mode != MODE_NO_EMITTERS)) {
+		AmbientLife::Surface_Hit( surface_type, hitter_type, tm );
 	}
 
 	// Create the emitter

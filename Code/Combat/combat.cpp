@@ -73,6 +73,7 @@
 #include "messagewindow.h"
 #include "hudinfo.h"
 #include "WeatherMgr.h"
+#include "ambientlife.h"
 #include "thread.h"
 #include "savegame.h"
 #include "assetdep.h"
@@ -629,6 +630,9 @@ void	CombatManager::Unload_Level( void )
 	WeatherMgrClass::Shutdown();
 	WWLOG_INTERMEDIATE("WeatherMgrClass::Shutdown()");
 
+	AmbientLife::Shutdown();
+	WWLOG_INTERMEDIATE("AmbientLife::Shutdown()");
+
 	BackgroundMgrClass::Shutdown();
 	WWLOG_INTERMEDIATE("BackgroundMgrClass::Shutdown()");
 
@@ -906,6 +910,7 @@ void 	CombatManager::Think()
 
 	WeatherMgrClass::Update (COMBAT_SCENE, MainCamera);
 	SkyWeather::Update (COMBAT_SCENE, MainCamera);
+	AmbientLife::Update (MainCamera);
 }
 
 {	WWPROFILE( "Audio Environment" );

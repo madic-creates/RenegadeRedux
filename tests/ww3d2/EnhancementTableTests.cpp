@@ -88,7 +88,7 @@ int main()
 				CHECK(envs.insert(info.env).second);
 			}
 		}
-		CHECK(with_env == 34);
+		CHECK(with_env == 35);
 	}
 
 	// New rows of the visual upgrade, appended in this order.
@@ -107,7 +107,8 @@ int main()
 	CHECK(int(RhiEnhancement::IMPACT_CRATERS) == int(RhiEnhancement::HEADLIGHTS) + 1);
 	CHECK(int(RhiEnhancement::SMOOTH_BUILDINGS) == int(RhiEnhancement::IMPACT_CRATERS) + 1);
 	CHECK(int(RhiEnhancement::HD_HUD) == int(RhiEnhancement::SMOOTH_BUILDINGS) + 1);
-	CHECK(int(RhiEnhancement::HD_HUD) + 1 == int(RhiEnhancement::COUNT));
+	CHECK(int(RhiEnhancement::AMBIENT_LIFE) == int(RhiEnhancement::HD_HUD) + 1);
+	CHECK(int(RhiEnhancement::AMBIENT_LIFE) + 1 == int(RhiEnhancement::COUNT));
 	Check_Row(RhiEnhancement::FILMIC, "Filmic", "--filmic", true);
 	Check_Row(RhiEnhancement::CLOUDS, "Clouds", "--clouds", true);
 	Check_Row(RhiEnhancement::AERIAL_HAZE, "AerialHaze", "--aerial-haze", true);
@@ -191,6 +192,12 @@ int main()
 		std::strcmp(Rhi_Enhancement_Info(RhiEnhancement::HD_HUD).env, "OPENW3D_HD_HUD") == 0);
 	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::HD_HUD).needs_ray_query);
 	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::HD_HUD).restart);
+	// Ambient life (rhi_ambient_life.h, 2026-12-28): on by default, game-side emitters read every frame.
+	Check_Row(RhiEnhancement::AMBIENT_LIFE, "AmbientLife", "--ambient-life", true);
+	CHECK(Rhi_Enhancement_Info(RhiEnhancement::AMBIENT_LIFE).env != nullptr &&
+		std::strcmp(Rhi_Enhancement_Info(RhiEnhancement::AMBIENT_LIFE).env, "OPENW3D_AMBIENT_LIFE") == 0);
+	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::AMBIENT_LIFE).needs_ray_query);
+	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::AMBIENT_LIFE).restart);
 
 	// Flag lookup.
 	CHECK(Rhi_Enhancement_By_Flag("--ssao") != nullptr && Rhi_Enhancement_By_Flag("--ssao")->which == RhiEnhancement::SCREEN_SPACE_AO);

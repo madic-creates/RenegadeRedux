@@ -115,6 +115,8 @@ constexpr uint32_t Live_Enhancement_Rebuild(RhiEnhancement which)
 		// HD HUD pictures (hdtexture_hud.h): textures the game loads; liveoptions.cpp asks for REBUILD_TEXTURES itself, only
 		// when the effective switch changed (no pictures generated: nothing to reload), like the HD textures option.
 		case RhiEnhancement::HD_HUD:             return 0;
+		// The game reads it every frame (Combat/ambientlife.cpp) and stops its emitters when it is off.
+		case RhiEnhancement::AMBIENT_LIFE:       return 0;
 		default:                                 return 0;
 	}
 }

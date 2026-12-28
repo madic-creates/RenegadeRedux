@@ -53,6 +53,9 @@ enum class RhiEnhancement {
 	// HUD and purchase-screen pictures the setup upscaled (hdtexture_hud.h, setup/hd/make_hd.py make_hud): loaded from
 	// <HD folder>\hud in place of the archive's; nothing for the device. Does nothing without the files.
 	HD_HUD,
+	// Ambient life (rhi_ambient_life.h, Combat/ambientlife.cpp): dust behind vehicles, sparks on metal hits, leaves and
+	// dust in the wind, birds. Game-side particle emitters, read by the game every frame; turning it off ends them.
+	AMBIENT_LIFE,
 	COUNT
 };
 
@@ -101,6 +104,7 @@ inline constexpr RhiEnhancementInfo RhiEnhancementTable[] = {
 	{ RhiEnhancement::IMPACT_CRATERS,      "ImpactCraters",     "--impact-craters",     "OPENW3D_IMPACT_CRATERS",  true,  false, false },
 	{ RhiEnhancement::SMOOTH_BUILDINGS,    "SmoothBuildings",   "--smooth-buildings",   "OPENW3D_SMOOTH_BUILDINGS", true, false, false },
 	{ RhiEnhancement::HD_HUD,              "HdHud",             "--hd-hud",             "OPENW3D_HD_HUD",          true,  false, false },
+	{ RhiEnhancement::AMBIENT_LIFE,        "AmbientLife",       "--ambient-life",       "OPENW3D_AMBIENT_LIFE",    true,  false, false },
 };
 
 static_assert(sizeof(RhiEnhancementTable) / sizeof(RhiEnhancementTable[0]) == size_t(RhiEnhancement::COUNT),

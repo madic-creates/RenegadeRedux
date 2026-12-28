@@ -60,6 +60,7 @@
 #include "vtolvehicle.h"
 #include "wheelvehicle.h"
 #include "wheel.h"
+#include "ambientlife.h"
 #include "phys3.h"
 #include "humanphys.h"
 #include "persistfactory.h"
@@ -1645,6 +1646,7 @@ void	VehicleGameObj::Update_Wheel_Effects( void )
 	}
 
 	Traces::Vehicle_Moved( this );
+	AmbientLife::Vehicle_Moved( this );
 
 	int roll_hitter_type = SurfaceEffectsManager::HITTER_TYPE_TIRE_ROLLING;
 	int slide_hitter_type = SurfaceEffectsManager::HITTER_TYPE_TIRE_SLIDING;

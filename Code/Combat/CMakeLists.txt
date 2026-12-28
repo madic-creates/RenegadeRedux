@@ -112,6 +112,7 @@ set(COMBAT_SRC
     statemachine.cpp
     staticnetworkobject.cpp
     surfaceeffects.cpp
+    ambientlife.cpp
     systeminfolog.cpp
     teampurchasesettings.cpp
     textwindow.cpp
@@ -243,6 +244,7 @@ set(COMBAT_SRC
     statemachine.h
     staticnetworkobject.h
     surfaceeffects.h
+    ambientlife.h
     systeminfolog.h
     teampurchasesettings.h
     textwindow.h
