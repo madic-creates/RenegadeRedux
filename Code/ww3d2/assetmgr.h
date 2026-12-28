@@ -335,6 +335,8 @@ protected:
 
 	PrototypeLoaderClass *			Find_Prototype_Loader(int chunk_id);
 	bool									Load_Prototype(ChunkLoadClass & cload);
+	// Smooth buildings (hdmesh.h): the meshes of an overlay file in place of the original file's meshes of the same name.
+	bool									Load_3D_Assets_Overlay(FileClass & overlay, FileClass & original);
 
 	/*
 	** Compile time control over the dynamic arrays:

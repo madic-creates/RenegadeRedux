@@ -39,7 +39,10 @@
 // rounded strip, so the shape differs from the original by a few centimetres. Building shells are terrain the level
 // places mesh by mesh and that collides, so the vehicles' hidden-copy trick does not apply; instead the asset manager
 // reads the archive's file too and gives each colliding replacement mesh the original model as its collision shape
-// (MeshModelClass::Set_Collision_Model): collision, hits and building damage stay exactly as before.
+// (MeshModelClass::Set_Collision_Model): collision, hits and building damage stay exactly as before. A terrain file is
+// megabytes of ground and rocks around a few shells, so for those the generator writes an overlay (meshes.json
+// "overlays"): only the bevelled meshes. The asset manager loads them first, then the original file, whose meshes of the
+// same name it does not add but uses as the collision shape of the bevelled ones.
 //
 // Switches: --smooth-vehicles on|off, OPENW3D_SMOOTH_VEHICLES=1|0, --smooth-characters on|off,
 // OPENW3D_SMOOTH_CHARACTERS=1|0, --smooth-buildings on|off, OPENW3D_SMOOTH_BUILDINGS=1|0 (explicit), the INI values
@@ -65,6 +68,9 @@ namespace HDMeshes
 
 	// meshes.json lists at least one file of the group (the options screen greys its checkbox out otherwise).
 	bool Is_Generated(Group group = Group::VEHICLES);
+	// The generated file holds only the meshes that changed (meshes.json "overlays": the map terrain files with building
+	// shells, HD version 17 on); WW3DAssetManager loads the original file with them in place of its own.
+	bool Is_Overlay(const char *w3d_name);
 	// The switch a model file follows (hdmesh::Index::Group_Of: by name, and the map terrain files with building shells).
 	Group Group_Of(const char *w3d_name);
 	unsigned Get_Count();

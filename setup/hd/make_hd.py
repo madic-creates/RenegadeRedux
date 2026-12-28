@@ -56,6 +56,9 @@ are no metal; floors, decks, walkways and hulls rough, other floors than tiles a
 textures stay current, the maps are made again (MATERIALS_SAME_FROM).
 Version 16 changed only --meshes: Smooth buildings also bevels the campaign maps' own buildings, picked by shape
 (hd_meshes.campaign_buildings), and no longer M02's mountain top; textures and material maps of version 15 stay current.
+Version 17 changed only --meshes: the terrain files with bevelled building shells (multiplayer and campaign maps) are
+written as overlays, i.e. only their bevelled meshes (meshes.json "overlays"; the game takes the rest from the original
+file): 84 MB instead of 171 MB at level 1; textures and material maps of version 15 stay current.
 
 Prints "PROGRESS <done> <total> <stage>" lines (also written to --progress <file>, last line only).
 Exit code 0: done. 2: no usable Vulkan GPU for the upscaler: the monitor repair is written, no HD

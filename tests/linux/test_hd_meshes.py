@@ -1335,14 +1335,26 @@ class BevelTests(unittest.TestCase):
             index = json.loads((out_dir / "meshes.json").read_text())
             self.assertEqual(index["files"], ["mp_x.w3d"])
             self.assertEqual(index["buildings"], ["mp_x.w3d"])
+            # An overlay: only the bevelled meshes are written, the game takes the rest from the original file
+            # (hdmesh.h), so a 2 MB terrain file costs a few hundred kB instead of a whole copy.
+            self.assertEqual(index["overlays"], ["mp_x.w3d"])
             self.assertEqual(rep["files"]["mp_x.w3d"]["changed"], 1)
             out = (out_dir / "mp_x.w3d").read_bytes()
+            self.assertEqual([t for t, o, s in self.hm.chunks(out)], [0])
             meshes = [self.hm.read_mesh(out[o:o + 8 + s]) for t, o, s in self.hm.chunks(out) if t == 0]
-            self.assertEqual([m["name"] for m in meshes], ["MGBAR_WALL", "ROCK01", "MNT_V01"])
+            self.assertEqual([m["name"] for m in meshes], ["MGBAR_WALL"])
             self.assertGreater(len(meshes[0]["tris"]), 12)
-            self.assertEqual(len(meshes[1]["tris"]), 12)
-            self.assertEqual(len(meshes[2]["tris"]), 12)
-            self.assertTrue(out.endswith(rock + mount))
+            self.assertEqual(rep["files"]["mp_x.w3d"]["bytes"], len(out))
+
+    def test_overlay_keeps_only_changed_meshes(self):
+        pos, nrm, tris = cube(shared_normals=False)
+        shell = mesh_bytes("MGBAR_WALL", pos, nrm, tris, attr=0x20, container="MP_X")
+        rock = mesh_bytes("ROCK01", pos, nrm, tris, attr=0x20, container="MP_X")
+        raw = rock + shell + b"\x01\x01\x00\x00\x04\x00\x00\x00abcd"      # a hierarchy-like chunk after them
+        out, _ = self.hm.bevel_w3d(raw, 0.1, only=self.hm.BUILDING_MESH_RE)
+        ov = self.hm.overlay(raw, out)
+        self.assertEqual([self.hm.read_mesh(ov[o:o + 8 + s])["name"] for t, o, s in self.hm.chunks(ov)], ["MGBAR_WALL"])
+        self.assertEqual(self.hm.overlay(raw, raw), b"")
 
     def test_shell_split_into_meshes_bevelled_across_their_seams(self):
         # A shell split by material, one mesh per face: the hard edges are the seams between meshes. Bevelled together,
@@ -1507,6 +1519,8 @@ class CampaignBuildingTests(unittest.TestCase):
             index = json.loads((out_dir / "meshes.json").read_text())
             self.assertEqual(index["files"], ["l99.w3d", "mgbar_ag_3.w3d"])
             self.assertEqual(index["buildings"], ["l99.w3d"])  # mg*_ files are buildings by name already
+            self.assertEqual(index["overlays"], ["l99.w3d"])   # structure files are small: whole copies
+            self.assertEqual(sorted(self.tris_of((out_dir / "l99.w3d").read_bytes())), ["CH-E_ROOF1", "CH-E_WALL1"])
             self.assertEqual(rep["files"]["l99.w3d"]["changed"], 2)
             self.assertEqual(rep["files"]["cabin001.w3d"]["reason"], "name in several archives")
             self.assertGreater(self.tris_of((out_dir / "mgbar_ag_3.w3d").read_bytes())["CH-E_WALL1"], 8)
@@ -1521,7 +1535,7 @@ class CampaignBuildingTests(unittest.TestCase):
             out_dir = Path(tmp) / "out"
             rep = self.hm.make(str(game), str(out_dir), 1)
             self.assertEqual(rep["files"]["l02a.w3d"]["changed"], 2)
-            self.assertEqual(self.tris_of((out_dir / "l02a.w3d").read_bytes())["MNTTOP1+"], len(rt))
+            self.assertNotIn("MNTTOP1+", self.tris_of((out_dir / "l02a.w3d").read_bytes()))   # unchanged: not in the overlay
 
     def test_campaign_files_bevel_only_steep_edges(self):
         # Campaign walls have ridged tops (about 60 degrees) whose pictures smeared into streaks on a strip: campaign

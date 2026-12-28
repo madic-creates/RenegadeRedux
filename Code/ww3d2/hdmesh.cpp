@@ -61,7 +61,7 @@ namespace
 			}
 			fclose(f);
 		}
-		Meshes.Set_Files(hdmesh::Parse_Index(json), hdmesh::Parse_Index(json, "buildings"));
+		Meshes.Set_Files(hdmesh::Parse_Index(json), hdmesh::Parse_Index(json, "buildings"), hdmesh::Parse_Index(json, "overlays"));
 		char line[512];
 		snprintf(line, sizeof(line), "HD meshes: %u smooth models in %s, vehicles %u %s, characters %u %s, buildings %u %s",
 			unsigned(Meshes.Count()), path.c_str(),
@@ -113,6 +113,12 @@ bool HDMeshes::Is_Generated(Group group)
 {
 	Ensure_Index();
 	return Meshes.Has_Files(group);
+}
+
+bool HDMeshes::Is_Overlay(const char *w3d_name)
+{
+	Ensure_Index();
+	return Meshes.Is_Overlay(w3d_name);
 }
 
 HDMeshes::Group HDMeshes::Group_Of(const char *w3d_name)

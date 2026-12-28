@@ -9,8 +9,9 @@ from <game>/Data/always.dat and Always2.dat, subdivides their render meshes and 
 <game>/Data/HD/meshes/<file>.w3d plus meshes.json, the index the game reads (Code/ww3d2/hdmesh.h). It also bevels the
 base buildings (bevel(), docs/RHI_DESIGN.md "Smooth buildings"): the structure files of always.dat (mg<xxx>_*,
 mn<xxx>_*), the building shells in the multiplayer terrain files (mp_field.w3d ...) and the buildings of the campaign
-levels, picked by shape (campaign_buildings). Nothing of the game's data goes into
-the repo or the setup.
+levels, picked by shape (campaign_buildings). The terrain files among them are written as overlays (overlay()): only
+their bevelled meshes, listed under "overlays"; the game loads the original file and takes those meshes in place of its
+own. Nothing of the game's data goes into the repo or the setup.
 
 The command line is the subdivision probe this grew from (docs/geometry-audit.md), kept for measurements:
 
@@ -1822,6 +1823,17 @@ def bevel_w3d(raw, width, min_deg=BEVEL_DEG, only=None, max_width=None, pick=Non
     return b''.join(pieces), report
 
 
+def overlay(raw, out):
+    """The mesh chunks of out (bevel_w3d's result for raw: the same chunks in the same order) that differ from raw's, as
+    an overlay file: the game loads the original file and takes these meshes, by name, in place of its own
+    (hdmesh.h, meshes.json "overlays"). Terrain files are megabytes of ground and rocks around a few building shells."""
+    a, b = list(chunks(raw)), list(chunks(out))
+    if len(a) != len(b):
+        raise AssertionError("overlay: the chunks of the bevelled file do not match the original's")
+    return b''.join(out[o:o + 8 + s] for (ta, oa, sa), (t, o, s) in zip(a, b)
+                    if t == MESH and raw[oa:oa + 8 + sa] != out[o:o + 8 + s])
+
+
 # -------------------------------------------------------------- archives (as make_hd.py)
 
 
@@ -1951,7 +1963,8 @@ def make(game_dir, out_dir, level, skins=True, progress=None):
     (normal-only, collision meshes kept byte for byte and hidden with a render-only copy unless the file hides them already,
     sorted meshes skipped unless at
     most half of them blends) and writes each changed file to out_dir (temporary name, then renamed) and, last, out_dir/meshes.json:
-    {"version": <hd version>, "level": n, "skins": bool, "files": [written files]}; the game loads only those.
+    {"version": <hd version>, "level": n, "skins": bool, "files": [written files], "buildings": [terrain files with
+    bevelled shells], "overlays": [those of the files that hold only their changed meshes]}; the game loads only those.
 
     Files in out_dir that no meshes.json of this generator listed are the player's and never touched (reported
     "foreign file"); the generator's own files that this run does not make again are removed. While a run is busy
@@ -2026,6 +2039,8 @@ def make(game_dir, out_dir, level, skins=True, progress=None):
                     key = _reason_key(m["skipped"])
                     report["skipped"][key] = report["skipped"].get(key, 0) + 1
             if out != raw:
+                if name in terrain or name in campaign:
+                    out = overlay(raw, out)
                 _write_atomic(os.path.join(out_dir, name), out)
                 written.append(name)
                 entry["written"], entry["bytes"] = True, len(out)
@@ -2044,7 +2059,8 @@ def make(game_dir, out_dir, level, skins=True, progress=None):
         except FileNotFoundError:
             pass
     _write_index(out_dir, {"version": HD_VERSION, "level": level, "skins": skins, "files": sorted(written),
-                           "buildings": sorted(n for n in written if n in terrain or n in campaign)})
+                           "buildings": sorted(n for n in written if n in terrain or n in campaign),
+                           "overlays": sorted(n for n in written if n in terrain or n in campaign)})
     report["seconds"] = round(time.monotonic() - t0, 3)
     report["bytes"] = total
     report["meshes_changed"] = sum(e["changed"] for e in report["files"].values())

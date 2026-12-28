@@ -50,8 +50,10 @@ namespace hdmesh
 
 	// The strings of the "files" array of meshes.json (or of another array, by its key), as base names; empty when there
 	// is none or it is malformed. meshes.json is the generator's own simple JSON ({"version": n, "level": n, "skins": b,
-	// "files": [...], "buildings": [...], and "pending": [...] while a run is busy}); only "files" lists meshes the game
-	// may load, "buildings" the map terrain files among them whose building shells were bevelled (SmoothBuildings).
+	// "files": [...], "buildings": [...], "overlays": [...], and "pending": [...] while a run is busy}); only "files"
+	// lists meshes the game may load, "buildings" the map terrain files among them whose building shells were bevelled
+	// (SmoothBuildings), "overlays" the files among them that hold only their changed meshes (HD version 17: the
+	// terrain files; the game loads the original file and takes these meshes in place of its own).
 	inline std::unordered_set<std::string> Parse_Index(const std::string &json, const char *array = "files")
 	{
 		std::unordered_set<std::string> files;
@@ -125,11 +127,14 @@ namespace hdmesh
 	class Index
 	{
 	public:
-		// buildings: the listed map terrain files with bevelled building shells (meshes.json "buildings").
-		void Set_Files(std::unordered_set<std::string> files, std::unordered_set<std::string> buildings = {})
+		// buildings: the listed map terrain files with bevelled building shells (meshes.json "buildings"); overlays: the
+		// listed files that hold only their changed meshes (meshes.json "overlays").
+		void Set_Files(std::unordered_set<std::string> files, std::unordered_set<std::string> buildings = {},
+			std::unordered_set<std::string> overlays = {})
 		{
 			Files = std::move(files);
 			Buildings = std::move(buildings);
+			Overlays = std::move(overlays);
 			for (size_t &n : Counts) {
 				n = 0;
 			}
@@ -171,6 +176,13 @@ namespace hdmesh
 			return current == Setting::ON || (current == Setting::DEFAULT_ON && !Capture);
 		}
 
+		// The file holds only replacement meshes, to be loaded together with the original file (Find decides whether).
+		bool Is_Overlay(const char *w3d_name) const
+		{
+			const std::string base = Base_Name(w3d_name);
+			return Overlays.count(base) != 0 && Files.count(base) != 0;
+		}
+
 		bool Find(const char *w3d_name) const
 		{
 			if (w3d_name == nullptr || *w3d_name == 0 || !Is_Enabled(Group_Of(w3d_name))) {
@@ -186,6 +198,7 @@ namespace hdmesh
 		bool Capture = false;
 		std::unordered_set<std::string> Files;
 		std::unordered_set<std::string> Buildings;
+		std::unordered_set<std::string> Overlays;
 		size_t Counts[int(Group::COUNT)] = {};
 	};
 }

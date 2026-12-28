@@ -189,6 +189,20 @@ int main()
 		terrain.Set_Enabled(true, Group::BUILDINGS);
 		terrain.Set_Enabled(false);
 		CHECK(terrain.Find("mp_field.w3d"));
+
+		// Since HD version 17 such a terrain file holds only its bevelled meshes ("overlays"): the game loads the
+		// original and takes those meshes in their place. An index of an older run has whole copies.
+		const std::string json17 = "{\"files\": [\"mp_field.w3d\", \"mgbar_ag_2.w3d\"], \"buildings\": [\"mp_field.w3d\"], "
+			"\"overlays\": [\"mp_field.w3d\"]}";
+		Index overlays;
+		overlays.Set_Files(Parse_Index(json17), Parse_Index(json17, "buildings"), Parse_Index(json17, "overlays"));
+		CHECK(overlays.Is_Overlay("Data\\MP_FIELD.W3D"));
+		CHECK(!overlays.Is_Overlay("mgbar_ag_2.w3d"));
+		CHECK(overlays.Find("mp_field.w3d"));
+		CHECK(!terrain.Is_Overlay("mp_field.w3d"));
+		Index stray;														// an overlay name that is not a file
+		stray.Set_Files(Parse_Index("{\"files\": [\"v_humvee.w3d\"]}"), {}, { "mp_city.w3d" });
+		CHECK(!stray.Is_Overlay("mp_city.w3d"));
 	}
 
 	if (Failures == 0) {

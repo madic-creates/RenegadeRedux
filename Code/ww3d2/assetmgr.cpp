@@ -117,6 +117,9 @@
 #include "w3d_file.h"
 
 #include <filesystem>
+#include <string>
+#include <unordered_set>
+#include <vector>
 
 /*
 ** Static member variable which keeps track of the single instanced asset manager
@@ -560,6 +563,101 @@ static int Attach_Original_Collision( WW3DAssetManager & manager, const char * f
 	return attached;
 }
 
+// Smooth buildings (hdmesh.h, meshes.json "overlays"): the overlay holds only the bevelled meshes of a map terrain file.
+// They are added first; then the original file loads as usual, except that a mesh the overlay replaced is not added but
+// lends its model as the collision shape (as Attach_Original_Collision), so collision, hits and damage stay as they were.
+// Returns false, having added nothing, when the overlay holds no usable mesh.
+bool WW3DAssetManager::Load_3D_Assets_Overlay( FileClass & overlay, FileClass & original )
+{
+	WWPROFILE( "WW3DAssetManager::Load_3D_Assets_Overlay" );
+	PrototypeLoaderClass * loader = Find_Prototype_Loader( W3D_CHUNK_MESH );
+	if ( loader == nullptr || !overlay.Open() ) {
+		return false;
+	}
+	std::vector<PrototypeClass *> replacements;
+	{
+		ChunkLoadClass cload( &overlay );
+		while ( cload.Open_Chunk() ) {
+			if ( cload.Cur_Chunk_ID() == W3D_CHUNK_MESH ) {
+				if ( PrototypeClass * proto = loader->Load_W3D( cload ) ) {
+					replacements.push_back( proto );
+				}
+			}
+			cload.Close_Chunk();
+		}
+	}
+	overlay.Close();
+	if ( replacements.empty() || !original.Open() ) {
+		for ( PrototypeClass * proto : replacements ) {
+			delete proto;
+		}
+		return false;
+	}
+
+	std::unordered_set<std::string> replaced;
+	for ( PrototypeClass * proto : replacements ) {
+		if ( !Render_Obj_Exists( proto->Get_Name() ) ) {
+			replaced.insert( proto->Get_Name() );
+			Add_Prototype( proto );
+		} else {
+			WWDEBUG_SAY(( "Render Object Name Collision: %s\r\n", proto->Get_Name() ));
+			delete proto;
+		}
+	}
+
+	int attached = 0;
+	ChunkLoadClass cload( &original );
+	while ( cload.Open_Chunk() ) {
+		switch ( cload.Cur_Chunk_ID() ) {
+			case W3D_CHUNK_HIERARCHY:
+				HTreeManager.Load_Tree( cload );
+				break;
+
+			case W3D_CHUNK_ANIMATION:
+			case W3D_CHUNK_COMPRESSED_ANIMATION:
+			case W3D_CHUNK_MORPH_ANIMATION:
+				HAnimManager.Load_Anim( cload );
+				break;
+
+			case W3D_CHUNK_MESH: {
+				PrototypeClass * proto = loader->Load_W3D( cload );
+				if ( proto == nullptr ) {
+					break;
+				}
+				if ( replaced.count( proto->Get_Name() ) == 0 ) {
+					if ( !Render_Obj_Exists( proto->Get_Name() ) ) {
+						Add_Prototype( proto );
+					} else {
+						WWDEBUG_SAY(( "Render Object Name Collision: %s\r\n", proto->Get_Name() ));
+						delete proto;
+					}
+					break;
+				}
+				MeshClass * mesh = static_cast<MeshClass *>( static_cast<PrimitivePrototypeClass *>( proto )->Proto );
+				PrototypeClass * bevelled = Find_Prototype( proto->Get_Name() );
+				if ( mesh != nullptr && mesh->Get_Collision_Type() != 0 && bevelled != nullptr
+						&& bevelled->Get_Class_ID() == RenderObjClass::CLASSID_MESH ) {
+					MeshClass * replacement = static_cast<MeshClass *>( static_cast<PrimitivePrototypeClass *>( bevelled )->Proto );
+					if ( replacement != nullptr && replacement->Peek_Model() != nullptr ) {
+						replacement->Peek_Model()->Set_Collision_Model( mesh->Peek_Model() );
+						++attached;
+					}
+				}
+				delete proto;
+				break;
+			}
+
+			default:
+				Load_Prototype( cload );
+				break;
+		}
+		cload.Close_Chunk();
+	}
+	original.Close();
+	WWDEBUG_SAY(( "HD mesh overlay: %u meshes replaced, original collision for %d\n", unsigned( replaced.size() ), attached ));
+	return true;
+}
+
 bool WW3DAssetManager::Load_3D_Assets( const char * filename )
 {
 	bool result = false;
@@ -570,6 +668,20 @@ bool WW3DAssetManager::Load_3D_Assets( const char * filename )
 	if ( HDMeshes::Find( filename, &hd_path ) ) {
 		static RawFileFactoryClass hd_mesh_files;
 		FileClass * hd_file = hd_mesh_files.Get_File( hd_path.c_str() );
+		if ( hd_file && HDMeshes::Is_Overlay( filename ) ) {
+			FileClass * file = _TheFileFactory->Get_File( filename );
+			if ( file ) {
+				if ( hd_file->Is_Available() && file->Is_Available() ) {
+					result = Load_3D_Assets_Overlay( *hd_file, *file );
+				}
+				_TheFileFactory->Return_File( file );
+			}
+			hd_mesh_files.Return_File( hd_file );
+			if ( result ) {
+				return true;
+			}
+			hd_file = nullptr;
+		}
 		if ( hd_file ) {
 			if ( hd_file->Is_Available() ) {
 				result = WW3DAssetManager::Load_3D_Assets( *hd_file );
