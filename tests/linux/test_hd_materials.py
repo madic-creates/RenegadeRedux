@@ -31,10 +31,10 @@ def load():
 
 
 def detail_words():
-    """{detail surface: [words]} of vk_detail.h Detail_Surface_For_Name (the arrays plus the single Has / Has_Word_Start
+    """{detail surface: [words]} of vk_detail.h Detail_Name_Class (the arrays plus the single Has / Has_Word_Start
     calls), parsed from the header so a word added there is seen here."""
     text = VK_DETAIL.read_text()
-    body = text[text.index("inline int Detail_Surface_For_Name"):]
+    body = text[text.index("inline int Detail_Name_Class"):]
     body = body[:body.index("\n}\n")]
     words = {}
     for name, items in re.findall(r"static const char \*const (\w+)\[\] = \{([^}]*)\}", body):
@@ -56,14 +56,15 @@ DETAIL_TO_MATERIAL = {
     "rock": {"rock"},
     "grass": {"grass"},
     "wall": {"concrete", "polished", "roof"},     # walls, plaster, floors and shingle: the concrete tile
+    "polished": {"polished", "wood"},              # polished floors (tiles, marble, the polished wood floor): the faint tile
 }
 # Words both tables know but class differently, on purpose.
 DETAIL_EXCEPTIONS = {
     "road": "concrete",     # asphalt: smooth for the materials, gravel tile for the detail
+    "terraflr": "dirt",     # cht_terraflr is polished terrazzo; the materials read 'terra' as earth (dirt)
 }
 # Words of vk_detail.h's "none" list that are no surface the materials class by itself (backdrops seen from afar).
-DETAIL_NONE_FREE = {"bckdr", "djam", "cht_mount", "cc_bldg",
-                    "terraflr"}     # cht_terraflr is polished terrazzo; the materials read 'terra' as earth (dirt)
+DETAIL_NONE_FREE = {"bckdr", "djam", "cht_mount", "cc_bldg"}
 # Ground-type words the materials know and the detail table does not, each a decision (no detail tile for it).
 MATERIALS_ONLY = {
     "mud": "the detail table checks it on its own (Has(name, \"mud\"))",
@@ -154,6 +155,7 @@ class NameRuleTests(unittest.TestCase):
         words = detail_words()
         self.assertIn("concrete", words)
         self.assertIn("ice", words)
+        self.assertIn("polished", words)
         for surface, cats in DETAIL_TO_MATERIAL.items():
             for w in words.get(surface, []):
                 got = self.cat("zz_" + w + "1")

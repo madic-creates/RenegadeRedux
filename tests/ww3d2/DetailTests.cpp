@@ -43,9 +43,9 @@ int main()
 	Check(Detail_Blend(0.1f) > 0.99f && Detail_Blend(14.9f) < 0.01f, "Detail_Blend is smooth at both ends");
 	Check(Detail_Blend(5.0f) > 0.5f, "Detail_Blend still strong at 5 m (the ground in front of the player)");
 
-	// Six tiles, each with a file name.
-	Check(DETAIL_TILE_COUNT == 6, "six detail tiles");
-	const char *names[] = { "gravel", "rock", "sand", "snow", "ice", "concrete" };
+	// Seven tiles, each with a file name.
+	Check(DETAIL_TILE_COUNT == 7, "seven detail tiles");
+	const char *names[] = { "gravel", "rock", "sand", "snow", "ice", "concrete", "polished" };
 	for (int i = 0; i < DETAIL_TILE_COUNT; ++i) {
 		Check(Detail_Tile_Name(i) != nullptr && std::strcmp(Detail_Tile_Name(i), names[i]) == 0, "Detail_Tile_Name in table order");
 	}
@@ -115,6 +115,23 @@ int main()
 			 "hpad_bolt.tga", "shp_wall5.tga", "shp_floor3.tga", "qht-flr_lites.tga", "flrb0003.tga", "l05_creek.tga" }) {
 		Check(Detail_Surface_For_Name(none) == -1, none);
 	}
+	// Polished floors (tiles, marble, terrazzo, the polished red, wood and alien floors) get their own faint tile; the plate
+	// floors, ship interiors and the flare still get none. The surface type stays none (the scatter keeps off them).
+	for (const char *polished : { "cht_tile01.tga", "cht_tile.tga", "l05_bthtle01.tga", "l05_bthtle02.tga", "hnd_tile002.tga",
+			 "cht_terraflr.tga", "l11_redflr.tga", "l11_woodflr.tga", "l10_alienflr.tga", "cht_marblgrn.tga" }) {
+		Check(Detail_Tile_For_Name(polished) == DETAIL_TILE_POLISHED, polished);
+	}
+	for (const char *none : { "17_ramp_floor.tga", "cht_cplateflr.tga", "hpad_floor1.tga", "shp_floor3.tga", "qht-flr_lites.tga",
+			 "flrb0003.tga", "metal_plate.tga", "water01.tga", "w_crystle.tga", "v_tile.tga", "hud_tile.tga", "" }) {
+		Check(Detail_Tile_For_Name(none) == -1, none);
+	}
+	Check(Detail_Tile_For_Name(nullptr) == -1, "no name: no tile");
+	// Every other name: the tile of its surface type.
+	for (const char *other : { "l01_grass.tga", "cliff_rock2.tga", "hnd_wall01.tga", "bchsnd01.tga", "l05_snow01.tga", "l12_ice01.tga",
+			 "asphalt_road.tga" }) {
+		Check(Detail_Tile_For_Name(other) == Detail_Tile_For(Detail_Surface_For_Name(other)), other);
+	}
+
 	// World-space tiles swim on moving objects: vehicles, characters and weapons get none, whatever their names say.
 	for (const char *moving : { "v_gdi_wall.tga", "vdx_gdi_apc.tga", "18v_tailgun_conc.tga", "18_v_floor.tga", "c_nod_dirt.tga",
 			 "f_gm_rock.tga", "f_hm_gdi_floor.tga", "w_rifl_wall.tga" }) {

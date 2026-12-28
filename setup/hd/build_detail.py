@@ -2,13 +2,14 @@
 
 usage: python -I build_detail.py --out "<game>/Data/HD/detail" [--size 256]
 
-Writes six seamless (tileable) RGB pictures, <out>/<name>.png, in the order of vk_detail.h Detail_Tile_Name:
+Writes seven seamless (tileable) RGB pictures, <out>/<name>.png, in the order of vk_detail.h Detail_Tile_Name:
   gravel    pebbles and dirt (dirt, mud, grass ground, tiberium fields)
   rock      ridged, cracked rock
   sand      fine grain and faint, bent wind ripples
   snow      soft drifts, sparse sparkle, a slight blue
   ice       smooth with thin cracks, blue
   concrete  speckle, pores and blotches (concrete and asphalt)
+  polished  faint clouding, thin soft veins and a fine speckle, no pores (polished floors: tiles, marble, terrazzo)
 No game data and no downloaded art: noise only, from a fixed seed, so every PC gets the same pictures. The renderer
 multiplies the ground by 2 x tile under 15 m (ffp.frag), so each tile averages 0.5 (the picture keeps its brightness) and
 carries the detail as contrast around it.
@@ -19,10 +20,10 @@ import argparse, os, sys
 import numpy as np
 from PIL import Image, PngImagePlugin
 
-VERSION = 2                 # raise when the pictures change (make_hd.py writes them again)
+VERSION = 3                 # raise when the pictures change (make_hd.py writes them again)
 SIZE = 256
 SEED = 0x5EED_DE7A
-TILES = ("gravel", "rock", "sand", "snow", "ice", "concrete")
+TILES = ("gravel", "rock", "sand", "snow", "ice", "concrete", "polished")
 TEXT_KEY = "build_detail"
 
 
@@ -155,7 +156,20 @@ def concrete(size, rng):
     return normalise(lum, 0.09), (1.0, 1.0, 1.0)
 
 
-MAKERS = {"gravel": gravel, "rock": rock, "sand": sand, "snow": snow, "ice": ice, "concrete": concrete}
+def polished(size, rng):
+    """Polished floors (tiles, marble, terrazzo): concrete grain and pores look wrong on them. Faint clouding as in polished
+    stone, thin soft veins that wander (ridged noise, bent) and a fine speckle like terrazzo chips, at half the concrete's
+    contrast: the floor's own picture stays in front."""
+    clouds = fbm(size, 3, 4, rng)
+    bend = fbm(size, 4, 3, rng)
+    veins = fbm(size, 5, 3, rng, ridged=True)
+    veins = np.clip((veins + 0.25 * (bend - 0.5) - 0.82) * 6.0, 0.0, 1.0)  # only the ridge tops: thin lines
+    speck = value_noise(size, size // 2, rng)
+    lum = 0.55 * clouds - 0.30 * veins + 0.30 * speck
+    return normalise(lum, 0.045), (1.0, 1.0, 1.0)
+
+
+MAKERS = {"gravel": gravel, "rock": rock, "sand": sand, "snow": snow, "ice": ice, "concrete": concrete, "polished": polished}
 
 
 def make(name, size):
@@ -172,7 +186,7 @@ def stamp(size):
 
 
 def is_current(out_dir, size=SIZE):
-    """True when all six tiles exist and were made by this version at this size."""
+    """True when all seven tiles exist and were made by this version at this size."""
     for name in TILES:
         try:
             with Image.open(os.path.join(out_dir, name + ".png")) as im:
@@ -184,7 +198,7 @@ def is_current(out_dir, size=SIZE):
 
 
 def build(out_dir, size=SIZE):
-    """Writes the six tiles (each replaced in one step); returns their paths."""
+    """Writes the seven tiles (each replaced in one step); returns their paths."""
     os.makedirs(out_dir, exist_ok=True)
     info = PngImagePlugin.PngInfo()
     info.add_text(TEXT_KEY, stamp(size))

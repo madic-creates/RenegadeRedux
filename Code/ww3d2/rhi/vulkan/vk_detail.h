@@ -1,7 +1,7 @@
 #pragma once
 
 // Close-range detail textures (RhiEnhancement::DETAIL_TEXTURES, docs/RHI_DESIGN.md "Close-range detail textures"). Ground
-// and rock pictures are stretched over many metres: up close one texel is as big as a hand. Six tileable detail pictures,
+// and rock pictures are stretched over many metres: up close one texel is as big as a hand. Seven tileable detail pictures,
 // generated procedurally on the player's PC (setup/hd/build_detail.py into Data\HD\detail\<name>.png), are mapped in world
 // space and multiplied in under DETAIL_FADE_END metres by the surface type the texture's name stands for (ffp.frag
 // Detail_Tile). This is the CPU side: fade, tables and constants. No Vulkan: the tests use it. Keep in step with ffp.frag.
@@ -27,13 +27,14 @@ enum DetailTile {
 	DETAIL_TILE_SNOW,			// with sparkle and a slight blue (finding 11 of docs/visual-audit.md)
 	DETAIL_TILE_ICE,
 	DETAIL_TILE_CONCRETE,		// concrete and asphalt
+	DETAIL_TILE_POLISHED,		// polished floors (tiles, marble, terrazzo): faint clouding, no pores (no surface type of its own)
 	DETAIL_TILE_COUNT
 };
 
 // File stem in Data\HD\detail\ (setup/hd/build_detail.py TILES, same order); nullptr out of range.
 inline const char *Detail_Tile_Name(int tile)
 {
-	static const char *const names[DETAIL_TILE_COUNT] = { "gravel", "rock", "sand", "snow", "ice", "concrete" };
+	static const char *const names[DETAIL_TILE_COUNT] = { "gravel", "rock", "sand", "snow", "ice", "concrete", "polished" };
 	return tile >= 0 && tile < DETAIL_TILE_COUNT ? names[tile] : nullptr;
 }
 
@@ -136,12 +137,16 @@ inline bool Has_Word_Start_Digit(const char *name, const char *word)
 
 } // namespace detail_names
 
-// The surface type a texture's (lower case) file name stands for, -1 if none: the draw knows its picture, not the surface
-// types of its polygons. Same words as the ground detail and materials heuristics (vk_raytrace.cpp SetTextureName,
-// setup/hd/hd_materials.py). Building walls, plaster, stucco, floors and roof shingle get the concrete tile. Backdrops seen
-// only from afar, metal, water, sandbags, polished floors and ship interiors get none, and so do moving objects (vehicles,
+// Detail_Name_Class for a polished floor: no surface type, its own tile (DETAIL_TILE_POLISHED).
+constexpr int DETAIL_NAME_POLISHED = -2;
+
+// The surface type a texture's (lower case) file name stands for, DETAIL_NAME_POLISHED for a polished floor, -1 if none:
+// the draw knows its picture, not the surface types of its polygons. Same words as the ground detail and materials
+// heuristics (vk_raytrace.cpp SetTextureName, setup/hd/hd_materials.py). Building walls, plaster, stucco, floors and roof
+// shingle get the concrete tile; polished floors (tiles, marble, terrazzo) a fainter tile of their own. Backdrops seen only
+// from afar, metal, water, sandbags, metal plate floors and ship interiors get none, and so do moving objects (vehicles,
 // characters, weapons): the tiles are mapped in world space and would swim over them.
-inline int Detail_Surface_For_Name(const char *name)
+inline int Detail_Name_Class(const char *name)
 {
 	using namespace detail_names;
 	if (name == nullptr || name[0] == '\0') {
@@ -164,9 +169,10 @@ inline int Detail_Surface_For_Name(const char *name)
 	}
 	static const char *const none[] = { "bckdr", "djam", "cht_mount", "cc_bldg", "metal", "metl", "mtl", "steel", "pipe", "hull",
 		"water", "wtr", "ocean", "wave", "sandbag", "screen", "creek",
-		// polished floors (tiles, marble, wood, glossy stone), metal plate floors, ship interiors and the floor-named flare
-		"tile", "tle", "marbl", "terraflr", "redflr", "woodflr", "alienflr", "plate", "hpad", "ramp_floor", "shp_", "flr_lites",
-		"flrb" };
+		// metal plate floors, ship interiors and the floor-named flare
+		"plate", "hpad", "ramp_floor", "shp_", "flr_lites", "flrb" };
+	// Polished floors (tiles, marble, terrazzo, the polished red, wood and alien floors): concrete grain looks wrong there.
+	static const char *const polished[] = { "tile", "tle", "marbl", "terraflr", "redflr", "woodflr", "alienflr" };
 	static const char *const snow[] = { "snow", "snw" };
 	static const char *const sand[] = { "sand", "snd", "beach", "bch" };
 	static const char *const concrete[] = { "cemnt", "cement", "cmnt", "conc", "asphalt", "tarma" };
@@ -177,6 +183,7 @@ inline int Detail_Surface_For_Name(const char *name)
 	// wall is a wall; a rock wall keeps the rock tile).
 	static const char *const wall[] = { "wall", "plaster", "stuc", "floor", "flor", "flr", "shingle", "helipad", "sidewalk", "pave" };
 	if (Has_Any(name, none)) return -1;
+	if (Has_Any(name, polished)) return DETAIL_NAME_POLISHED;
 	if (Has_Any(name, snow)) return DETAIL_SURFACE_SNOW;
 	if (Has_Word_Start(name, "ice")) return DETAIL_SURFACE_ICE;
 	if (Has_Any(name, sand)) return DETAIL_SURFACE_SAND;
@@ -189,6 +196,22 @@ inline int Detail_Surface_For_Name(const char *name)
 	if (Has_Any(name, grass)) return DETAIL_SURFACE_GRASS;
 	if (Has_Word_Start_Digit(name, "grn")) return DETAIL_SURFACE_GRASS;		// "grn2"; not "grnglob", "leaf_grn", "grn_rck2"
 	return -1;
+}
+
+// The surface type a texture's (lower case) file name stands for, -1 if none (polished floors too: no surface type; the
+// scatter keeps off them).
+inline int Detail_Surface_For_Name(const char *name)
+{
+	const int c = Detail_Name_Class(name);
+	return c < 0 ? -1 : c;
+}
+
+// The detail tile for a texture's (lower case) file name, -1 for none: the polished tile for polished floors, else the tile
+// of its surface type.
+inline int Detail_Tile_For_Name(const char *name)
+{
+	const int c = Detail_Name_Class(name);
+	return c == DETAIL_NAME_POLISHED ? DETAIL_TILE_POLISHED : Detail_Tile_For(c);
 }
 
 // A draw blends its tile in only with the option on, a tile for its picture and that tile read from disk (no tiles: the

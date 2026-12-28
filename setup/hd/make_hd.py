@@ -8,7 +8,7 @@ usage: python -I make_hd.py --game "<target folder>" [--meshes 0|1|2] [--no-text
 Reads <game>/Data/*.mix|*.dat (always.dat, Always2.dat, maps) and writes
   <game>/Data/HD/<stem>.dds                 HD textures (1239)
   <game>/Data/HD/materials/<stem>_mat.png   material maps (1333) + materials.txt + materials.json
-  <game>/Data/HD/detail/<name>.png          close-range detail tiles (6, procedural: build_detail.py; also without a GPU)
+  <game>/Data/HD/detail/<name>.png          close-range detail tiles (7, procedural: build_detail.py; also without a GPU)
   <game>/Data/HD/meshes/<file>.w3d          smooth vehicle and prop meshes, only with --meshes 1|2 (hd_meshes.py; level 1
                                             or 2, no GPU needed) + meshes.json, the list the game loads
   <game>/Data/HD/version.txt                version of the generator (hd_version.txt), written last
@@ -30,6 +30,8 @@ Version 7 upscales natural and rough surfaces with 4xLSDIRCompactC3 (hd_recipe.j
 and concrete with the average of both models (lsdir_blend): only textures of version 7 are current (TEXTURES_SAME_FROM), so the
 setup makes older sets again
 (REPAIR_FROM 7: no older set is repaired, and the material-only remake never runs over version 6 or older textures).
+Version 8 adds only the polished floor detail tile (build_detail.py version 3): textures and material maps of version 7 are
+current, so a version 7 set gets the tiles again in the seconds-long repair.
 
 Prints "PROGRESS <done> <total> <stage>" lines (also written to --progress <file>, last line only).
 Exit code 0: done. 2: no usable Vulkan GPU for the upscaler: the monitor repair is written, no HD

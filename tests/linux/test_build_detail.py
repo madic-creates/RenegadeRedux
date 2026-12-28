@@ -41,11 +41,20 @@ class BuildDetailTests(unittest.TestCase):
     def tearDownClass(cls):
         cls.tmp.cleanup()
 
-    def test_six_tiles_in_engine_order(self):
+    def test_seven_tiles_in_engine_order(self):
         # vk_detail.h Detail_Tile_Name: the engine loads them by these names, in this order.
-        self.assertEqual(self.bd.TILES, ("gravel", "rock", "sand", "snow", "ice", "concrete"))
+        self.assertEqual(self.bd.TILES, ("gravel", "rock", "sand", "snow", "ice", "concrete", "polished"))
         self.assertEqual(sorted(os.listdir(self.out)), sorted(n + ".png" for n in self.bd.TILES))
-        self.assertEqual(len(self.written), 6)
+        self.assertEqual(len(self.written), 7)
+
+    def test_polished_is_fainter_than_concrete_and_has_no_pores(self):
+        # Polished floors (tiles, marble, terrazzo) get a fainter tile than the concrete grain, without its dark pores, at the
+        # size the player's PC makes. Still some contrast, or the tile would change nothing.
+        polished = self.bd.make("polished", self.bd.SIZE).astype(np.float64).mean(axis=2) / 255.0
+        concrete = self.bd.make("concrete", self.bd.SIZE).astype(np.float64).mean(axis=2) / 255.0
+        self.assertLess(polished.std(), 0.75 * concrete.std())
+        self.assertGreater(polished.std(), 0.03)
+        self.assertGreater(np.percentile(polished, 0.1), np.percentile(concrete, 0.1) + 0.05, "no dark pores")
 
     def test_size_and_format(self):
         for name in self.bd.TILES:
