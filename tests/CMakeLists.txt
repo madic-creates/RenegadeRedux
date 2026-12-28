@@ -215,6 +215,11 @@ w3d_add_test(ww3d2_enhancement_table_tests
     SOURCES ww3d2/EnhancementTableTests.cpp)
 target_include_directories(ww3d2_enhancement_table_tests PRIVATE "${code_dir}/ww3d2/rhi")
 
+# HD cutscene movies: where the setup's upscaled copy of a movie is looked for (portable, header only).
+w3d_add_test(binkmovie_hd_movie_tests
+    SOURCES BinkMovie/HDMovieTests.cpp)
+target_include_directories(binkmovie_hd_movie_tests PRIVATE "${code_dir}/BinkMovie")
+
 # Sharp HUD text: atlas layout of the TrueType glyphs for the bitmap fonts (portable, header only).
 w3d_add_test(ww3d2_sharp_font_tests
     SOURCES ww3d2/SharpFontTests.cpp)
@@ -313,6 +318,14 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME hd_materials_tests COMMAND Python3::Interpreter -I "${CMAKE_CURRENT_SOURCE_DIR}/linux/test_hd_materials.py")
     # setup/hd/make_hd.py (upscaler model per texture class; numpy and Pillow, skipped where they are missing).
     add_test(NAME make_hd_tests COMMAND Python3::Interpreter -I "${CMAKE_CURRENT_SOURCE_DIR}/linux/test_make_hd.py")
+    # setup/hd/make_movies.py (HD cutscene movies) and the moviehd tool: end to end with a synthetic movie and a stand-in
+    # upscaler when moviehd is built and the ffmpeg command line is there, else only the helpers.
+    if(TARGET moviehd)
+        add_test(NAME make_movies_tests COMMAND Python3::Interpreter -I "${CMAKE_CURRENT_SOURCE_DIR}/linux/test_make_movies.py" $<TARGET_FILE:moviehd>)
+        add_dependencies(w3d_tests moviehd)
+    else()
+        add_test(NAME make_movies_tests COMMAND Python3::Interpreter -I "${CMAKE_CURRENT_SOURCE_DIR}/linux/test_make_movies.py")
+    endif()
 endif()
 
 w3d_add_test(ww3d2_shadow_map_tests

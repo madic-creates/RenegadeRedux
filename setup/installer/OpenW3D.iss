@@ -6,7 +6,8 @@
 ;                 [/SOURCE="D:\...\Command & Conquer Renegade"] [/MERGETASKS="!hd,!desktopicon,dlss,fsr,meshes\level2"]
 ;   /DIR = a folder with OpenW3D Renegade in it, or no /DIR and one is installed: updates it. Otherwise: new installation.
 ;   dlss / fsr are off unless given; giving them counts as accepting the NVIDIA / AMD licence. meshes (smooth vehicle
-;   and character shapes, level 1; meshes\level2 for level 2) is off unless given.
+;   and character shapes, level 1; meshes\level2 for level 2) is off unless given, and so is movies
+;   (HD cutscene movies, make_movies.py).
 ; Silent uninstall: unins000.exe /VERYSILENT /SUPPRESSMSGBOXES   keeps savegames and settings; /DELETEALL deletes the folder.
 ;
 ; Update: the program files (tools\files.txt of the installed version, files-0.1.0.txt for 0.1.0, plus the new list) are
@@ -30,6 +31,11 @@
 #define MeshesL1NeedMB "85"
 #define MeshesL2NeedMB "215"
 #define BaseNeedMB "450"
+; HD cutscene movies (make_movies.py): about 900 MB for the 14 movies, plus up to 1.5 GB of work files while it runs.
+#define MoviesNeedMB "2500"
+#ifndef MovieNames
+  #error Compile with build.py
+#endif
 #ifndef SourceURL
   #define SourceURL "https://github.com/Falkenbach636/RenegadeRedux"
 #endif
@@ -88,6 +94,9 @@ Name: "fsr"; Description: "{cm:TaskFsr}"; Flags: unchecked; Check: OfferFsr
 Name: "meshes"; Description: "{cm:TaskMeshes}"; Flags: unchecked
 Name: "meshes\level1"; Description: "{cm:TaskMeshesL1}"; Flags: exclusive
 Name: "meshes\level2"; Description: "{cm:TaskMeshesL2}"; Flags: exclusive unchecked
+; HD cutscene movies: upscaled from the player's own Bink files (make_movies.py, a Vulkan graphics card, about an hour).
+; Unticked, an update keeps the movies made before; the game plays them as long as the option HD movies is on.
+Name: "movies"; Description: "{cm:TaskMovies}"; Flags: unchecked
 Name: "desktopicon"; Description: "{cm:TaskIcon}"
 
 [Files]
@@ -134,6 +143,7 @@ var
   HDPage: TOutputProgressWizardPage;
   HDOut: TStringList;
   HDLastErr: String;
+  HDStepMsg: String;     { message for a progress stage: HDStep, or MoviesStep while the movies are made }
   DlssLicPage, FsrLicPage: TOutputMsgMemoWizardPage;
   DlssAccept, FsrAccept: TNewCheckBox;
   { update }
@@ -950,7 +960,7 @@ procedure SetTaskDefaults;
 var
   T, S: String;
 begin
-  T := 'hd,!dlss,!fsr,!meshes,desktopicon';
+  T := 'hd,!dlss,!fsr,!meshes,!movies,desktopicon';
   S := '';
   if IsUpd then
   begin
@@ -967,7 +977,7 @@ begin
   TaskInfo.Caption := S;
   if TasksFor = UpdVer + '|' + WizardDirValue then Exit;    { the player has been here and may have changed them }
   TasksFor := UpdVer + '|' + WizardDirValue;
-  if ExpandConstant('{param:TASKS|-}') <> '-' then T := '!hd,!dlss,!fsr,!meshes,!desktopicon,' + ExpandConstant('{param:TASKS|}');
+  if ExpandConstant('{param:TASKS|-}') <> '-' then T := '!hd,!dlss,!fsr,!meshes,!movies,!desktopicon,' + ExpandConstant('{param:TASKS|}');
   T := T + ',' + ExpandConstant('{param:MERGETASKS|}');
   Log('Options: ' + T);
   SelectTasks(T);
@@ -1119,6 +1129,13 @@ begin
     Result := FmtMessage(CustomMessage('NoSpaceMeshes'), [IntToStr(NeedMB(False) + MeshesMB), IntToStr(FreeMB(WizardDirValue))]);
     Exit;
   end;
+  if WizardIsTaskSelected('movies') and (FreeMB(WizardDirValue) >= 0) and
+     (FreeMB(WizardDirValue) < NeedMB(WizardIsTaskSelected('hd')) + MeshesMB + {#MoviesNeedMB}) then
+  begin
+    Result := FmtMessage(CustomMessage('NoSpaceMovies'), [IntToStr(NeedMB(WizardIsTaskSelected('hd')) + MeshesMB + {#MoviesNeedMB}),
+      IntToStr(FreeMB(WizardDirValue))]);
+    Exit;
+  end;
   Log('Source: ' + SrcPath);
   HadIni := FileExists(AddBackslash(WizardDirValue) + 'openw3d.ini');
   if IsUpd then
@@ -1164,7 +1181,7 @@ begin
     begin
       if L = 'repair' then L := CustomMessage('HDRepairStep')
       else if L = 'meshes' then L := CustomMessage('MeshesStep')
-      else L := FmtMessage(CustomMessage('HDStep'), [L]);
+      else L := FmtMessage(CustomMessage(HDStepMsg), [L]);
       HDPage.SetText(L, FmtMessage(CustomMessage('HDCount'), [IntToStr(Done), IntToStr(Total)]));
       HDPage.SetProgress(Done, Total);
     end;
@@ -1173,16 +1190,19 @@ begin
     HDLastErr := L;
 end;
 
-function RunHD(const Args, Desc: String): Boolean;
+{ Runs one of the generators in tools\hd (make_hd.py, make_movies.py) with a progress page; its output goes to <script>.log. }
+function RunTool(const Script, Args, Title, Desc, StepMsg: String; var RC: Integer): Boolean;
 var
   App, Py, Params: String;
-  RC: Integer;
 begin
   Result := False;
+  RC := -1;
+  HDOut.Clear;
+  HDStepMsg := StepMsg;
   App := ExpandConstant('{app}');
   Py := App + '\tools\python\python.exe';
-  Params := '-I -u "' + App + '\tools\hd\make_hd.py" ' + Args + ' --progress "' + ExpandConstant('{tmp}') + '\hd_progress.txt"';
-  HDPage := CreateOutputProgressPage(CustomMessage('HDTitle'), CustomMessage(Desc));
+  Params := '-I -u "' + App + '\tools\hd\' + Script + '" ' + Args + ' --progress "' + ExpandConstant('{tmp}') + '\hd_progress.txt"';
+  HDPage := CreateOutputProgressPage(CustomMessage(Title), CustomMessage(Desc));
   HDPage.SetText(CustomMessage('HDStart'), '');
   HDPage.SetProgress(0, 1);
   HDPage.Show;
@@ -1192,14 +1212,21 @@ begin
         Result := (RC = 0)
       else
         HDLastErr := SysErrorMessage(RC);
-      if not Result then Log(Format('make_hd.py exit code %d', [RC]));
+      if not Result then Log(Format('%s exit code %d', [Script, RC]));
     except
       HDLastErr := GetExceptionMessage;
     end;
   finally
     HDPage.Hide;
   end;
-  HDOut.SaveToFile(App + '\tools\hd\make_hd.log');
+  HDOut.SaveToFile(App + '\tools\hd\' + ChangeFileExt(Script, '.log'));
+end;
+
+function RunHD(const Args, Desc: String): Boolean;
+var
+  RC: Integer;
+begin
+  Result := RunTool('make_hd.py', Args, 'HDTitle', Desc, 'HDStep', RC);
 end;
 
 { Old set out of the way of the new one, or back. Only the listed files: the folder may hold textures of the player. }
@@ -1305,6 +1332,48 @@ begin
   DeleteFile(D + 'meshes.json');
   DeleteFile(D + 'meshes.json.tmp');
   RemoveDir(D);
+end;
+
+{ ---------- HD cutscene movies ---------- }
+
+{ Upscales the cutscene movies (make_movies.py). Finished movies are kept after a failure or a cancel: each one is
+  complete (written under another name and renamed), the game plays it, and the next run goes on with the rest. }
+procedure MakeMovies;
+var
+  D: String;
+  RC: Integer;
+begin
+  D := ExpandConstant('{app}\');
+  HDLastErr := '';
+  if not RunTool('make_movies.py', '--game "' + RemoveBackslash(D) + '"', 'MoviesTitle', 'MoviesDesc', 'MoviesStep', RC) then
+  begin
+    if RC = 2 then HDLastErr := CustomMessage('MoviesNoGpu');
+    SuppressibleMsgBox(FmtMessage(CustomMessage('MoviesFailed'), [HDLastErr, D + 'tools\hd\make_movies.log']), mbInformation, MB_OK, IDOK);
+  end;
+end;
+
+{ The generated movies (the names make_movies.py knows, from build.py), their lists and work files. Other files of the
+  player's in Data\HD\movies stay. }
+procedure DeleteMovies(const App: String);
+var
+  L: TStringList;
+  I: Integer;
+  D: String;
+begin
+  D := AddBackslash(App) + 'Data\HD\movies\';
+  L := TStringList.Create;
+  L.CommaText := '{#MovieNames}';
+  for I := 0 to L.Count - 1 do
+  begin
+    DeleteFile(D + L[I] + '.mkv');
+    DeleteFile(D + L[I] + '.mkv.part');
+  end;
+  L.Free;
+  DeleteFile(D + 'movies.json');
+  DeleteFile(D + 'movies.json.tmp');
+  DeleteFile(D + 'version.txt');
+  RemoveDir(D);
+  DelTree(AddBackslash(App) + '_movies_work', True, True, True);
 end;
 
 { ---------- optional vendor downloads (DLSS, FSR) ---------- }
@@ -1448,6 +1517,7 @@ begin
     SetIniString('Options', 'HDTextures', '0', Ini);
   { The HD runs above made the meshes too; otherwise a run of their own. }
   if (MeshLevel <> '') and not WizardIsTaskSelected('hd') and not (IsUpd and HDRepair) then MakeMeshes;
+  if WizardIsTaskSelected('movies') then MakeMovies;
 end;
 
 { ---------- uninstall ---------- }
@@ -1526,9 +1596,10 @@ var
 begin
   DeleteListed(App, UnHD);
   DeleteMeshes(App);
+  DeleteMovies(App);
   L := TStringList.Create;
   L.CommaText := 'Data\HD\version.txt,nvngx_dlss.dll,nvngx_dlss.license.txt,sl.dlss.dll,amd_fidelityfx_loader_vk.dll,' +
-    'amd_fidelityfx_upscaler_vk.dll,AMD-FidelityFX-license.txt,tools\hd\make_hd.log,_logfile.txt,_asserts.txt,_except.txt,' +
+    'amd_fidelityfx_upscaler_vk.dll,AMD-FidelityFX-license.txt,tools\hd\make_hd.log,tools\hd\make_movies.log,_logfile.txt,_asserts.txt,_except.txt,' +
     '_vulkan.log,_hdtextures.log,_textureload.log,_menu.log,_audio.log,_weather.log,_flashlights.log,_smoke_names.log,' +
     'sysinfo.txt,commands.txt,asset_report.txt,profile_log.txt';
   for I := 0 to UnOrig.Count - 1 do

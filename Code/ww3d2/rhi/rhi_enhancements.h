@@ -35,6 +35,9 @@ enum class RhiEnhancement {
 	SMOOTH_CHARACTERS,
 	// Screen-space contact shadows toward the sun (vk_contact_shadows.h): every GPU, only while RT sun shadows do not run.
 	CONTACT_SHADOWS,
+	// Cutscene movies the setup upscaled from the player's own Bink files (BinkMovie/hdmovie.h, setup/hd/make_movies.py);
+	// the movie player picks the file when a movie starts, nothing for the device. Does nothing without the files.
+	HD_MOVIES,
 	COUNT
 };
 
@@ -77,6 +80,7 @@ inline constexpr RhiEnhancementInfo RhiEnhancementTable[] = {
 	{ RhiEnhancement::TERRAIN_MAPPING,     "TerrainMapping",    "--terrain-mapping",    "OPENW3D_TERRAIN_MAPPING", true,  false, false },
 	{ RhiEnhancement::SMOOTH_CHARACTERS,   "SmoothCharacters",  "--smooth-characters",  "OPENW3D_SMOOTH_CHARACTERS", true, false, false },
 	{ RhiEnhancement::CONTACT_SHADOWS,     "ContactShadows",    "--contact-shadows",    "OPENW3D_CONTACT_SHADOWS", true,  false, false },
+	{ RhiEnhancement::HD_MOVIES,           "HdMovies",          "--hd-movies",          "OPENW3D_HD_MOVIES",       true,  false, false },
 };
 
 static_assert(sizeof(RhiEnhancementTable) / sizeof(RhiEnhancementTable[0]) == size_t(RhiEnhancement::COUNT),

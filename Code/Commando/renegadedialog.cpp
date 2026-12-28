@@ -1740,6 +1740,8 @@ static const DialogResourceControl controls_IDD_CONFIG_VISUAL_UPGRADE[] = {
 	{ CONTROL_BUTTON,     4, 112,  84,  10, IDC_TERRAIN_MAPPING_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Terrain mapping") },
 	// Screen-space contact shadows (ContactShadows, vk_contact_shadows.h).
 	{ CONTROL_BUTTON,    92, 112,  84,  10, IDC_CONTACT_SHADOWS_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Contact shadows") },
+	// HD movies (HdMovies, BinkMovie/hdmovie.h): the cutscenes the setup upscaled, when it made them.
+	{ CONTROL_BUTTON,   180, 112,  84,  10, IDC_HD_MOVIES_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("HD movies") },
 	{ CONTROL_STATIC,     0, 124, 265,  10, IDC_FORCED_NOTE, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("Greyed out: set by the command line or an environment variable.") },
 };
 static const DialogResource dialog_IDD_CONFIG_VISUAL_UPGRADE = {

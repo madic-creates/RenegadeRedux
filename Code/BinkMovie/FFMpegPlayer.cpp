@@ -20,6 +20,10 @@
 #include "formconv.h"
 #include "dx8wrapper.h"
 #include "subtitlemanager.h"
+#include "hdmovie.h"
+#include "hdtexture.h"
+#include "rhi/rhi.h"
+#include "rhi/rhi_live_options.h"
 #include "wwdebug.h"
 #ifdef W3D_HAS_OPENAL
 #include "WWAudio.h"
@@ -70,6 +74,24 @@ static ALenum Get_AL_Format(unsigned channels, unsigned bits)
 	return AL_FORMAT_MONO8;
 }
 #endif
+
+// The setup's upscaled copy of the movie (hdmovie.h) when the HD movies option is on and the file exists, else the
+// movie as asked for.
+static std::string Movie_File_To_Open(const char *filename)
+{
+	const RhiEnhancementInfo &info = Rhi_Enhancement_Info(RhiEnhancement::HD_MOVIES);
+	const char *env = getenv(info.env);
+	if (!Env_Switch_On(env != nullptr && env[0] != 0 ? env : nullptr, Rhi_Get_Enhancement(RhiEnhancement::HD_MOVIES))) {
+		return filename;
+	}
+	const std::string hd = HDMovie::Path_For(filename, HDTextures::Get_Directory());
+	std::error_code ec;
+	if (hd.empty() || !std::filesystem::is_regular_file(hd, ec)) {
+		return filename;
+	}
+	WWRELEASE_SAY(("Movie %s: HD copy %s\n", filename, hd.c_str()));
+	return hd;
+}
 
 void FFMpegMovieClass::On_Frame(AVFrame *frame, int /* stream_idx */, int stream_type)
 {
@@ -140,7 +162,7 @@ void FFMpegMovieClass::On_Frame(AVFrame *frame, int /* stream_idx */, int stream
 FFMpegMovieClass::FFMpegMovieClass(const char *filename, const char *subtitlename, FontCharsClass *font) :
 	TextureCount(0),
 	TicksPerFrame(0),
-	Bink(new FFmpegFile(filename)),
+	Bink(nullptr),
 	CurrentFrame(nullptr),
 	ScalingContext(nullptr),
 #ifdef W3D_HAS_OPENAL
@@ -157,6 +179,13 @@ FFMpegMovieClass::FFMpegMovieClass(const char *filename, const char *subtitlenam
 {
 	const std::string name = std::filesystem::path(filename).filename().string();
 	WidePicture = _strnicmp(name.c_str(), "R_L", 3) == 0;
+
+	const std::string to_open = Movie_File_To_Open(filename);
+	Bink.reset(new FFmpegFile(to_open.c_str()));
+	if (to_open != filename && !Bink->Has_Video()) {
+		WWRELEASE_SAY(("Movie %s: HD copy did not open, playing the original\n", filename));
+		Bink.reset(new FFmpegFile(filename));
+	}
 
 	if (Bink == nullptr) {
 		return;
@@ -232,8 +261,9 @@ FFMpegMovieClass::FFMpegMovieClass(const char *filename, const char *subtitlenam
 
 	for (y = 0; y < Bink->Get_Height(); y += max_height-1) {
 		for (x = 0; x < Bink->Get_Width(); x += max_width-1) {
+			// 32 bit: the smooth gradients of the upscaled movies band in 16 bit colour.
 			TextureInfos[cnt].Texture = new TextureClass(
-				max_width, max_height, D3DFormat_To_WW3DFormat(D3DFMT_R5G6B5),
+				max_width, max_height, D3DFormat_To_WW3DFormat(D3DFMT_X8R8G8B8),
 				TextureClass::MIP_LEVELS_1, TextureClass::POOL_MANAGED, false);
 
 			TextureInfos[cnt].TextureLocX = x;

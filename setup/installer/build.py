@@ -5,7 +5,7 @@
 #                    --vcpkg-share <vcpkg installed/x64-windows/share> --dl <downloads> --renegade <Renegade install>
 # <downloads> holds is6/ (Inno Setup 6), py/ (Python 3.15.3 embeddable zip, x64) and wheels/ (NumPy 2.5.5, Pillow
 # 13.0.0, cp315 win_amd64). setup/hd needs realesrgan/ and texconv/, see setup/README.md.
-import argparse, hashlib, json, os, shutil, subprocess, sys, zipfile
+import argparse, ast, hashlib, json, os, shutil, subprocess, sys, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SETUP = os.path.dirname(HERE)
@@ -22,7 +22,7 @@ ISCC = os.path.join(DL, "is6", "ISCC.exe")
 
 OURS = ["renegade.exe", "renegadeserver.exe", "scripts.dll", "bandtest.dll", "launcher.exe",
         "OpenAL32.dll", "avcodec-63.dll", "avformat-63.dll", "avutil-61.dll", "swresample-7.dll",
-        "swscale-10.dll", "fmt.dll"]
+        "swscale-10.dll", "fmt.dll", "moviehd.exe"]
 # Fill in before publishing: the public repository with the OpenW3D source code (GPL v3).
 with open(os.path.join(SETUP, "VERSION")) as _f:     # the one place for the version number
     VERSION = _f.read().strip()
@@ -66,6 +66,25 @@ def hd_version():
                  f"hd_version.txt; in any case write this digest there: {h.hexdigest()[:16]}")
     return ["/DHDVersion=" + version, "/DHDRepairFrom=" + repair_from]
 
+def movies_version():
+    """setup/hd/movies_version.txt: "<version> <digest of make_movies.py and Code/MovieHD/moviehd.cpp>", like hd_version.txt.
+    Raise the version when the movies come out differently; make_movies.py then makes them again when the player ticks the
+    option. Also returns the movie names for the uninstaller (make_movies.MOVIES, read without importing numpy)."""
+    h = hashlib.sha256()
+    for f in (os.path.join(SETUP, "hd", "make_movies.py"), os.path.join(REPO, "Code", "MovieHD", "moviehd.cpp")):
+        with open(f, "rb") as fh:
+            h.update(fh.read().replace(b"\r\n", b"\n"))
+    with open(os.path.join(SETUP, "hd", "movies_version.txt")) as f:
+        version, digest = f.read().split()
+    if digest != h.hexdigest()[:16]:
+        sys.exit("make_movies.py or moviehd has changed. If the movies come out differently, raise the version in "
+                 f"movies_version.txt; in any case write this digest there: {h.hexdigest()[:16]}")
+    with open(os.path.join(SETUP, "hd", "make_movies.py"), encoding="utf-8") as f:
+        tree = ast.parse(f.read())
+    names = next(ast.literal_eval(n.value) for n in tree.body
+                 if isinstance(n, ast.Assign) and any(getattr(t, "id", "") == "MOVIES" for t in n.targets))
+    return ["/DMovieNames=" + ",".join(names)]
+
 def file_lists():
     """tools/files.txt, origlist.txt and hdlist.txt: what the setup may replace or remove in an update or uninstall."""
     def write(name, lines, head=""):
@@ -102,7 +121,7 @@ def user_name_in(root):
     return hits
 
 def main():
-    hdver = hd_version()
+    hdver = hd_version() + movies_version()
     if os.path.isdir(STAGE):
         shutil.rmtree(STAGE)
     for f in OURS:

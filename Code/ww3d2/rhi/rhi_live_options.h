@@ -102,6 +102,8 @@ constexpr uint32_t Live_Enhancement_Rebuild(RhiEnhancement which)
 		case RhiEnhancement::TERRAIN_MAPPING:    return REBUILD_FLAGS;
 		// As SSAO: made with the HDR resources (vk_contact_shadows.cpp, from Create_Hdr_Resources), applies in place.
 		case RhiEnhancement::CONTACT_SHADOWS:    return REBUILD_HDR | REBUILD_HISTORY;
+		// Movies: the player picks the HD or the original file when a movie starts (hdmovie.h).
+		case RhiEnhancement::HD_MOVIES:          return 0;
 		default:                                 return 0;
 	}
 }

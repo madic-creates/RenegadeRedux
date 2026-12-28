@@ -941,6 +941,7 @@ enum class RenegadeDialogID {
 #define IDC_SMOOTH_CHARACTERS_CHECK     1765
 #define IDC_SMOOTH_CHARACTERS_NOTE      1766
 #define IDC_CONTACT_SHADOWS_CHECK       1767
+#define IDC_HD_MOVIES_CHECK             1768
 #define IDC_VISIT_WEB_BUTTON            11037
 #define IDC_EXIT_BUTTON                 11038
 
