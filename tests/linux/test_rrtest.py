@@ -4,6 +4,7 @@
 Run: python -I tests/linux/test_rrtest.py
 """
 import importlib.util
+import json
 import os
 import subprocess
 import sys
@@ -898,6 +899,40 @@ class VisualSetTests(unittest.TestCase):
         self.assertEqual(a[a.index("--capture-views") + 1], "rrtest_views_b1.txt")
         self.assertTrue(captured["staged"])
         self.assertFalse((cfg.game_dir / "rrtest_views_b1.txt").exists())
+
+    def bench_with_manifest(self, name, manifest):
+        if not hasattr(self, "bench_cfg"):
+            self.bench_cfg = FakeCfg(self.root)
+        cfg = self.bench_cfg
+
+        def run(cfg_, exe_name, game_args, extra_env, out_dir, timeout, wrapper=None):
+            out_dir.mkdir(parents=True, exist_ok=True)
+            (out_dir / "play.log").write_text("\n".join(play_line(i, 0.01) for i in range(200)) + "\n")
+            if manifest is not None:
+                (out_dir / "capture.txt").write_text(manifest)
+            return 0
+        rr.run_game = run
+        code = rr.cmd_bench(cfg, capture_args(name, seconds=5, skip=10, no_retry=True))
+        return code, json.loads((cfg.results_dir / name / "summary.json").read_text())
+
+    def test_bench_flags_player_out_of_map(self):
+        line = "error star out of the map at SETTLE frame 40: z -22.60 below the level floor -8.83"
+        code, summary = self.bench_with_manifest("b_fall", f"map M05.mix\nresult FAILED\n{line}\n")
+        self.assertEqual(code, 4)
+        self.assertEqual(summary["star_out_of_map"], line)
+
+    def test_bench_without_fall_is_ok(self):
+        code, summary = self.bench_with_manifest("b_ok", "map C&C_Field.mix\nresult OK\nstar spawn 1 2 3 ground yes\n")
+        self.assertEqual(code, 0)
+        self.assertIsNone(summary["star_out_of_map"])
+        code, summary = self.bench_with_manifest("b_none", None)
+        self.assertEqual(code, 0)
+        self.assertIsNone(summary["star_out_of_map"])
+
+    def test_star_out_of_map_line(self):
+        self.assertIsNone(rr.star_out_of_map(""))
+        self.assertEqual(rr.star_out_of_map("result FAILED\nerror star out of the map at PLAY frame 3: z -1\n"),
+                         "error star out of the map at PLAY frame 3: z -1")
 
     def stage_src(self, names=("veh_a.w3d", "rock_b.w3d")):
         src = self.root / "stage"

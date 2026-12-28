@@ -1166,14 +1166,24 @@ def _game_meta(cfg: Config, args, exe_name: str, env: dict, game_args) -> dict:
     }
 
 
+def star_out_of_map(manifest: str) -> str | None:
+    """The capture.txt line of a run whose player fell out of the map (rendercapture.cpp), or None."""
+    for line in manifest.splitlines():
+        if line.startswith("error star out of the map"):
+            return line
+    return None
+
+
 def summarize_bench(out: Path, skip: int) -> dict:
     play = out / "play.log"
     vlog = out / "vulkan.log"
     if not play.exists():
         raise ToolError(f"{play} missing: the run did not reach --capture-play (see {vlog})")
+    manifest = out / "capture.txt"
     return {
         "play": play_stats(parse_play_log(play.read_text(errors="replace")), skip=skip),
         "vulkan": parse_vulkan_log(vlog.read_text(errors="replace")) if vlog.exists() else parse_vulkan_log(""),
+        "star_out_of_map": star_out_of_map(manifest.read_text(errors="replace")) if manifest.exists() else None,
     }
 
 
@@ -1198,6 +1208,8 @@ def print_bench(summary: dict):
         print("  RT passes: " + ", ".join(f"{k} {val:.2f}" for k, val in v["rt_passes"].items() if val >= 0.005))
     if p["focus_lost"]:
         print("  WARNING: focus lost during the run")
+    if summary.get("star_out_of_map"):
+        print(f"  WARNING: the player fell out of the map, the run does not show the spawn ({summary['star_out_of_map']})")
 
 
 def parse_views_file(path: Path) -> list[str]:
@@ -1356,7 +1368,9 @@ def cmd_bench(cfg: Config, args) -> int:
     (out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     print_bench(summary)
     print(f"  stored in {out}")
-    return 3 if summary["play"]["focus_lost"] else 0
+    if summary["play"]["focus_lost"]:
+        return 3
+    return 4 if summary["star_out_of_map"] else 0
 
 
 def run_capture(cfg: Config, args, out: Path, label: str, map_name: str, env: dict, views: Path | None,
@@ -2272,7 +2286,7 @@ def build_parser() -> argparse.ArgumentParser:
                                    + " ".join(f"{k}={v}" for k, v in BENCH_ENV.items())
                                    + ". Frame stats use play.log frames with focus and combat active, minus the first --skip; "
                                      "perf and RT profile values average the last two thirds of the run. A focus loss is retried once; "
-                                     "if it happens again the exit code is 3. Game arguments go after '--', "
+                                     "if it happens again the exit code is 3; a player that fell out of the map (capture.txt) gives 4. Game arguments go after '--', "
                                      "e.g. -- --upscaler none --render-scale 1")
     game_opts(p)
     p.add_argument("--views", metavar="FILE", help="views file; the play keeps the camera at its first view")

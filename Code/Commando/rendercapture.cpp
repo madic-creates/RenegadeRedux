@@ -20,6 +20,7 @@
 #include <cfloat>
 #include "dlgconfigvideotab.h"
 #include "rendercapture.h"
+#include "capturestar.h"
 #include "nettest.h"
 
 #include "ccamera.h"
@@ -47,6 +48,7 @@
 #include "soldier.h"
 #include "damage.h"
 #include "gameobjmanager.h"
+#include "spawn.h"
 #include "vehicle.h"
 #include "explosion.h"
 #include "assetmgr.h"
@@ -142,6 +144,8 @@ std::vector<CaptureView>	Views;
 size_t							CurrentView = 0;
 std::vector<std::string>	Manifest;
 bool								AnyFailure = false;
+float								LevelFloorZ = -FLT_MAX;		// lowest point of the level's geometry (capturestar.h)
+bool								StarOutReported = false;
 
 const char *State_Name(CaptureState state)
 {
@@ -194,6 +198,72 @@ bool Load_Views_File(void)
 		}
 	}
 	return !Views.empty();
+}
+
+// Terrain (buildings included) under a point, down to below the level's floor.
+static bool Ground_Below(const Vector3 &pos)
+{
+	CastResultStruct result;
+	LineSegClass ray(pos + Vector3(0.0f, 0.0f, 1.0f), Vector3(pos.X, pos.Y, std::min(LevelFloorZ, pos.Z) - 10.0f));
+	PhysRayCollisionTestClass test(ray, &result, TERRAIN_ONLY_COLLISION_GROUP, COLLISION_TYPE_PROJECTILE);
+	COMBAT_SCENE->Cast_Ray(test);
+	return result.Fraction < 1.0f;
+}
+
+// Once the level is loaded, before the settle frames: a player with nothing under it (a mission map loaded as a
+// practice map puts it at the origin, under M05 and M07) goes to the mission's start spawner (capturestar.h).
+static void Place_Star_Safely(void)
+{
+	Vector3 wmin, wmax;
+	PhysicsSceneClass::Get_Instance()->Get_Level_Extents(wmin, wmax);
+	LevelFloorZ = wmin.Z;
+	SoldierGameObj *star = COMBAT_STAR;
+	Vector3 pos;
+	star->Get_Position(&pos);
+	const bool ground = Ground_Below(pos);
+	char line[256];
+	snprintf(line, sizeof(line), "star spawn %.2f %.2f %.2f ground %s", pos.X, pos.Y, pos.Z, ground ? "yes" : "no");
+	Manifest.push_back(line);
+	if (NetTest::Wanted()) {
+		return;		// the server placed it
+	}
+	SpawnerClass *primary = ground ? nullptr : SpawnManager::Get_Primary_Spawner();
+	std::vector<bool> candidates;
+	if (primary != nullptr) {
+		candidates.push_back(Ground_Below(primary->Get_TM().Get_Translation()));
+	}
+	const int choice = Choose_Capture_Star_Spawn(ground, candidates);
+	if (choice == 0) {
+		const Matrix3D tm = primary->Get_TM();
+		star->Set_Transform(tm);
+		const Vector3 to = tm.Get_Translation();
+		snprintf(line, sizeof(line), "star moved to the primary spawner %s at %.2f %.2f %.2f (no ground under the spawn)",
+			primary->Get_Definition().Get_Name(), to.X, to.Y, to.Z);
+		Manifest.push_back(line);
+	} else if (choice == CAPTURE_STAR_NOWHERE) {
+		Manifest.push_back("star has no ground under the spawn and no spawner with ground: it will fall out of the map");
+	}
+}
+
+// Each frame in which game time runs: a player that ended up below the level fails the run, since spawn views
+// and a play that follows it no longer show the spawn (a deliberately killed player is gone, not checked).
+static void Check_Star(const char *state, int frame)
+{
+	SoldierGameObj *star = COMBAT_STAR;
+	if (star == nullptr || StarOutReported) {
+		return;
+	}
+	Vector3 pos;
+	star->Get_Position(&pos);
+	if (Is_Capture_Star_Out_Of_Map(pos.Z, LevelFloorZ)) {
+		char line[256];
+		snprintf(line, sizeof(line), "error star out of the map at %s frame %d: z %.2f below the level floor %.2f (at %.2f %.2f)",
+			state, frame, pos.Z, LevelFloorZ, pos.X, pos.Y);
+		Manifest.push_back(line);
+		WWDEBUG_SAY(("Render capture: %s\n", line));
+		AnyFailure = true;
+		StarOutReported = true;
+	}
 }
 
 // OPENW3D_CAPTURE_FIND (with generated views or a views file).
@@ -1464,6 +1534,7 @@ void RenderCaptureClass::Think(void)
 				PointGroupClass::Restart_Fire_Seeds();	// fireball patterns the same in every run
 				Manifest.push_back("settle sync_time " + std::to_string(WW3D::Get_Sync_Time()) +
 					" total_seconds " + std::to_string(TimeManager::Get_Total_Seconds()));
+				Place_Star_Safely();
 				Set_State(CaptureState::SETTLE);
 			}
 			break;
@@ -1474,6 +1545,7 @@ void RenderCaptureClass::Think(void)
 				Seed_Effect_Randoms(StateFrames);
 			}
 			Traces::Test_Step();
+			Check_Star("SETTLE", StateFrames);
 			if (StateFrames == 2) {
 				Test_Resolution_Change(true);
 			}
@@ -1674,6 +1746,7 @@ void RenderCaptureClass::Think(void)
 		{
 			const double wall = std::chrono::duration<double>(std::chrono::steady_clock::now() - PlayStart).count();
 			NetTest::Play_Step(wall, OutDir.c_str());
+			Check_Star("PLAY", StateFrames);
 			// OPENW3D_CAPTURE_PLAY_TURN=s (with --capture-views): the camera goes to the next view every s seconds of wall
 			// time and starts over after the last, a look around for the same seconds at any frame rate (RT keep window).
 			static const double turn = getenv("OPENW3D_CAPTURE_PLAY_TURN") ? atof(getenv("OPENW3D_CAPTURE_PLAY_TURN")) : 0.0;
