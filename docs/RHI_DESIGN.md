@@ -1238,7 +1238,8 @@ the other passes); `OPENW3D_FIRE=0` turns all of it off, `OPENW3D_FIRE_SHIMMER` 
   `OPENW3D_TRACE_TEST` (see `traces.cpp`). Visual only: nothing saved or sent.
 - **Impact craters** (2026-12-28, `ImpactCraters`, `--impact-craters`, `OPENW3D_IMPACT_CRATERS`, on by default; rides on Traces, so
   only with `Bump maps`; `rhi_crater.h`, `traces.cpp` `Traces::Scorch`, `trace.frag` kind 16): a blast with a decal radius of at
-  least 2 m on ground that faces up (tank shells, rockets, barrels; grenades have 0) leaves a round `RhiTraceKind::CRATER` under its
+  least 2 m on ground that faces up and can be dug (sand, dirt, mud, grass, the maps' gravel "rock", snow, tiberium field; not
+  concrete, metal or wood) (tank shells, rockets, barrels; grenades have 0) leaves a round `RhiTraceKind::CRATER` under its
   scorch marks, 1.15 x the radius in half size (at most 4.5 m), 300 s life, in the scorch ring. No atlas picture: `trace.frag`
   shades the ground as if it had the profile of `Crater_Height` (bowl 0.15, rim 0.055 half sizes, uneven outline and thrown-out
   lumps from noise), with the relief light drawn out 2.2 x, the rim's shadow in the bowl (six steps toward the light) and churned
