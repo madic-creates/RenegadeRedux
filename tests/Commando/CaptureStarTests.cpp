@@ -26,6 +26,17 @@ void Expect_Out(float star_z, float floor_z, bool expected, const char *what)
 	}
 }
 
+void Expect_At(const char *text, bool ok, float x, float y, float deg, bool has_z, float z)
+{
+	CaptureStarAt at;
+	const bool got = Parse_Capture_Star_At(text, at);
+	if (got != ok || (ok && (at.X != x || at.Y != y || at.Degrees != deg || at.HasZ != has_z || (has_z && at.Z != z)))) {
+		std::cerr << "player at '" << (text ? text : "(null)") << "': got " << got << " " << at.X << " " << at.Y << " " << at.Degrees
+			<< " " << at.HasZ << " " << at.Z << "\n";
+		++Failures;
+	}
+}
+
 } // namespace
 
 int main()
@@ -46,5 +57,13 @@ int main()
 	Expect_Out(-3.4f, -15.57f, false, "City basement spawn");
 	Expect_Out(-9.5f, -8.83f, false, "within the margin");
 	Expect_Out(-500.0f, -193.05f, true, "far below");
+
+	// OPENW3D_CAPTURE_PLAYER_AT="x y facing_degrees [z]": on the ground at x y, or at height z (inside a building).
+	Expect_At("12.5 -40 90", true, 12.5f, -40.0f, 90.0f, false, 0.0f);
+	Expect_At("  -3 -115 180 4.25", true, -3.0f, -115.0f, 180.0f, true, 4.25f);
+	Expect_At("12 -40", false, 0, 0, 0, false, 0);
+	Expect_At("", false, 0, 0, 0, false, 0);
+	Expect_At(nullptr, false, 0, 0, 0, false, 0);
+	Expect_At("a b c", false, 0, 0, 0, false, 0);
 	return Failures == 0 ? 0 : 1;
 }

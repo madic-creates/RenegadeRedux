@@ -243,6 +243,49 @@ static void Place_Star_Safely(void)
 	} else if (choice == CAPTURE_STAR_NOWHERE) {
 		Manifest.push_back("star has no ground under the spawn and no spawner with ground: it will fall out of the map");
 	}
+	// OPENW3D_CAPTURE_PLAYER_AT="x y facing_degrees [z]" (capturestar.h): the player starts there, e.g. in front of a
+	// building corner that OPENW3D_PLAY_INPUT then walks into. Without z on the topmost terrain under x y (a roof
+	// counts: inside a building give z, the floor's height).
+	CaptureStarAt at;
+	if (Parse_Capture_Star_At(getenv("OPENW3D_CAPTURE_PLAYER_AT"), at)) {
+		Vector3 to(at.X, at.Y, at.Z);
+		if (!at.HasZ) {
+			CastResultStruct result;
+			LineSegClass ray(Vector3(at.X, at.Y, 500.0f), Vector3(at.X, at.Y, std::min(LevelFloorZ, 0.0f) - 10.0f));
+			PhysRayCollisionTestClass test(ray, &result, TERRAIN_ONLY_COLLISION_GROUP, COLLISION_TYPE_PROJECTILE);
+			COMBAT_SCENE->Cast_Ray(test);
+			ray.Compute_Point(result.Fraction, &to);
+			if (result.Fraction >= 1.0f) {
+				Manifest.push_back("star player_at: no ground under the position, the player will fall");
+			}
+		}
+		Matrix3D tm(true);
+		tm.Translate(to + Vector3(0.0f, 0.0f, 0.2f));
+		tm.Rotate_Z(DEG_TO_RADF(at.Degrees));
+		star->Set_Transform(tm);
+		snprintf(line, sizeof(line), "star moved to %.2f %.2f %.2f facing %.1f (OPENW3D_CAPTURE_PLAYER_AT)", to.X, to.Y, to.Z + 0.2f,
+			at.Degrees);
+		Manifest.push_back(line);
+	}
+}
+
+// During --capture-play with OPENW3D_CAPTURE_PLAYER_AT or OPENW3D_PLAY_INPUT: where the player is, once a second of
+// wall time (capture.txt "star play <s> <x> <y> <z> facing <deg>"), so a scripted walk shows where it stopped.
+static void Log_Star_In_Play(double wall)
+{
+	static const bool wanted = getenv("OPENW3D_CAPTURE_PLAYER_AT") != nullptr || getenv("OPENW3D_PLAY_INPUT") != nullptr;
+	static int logged = -1;
+	SoldierGameObj *star = COMBAT_STAR;
+	if (!wanted || star == nullptr || int(wall) <= logged) {
+		return;
+	}
+	logged = int(wall);
+	Vector3 pos;
+	star->Get_Position(&pos);
+	char line[160];
+	snprintf(line, sizeof(line), "star play %d %.2f %.2f %.2f facing %.1f", logged, pos.X, pos.Y, pos.Z,
+		RAD_TO_DEGF(star->Get_Facing()));
+	Manifest.push_back(line);
 }
 
 // Each frame in which game time runs: a player that ended up below the level fails the run, since spawn views
@@ -1802,6 +1845,7 @@ void RenderCaptureClass::Think(void)
 			const double wall = std::chrono::duration<double>(std::chrono::steady_clock::now() - PlayStart).count();
 			NetTest::Play_Step(wall, OutDir.c_str());
 			Check_Star("PLAY", StateFrames);
+			Log_Star_In_Play(wall);
 			// OPENW3D_CAPTURE_PLAY_TURN=s (with --capture-views): the camera goes to the next view every s seconds of wall
 			// time and starts over after the last, a look around for the same seconds at any frame rate (RT keep window).
 			static const double turn = getenv("OPENW3D_CAPTURE_PLAY_TURN") ? atof(getenv("OPENW3D_CAPTURE_PLAY_TURN")) : 0.0;

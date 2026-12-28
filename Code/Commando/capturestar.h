@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdio>
 #include <vector>
 
 // Where render capture runs (--capture-map, rendercapture.cpp) put the player, and when they count it as fallen out
@@ -34,4 +35,35 @@ const float CAPTURE_STAR_OUT_MARGIN = 2.0f;
 inline bool Is_Capture_Star_Out_Of_Map(float star_z, float level_floor_z)
 {
 	return star_z < level_floor_z - CAPTURE_STAR_OUT_MARGIN;
+}
+
+// OPENW3D_CAPTURE_PLAYER_AT="x y facing_degrees [z]": a capture run puts the player there once the level is loaded
+// (walks into building corners with OPENW3D_PLAY_INPUT). Without z on the ground under x y, with z at that height
+// (inside a building, on a roof).
+struct CaptureStarAt
+{
+	float X = 0.0f;
+	float Y = 0.0f;
+	float Degrees = 0.0f;
+	bool HasZ = false;
+	float Z = 0.0f;
+};
+
+inline bool Parse_Capture_Star_At(const char *text, CaptureStarAt &at)
+{
+	at = CaptureStarAt();
+	if (text == nullptr) {
+		return false;
+	}
+	float x = 0.0f, y = 0.0f, deg = 0.0f, z = 0.0f;
+	const int n = sscanf(text, "%f %f %f %f", &x, &y, &deg, &z);
+	if (n < 3) {
+		return false;
+	}
+	at.X = x;
+	at.Y = y;
+	at.Degrees = deg;
+	at.HasZ = n == 4;
+	at.Z = at.HasZ ? z : 0.0f;
+	return true;
 }
