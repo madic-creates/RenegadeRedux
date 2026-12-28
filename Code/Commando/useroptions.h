@@ -102,6 +102,7 @@ class cUserOptions
 		static cRegistryInt RayTracedReflections;
 		static cRegistryInt RayTracedGI;
 		static cRegistryInt RayTracedRelight;
+		static cRegistryInt RayTracedSunContrast;
 		static cRegistryInt BumpMaps;
 		static cRegistryInt SmoothSilhouettes;
 		static cRegistryInt SoftParticles;

@@ -35,6 +35,7 @@ layout(constant_id = 1) const float RANGE = 30.0;
 layout(constant_id = 2) const float SUN_ANGLE = 0.02;
 layout(constant_id = 3) const float BUMP = 8.0;
 layout(constant_id = 4) const int DETAIL_ONLY = 0;
+layout(constant_id = 5) const float AVERTED = 1.0;		// sun-averted contrast (vk_rt_defaults.h RT_RELIGHT_AVERTED); 0 off
 
 layout(set = 0, binding = 0) uniform sampler2D scene_depth;
 layout(set = 0, binding = 1) uniform accelerationStructureEXT scene;
@@ -178,6 +179,15 @@ vec3 bumped_normal(RtMaterial m, uvec3 tri, vec3 w, vec3 e1, vec3 e2, vec3 n, ve
 	return normalize(n - BUMP * m.bump_scale * 0.5 * (hu * t + hv * b));
 }
 
+// Sun-averted contrast: how much indirect light a face keeps. facing = dot(normal, towards the sun), open = share of bounce
+// rays that reached the sky. The same formula as vk_rt_defaults.h Rt_Averted_Scale (tested there).
+float averted_scale(float facing, float open)
+{
+	float averted = smoothstep(0.0, 1.0, clamp(-facing / 0.2, 0.0, 1.0));
+	float sky = clamp(open * 2.0, 0.0, 1.0);
+	return max(1.0 - AVERTED * averted * sky, 0.25);
+}
+
 // The surface detail of rock: its relief's normal comes from the draw. 'sun' is how much of the sun gets here.
 float rock_detail(vec4 rock, vec3 n, float sun, float ambient, CellLights lights)
 {
@@ -314,6 +324,7 @@ void main()
 	vec3 t_axis, b_axis;
 	basis(normal, t_axis, b_axis);
 	vec3 radiance = vec3(0.0);
+	int open = 0;		// rays that reached the sky
 	for (int i = 0; i < SAMPLES; ++i) {
 		vec2 r = random2(p, uint(128 + i));
 		float s = sqrt(r.x);
@@ -326,6 +337,7 @@ void main()
 		RT_PROCEED(q)
 		if (rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT) {
 			radiance += sky;
+			++open;
 			continue;
 		}
 		float t = rayQueryGetIntersectionTEXT(q, true);
@@ -367,7 +379,14 @@ void main()
 			radiance += albedo * (sky + rt_sun_color.rgb * sun);
 		}
 	}
-	light += radiance / float(SAMPLES);
+	// Sun-averted contrast: outdoors, faces turned away from the sun get only sky and bounce, and the bounce off sunlit
+	// ground in front of them made them about as bright as the faces in the sun once the exposure had evened the screen
+	// out. Their indirect light is scaled down by how far they turn away and by how much sky they see (interiors see
+	// none and keep theirs), so the side away from the sun reads darker, as a shaded side does.
+	// (the lower of the shading and the geometric normal's facing: walls whose vertex normals lean towards the sun while the
+	// triangle faces away get no sun above, so they count as turned away too)
+	float sun_side = pc.sun.w > 0.5 ? min(facing, dot(geometric, pc.sun.xyz)) : 1.0;
+	light += radiance / float(SAMPLES) * averted_scale(sun_side, float(open) / float(SAMPLES));
 	if (is_rock) {
 		detail = rock_detail(rock, normal, sun_here, luma(sky) * 0.6 + 0.05, lights);
 	}

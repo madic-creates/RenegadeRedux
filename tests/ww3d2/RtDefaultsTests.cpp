@@ -115,6 +115,29 @@ int main()
 	Check(Rt_Relight_Samples(false, 0) == 4, "Rt_Relight_Samples(no upscaler) == 4");
 	Check(Rt_Relight_Samples(false, 1) == 1, "Rt_Relight_Samples override wins");
 
+	// Sun-averted contrast (user decision 2026-12-28): outdoor faces turned away from the sun lose indirect light, so they read
+	// darker than the faces in the sun; faces towards the sun, interiors (no sky) and strength 0 keep theirs.
+	Check(RT_RELIGHT_AVERTED > 0.0f, "sun-averted contrast on by default");
+	Check(Rt_Averted_Scale(RT_RELIGHT_AVERTED, 0.5f, 1.0f) == 1.0f, "face towards the sun: unchanged");
+	Check(Rt_Averted_Scale(RT_RELIGHT_AVERTED, 0.0f, 1.0f) == 1.0f, "face along the sun: unchanged");
+	Check(Rt_Averted_Scale(RT_RELIGHT_AVERTED, -0.5f, 0.0f) == 1.0f, "averted but no sky (interior): unchanged");
+	Check(Rt_Averted_Scale(0.0f, -1.0f, 1.0f) == 1.0f, "strength 0: off");
+	Check(Rt_Averted_Scale(RT_RELIGHT_AVERTED, -0.15f, 0.5f) <= 0.6f,
+		"wall turned slightly away (facing -0.15, half sky): indirect at most 60 %, clearly darker");
+	Check(Rt_Averted_Scale(RT_RELIGHT_AVERTED, -1.0f, 1.0f) >= RT_RELIGHT_AVERTED_FLOOR, "never below the floor");
+	Check(Rt_Averted_Scale(RT_RELIGHT_AVERTED_MAX, -1.0f, 1.0f) >= RT_RELIGHT_AVERTED_FLOOR, "max strength: floor holds");
+	Check(RT_RELIGHT_AVERTED_FLOOR >= 0.2f, "averted faces keep at least a fifth of their indirect light (readability)");
+	Check(Rt_Averted_Scale(RT_RELIGHT_AVERTED, -0.3f, 0.5f) < Rt_Averted_Scale(RT_RELIGHT_AVERTED, -0.05f, 0.5f),
+		"turned further away: darker");
+	Check(Rt_Averted_Scale(RT_RELIGHT_AVERTED, -0.3f, 1.0f) < Rt_Averted_Scale(RT_RELIGHT_AVERTED, -0.3f, 0.25f),
+		"more sky: darker");
+	Check(Rt_Relight_Averted(true, nullptr) == RT_RELIGHT_AVERTED, "switch on, no override: default");
+	Check(Rt_Relight_Averted(false, nullptr) == 0.0f, "RayTracedSunContrast=0: off");
+	Check(Rt_Relight_Averted(true, "0") == 0.0f, "OPENW3D_RT_RELIGHT_AVERTED=0: off");
+	Check(Rt_Relight_Averted(false, "0.5") == 0.5f, "override wins over the switch");
+	Check(Rt_Relight_Averted(true, "99") == RT_RELIGHT_AVERTED_MAX, "override clamped to max");
+	Check(Rt_Relight_Averted(true, "-1") == 0.0f, "override clamped to 0");
+
 	// AO spares emissive light (SSAO and RT AO): the emissive share of a lit vertex, carried in the HDR scene's alpha.
 	const float none[3] = { 0.0f, 0.0f, 0.0f };
 	const float half_grey[3] = { 0.5f, 0.5f, 0.5f };

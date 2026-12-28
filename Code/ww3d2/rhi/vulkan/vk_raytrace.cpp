@@ -552,7 +552,7 @@ bool Device::Create_Rt_Resources(void)
 	RtEnabled = Rt_Enabled_Wanted();
 	Log("RT: scene %s; shadows %d (%d rays, strength %.2f, local lights %.2f), AO %.2f (%d rays, %d with a temporal upscaler, %.1f m, falloff %.1f, floor %.2f), denoise %d, reflections %.2f, indirect %.2f (%d rays, %.0f m)%c", RtEnabled ? "on" : "off (no ray traced pass enabled)",
 		RtShadowMode, RtShadowSamples, RtShadowStrength, RtShadowMode != 0 ? RtLocalShadowStrength : 0.0f, RtAoStrength, Rt_Ao_Samples(false, RtAoSamples), Rt_Ao_Samples(true, RtAoSamples), RtAoRadius, RtAoFalloff, RtAoFloor, RtDenoisePasses, RtReflectStrength, RtGiStrength, RtGiSamples, RtGiRange, 10);
-	Log("RT: level relighting %.2f (%d bounce rays, surface detail %.1f)%c", RtRelightStrength, RtRelightSamples, RtRelightBump, 10);
+	Log("RT: level relighting %.2f (%d bounce rays, surface detail %.1f, sun-averted contrast %.2f)%c", RtRelightStrength, RtRelightSamples, RtRelightBump, RtRelightAverted, 10);
 	return true;
 }
 
@@ -584,9 +584,10 @@ bool Device::Create_Relight_Pipelines(void)
 	const VkSpecializationMapEntry gi_entries[3] = { { 0, 0, 4 }, { 1, 4, 4 }, { 10, 8, 4 } };
 	const VkSpecializationInfo gi_spec = { 3, gi_entries, sizeof(gi_data), &gi_data };
 	RtGiPipeline = Rt_Compute_Pipeline(Dev, RtLayout, rt_gi_comp_spv, sizeof(rt_gi_comp_spv), &gi_spec);
-	struct { int32_t samples; float range; float sun_angle; float bump; int32_t detail_only; } relight_data = { RtRelightSamples, RtGiRange, RtSunAngle, RtRelightBump, 0 };
-	const VkSpecializationMapEntry relight_entries[5] = { { 0, 0, 4 }, { 1, 4, 4 }, { 2, 8, 4 }, { 3, 12, 4 }, { 4, 16, 4 } };
-	const VkSpecializationInfo relight_spec = { 5, relight_entries, sizeof(relight_data), &relight_data };
+	RtRelightAverted = Rt_Relight_Averted(Rhi_Get_Ray_Traced_Sun_Contrast(), getenv("OPENW3D_RT_RELIGHT_AVERTED"));
+	struct { int32_t samples; float range; float sun_angle; float bump; int32_t detail_only; float averted; } relight_data = { RtRelightSamples, RtGiRange, RtSunAngle, RtRelightBump, 0, RtRelightAverted };
+	const VkSpecializationMapEntry relight_entries[6] = { { 0, 0, 4 }, { 1, 4, 4 }, { 2, 8, 4 }, { 3, 12, 4 }, { 4, 16, 4 }, { 5, 20, 4 } };
+	const VkSpecializationInfo relight_spec = { 6, relight_entries, sizeof(relight_data), &relight_data };
 	RtRelightPipeline = Rt_Compute_Pipeline(Dev, RtLayout, rt_relight_comp_spv, sizeof(rt_relight_comp_spv), &relight_spec);
 	relight_data.detail_only = 1;
 	RtRelightDetailInPlace = Rt_Compute_Pipeline(Dev, RtLayout, rt_relight_comp_spv, sizeof(rt_relight_comp_spv), &relight_spec);

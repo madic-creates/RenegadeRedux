@@ -248,4 +248,36 @@ inline int Rt_Relight_Samples(bool temporal, int override_samples)
 	return temporal ? RT_RELIGHT_SAMPLES_TEMPORAL : RT_RELIGHT_SAMPLES;
 }
 
+// Sun-averted contrast of relighting (user decision 2026-12-28, docs/RHI_DESIGN.md "Sun-averted faces read darker"). Outdoors a
+// face turned away from the sun gets only sky and bounce; the bounce off the sunlit ground in front of it made it about as
+// bright as the faces in the sun once the exposure had evened the screen out. rt_relight.comp scales such
+// a face's indirect light by Rt_Averted_Scale (specialization constant AVERTED, the same formula). Part of relighting, so
+// turning that off turns this off too; its own switch is the INI key RayTracedSunContrast (on by default) and
+// OPENW3D_RT_RELIGHT_AVERTED sets the strength (0 off).
+constexpr float RT_RELIGHT_AVERTED = 1.0f;
+constexpr float RT_RELIGHT_AVERTED_MAX = 1.5f;
+// Readability: an averted face keeps at least this share of its indirect light at any strength.
+constexpr float RT_RELIGHT_AVERTED_FLOOR = 0.25f;
+
+// strength: AVERTED; facing: dot(normal, towards the sun) (1 when there is no sun); open: share of the bounce rays that
+// reached the sky (0 indoors). Turned away by 0.2 or more counts fully; half the hemisphere open (a wall on open ground)
+// counts fully.
+inline float Rt_Averted_Scale(float strength, float facing, float open)
+{
+	const float t = std::min(std::max(-facing / 0.2f, 0.0f), 1.0f);
+	const float averted = t * t * (3.0f - 2.0f * t);
+	const float sky = std::min(std::max(open * 2.0f, 0.0f), 1.0f);
+	return std::max(1.0f - strength * averted * sky, RT_RELIGHT_AVERTED_FLOOR);
+}
+
+// The strength this run uses: the switch (RayTracedSunContrast), overridden by OPENW3D_RT_RELIGHT_AVERTED (nullptr = not set),
+// clamped to 0..RT_RELIGHT_AVERTED_MAX.
+inline float Rt_Relight_Averted(bool on, const char *env)
+{
+	if (env == nullptr) {
+		return on ? RT_RELIGHT_AVERTED : 0.0f;
+	}
+	return std::min(std::max(float(atof(env)), 0.0f), RT_RELIGHT_AVERTED_MAX);
+}
+
 } // namespace vkrhi

@@ -127,6 +127,9 @@ bool Rhi_Get_Ray_Traced_GI(void) { return RayTracedGI; }
 static bool RayTracedRelight = false;
 void Rhi_Set_Ray_Traced_Relight(bool on) { RayTracedRelight = on; }
 bool Rhi_Get_Ray_Traced_Relight(void) { return RayTracedRelight; }
+static bool RayTracedSunContrast = true;
+void Rhi_Set_Ray_Traced_Sun_Contrast(bool on) { RayTracedSunContrast = on; }
+bool Rhi_Get_Ray_Traced_Sun_Contrast(void) { return RayTracedSunContrast; }
 static bool Enhancements[int(RhiEnhancement::COUNT)] = {};
 void Rhi_Set_Enhancement(RhiEnhancement which, bool on) { Enhancements[int(which)] = on; }
 bool Rhi_Get_Enhancement(RhiEnhancement which) { return Enhancements[int(which)]; }

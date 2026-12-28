@@ -465,6 +465,10 @@ bool Rhi_Get_Ray_Traced_GI(void);
 // Ray traced lighting of the prelit level geometry (sun, level lights and one bounce, replacing the bake).
 void Rhi_Set_Ray_Traced_Relight(bool on);
 bool Rhi_Get_Ray_Traced_Relight(void);
+// Sun-averted contrast of relighting (RayTracedSunContrast, on by default): faces turned away from the sun read darker.
+// Read when the device is created; OPENW3D_RT_RELIGHT_AVERTED overrides the strength.
+void Rhi_Set_Ray_Traced_Sun_Contrast(bool on);
+bool Rhi_Get_Ray_Traced_Sun_Contrast(void);
 // Vulkan rendering enhancements (Video options / command line); read when the device is created.
 // RhiEnhancement and its options table (INI key, flag, default) live in rhi_enhancements.h.
 void Rhi_Set_Enhancement(RhiEnhancement which, bool on);

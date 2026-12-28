@@ -100,6 +100,7 @@ static const int DEFAULT_RT_AO = 1;	// only acts with ray queries (RtEnabled sta
 static const int DEFAULT_RT_REFLECTIONS = 0;
 static const int DEFAULT_RT_GI = 1;	// only acts with ray queries (RtEnabled stays false without them)
 static const int DEFAULT_RT_RELIGHT = 1;	// with GI (VU-06); only acts with ray queries
+static const int DEFAULT_RT_SUN_CONTRAST = 1;	// sun-averted faces darker under relighting (user decision 2026-12-28)
 static const int DEFAULT_DEBRIS = 1;	// VU-15: vehicle deaths and heavy explosions throw debris (debris_rules.h)
 static const int DEFAULT_VOLUMETRIC_FOG_QUALITY = 2;
 static const int DEFAULT_ROCK_DISPLACEMENT_HEIGHT = 70;	// cm (vk_displace.h DISPLACE_HEIGHT_DEFAULT_CM; 35..100)
@@ -115,6 +116,7 @@ cRegistryInt cUserOptions::RayTracedAOStrength(					APPLICATION_SUB_KEY_NAME_OPT
 cRegistryInt cUserOptions::RayTracedReflections(					APPLICATION_SUB_KEY_NAME_OPTIONS,	"RayTracedReflections",				DEFAULT_RT_REFLECTIONS);
 cRegistryInt cUserOptions::RayTracedGI(							APPLICATION_SUB_KEY_NAME_OPTIONS,	"RayTracedGI",						DEFAULT_RT_GI);
 cRegistryInt cUserOptions::RayTracedRelight(							APPLICATION_SUB_KEY_NAME_OPTIONS,	"RayTracedRelight",						DEFAULT_RT_RELIGHT);
+cRegistryInt cUserOptions::RayTracedSunContrast(					APPLICATION_SUB_KEY_NAME_OPTIONS,	"RayTracedSunContrast",				DEFAULT_RT_SUN_CONTRAST);
 cRegistryInt cUserOptions::BumpMaps(								APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(BUMP_MAPS));
 cRegistryInt cUserOptions::SmoothSilhouettes(					APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(SMOOTH_SILHOUETTES));
 cRegistryInt cUserOptions::SoftParticles(						APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(SOFT_PARTICLES));
@@ -213,6 +215,7 @@ static const char *Forced_Option_Env(const char *ini_key)
 		{ "RayTracedReflections", "OPENW3D_RT_REFLECTIONS" },
 		{ "RayTracedGI",          "OPENW3D_RT_GI" },
 		{ "RayTracedRelight",     "OPENW3D_RT_RELIGHT" },
+		{ "RayTracedSunContrast", "OPENW3D_RT_RELIGHT_AVERTED" },
 		{ "VolumetricFogQuality", "OPENW3D_VOLUMETRIC_QUALITY" },
 		{ "GroundClutterDensity", "OPENW3D_GROUND_CLUTTER_DENSITY" },
 		{ "RockDisplacementHeight", "OPENW3D_ROCK_DISPLACEMENT_HEIGHT" },
@@ -287,6 +290,7 @@ cUserOptions::ParseResult cUserOptions::Parse_Command_Line(int argc, char *argv[
 		Rhi_Set_Ray_Traced_Reflections((visual_defaults ? DEFAULT_RT_REFLECTIONS : RayTracedReflections.Get()) != 0);
 		Rhi_Set_Ray_Traced_GI((visual_defaults ? DEFAULT_RT_GI : RayTracedGI.Get()) != 0);
 		Rhi_Set_Ray_Traced_Relight((visual_defaults ? DEFAULT_RT_RELIGHT : RayTracedRelight.Get()) != 0);
+		Rhi_Set_Ray_Traced_Sun_Contrast((visual_defaults ? DEFAULT_RT_SUN_CONTRAST : RayTracedSunContrast.Get()) != 0);
 		for (int e = 0; e < int(RhiEnhancement::COUNT); e++) {
 			const RhiEnhancement which = RhiEnhancement(e);
 			Rhi_Set_Enhancement(which, visual_defaults ? Rhi_Enhancement_Info(which).default_on : Enhancement_Option(which).Get() != 0);
