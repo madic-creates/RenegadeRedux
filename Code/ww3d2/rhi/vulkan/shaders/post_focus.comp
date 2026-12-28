@@ -14,13 +14,15 @@ layout(set = 0, binding = 2, rgba16f) uniform image2D focus;	// 1x1: x = focus d
 
 void main()
 {
-	// Nine taps around the centre (a small cross plus diagonals); weapon / own-model taps skipped.
+	// Nine taps around the centre (a small cross plus diagonals); weapon / own-model taps skipped in play (mode 0,
+	// extra.w). Through a scope and in cutscenes no weapon is drawn: a wall right in front is a focus target too.
+	float keep = pc.extra.w > 0.5 ? 0.05 : NEAR_KEEP;
 	const vec2 offsets[9] = vec2[](vec2(0.0), vec2(0.02, 0.0), vec2(-0.02, 0.0), vec2(0.0, 0.03), vec2(0.0, -0.03),
 		vec2(0.015, 0.02), vec2(-0.015, 0.02), vec2(0.015, -0.02), vec2(-0.015, -0.02));
 	float sum = 0.0, count = 0.0;
 	for (int i = 0; i < 9; ++i) {
 		float z = linear_depth(textureLod(scene_depth, vec2(0.5) + offsets[i], 0.0).r);
-		if (z > NEAR_KEEP) {
+		if (z > keep) {
 			// Weighted towards the centre tap.
 			float w = i == 0 ? 3.0 : 1.0;
 			sum += min(z, 2000.0) * w;

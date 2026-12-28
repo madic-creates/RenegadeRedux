@@ -350,6 +350,11 @@ w3d_add_test(ww3d2_headlight_tests
     SOURCES ww3d2/HeadlightTests.cpp)
 target_include_directories(ww3d2_headlight_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan" "${code_dir}/ww3d2/rhi")
 
+# Depth of field (scope, cutscene) and per-object motion blur decisions and weights (portable, header only).
+w3d_add_test(ww3d2_post_effects_tests
+    SOURCES ww3d2/PostEffectsTests.cpp)
+target_include_directories(ww3d2_post_effects_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan" "${code_dir}/ww3d2/rhi")
+
 # Lasting impact craters: which blasts leave one, its size and the ground's profile in it (portable, header only).
 w3d_add_test(ww3d2_impact_crater_tests
     SOURCES ww3d2/ImpactCraterTests.cpp)

@@ -21,12 +21,18 @@
 **
 ** Post_Process runs on the finished world image at the output resolution: after the HDR resolve and
 ** after the upscaler (DLSS / FSR / TAAU want an unblurred input), before the HUD is drawn, so the HUD
-** stays sharp. Order: depth of field, then motion blur.
-**   depth of field: autofocus on what the crosshair points at (post_focus.comp, eased over ~0.25 s),
-**          then a far-field disk blur (post_dof.comp). Nothing in front of the focus point blurs.
-**   motion blur: along per-pixel motion (post_mblur.comp). With a temporal upscaler its motion vectors
-**          are used (camera and moving objects); without one, camera motion comes from depth and the
-**          previous frame's camera. A camera cut (teleport, respawn, cinematic cut) is not blurred.
+** stays sharp. Order: depth of field, then motion blur. vk_post.h has the decisions and formulas.
+**   depth of field: only through a scope and in in-engine cutscenes (Rhi_Get_View_Mode, set by the game
+**          every frame); never in plain play, so far targets stay readable. Autofocus on what the
+**          crosshair / screen centre points at (post_focus.comp, eased over ~0.25 s), then a disk blur
+**          outside the focus band, in front and behind (post_dof.comp). OPENW3D_DOF_CONTEXT=play|scoped|
+**          cinematic forces a mode (captures), =always keeps the far-field blur in play too.
+**   motion blur: per object (post_mblur.comp). Moving objects blur by their own screen motion from the
+**          temporal upscaler's motion vectors (TAAU, DLSS, FSR) and smear over what is behind them; the
+**          still world blurs with OPENW3D_MOTION_BLUR_CAMERA (0..1, default 0) of the camera motion.
+**          A 1/60 s shutter (half to three frames of motion), so high frame rates keep the blur.
+**          Without an upscaler there are no object vectors: only that camera share. A camera cut
+**          (teleport, respawn, cinematic cut) is not blurred.
 ** Both read the enhancement flags every frame, so the options apply at once. Strength overrides:
 ** OPENW3D_MOTION_BLUR / OPENW3D_DOF (0..2; 0 turns the effect off, any value turns it on).
 ** Compute passes on the upscaler's push-descriptor layout (ComputeLayout); no ray tracing needed.
@@ -34,6 +40,7 @@
 */
 
 #include "vk_device.h"
+#include "vk_post.h"
 #include "post_focus_comp.h"
 #include "post_dof_comp.h"
 #include "post_mblur_comp.h"
@@ -193,15 +200,25 @@ GpuImage &Device::Post_Blur_Dof(VkCommandBuffer cmd, GpuImage &input, bool motio
 	PostHaveTime = true;
 
 	const float blur = PostBlurPipeline != VK_NULL_HANDLE ? Strength(RhiEnhancement::MOTION_BLUR, "OPENW3D_MOTION_BLUR") : 0.0f;
-	const float dof = PostDofPipeline != VK_NULL_HANDLE ? Strength(RhiEnhancement::DEPTH_OF_FIELD, "OPENW3D_DOF") : 0.0f;
+	const DofMode dof_mode = Dof_Mode_For(Rhi_Get_View_Mode(), Dof_Parse_Context(getenv("OPENW3D_DOF_CONTEXT")));
+	const float dof = PostDofPipeline != VK_NULL_HANDLE && dof_mode != DofMode::OFF ?
+		Strength(RhiEnhancement::DEPTH_OF_FIELD, "OPENW3D_DOF") : 0.0f;
+	const bool fake_turn = getenv("OPENW3D_POST_FAKE_TURN") != nullptr;
+	// The fake turn hook checks camera blur in still captures: it gets the full camera share.
+	const float camera_share = fake_turn ? 1.0f : Mblur_Camera_Share(getenv("OPENW3D_MOTION_BLUR_CAMERA"));
 	if (dof <= 0.0f) {
 		PostFocusValid = false;		// focus starts fresh when it is turned on again
+	}
+	static DofMode logged_mode = DofMode::OFF;
+	if (dof_mode != logged_mode && Rhi_Get_Enhancement(RhiEnhancement::DEPTH_OF_FIELD)) {
+		logged_mode = dof_mode;
+		Log("post: depth of field mode %d (-1 off in play, 0 far only, 1 scope, 2 cutscene)%c", int(dof_mode), 10);
 	}
 	if (blur > 0.0f || dof > 0.0f) {
 		static unsigned logged = 0;
 		if (logged < 2) {	// first frames only: which path runs
 			++logged;
-			Log("post: blur %.2f dof %.2f camera %d (have %d, _34 %.3f) cut %d depth %d input %ux%u%c", blur, dof, int(camera_ok),
+			Log("post: blur %.2f (camera share %.2f) dof %.2f mode %d camera %d (have %d, _34 %.3f) cut %d depth %d input %ux%u%c", blur, camera_share, dof, int(dof_mode), int(camera_ok),
 				int(HaveWorldCamera), WorldProjection._34, int(cut), int(SceneDepth.Image != VK_NULL_HANDLE), input.Width, input.Height, 10);
 		}
 	}
@@ -232,9 +249,10 @@ GpuImage &Device::Post_Blur_Dof(VkCommandBuffer cmd, GpuImage &input, bool motio
 		const bool reset = !PostFocusValid || cut;
 		constants.params[0] = dof;
 		constants.params[1] = float(1.0 - std::exp(-std::min(dt, 0.5) / 0.25));
-		constants.extra[0] = float(height) * 0.008f;	// ~8.6 px at 1080p
+		constants.extra[0] = float(height) * Dof_Shape(dof_mode).radius;	// far only: ~8.6 px at 1080p
 		constants.extra[1] = reset ? 1.0f : 0.0f;
 		constants.extra[2] = getenv("OPENW3D_DOF_DEBUG") != nullptr ? 1.0f : 0.0f;
+		constants.extra[3] = float(int(dof_mode));
 		Post_Dispatch(cmd, PostFocusPipeline, *current, nullptr, PostFocus, &constants, 1, 1);
 		PostFocusValid = true;
 		Post_Dispatch(cmd, PostDofPipeline, *current, nullptr, PostColor[next], &constants, width, height);
@@ -242,13 +260,14 @@ GpuImage &Device::Post_Blur_Dof(VkCommandBuffer cmd, GpuImage &input, bool motio
 		next ^= 1;
 	}
 	if (blur > 0.0f && !cut) {
-		const bool use_vectors = motion_valid && getenv("OPENW3D_POST_FAKE_TURN") == nullptr && MotionVectors.Image != VK_NULL_HANDLE &&
+		const bool use_vectors = motion_valid && !fake_turn && MotionVectors.Image != VK_NULL_HANDLE &&
 			MotionVectors.Width == SceneColor.Width && MotionVectors.Height == SceneColor.Height;
 		constants.params[0] = blur;
 		constants.params[1] = use_vectors ? 1.0f : 0.0f;
-		constants.extra[0] = 0.0f;
-		constants.extra[1] = 0.0f;
-		constants.extra[2] = 0.0f;
+		constants.extra[0] = camera_share;
+		constants.extra[1] = Mblur_Exposure(dt);
+		constants.extra[2] = getenv("OPENW3D_MOTION_BLUR_DEBUG") != nullptr ? 1.0f : 0.0f;
+		constants.extra[3] = 0.0f;
 		Post_Dispatch(cmd, PostBlurPipeline, *current, use_vectors ? &MotionVectors : nullptr, PostColor[next], &constants, width, height);
 		current = &PostColor[next];
 	}

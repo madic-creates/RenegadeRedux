@@ -866,8 +866,8 @@ output, so the menu calls it "Internal HDR, bloom". RT water is on by default to
 
 | Option | Registry | Command line | Environment |
 |---|---|---|---|
-| Motion blur | `MotionBlur` (0) | `--motion-blur` | `OPENW3D_MOTION_BLUR` (strength 0..2) |
-| Depth of field | `DepthOfField` (0) | `--depth-of-field` | `OPENW3D_DOF` (strength 0..2), `OPENW3D_DOF_DEBUG` |
+| Motion blur | `MotionBlur` (0) | `--motion-blur` | `OPENW3D_MOTION_BLUR` (strength 0..2), `OPENW3D_MOTION_BLUR_CAMERA` (camera share 0..1, default 0), `OPENW3D_MOTION_BLUR_DEBUG` |
+| Depth of field | `DepthOfField` (0) | `--depth-of-field` | `OPENW3D_DOF` (strength 0..2), `OPENW3D_DOF_CONTEXT` (`play`/`scoped`/`cinematic` forces the mode, `always` = far blur in play too), `OPENW3D_DOF_DEBUG` |
 | Pipeline cache on disk | always on | | `OPENW3D_PIPELINE_CACHE=0` disables |
 | Pipeline prebuild at level load | always on | | `OPENW3D_PIPELINE_PREBUILD=0` disables (manifest still recorded); `OPENW3D_PIPELINE_PREBUILD_WAIT=0`: a draw compiles a pipeline itself even if a worker is compiling it |
 | Session pipeline manifest (test) | | | `OPENW3D_PIPELINE_MANIFEST_OUT=<file>` writes the pipelines this session built (`rrtest.py default-manifest`) |
@@ -898,14 +898,31 @@ output, so the menu calls it "Internal HDR, bloom". RT water is on by default to
   - Distance from depth uses the world projection (`_33 / _34`, `_43`): the game's projection is
     right-handed (`_34 = -1`). Pixels closer than 1.5 m (first-person weapon, own model) are never
     blurred or smeared, since they move with the camera.
-  - Depth of field: autofocus on the screen centre (nine taps, weighted to the centre, eased with a
-    0.25 s time constant, reset on camera cuts); far-field blur only, from 1.2 × focus + 1 m, full
-    1.5 × focus + 10 m further, radius up to 0.8% of the screen height; a 24-tap disk where a sample
-    counts only if its own blur reaches the pixel (sharp edges in front stay clean). Subtle on purpose.
-  - Motion blur: half-frame exposure along the motion, 12 samples, capped at 5% of the screen width.
-    With a temporal upscaler its motion vectors are used (camera and moving objects); without one,
-    camera motion is reconstructed from depth and the previous frame's camera, so moving objects only
-    blur with an upscaler on. Camera cuts (> 10 m or 60° in a frame) are not blurred.
+  - Depth of field: only through a scope (sniper, also a scripted one) and in in-engine cutscenes (camera on a host
+    model); in plain play nothing blurs, so far targets stay readable. The game sets the view mode every frame
+    (`Rhi_Set_View_Mode`, `rhi_view_mode.h`, from `CCameraClass::Draw_Sniper` / `Is_In_Cinematic` in
+    `CombatManager::Render`); `vk_post.h` has the shapes and their tests. Autofocus on the screen centre (nine taps,
+    weighted to the centre, eased with a 0.25 s time constant, reset on camera cuts and whenever depth of field was
+    off, so entering the scope focuses at once). Scope: a tight band, blur in front from 0.75 × focus (full at 0.35 ×)
+    and behind from 1.1 × focus + 1 m (full 0.5 × focus + 5 m further), radius up to 1.4% of the screen height.
+    Cutscene: in front from 0.6 × (full 0.25 ×), behind from 1.25 × + 1 m (full 1 × + 10 m further), 1.1%. A 24-tap
+    disk where a sample counts only if its own blur reaches the pixel, a sample behind the pixel only as far as the
+    pixel's own blur; with near blur a sharp pixel gathers too, so a blurred object in front spreads over its outline.
+    `OPENW3D_DOF_CONTEXT=always` keeps the earlier play look (far field only, from 1.2 × focus + 1 m, full 1.5 ×
+    focus + 10 m further, 0.8%).
+  - Motion blur, per object: a 1/60 s shutter (half a frame of motion at 30 fps and below, up to 3 frames at high
+    frame rates, so the blur does not vanish at 144 fps), capped at 5% of the screen. A pixel whose motion vector (TAAU, DLSS,
+    FSR) differs from the camera-only motion (from depth and the previous camera) by more than 2 render pixels belongs
+    to a moving object and blurs by its full screen motion (a vehicle the camera follows stays sharp); the still world
+    blurs by `OPENW3D_MOTION_BLUR_CAMERA` (0..1, default 0) of the camera motion, so turning does not smear the view.
+    Reconstruction after McGuire et al. 2012: the longest velocity in the neighbourhood whose blur reaches the pixel
+    (8 directions × 3 distances), then 15 jittered taps along it weighted by depth order, cone and cylinder, so a
+    moving object also smears over the background beside it. Without a temporal upscaler there are no object vectors:
+    only the camera share blurs. Camera cuts (> 10 m or 60° in a frame) are not blurred.
+  - Cost (td-97cb27, RTX 5060 Ti, 3440x1440 output, TAAU at 67 %, capture-play bench on C&C_Field): motion blur plus
+    depth of field forced on (`OPENW3D_DOF_CONTEXT=scoped`) 8.38 ms against 6.95 ms with both off, +1.4 ms; the earlier
+    camera blur and far-only depth of field cost 0.12 + 0.16 ms. Most of it is the motion blur's neighbourhood search
+    (24 velocity taps per pixel). Depth of field costs nothing in play, since it runs only through a scope and in cutscenes.
   - Test hook: `OPENW3D_POST_FAKE_TURN=<degrees>` pretends the camera turned that far since the last
     frame (motion blur in still captures).
 

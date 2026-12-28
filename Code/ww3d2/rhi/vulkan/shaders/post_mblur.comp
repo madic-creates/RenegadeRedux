@@ -1,13 +1,20 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 
-// Motion blur (--motion-blur / MotionBlur): each pixel is averaged along its screen-space motion.
+// Motion blur (--motion-blur / MotionBlur): per object, vk_post.h has the CPU reference and the same numbers.
 //
-// Motion: with a temporal upscaler the per-pixel motion vectors (camera + moving objects, from
-// motion.comp) are used; without one, camera motion is reconstructed from depth and the previous
-// frame's camera (reproject). Exposure is half a frame (a 180 degree shutter), so the blur shrinks
-// as the frame rate rises, like a real camera. The first-person weapon / own model (closer than
-// NEAR_KEEP) moves with the camera: it is neither blurred nor smeared into its surroundings.
+// Motion per pixel: with a temporal upscaler (TAAU, DLSS, FSR) the motion vectors (camera + moving objects, from
+// motion.comp) are compared with the camera-only motion reconstructed from depth and the previous camera (reproject):
+// where they differ by more than MBLUR_OBJECT_PIXELS the pixel belongs to a moving object and blurs by its full screen
+// motion; the still world blurs by the camera motion times the camera share (extra.x, OPENW3D_MOTION_BLUR_CAMERA,
+// default 0: a turn does not smear the world). Without motion vectors only the camera share is left. Exposure (extra.y,
+// Mblur_Exposure): a 1/60 s shutter as a share of the frame's motion, 0.5 to 3 frames. The first-person
+// weapon / own model (closer than NEAR_KEEP) moves with the camera: it is neither blurred nor smeared.
+//
+// Reconstruction (McGuire et al. 2012): the largest velocity whose blur reaches this pixel is searched in the
+// neighbourhood, then MBLUR_SAMPLES taps along it are weighted by depth order, cone (a moving pixel's blur reaching
+// this one) and cylinder (two pixels moving together), so a moving object also smears over the background next to it.
+// Debug (extra.z, OPENW3D_MOTION_BLUR_DEBUG): r, g = |velocity| / 32 px, b = 1 on moving-object pixels.
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
@@ -18,7 +25,57 @@ layout(set = 0, binding = 2, rgba16f) uniform writeonly image2D result;
 
 #include "post_common.glsl"
 
-const int SAMPLES = 12;
+const int SAMPLES = 15;				// MBLUR_SAMPLES
+const float LIMIT = 0.05;			// MBLUR_LIMIT: longest blur, fraction of the screen
+const float OBJECT_PIXELS = 2.0;	// MBLUR_OBJECT_PIXELS (render pixels)
+
+// Blur velocity of the pixel at uv in output pixels (half-frame exposure, strength and limit applied), current ->
+// previous; object = 1 for a moving-object pixel. z = linear depth.
+vec2 pixel_velocity(vec2 uv, out float z, out float object)
+{
+	object = 0.0;
+	float d = textureLod(scene_depth, uv, 0.0).r;
+	z = linear_depth(d);
+	if (z < NEAR_KEEP) {
+		return vec2(0.0);
+	}
+	vec2 camera = vec2(0.0);	// uv
+	vec4 clip = vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, d, 1.0);
+	vec4 previous = pc.reproject * clip;
+	if (previous.w > 1e-6) {
+		vec2 ndc = previous.xy / previous.w;
+		camera = vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5) - uv;
+	}
+	vec2 velocity = camera * pc.extra.x;
+	if (pc.params.y > 0.5) {
+		vec2 full = textureLod(motion, uv, 0.0).xy / pc.size.zw;
+		if (length((full - camera) * pc.size.zw) > OBJECT_PIXELS) {
+			velocity = full;
+			object = 1.0;
+		}
+	}
+	velocity *= pc.extra.y * pc.params.x;	// exposure (frames) * strength
+	float len = length(velocity);
+	if (len > LIMIT) {
+		velocity *= LIMIT / len;
+	}
+	return velocity * pc.size.xy;
+}
+
+float cone(float distance, float span)
+{
+	return clamp(1.0 - distance / max(span, 1e-3), 0.0, 1.0);
+}
+
+float cylinder(float distance, float span)
+{
+	return 1.0 - smoothstep(0.95 * span, 1.05 * span, distance);
+}
+
+float soft_depth(float a, float b, float soft)
+{
+	return clamp(1.0 - (a - b) / soft, 0.0, 1.0);
+}
 
 void main()
 {
@@ -26,47 +83,68 @@ void main()
 	if (p.x >= int(pc.size.x) || p.y >= int(pc.size.y)) {
 		return;
 	}
-	vec2 uv = (vec2(p) + 0.5) / pc.size.xy;
+	vec2 texel = 1.0 / pc.size.xy;
+	vec2 uv = (vec2(p) + 0.5) * texel;
 	vec4 center = textureLod(scene, uv, 0.0);
-	float d = textureLod(scene_depth, uv, 0.0).r;
-	if (linear_depth(d) < NEAR_KEEP) {
+	float zx, object;
+	vec2 vx = pixel_velocity(uv, zx, object);
+	if (pc.extra.z > 0.5) {
+		imageStore(result, p, vec4(abs(vx) / 32.0, object, 1.0));
+		return;
+	}
+	if (zx < NEAR_KEEP) {
 		imageStore(result, p, center);
 		return;
 	}
-	vec2 velocity;	// uv, current -> previous
-	if (pc.params.y > 0.5) {
-		velocity = textureLod(motion, uv, 0.0).xy / pc.size.zw;
-	} else {
-		vec4 clip = vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, d, 1.0);
-		vec4 previous = pc.reproject * clip;
-		if (previous.w <= 1e-6) {
-			imageStore(result, p, center);
-			return;
+
+	// Neighbourhood maximum: the longest velocity around whose blur (half its length each way) reaches this pixel.
+	vec2 vn = vx;
+	float best = length(vx);
+	float search = LIMIT * 0.5 * max(pc.size.x, pc.size.y);
+	const vec2 dirs[8] = vec2[](vec2(1.0, 0.0), vec2(-1.0, 0.0), vec2(0.0, 1.0), vec2(0.0, -1.0),
+		vec2(0.7071, 0.7071), vec2(-0.7071, 0.7071), vec2(0.7071, -0.7071), vec2(-0.7071, -0.7071));
+	for (int k = 1; k <= 3; ++k) {
+		float distance = search * float(k) / 3.0;
+		for (int i = 0; i < 8; ++i) {
+			float zn, on;
+			vec2 v = pixel_velocity(uv + dirs[i] * distance * texel, zn, on);
+			float len = length(v);
+			if (len > best && len * 0.5 >= distance * 0.9) {
+				best = len;
+				vn = v;
+			}
 		}
-		vec2 ndc = previous.xy / previous.w;
-		velocity = vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5) - uv;
 	}
-	velocity *= 0.5 * pc.params.x;
-	// At most 5% of the screen width per frame: very fast turns stay readable.
-	float len = length(velocity);
-	const float limit = 0.05;
-	if (len > limit) {
-		velocity *= limit / len;
-	}
-	if (length(velocity * pc.size.xy) < 0.75) {
+	if (best * 0.5 < 0.5) {
 		imageStore(result, p, center);
 		return;
 	}
-	vec3 sum = center.rgb;
-	float weight = 1.0;
+
+	// Gather along vn, jittered per pixel against banding.
+	float jitter = fract(52.9829189 * fract(dot(vec2(p), vec2(0.06711056, 0.00583715)))) - 0.5;
+	float sx = length(vx) * 0.5;
+	vec3 sum = vec3(0.0);
+	float weight = 0.0;
 	for (int i = 0; i < SAMPLES; ++i) {
-		float t = (float(i) + 0.5) / float(SAMPLES) - 0.5;
-		vec2 suv = uv + velocity * t;
-		if (linear_depth(textureLod(scene_depth, suv, 0.0).r) < NEAR_KEEP) {
+		float t = (float(i) + 0.5 + jitter) / float(SAMPLES) - 0.5;
+		vec2 offset = vn * t;	// output pixels
+		float distance = length(offset);
+		if (distance < 0.5) {
 			continue;
 		}
-		sum += textureLod(scene, suv, 0.0).rgb;
-		weight += 1.0;
+		vec2 suv = uv + offset * texel;
+		float zy, oy;
+		float sy = length(pixel_velocity(suv, zy, oy)) * 0.5;
+		if (zy < NEAR_KEEP) {
+			continue;
+		}
+		float soft = max(0.05 * min(zx, zy), 0.25);
+		float w = soft_depth(zy, zx, soft) * cone(distance, sy) + soft_depth(zx, zy, soft) * cone(distance, sx) +
+			cylinder(distance, sy) * cylinder(distance, sx) * 2.0;
+		sum += textureLod(scene, suv, 0.0).rgb * w;
+		weight += w;
 	}
-	imageStore(result, p, vec4(sum / weight, center.a));
+	// What no sample covers is this pixel itself: the share of the exposure nothing passes in front of it.
+	float own = max(float(SAMPLES) - weight, 1.0);
+	imageStore(result, p, vec4((sum + center.rgb * own) / (weight + own), center.a));
 }

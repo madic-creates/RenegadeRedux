@@ -41,6 +41,7 @@
 static constexpr D3DFORMAT D3DFMT_RHI_BC7 = D3DFORMAT(unsigned('B') | unsigned('C') << 8 | unsigned('7') << 16 | unsigned('U') << 24);
 #include "rhi_enhancements.h"
 #include "rhi_live_options.h"
+#include "rhi_view_mode.h"
 
 // Image file formats for RhiDevice::SaveSurfaceToFile (values match D3DXIMAGE_FILEFORMAT).
 // Filters for LoadSurfaceFromSurface/FilterTexture (values match D3DX_FILTER_*).
@@ -480,6 +481,8 @@ int Rhi_Get_Rock_Displacement_Height(void);
 // Read every frame; "" until a level is loaded.
 void Rhi_Set_Level_Name(const char *map_name);
 const char *Rhi_Get_Level_Name(void);
+// What the camera does this frame (scope, cutscene; rhi_view_mode.h): depth of field runs only through a scope and in
+// cutscenes. Set every frame by the game (Rhi_Set_View_Mode, declared there).
 
 // Every renderer option the live apply compares, from the Rhi_Get_* getters (so the environment overrides of render
 // scale and upscaler, which the getters apply, are included).
