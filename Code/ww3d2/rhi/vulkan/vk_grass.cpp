@@ -139,6 +139,7 @@ struct GrassPush		// grass.vert push constants
 {
 	float shape[4];		// height, segments, green_low, green_high
 	float tint[4];
+	float rock[4];		// scatter.vert only: rock displacement (Device::Scatter_Draw)
 };
 
 float Env_Float(const char *name, float value, float low, float high)
@@ -259,17 +260,18 @@ bool Device::Create_Grass_Resources(void)
 	GrassPlantBudget = Env_Float("OPENW3D_GRASS_PLANT_MS", float(GRASS_PLANT_BUDGET_MS), 0.0f, 1000.0f);
 	GrassPlantBudgetFromEnv = getenv("OPENW3D_GRASS_PLANT_MS") != nullptr;
 
-	const VkDescriptorSetLayoutBinding bindings[6] = {
+	const VkDescriptorSetLayoutBinding bindings[7] = {
 		{ 0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr },
 		{ 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr },
 		{ 2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr },		// pressed flat (vk_traces.cpp)
 		{ 3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr },	// sun shadow map (shadow_map.glsl)
 		{ 4, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr },			// its state
 		{ 5, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr },	// chip detail atlas (scatter.frag)
+		{ 6, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr },		// rock relief (scatter.vert: chips on displaced rock)
 	};
 	VkDescriptorSetLayoutCreateInfo set_info = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
 	set_info.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR;
-	set_info.bindingCount = 6;
+	set_info.bindingCount = 7;
 	set_info.pBindings = bindings;
 	const VkPushConstantRange range = { VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(GrassPush) };
 	VkPipelineLayoutCreateInfo layout_info = { VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO };
@@ -1286,18 +1288,21 @@ VkResult Device::Build_Grass_Pipeline(const std::vector<uint32_t> &params, VkPip
 	stages[0] = { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, modules[0], "main", nullptr };
 	stages[1] = { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT, modules[1], "main", nullptr };
 
-	const VkVertexInputBindingDescription binding = { 0, sizeof(GrassTuft), VK_VERTEX_INPUT_RATE_INSTANCE };
-	const VkVertexInputAttributeDescription attributes[5] = {
+	// Ground clutter instances carry the rock under them after the tuft (ScatterInstance, scatter.vert in_rock).
+	const bool scatter = kind >= 3;
+	const VkVertexInputBindingDescription binding = { 0, scatter ? uint32_t(sizeof(ScatterInstance)) : uint32_t(sizeof(GrassTuft)), VK_VERTEX_INPUT_RATE_INSTANCE };
+	const VkVertexInputAttributeDescription attributes[6] = {
 		{ 0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(GrassTuft, position) },
 		{ 1, 0, VK_FORMAT_R8G8B8A8_SNORM, offsetof(GrassTuft, normal) },
 		{ 2, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(GrassTuft, uv) },
 		{ 3, 0, VK_FORMAT_B8G8R8A8_UNORM, offsetof(GrassTuft, color) },
 		{ 4, 0, VK_FORMAT_R16G16_UINT, offsetof(GrassTuft, rank) },
+		{ 5, 0, VK_FORMAT_R8G8B8A8_SNORM, offsetof(ScatterInstance, Rock) },
 	};
 	VkPipelineVertexInputStateCreateInfo vertex_input = { VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO };
 	vertex_input.vertexBindingDescriptionCount = 1;
 	vertex_input.pVertexBindingDescriptions = &binding;
-	vertex_input.vertexAttributeDescriptionCount = 5;
+	vertex_input.vertexAttributeDescriptionCount = scatter ? 6 : 5;
 	vertex_input.pVertexAttributeDescriptions = attributes;
 	VkPipelineInputAssemblyStateCreateInfo assembly = { VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO };
 	assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;

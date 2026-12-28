@@ -985,6 +985,13 @@ public:
 		uint16_t rank;		// place in its cell's drawing order: distance thins out the last ones
 		uint16_t seed;
 	};
+	// A ground clutter instance (scatter.vert): the tuft and, on opaque rock, the smooth normal and reach of the rock at
+	// its place (snorm, vk_displace.h Displace_Pack_Place; all 0 elsewhere), so it rides on displaced rock (td-3972f5).
+	struct ScatterInstance
+	{
+		GrassTuft Tuft;
+		int8_t Rock[4];
+	};
 private:
 	struct GrassCell { float Centre[3]; float Radius; uint32_t First, Count; };
 	struct GrassPatch			// the tufts of one grass layer
@@ -1491,6 +1498,8 @@ private:
 	GpuImage *Rock_Map(void);
 	bool Rock_Draw(D3DPRIMITIVETYPE type, RockDrawData &data);
 	const float *Rock_Normals(size_t vertex_begin, UINT num_vertices, UINT min_index, size_t index_begin, unsigned index_size, UINT index_count);
+	bool Rock_Place(const float world[3], DisplacePlace &place) const;
+	VkImageView Rock_Map_View(void) const;		// the relief once uploaded, else VK_NULL_HANDLE (no upload: inside a pass)
 	GpuImage Reactive;				// render res, RGBA8, mask in r (upscaler reactive mask; R8 is not taken by Streamline)
 	int Reactive_Mode(void) const;	// 0 none, 1 alpha blend, 2 additive (see ffp.frag)
 	bool World_Masks_Attached(void) const;
@@ -1541,6 +1550,7 @@ private:
 	// modules whenever TessellationOn; a draw is displaced only while Displace_Effective (Bump maps on, modules there).
 	vkrhi::DisplaceSettings Displace;
 	static int Displace_Height_Now(void);	// cm, 35..100: OPENW3D_ROCK_DISPLACEMENT_HEIGHT, else RockDisplacementHeight
+	static float Displace_Near_Share(void);	// vk_displace.h DISPLACE_NEAR_SHARE, OPENW3D_ROCK_DISPLACEMENT_NEAR for experiments
 	VkShaderModule DispControlShader = VK_NULL_HANDLE;	// ffp_disp.tesc / .tese
 	VkShaderModule DispEvalShader = VK_NULL_HANDLE;
 	bool DisplaceDraw = false;		// this draw is displaced rock (Get_Pipeline key)

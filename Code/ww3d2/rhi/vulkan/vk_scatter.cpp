@@ -66,7 +66,7 @@ namespace {
 
 const float SCATTER_CELL = 6.0f;				// metres
 const float SCATTER_WALL_CELL = 2.0f;			// metres
-const size_t SCATTER_MAX_INSTANCES = 600000;	// 32 bytes each
+const size_t SCATTER_MAX_INSTANCES = 600000;	// 36 bytes each (Device::ScatterInstance)
 const float SCATTER_DISTANCE = 60.0f;			// metres: none beyond
 const float SCATTER_FULL = 18.0f;				// metres: all within, then thinning out
 const uint32_t SCATTER_VERTICES[2] = { 60, 36 };	// rock, rubble (scatter.vert)
@@ -121,7 +121,7 @@ bool Scatter_Same_Triangles(const Draw &base, const Draw &layer)
 
 }
 
-struct ScatterItem { Device::GrassTuft Tuft; int Kind; };
+struct ScatterItem { Device::GrassTuft Tuft; int8_t Rock[4]; int Kind; };
 
 namespace {
 
@@ -175,11 +175,13 @@ bool Scatter_Normals_Face_Up(const uint8_t *const vertex_of[3], const Draw &draw
 // Tile: its place in the chip detail atlas (Scatter_Detail_Tile_Origin), -1 none.
 struct ScatterPicture { unsigned W = 0, H = 0; std::vector<uint32_t> Argb; float Mean[3] = { 0.5f, 0.5f, 0.5f }; int Tile = -1; };
 // A ground triangle, for bands; Top: the pictures blended over it (Tops of them, in drawing order; TopPic the pictures,
-// Top their mean colours), TopAlpha their corners' alpha.
+// Top their mean colours), TopAlpha their corners' alpha. Rock: on opaque rock (OnRock), the smooth normal and reach of its
+// corners' places (Device::Rock_Place), by which its chips ride on displaced rock (td-3972f5).
 struct ScatterGround
 {
 	float P[9], N[3], Uv[6], Light[9]; const ScatterPicture *Pic; int Tops; const float *Top[SCATTER_MAX_LAYERS]; float TopAlpha[SCATTER_MAX_LAYERS][3];
 	const ScatterPicture *TopPic[SCATTER_MAX_LAYERS];
+	bool OnRock; DisplacePlace Rock[3];
 };
 // The band at the foot of walls that turned up after the ground there was planted: walls First.. of one draw.
 // A large ground triangle can pause in the middle (Cursor, Walls: its band in steps, ScatterCursor).
@@ -753,6 +755,10 @@ uint32_t Device::Scatter_Emit(const ScatterGround &g, const float *point, const 
 	}
 	tuft.color = packed;
 	tuft.seed = Scatter_Pack_Seed(uint8_t(Scatter_Next(random) >> 8), uv_scale);
+	if (g.OnRock) {		// where the rock under it moves out (scatter.vert, vk_displace.h Displace_Place_At)
+		const DisplacePlace place = Displace_Place_At(g.Rock, b);
+		Displace_Pack_Place(place.Normal, place.Reach, item.Rock);
+	}
 	item.Kind = kind;
 	out.push_back(item);
 	return tests;
@@ -836,6 +842,14 @@ bool Device::Scatter_Plant_Surface(ScatterSurface &surface, const GrassDraw &dra
 				}
 			}
 			g.Pic = &picture;
+			// Opaque rock: its places' smooth normals and reach, so chips move out with it where it is displaced. Its places
+			// are in by now (Rock_Normals ran when it was drawn); a place not found does not move.
+			g.OnRock = false;
+			if (draw.Ground->Rock.Rock) {
+				for (int k = 0; k < 3; ++k) {
+					g.OnRock = Rock_Place(p + k * 3, g.Rock[k]) || g.OnRock;
+				}
+			}
 			g.Tops = top_count;
 			for (int i = 0; i < top_count; ++i) {
 				const GrassDraw &top = *tops[i];
@@ -915,7 +929,7 @@ void Device::Scatter_Store(std::vector<ScatterItem> &items, uint32_t random)
 		return;
 	}
 	if (s.Buffer == VK_NULL_HANDLE) {
-		if (!Create_Static_Buffer(SCATTER_MAX_INSTANCES * sizeof(GrassTuft), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, 0, STATIC_GRASS, s.Buffer, s.Allocation, s.Mapped)) {
+		if (!Create_Static_Buffer(SCATTER_MAX_INSTANCES * sizeof(ScatterInstance), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, 0, STATIC_GRASS, s.Buffer, s.Allocation, s.Mapped)) {
 			Log("Scatter: instance buffer could not be created%c", 10);
 			s.Used = SCATTER_MAX_INSTANCES;		// no more planting
 			return;
@@ -928,7 +942,7 @@ void Device::Scatter_Store(std::vector<ScatterItem> &items, uint32_t random)
 	for (size_t i = 0; i < items.size(); ++i) {
 		cells[items[i].Kind][Cell_Of(items[i].Tuft.position[0], items[i].Tuft.position[1], SCATTER_CELL)].push_back(uint32_t(i));
 	}
-	GrassTuft *out = reinterpret_cast<GrassTuft *>(s.Mapped);
+	ScatterInstance *out = reinterpret_cast<ScatterInstance *>(s.Mapped);
 	const size_t begin = s.Used;
 	for (int kind = 0; kind < 2; ++kind) {
 		for (const auto &entry : cells[kind]) {
@@ -942,9 +956,12 @@ void Device::Scatter_Store(std::vector<ScatterItem> &items, uint32_t random)
 			cell.Kind = kind;
 			float lo[3] = { 1e30f, 1e30f, 1e30f }, hi[3] = { -1e30f, -1e30f, -1e30f };
 			for (uint32_t i = 0; i < count; ++i) {
-				GrassTuft tuft = items[entry.second[i]].Tuft;
+				const ScatterItem &item = items[entry.second[i]];
+				GrassTuft tuft = item.Tuft;
 				tuft.rank = uint16_t(uint64_t(i) * 65535u / count);
-				out[s.Used++] = tuft;
+				out[s.Used].Tuft = tuft;
+				memcpy(out[s.Used].Rock, item.Rock, sizeof(item.Rock));
+				++s.Used;
 				for (int c = 0; c < 3; ++c) {
 					lo[c] = std::min(lo[c], tuft.position[c]);
 					hi[c] = std::max(hi[c], tuft.position[c]);
@@ -959,7 +976,7 @@ void Device::Scatter_Store(std::vector<ScatterItem> &items, uint32_t random)
 			s.Cells.push_back(cell);
 		}
 	}
-	vmaFlushAllocation(Allocator, s.Allocation, VkDeviceSize(begin * sizeof(GrassTuft)), VkDeviceSize((s.Used - begin) * sizeof(GrassTuft)));
+	vmaFlushAllocation(Allocator, s.Allocation, VkDeviceSize(begin * sizeof(ScatterInstance)), VkDeviceSize((s.Used - begin) * sizeof(ScatterInstance)));
 }
 
 /*
@@ -1141,11 +1158,19 @@ void Device::Scatter_Draw(VkCommandBuffer cmd, VkPipeline pipeline, VkPipeline s
 		const bool detail = s.Detail.View != VK_NULL_HANDLE;
 		const VkDescriptorBufferInfo buffer_info = { Frames[FrameIndex].Ring, frame_offset, frame_size };
 		const VkDescriptorImageInfo detail_info = { GrassSampler, detail ? s.Detail.View : DummyTexture.View, VK_IMAGE_LAYOUT_GENERAL };
-		VkWriteDescriptorSet writes[4] = {};
+		// Chips on displaced rock move out with it (td-3972f5, scatter.vert): the relief, the height (0 while displacement
+		// is not effective or the relief is not up yet), the near share and the far cut-off and segment size of the rock
+		// draws (ffp_disp.tese's specialization constants).
+		const VkImageView relief = Rock_Map_View();
+		const bool displaced = relief != VK_NULL_HANDLE && vkrhi::Displace_Effective(Displace.On, BumpStrength > 0.0f, DispControlShader != VK_NULL_HANDLE);
+		const VkDescriptorImageInfo relief_info = { GrassSampler, displaced ? relief : DummyTexture.View, VK_IMAGE_LAYOUT_GENERAL };
+		const float rock[4] = { displaced ? float(Displace_Height_Now()) * 0.01f : 0.0f, Displace_Near_Share(), Displace.FarMetres, Displace.PixelsPerSegment };
+		VkWriteDescriptorSet writes[5] = {};
 		writes[0] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 0, 0, 1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, nullptr, &buffer_info, nullptr };
 		writes[1] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 3, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &shadow_map, nullptr, nullptr };
 		writes[2] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 4, 0, 1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, nullptr, &shadow_state, nullptr };
 		writes[3] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 5, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &detail_info, nullptr, nullptr };
+		writes[4] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 6, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &relief_info, nullptr, nullptr };
 		const VkDeviceSize zero = 0;
 		VkDeviceSize at = offset;
 		auto draw = [&](const std::vector<VkDrawIndirectCommand> &commands) {
@@ -1163,23 +1188,23 @@ void Device::Scatter_Draw(VkCommandBuffer cmd, VkPipeline pipeline, VkPipeline s
 		};
 		if (!s.ShadowCommands.empty()) {
 			vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, shadow_pipeline);
-			vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, GrassLayout, 0, 4, writes);
+			vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, GrassLayout, 0, 5, writes);
 			vkCmdBindVertexBuffers(cmd, 0, 1, &s.Buffer, &zero);
 			// Rock and rubble alike: the spot's size comes from the kind's shape (scatter.vert), kind per instance is
 			// not known here, so both draw as rock-sized spots (rubble is about as large).
-			const float push[8] = { 1.0f, 0.0f, 1.0f, 0.0f, 0, 0, 0, 0 };
+			const float push[12] = { 1.0f, 0.0f, 1.0f, 0.0f, 0, 0, 0, 0, rock[0], rock[1], rock[2], rock[3] };
 			vkCmdPushConstants(cmd, GrassLayout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(push), push);
 			draw(s.ShadowCommands);
 		}
 		vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
-		vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, GrassLayout, 0, 4, writes);
+		vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, GrassLayout, 0, 5, writes);
 		vkCmdBindVertexBuffers(cmd, 0, 1, &s.Buffer, &zero);
 		for (int kind = 0; kind < 2; ++kind) {
 			const std::vector<VkDrawIndirectCommand> &commands = s.Commands[kind];
 			if (commands.empty()) {
 				continue;
 			}
-			const float push[8] = { 1.0f, float(kind), 0.0f, detail ? 1.0f : 0.0f, 0, 0, 0, 0 };
+			const float push[12] = { 1.0f, float(kind), 0.0f, detail ? 1.0f : 0.0f, 0, 0, 0, 0, rock[0], rock[1], rock[2], rock[3] };
 			vkCmdPushConstants(cmd, GrassLayout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(push), push);
 			draw(commands);
 		}

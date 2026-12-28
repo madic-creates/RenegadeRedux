@@ -354,6 +354,15 @@ void Device::Read_Surface_Flags(void)
 	}
 }
 
+// The share of its distance from the camera a place of rock may move at most (vk_displace.h Displace_View_Reach;
+// OPENW3D_ROCK_DISPLACEMENT_NEAR for experiments, 100 = no limit). The rock draws and the ground clutter on them read it.
+float Device::Displace_Near_Share(void)
+{
+	static const float share = getenv("OPENW3D_ROCK_DISPLACEMENT_NEAR") ? std::max(float(atof(getenv("OPENW3D_ROCK_DISPLACEMENT_NEAR"))), 0.0f) :
+		vkrhi::DISPLACE_NEAR_SHARE;
+	return share;
+}
+
 int Device::Displace_Height_Now(void)
 {
 	// Read per draw: the slider applies on Apply without a rebuild (Live_Rebuild_Set ignores the height).

@@ -6,6 +6,7 @@
 #include "vk_displace.h"
 
 #include <cmath>
+#include <cstring>
 #include <iostream>
 
 namespace {
@@ -232,6 +233,74 @@ int main()
 		Check(Near(Displace_Normal_Search(d.HeightMetres, 2.0f, 0.0f), 2.0f * Displace_View_Reach(2.0f)), "close to the camera: as far as it may move there");
 		Check(Displace_Normal_Search(DISPLACE_HEIGHT_MAX_CM * 0.01f, 100.0f, 0.0f) <= 2.0f * DISPLACE_HEIGHT_MAX_CM * 0.01f + 1e-6f, "bounded by the height");
 		Check(Near(Displace_Normal_Search(-1.0f, 15.0f, -1.0f), 0.0f), "nonsense in: nothing");
+	}
+
+	// A welded place's smooth normal and reach (vk_rocks.cpp Rock_Normals and the ground clutter lift share it, td-3972f5).
+	{
+		// A flat floor of four 1 m triangles around the place: normal up, the reach of a flat surface (capped).
+		const float sum[3] = { 0.0f, 0.0f, 4.0f }, solid[3] = { 0.0f, 0.0f, 4.0f };
+		const DisplacePlace flat = Displace_Place(sum, solid, 4.0f, 8.0f, 8u, 1e30f);
+		Check(Near(flat.Normal[0], 0.0f) && Near(flat.Normal[1], 0.0f) && Near(flat.Normal[2], 1.0f), "place: the normalized sum");
+		Check(Near(flat.Reach, Displace_Place_Reach(1.0f, 1.0f)), "place: reach by the mean edge and the coherence");
+		Check(Displace_Place(sum, solid, 4.0f, 8.0f, 8u, 0.0f).Reach == 0.0f, "place on an open edge: does not move");
+		const float none[3] = {};
+		Check(Displace_Place(sum, none, 0.0f, 0.0f, 0u, 1e30f).Reach == 0.0f, "no opaque rock there: does not move");
+		const DisplacePlace empty = Displace_Place(none, none, 0.0f, 0.0f, 0u, 1e30f);
+		Check(empty.Normal[0] == 0.0f && empty.Normal[1] == 0.0f && empty.Normal[2] == 0.0f && empty.Reach == 0.0f, "no rock at all: nothing");
+		// A corner of 90 degrees: coherence 0.707, the hard edge's small share.
+		const float corner[3] = { 1.0f, 0.0f, 1.0f };
+		const DisplacePlace edge = Displace_Place(corner, corner, 2.0f, 4.0f, 4u, 1e30f);
+		Check(Near(edge.Reach, Displace_Place_Reach(1.0f, std::sqrt(2.0f) / 2.0f)), "place at a hard edge: its reach");
+		// Near an open edge a share of the distance at most (Displace_Open_Reach), as Rock_Normals moves the rock there.
+		const float cliff[3] = { 4.0f, 0.0f, 0.0f };
+		const float free_reach = Displace_Place(cliff, cliff, 4.0f, 64.0f, 8u, 1e30f).Reach;
+		Check(free_reach > Displace_Open_Reach(0.6f), "place: a big flat cliff reaches more than the M08 strip's top may");
+		Check(Near(Displace_Place(cliff, cliff, 4.0f, 64.0f, 8u, 0.6f).Reach, Displace_Open_Reach(0.6f)), "place 0.6 m from an open edge: the open cap");
+		Check(Near(Displace_Place(cliff, cliff, 4.0f, 64.0f, 8u, 0.6f, 0.1f).Reach, Displace_Open_Reach(0.6f, 0.1f)), "place: the share passed on");
+		Check(Near(Displace_Place(cliff, cliff, 4.0f, 64.0f, 8u, 1000.0f).Reach, free_reach), "place far from an open edge: not capped");
+		Check(Near(Displace_Place(cliff, cliff, 4.0f, 64.0f, 8u, 0.6f, 100.0f).Reach, free_reach), "place: share 100 = no limit");
+	}
+
+	// Ground clutter on displaced rock (td-3972f5): chips are planted on the undisplaced triangles (vk_scatter.cpp); each
+	// carries its place's smooth normal and reach, and scatter.vert lifts it as ffp_disp.tese moves the rock there.
+	{
+		DisplacePlace corners[3] = {};
+		const float up[3] = { 0.0f, 0.0f, 1.0f }, side[3] = { 1.0f, 0.0f, 0.0f };
+		memcpy(corners[0].Normal, up, sizeof(up));
+		memcpy(corners[1].Normal, side, sizeof(side));
+		memcpy(corners[2].Normal, side, sizeof(side));
+		corners[0].Reach = 0.2f;
+		corners[1].Reach = 0.6f;
+		corners[2].Reach = 0.0f;
+		const float at_first[3] = { 1.0f, 0.0f, 0.0f };
+		const DisplacePlace first = Displace_Place_At(corners, at_first);
+		Check(Near(first.Normal[2], 1.0f) && Near(first.Reach, 0.2f), "at a corner: that place");
+		const float middle[3] = { 0.5f, 0.5f, 0.0f };
+		const DisplacePlace half = Displace_Place_At(corners, middle);
+		Check(Near(half.Reach, 0.4f), "between: reach linear, as the evaluation shader interpolates it");
+		Check(Near(half.Normal[0], std::sqrt(0.5f)) && Near(half.Normal[2], std::sqrt(0.5f)), "between: normals interpolated and normalized");
+
+		int8_t packed[4];
+		Displace_Pack_Place(up, 0.5f, packed);
+		Check(packed[0] == 0 && packed[1] == 0 && packed[2] == 127 && packed[3] == 64, "packed: snorm normal, reach over the highest height");
+		Displace_Pack_Place(side, 3.0f, packed);
+		Check(packed[0] == 127 && packed[3] == 127, "packed: reach past the highest height is the highest (min with the height in the shader)");
+		Displace_Pack_Place(up, -1.0f, packed);
+		Check(packed[3] == 0, "packed: no negative reach");
+		Check(Near(Displace_Unpack_Reach(64), 64.0f / 127.0f * DISPLACE_HEIGHT_MAX_CM * 0.01f), "unpacked reach");
+
+		const DisplaceSettings d = Displace_From_Options(true, DISPLACE_HEIGHT_DEFAULT_CM);
+		// The bug: chips grow on faces up to SCATTER_MIN_UP (0.72), and rock there is displaced.
+		Check(Displace_Slope_Share(0.72f) > 0.0f, "faces chips grow on can be displaced");
+		Check(Displace_Lift(1.0f, 0.5f, d.HeightMetres, 10.0f, DISPLACE_NEAR_SHARE, d, 0.9f) == 0.0f, "walkable rock: no lift");
+		Check(Near(Displace_Lift(0.5f, 0.5f, d.HeightMetres, 10.0f, DISPLACE_NEAR_SHARE, d, 0.3f), 0.25f), "steep rock near: relief times reach");
+		Check(Near(Displace_Lift(1.0f, 5.0f, d.HeightMetres, 10.0f, DISPLACE_NEAR_SHARE, d, 0.3f), d.HeightMetres), "no further than the height");
+		Check(Near(Displace_Lift(1.0f, 5.0f, d.HeightMetres, 2.0f, DISPLACE_NEAR_SHARE, d, 0.3f), Displace_View_Reach(2.0f)), "close to the camera: a share of the distance");
+		Check(Displace_Lift(1.0f, 5.0f, d.HeightMetres, d.FarMetres * 0.9f, DISPLACE_NEAR_SHARE, d, 0.3f) == 0.0f, "far: faded out");
+		Check(Displace_Lift(1.0f, 5.0f, 0.0f, 10.0f, DISPLACE_NEAR_SHARE, d, 0.3f) == 0.0f, "displacement off (height 0): no lift");
+		const float mid_up = 0.675f;
+		Check(Near(Displace_Lift(1.0f, 0.5f, d.HeightMetres, 25.0f, DISPLACE_NEAR_SHARE, d, mid_up),
+			0.5f * Displace_Fade(25.0f, d) * Displace_Slope_Share(mid_up)), "fade and slope share as the evaluation shader");
 	}
 
 	if (Failures == 0) {

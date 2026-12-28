@@ -41,6 +41,15 @@
 
 namespace vkrhi {
 
+// The share of the distance to an open edge a place may move out (vk_displace.h Displace_Open_Reach), the same for the rock
+// (Rock_Normals) and the chips lifted with it (Rock_Place). OPENW3D_ROCK_DISPLACEMENT_OPEN for experiments: 100 = no limit.
+static float Rock_Open_Share(void)
+{
+	static const float share = getenv("OPENW3D_ROCK_DISPLACEMENT_OPEN") ? std::max(float(atof(getenv("OPENW3D_ROCK_DISPLACEMENT_OPEN"))), 0.0f) :
+		DISPLACE_OPEN_SHARE;
+	return share;
+}
+
 const unsigned ROCK_MAP_SIZE = 2048;		// rock.glsl ROCK_TEXELS
 
 struct RockState
@@ -264,27 +273,57 @@ const float *Device::Rock_Normals(size_t vertex_begin, UINT num_vertices, UINT m
 	if (mesh.Version != rocks.Version) {
 		mesh.Version = rocks.Version;
 		for (UINT v = 0; v < num_vertices; ++v) {
-			const float *sum = rocks.Cells[mesh.Cell[v]].Sum;
-			const float length = std::sqrt(sum[0] * sum[0] + sum[1] * sum[1] + sum[2] * sum[2]);
-			const float scale = length > 1e-6f ? 1.0f / length : 0.0f;
-			for (int k = 0; k < 3; ++k) {
-				mesh.Normals[size_t(v) * 4 + k] = (sum[0] * world.m[k][0] + sum[1] * world.m[k][1] + sum[2] * world.m[k][2]) * scale;
-			}
 			// w: how far the place may move out (rock displacement, metres): not at all on an open edge of opaque rock,
 			// where rock meets what is not displaced, nor where no opaque rock lies (a rock layer blended over sand);
-			// elsewhere by how round the rock is there (vk_displace.h Displace_Place_Reach) and by how far the nearest open
-			// edge is (Displace_Open_Reach: no shear from the pinned edge to its neighbours).
-			// (OPENW3D_ROCK_DISPLACEMENT_OPEN for experiments: the share of the distance to an open edge, 100 = no limit)
-			static const float open_share = getenv("OPENW3D_ROCK_DISPLACEMENT_OPEN") ? std::max(float(atof(getenv("OPENW3D_ROCK_DISPLACEMENT_OPEN"))), 0.0f) :
-				DISPLACE_OPEN_SHARE;
+			// elsewhere by how round the rock is there (vk_displace.h Displace_Place, Displace_Place_Reach) and by how far the
+			// nearest open edge is (Displace_Open_Reach: no shear from the pinned edge to its neighbours).
 			const RockState::Cell &cell = rocks.Cells[mesh.Cell[v]];
-			const float solid = std::sqrt(cell.Solid[0] * cell.Solid[0] + cell.Solid[1] * cell.Solid[1] + cell.Solid[2] * cell.Solid[2]);
-			mesh.Normals[size_t(v) * 4 + 3] = rocks.Edges.Open(mesh.Cell[v]) || cell.Corners == 0 ? 0.0f :
-				std::min(Displace_Place_Reach(cell.Edges / float(cell.Corners), cell.Weight > 1e-12f ? solid / cell.Weight : 0.0f),
-					Displace_Open_Reach(rocks.Edges.Open_Distance(mesh.Cell[v]), open_share));
+			const DisplacePlace place = Displace_Place(cell.Sum, cell.Solid, cell.Weight, cell.Edges, cell.Corners,
+				rocks.Edges.Open_Distance(mesh.Cell[v]), Rock_Open_Share());
+			for (int k = 0; k < 3; ++k) {		// world back to object space (the transpose of the world's rotation)
+				mesh.Normals[size_t(v) * 4 + k] = place.Normal[0] * world.m[k][0] + place.Normal[1] * world.m[k][1] + place.Normal[2] * world.m[k][2];
+			}
+			mesh.Normals[size_t(v) * 4 + 3] = place.Reach;
 		}
 	}
 	return mesh.Normals.data();
+}
+
+// The smooth normal (world) and reach of the rock at a world place (ground clutter on displaced rock, td-3972f5): the
+// welded cell Rock_Normals keys by the place in centimetres, or one a centimetre off (the scatter turns the corners by the
+// world transform itself and may round the other way). False where no rock was drawn yet.
+bool Device::Rock_Place(const float world[3], DisplacePlace &place) const
+{
+	place = DisplacePlace();
+	if (Rocks == nullptr) {
+		return false;
+	}
+	const RockState &rocks = *Rocks;
+	int64_t at[3];
+	for (int k = 0; k < 3; ++k) {
+		at[k] = int64_t(std::floor(world[k] * 100.0f + 0.5f));
+	}
+	for (int i = 0; i < 27; ++i) {
+		const int offset[3] = { i % 3 == 2 ? -1 : i % 3, (i / 3) % 3 == 2 ? -1 : (i / 3) % 3, i / 9 == 2 ? -1 : i / 9 };		// (0, 0, 0) first
+		uint64_t key = 0;
+		for (int k = 0; k < 3; ++k) {
+			key = (key << 21) | (uint64_t(at[k] + offset[k] + (1 << 20)) & 0x1FFFFF);
+		}
+		const auto found = rocks.CellOf.find(key);
+		if (found == rocks.CellOf.end()) {
+			continue;
+		}
+		const RockState::Cell &cell = rocks.Cells[found->second];
+		place = Displace_Place(cell.Sum, cell.Solid, cell.Weight, cell.Edges, cell.Corners, rocks.Edges.Open_Distance(found->second),
+			Rock_Open_Share());
+		return true;
+	}
+	return false;
+}
+
+VkImageView Device::Rock_Map_View(void) const
+{
+	return Rocks != nullptr && !Rocks->Failed && !Rocks->Making.valid() ? Rocks->Map.View : VK_NULL_HANDLE;
 }
 
 // VK_NULL_HANDLE while the rock relief is off (bump maps or ground detail off): a manifest entry recorded in a session

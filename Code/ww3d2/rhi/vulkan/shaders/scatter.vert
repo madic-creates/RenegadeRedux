@@ -1,4 +1,5 @@
 #version 460
+#extension GL_GOOGLE_include_directive : require
 
 // Ground clutter (RhiEnhancement::GROUND_CLUTTER, vk_scatter.cpp): one instance is a small rock (kind 0, a jittered
 // icosahedron, 60 vertices) or a piece of rubble (kind 1, 36 vertices from the 8 corners of a box: a jittered box, a
@@ -13,12 +14,16 @@
 // instance's ground uv, and scatter.frag multiplies by it. shape.w = 0: no atlas yet, plain.
 // Contact shadow (shape.z = 1, scatter_shadow.frag): 24 vertices, a flat spot of 8 triangles on the ground under the
 // chip, pushed away from the sun by its height (Scatter_Contact_Shift).
+// On displaced rock (td-3972f5, vk_displace.h Displace_Place_At): the instance carries the rock's smooth normal and reach at
+// its place (in_rock, zero off rock), and the chip and its shadow move out along that normal by the relief there, as
+// ffp_disp.tese moves the rock (same map, function and mip: rock_relief.glsl; Displace_Lift), so the rock does not bury them.
 
 layout(location = 0) in vec3 in_position;
 layout(location = 1) in vec4 in_normal;
 layout(location = 2) in vec2 in_uv;			// unused
 layout(location = 3) in vec4 in_color;
 layout(location = 4) in uvec2 in_random;	// rank in the cell's drawing order, seed
+layout(location = 5) in vec4 in_rock;		// smooth normal of the rock under it, w its reach over MAX_ROCK_HEIGHT (0: no rock)
 
 layout(set = 0, binding = 0, std140) uniform Frame
 {
@@ -36,7 +41,13 @@ layout(push_constant) uniform Push
 {
 	vec4 shape;			// size scale, kind (0 rock, 1 rubble), 1 = contact shadow, 1 = detail atlas bound
 	vec4 tint;
+	vec4 rock;			// displacement height (metres, 0 = not displaced), near share, far cut-off, pixels per segment (Scatter_Draw)
 };
+
+layout(set = 0, binding = 6) uniform sampler2D rock_relief;		// vk_rockmap.cpp, as ffp_disp.tese
+#define ROCK_RELIEF_MAP rock_relief
+#include "rock_relief.glsl"
+const float MAX_ROCK_HEIGHT = 1.0;		// vk_displace.h DISPLACE_HEIGHT_MAX_CM (Displace_Pack_Place)
 
 layout(location = 0) out vec4 out_color;	// w = fog factor
 layout(location = 1) out vec3 out_normal;
@@ -141,6 +152,21 @@ void main()
 		return;
 	}
 
+	// Out with the displaced rock under it (vk_displace.h Displace_Lift; ffp_disp.tese).
+	vec3 ground = in_position;
+	if (rock.x > 0.0 && in_rock.w > 0.0 && dot(in_rock.xyz, in_rock.xyz) > 1e-4) {
+		vec3 rock_normal = normalize(in_rock.xyz);
+		float reach = min(min(in_rock.w * MAX_ROCK_HEIGHT, rock.x), distance * rock.y);
+		float fade = 1.0 - smoothstep(rock.z * 0.55, rock.z * 0.9, distance);
+		float slope = 1.0 - smoothstep(0.55, 0.8, abs(rock_normal.z));
+		float most = reach * fade * slope;
+		if (most > 0.0) {
+			// The segment the rock is tessellated into here (screen.z: a pixel's height at 1 m), so the same mip.
+			float lod = Rock_Relief_Lod(distance * rock.w * screen.z);
+			ground += rock_normal * (Rock_Relief_Height(in_position, rock_normal, lod) * most);
+		}
+	}
+
 	uint seed = hash((in_random.y & 0xFFu) * 2654435761u ^ floatBitsToUint(in_position.x) ^ (floatBitsToUint(in_position.y) * 3u));
 	uint rubble = hash(seed + 41u) % 3u;		// SCATTER_RUBBLE_SHAPES
 	// Scatter_Instance_Scale: the aspect from the seed, sized so the bound of its extent is between the kind's smallest and
@@ -168,7 +194,7 @@ void main()
 		x_axis = normalize(cross(y_axis, up));
 	}
 	// Bedded: about a third under the ground.
-	vec3 root = in_position - n * scale.z * (box ? 0.25 : 0.35);
+	vec3 root = ground - n * scale.z * (box ? 0.25 : 0.35);
 
 	if (contact) {
 		// The spot: as wide as the chip and a bit, on the ground's plane, a centimetre up and a little towards the eye.
@@ -183,8 +209,8 @@ void main()
 				shift *= limit / length_shift;
 			}
 		}
-		vec3 middle = in_position + vec3(shift, 0.0);
-		middle -= n * dot(middle - in_position, n);		// back onto the ground's plane
+		vec3 middle = ground + vec3(shift, 0.0);
+		middle -= n * dot(middle - ground, n);		// back onto the ground's plane
 		float angle = (float(face) + (k == 1u ? 0.0 : 1.0)) * (6.2831853 / 8.0);
 		vec2 local = k == 0u ? vec2(0.0) : vec2(cos(angle), sin(angle));
 		vec3 point = middle + (t * local.x + b * local.y) * radius + n * 0.01;
@@ -244,7 +270,7 @@ void main()
 	gl_Position.xy += screen.xy * gl_Position.w;
 	out_color = vec4(base, clamp(clear, 0.0, 1.0));
 	out_normal = face_normal;
-	out_height = max(dot(point - in_position, n), 0.004);
+	out_height = max(dot(point - ground, n), 0.004);
 	out_to_eye = eye.xyz - point;
 	out_ground_normal = n;
 

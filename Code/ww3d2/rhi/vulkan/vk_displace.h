@@ -147,6 +147,100 @@ inline float Displace_View_Reach(float distance_metres, float share = DISPLACE_N
 	return std::max(distance_metres, 0.0f) * share;
 }
 
+// How far a place may move out by its distance to the nearest place on an open edge (DisplaceEdges::Open_Distance), in
+// metres (td-ff62b8). The open edge stays put, so a neighbour that moves shears the face between them: on M08 a rock strip
+// 0.6 m tall and 10 m long (a sliver triangle, so its long edges gave Displace_Place_Reach metres), pinned at its foot on
+// the sand, moved 70 cm at its top, swelled sideways over a door and stretched its texture into a curb. A share of the
+// distance bounds the shear (about 14 degrees): the full default height from 2.8 m on, so big cliffs pinned at their foot
+// keep it a few metres up.
+constexpr float DISPLACE_OPEN_SHARE = 0.25f;
+
+inline float Displace_Open_Reach(float open_distance_metres, float share = DISPLACE_OPEN_SHARE)
+{
+	return std::max(open_distance_metres, 0.0f) * share;
+}
+
+// A welded place of rock (vk_rocks.cpp RockState::Cell): its smooth normal (world, unit; zero without rock there) and how
+// far it may move out (metres). From the sums of the rock triangles at the place: 'sum' their weighted normals (all rock,
+// the relief is laid by it), 'solid', 'weight', 'edges' and 'corners' those of opaque rock only (Displace_Feeds); on an
+// open edge (open_distance_metres 0, DisplaceEdges::Open_Distance) or without opaque rock it does not move, and near one
+// by a share of the distance at most (Displace_Open_Reach). Rock_Normals feeds the evaluation shader with it, and the
+// ground clutter lifts its chips by it (td-3972f5), so both agree.
+struct DisplacePlace
+{
+	float Normal[3] = {};
+	float Reach = 0.0f;
+};
+
+inline DisplacePlace Displace_Place(const float sum[3], const float solid[3], float weight, float edges, uint32_t corners,
+	float open_distance_metres, float open_share = DISPLACE_OPEN_SHARE)
+{
+	DisplacePlace place;
+	const float length = std::sqrt(sum[0] * sum[0] + sum[1] * sum[1] + sum[2] * sum[2]);
+	const float scale = length > 1e-6f ? 1.0f / length : 0.0f;
+	for (int k = 0; k < 3; ++k) {
+		place.Normal[k] = sum[k] * scale;
+	}
+	if (!(open_distance_metres > 0.0f) || corners == 0) {
+		return place;
+	}
+	const float solid_length = std::sqrt(solid[0] * solid[0] + solid[1] * solid[1] + solid[2] * solid[2]);
+	place.Reach = std::min(Displace_Place_Reach(edges / float(corners), weight > 1e-12f ? solid_length / weight : 0.0f),
+		Displace_Open_Reach(open_distance_metres, open_share));
+	return place;
+}
+
+// Ground clutter on displaced rock (td-3972f5). Chips are planted on the undisplaced triangles (vk_scatter.cpp): on rock
+// faces up to SCATTER_MIN_UP (z 0.72, steeper than the 0.8 from which displacement stops) and on flat faces beside steep
+// ones (whose smooth normal leans) the rock moved out over them and buried them. So each chip on opaque rock carries the
+// smooth normal and reach at its place, interpolated over its triangle's three places as the evaluation shader does
+// (normals linear then normalized, reach linear), and scatter.vert moves it out as ffp_disp.tese moves the rock there:
+// Displace_Lift times the relief at the place, along that normal. The relief itself is sampled on the GPU (the same map
+// and function, rock_relief.glsl).
+inline DisplacePlace Displace_Place_At(const DisplacePlace corners[3], const float b[3])
+{
+	DisplacePlace place;
+	float n[3] = {};
+	for (int c = 0; c < 3; ++c) {
+		for (int k = 0; k < 3; ++k) {
+			n[k] += corners[c].Normal[k] * b[c];
+		}
+		place.Reach += corners[c].Reach * b[c];
+	}
+	const float length = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+	if (length > 1e-6f) {
+		for (int k = 0; k < 3; ++k) {
+			place.Normal[k] = n[k] / length;
+		}
+	}
+	return place;
+}
+
+// Packed for the instance (R8G8B8A8_SNORM): the normal, and the reach over the highest height setting in w (the shader
+// takes the smaller of it and the height, so a larger reach loses nothing).
+inline void Displace_Pack_Place(const float normal[3], float reach, int8_t out[4])
+{
+	for (int k = 0; k < 3; ++k) {
+		out[k] = int8_t(std::lround(std::min(std::max(normal[k], -1.0f), 1.0f) * 127.0f));
+	}
+	const float most = DISPLACE_HEIGHT_MAX_CM * 0.01f;
+	out[3] = int8_t(std::lround(std::min(std::max(reach, 0.0f), most) / most * 127.0f));
+}
+
+inline float Displace_Unpack_Reach(int8_t packed)
+{
+	return float(std::max(int(packed), 0)) / 127.0f * (DISPLACE_HEIGHT_MAX_CM * 0.01f);
+}
+
+// How far rock moves out at a place (ffp_disp.tese): its relief height (0..1) times how far it may move (its reach, the
+// height setting, a share of its distance from the camera), faded out with distance and on walkable rock. 'height' is 0
+// while displacement is not effective. scatter.vert mirrors it.
+inline float Displace_Lift(float relief, float reach, float height, float distance, float near_share, const DisplaceSettings &s, float up)
+{
+	const float most = std::min(std::min(reach, height), std::max(distance, 0.0f) * near_share);
+	return std::max(relief, 0.0f) * std::max(most, 0.0f) * Displace_Fade(distance, s) * Displace_Slope_Share(up);
+}
+
 // Where the ray traced passes find a displaced rock pixel's surface (td-e54357). The scene has the rock undisplaced, and
 // rt_surface.comp takes a hit along the view ray only within a tolerance of the drawn depth (2 % of the distance + 5 cm):
 // displaced rock further out than that found nothing, level relighting skipped those pixels and they kept the baked
@@ -164,19 +258,6 @@ inline float Displace_Normal_Search(float height_metres, float distance_metres, 
 {
 	const float reach = std::min(std::max(height_metres, 0.0f), Displace_View_Reach(distance_metres));
 	return 2.0f * (reach + std::max(tolerance_metres, 0.0f));
-}
-
-// How far a place may move out by its distance to the nearest place on an open edge (DisplaceEdges::Open_Distance), in
-// metres (td-ff62b8). The open edge stays put, so a neighbour that moves shears the face between them: on M08 a rock strip
-// 0.6 m tall and 10 m long (a sliver triangle, so its long edges gave Displace_Place_Reach metres), pinned at its foot on
-// the sand, moved 70 cm at its top, swelled sideways over a door and stretched its texture into a curb. A share of the
-// distance bounds the shear (about 14 degrees): the full default height from 2.8 m on, so big cliffs pinned at their foot
-// keep it a few metres up.
-constexpr float DISPLACE_OPEN_SHARE = 0.25f;
-
-inline float Displace_Open_Reach(float open_distance_metres, float share = DISPLACE_OPEN_SHARE)
-{
-	return std::max(open_distance_metres, 0.0f) * share;
 }
 
 // Which sums a rock draw feeds (vk_rocks.cpp Rock_Normals; td-098764). A rock picture blended by alpha over another base

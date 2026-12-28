@@ -2154,11 +2154,8 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 		c.particle_sun = { SunDirection[0], SunDirection[1], SunDirection[2], SunValid ? 1.0f : 0.0f };
 		memcpy(&c.fall[0], rock_data.Params, sizeof(rock_data.Params));
 		// (ffp_disp.tese: the displacement height in metres, read per draw so RockDisplacementHeight needs no rebuild)
-		// fall[2].y: the share of its distance from the camera a place may move at most (vk_displace.h Displace_View_Reach;
-		// OPENW3D_ROCK_DISPLACEMENT_NEAR for experiments, 100 = no limit).
-		static const float near_share = getenv("OPENW3D_ROCK_DISPLACEMENT_NEAR") ? std::max(float(atof(getenv("OPENW3D_ROCK_DISPLACEMENT_NEAR"))), 0.0f) :
-			vkrhi::DISPLACE_NEAR_SHARE;
-		c.fall[2] = { displaced ? float(Displace_Height_Now()) * 0.01f : 0.0f, near_share, 0.0f, 0.0f };
+		// fall[2].y: the share of its distance from the camera a place may move at most (Displace_Near_Share).
+		c.fall[2] = { displaced ? float(Displace_Height_Now()) * 0.01f : 0.0f, Displace_Near_Share(), 0.0f, 0.0f };
 		if (rock_data.Params[0][0] > -1.5f) {
 			c.motion_misc.w = 0.0f;		// its own fine detail instead
 		}
