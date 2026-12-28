@@ -59,6 +59,9 @@ Version 16 changed only --meshes: Smooth buildings also bevels the campaign maps
 Version 17 changed only --meshes: the terrain files with bevelled building shells (multiplayer and campaign maps) are
 written as overlays, i.e. only their bevelled meshes (meshes.json "overlays"; the game takes the rest from the original
 file): 84 MB instead of 171 MB at level 1; textures and material maps of version 15 stay current.
+Version 18 changed only --meshes: the triangles that close the small holes beside bevelled corners take one mapping, that
+of the triangle they fill for, so a fill between faces mapped tiles apart no longer smears the picture (M03 3_VILLAGE006);
+textures and material maps of version 15 stay current.
 
 Prints "PROGRESS <done> <total> <stage>" lines (also written to --progress <file>, last line only).
 Exit code 0: done. 2: no usable Vulkan GPU for the upscaler: the monitor repair is written, no HD

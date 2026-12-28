@@ -223,7 +223,8 @@ class CompressionChoice(unittest.TestCase):
         # version 15 changed only the material maps (paint, tints and floors): they are made again, the textures stay
         # version 16 changed only the meshes (campaign buildings): textures and maps of version 15 stay current
         # version 17 changed only the meshes (terrain files as overlays): textures and maps of version 15 stay current
-        self.assertEqual(self.m.VERSION, 17)
+        # version 18 changed only the meshes (hole fills of the bevel take one mapping): textures and maps of 15 stay current
+        self.assertEqual(self.m.VERSION, 18)
         self.assertEqual(self.m.TEXTURES_SAME_FROM, 9)
         self.assertEqual(self.m.MATERIALS_SAME_FROM, 15)
         self.assertEqual(self.m.REPAIR_FROM, 9)

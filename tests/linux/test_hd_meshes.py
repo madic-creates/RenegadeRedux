@@ -1231,6 +1231,41 @@ class BevelTests(unittest.TestCase):
         self.assertGreater(len(m["tris"]), len(tris))
         self.assertEqual(uncovered_open_edges(self.hm, m), 0)
 
+    def test_hole_fills_keep_one_mapping(self):
+        # The sheared L block with every quad on its own tiled mapping, several tiles apart (the faces of a campaign wall
+        # mapped one by one: M03 3_VILLAGE006). A triangle that fills a hole beside a corner that stays joins corners of
+        # different faces; with each corner's own UVs it stretched several tiles of the picture over a few centimetres.
+        pos, nrm, tris = l_block()
+        shear = np.array([[1, 0, 0.6], [0, 1, 0.3], [0, 0, 1.0]])
+        pos = pos @ shear.T
+        fn = np.cross(pos[tris[:, 1]] - pos[tris[:, 0]], pos[tris[:, 2]] - pos[tris[:, 0]])
+        fn /= np.linalg.norm(fn, axis=1, keepdims=True)
+        nrm = np.zeros_like(pos)
+        nrm[tris.reshape(-1)] = np.repeat(fn, 3, 0)
+        uv = np.zeros((len(pos), 2))
+        for q in range(len(pos) // 4):
+            k = slice(4 * q, 4 * q + 4)
+            n = fn[2 * q]
+            ax = np.cross(n, [0, 0, 1.0]) if abs(n[2]) < 0.9 else np.array([1.0, 0, 0])
+            ax /= np.linalg.norm(ax)
+            ay = np.cross(n, ax)
+            uv[k] = np.stack([pos[k] @ ax, pos[k] @ ay], 1) + 3.0 * q
+        m, info = self.bevelled(pos, nrm, tris, width=0.1, uv=uv)
+        self.assertIsNone(info["skipped"])
+        self.assertGreater(len(m["tris"]), len(tris))
+        # Every triangle maps a metre to about one tile, as its face does (strips: the arc is a little longer).
+        p, u, t = m["pos"].astype(np.float64), m["uv"][0].astype(np.float64), m["tris"]
+        e1, e2 = p[t[:, 1]] - p[t[:, 0]], p[t[:, 2]] - p[t[:, 0]]
+        d1, d2 = u[t[:, 1]] - u[t[:, 0]], u[t[:, 2]] - u[t[:, 0]]
+        area = np.linalg.norm(np.cross(e1, e2), axis=1)
+        uv_area = np.abs(d1[:, 0] * d2[:, 1] - d1[:, 1] * d2[:, 0])
+        ok = area > 1e-6
+        ratio = uv_area[ok] / area[ok]
+        span = np.maximum(np.linalg.norm(d1, axis=1), np.linalg.norm(d2, axis=1))[ok] / \
+            np.maximum(np.linalg.norm(e1, axis=1), np.linalg.norm(e2, axis=1))[ok]
+        self.assertLess(span.max(), 2.0, f"a triangle stretches {span.max():.1f} tiles per metre")
+        self.assertLess(ratio.max(), 2.0)
+
     def test_soft_and_open_meshes_unchanged(self):
         # A flat plate (open edges, nothing bent) and a 16-sided tube (22.5 degree facets) have nothing to bevel.
         plate = np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]], float)

@@ -1263,7 +1263,8 @@ def bevel(pos, nrm, tris, width, min_deg=BEVEL_DEG, max_share=BEVEL_MAX_SHARE, p
     """Bevels the hard edges of a mesh. Returns None when it has none, else a dict:
     pos, nrm (new vertices), tris (new triangles), src (per new vertex: the input vertex whose per-vertex values it
     copies), uv_tri (per new vertex: the input triangle it was made from, -1: it stays where src is and copies its
-    UVs), host_tri / host_bary and own_tri / own_bary (where its UVs come from, _uv_lookup), mix (per new vertex: up to four input vertices whose colours it averages), parent (per new triangle: the input
+    UVs), host_tri / host_bary and own_tri / own_bary (where its UVs come from, _uv_lookup), fixed (per new vertex: a hole
+    fill's corner, whose UVs must agree with its uv_tri, the fill's parent), mix (per new vertex: up to four input vertices whose colours it averages), parent (per new triangle: the input
     triangle whose per-triangle values it takes), edges (number of bevelled edges).
 
     Hard edge: a convex edge of two triangles of consistent winding whose face normals differ by more than min_deg
@@ -1549,9 +1550,14 @@ def bevel(pos, nrm, tris, width, min_deg=BEVEL_DEG, max_share=BEVEL_MAX_SHARE, p
     out_parent.append(par[keep])
 
     # Holes where a strip ends beside a corner that did not move (a concave neighbour, a pinned sector): fanned shut.
+    # A fill joins corners of different faces, whose mappings can lie tiles apart (faces mapped one by one, M03
+    # 3_VILLAGE006): every corner is a copy of its own, and one whose UVs disagree with the fill's parent triangle is
+    # mapped by that triangle alone (fixed, _bevel_write), so the fill shows one piece of the picture instead of
+    # stretching tiles of it over a few centimetres.
     allT, allpar = np.concatenate(out_tris), np.concatenate(out_parent)
     Pall, Nall, Sall = np.concatenate(out_pos), np.concatenate(out_nrm), np.concatenate(out_src)
-    fill_t, fill_p = [], []
+    Mall = np.concatenate(out_mix)
+    fill_t, fill_p, fixed = [], [], []
     opos = np.zeros((pid.max() + 1, 3))
     opos[pid] = pos
     for tri_ids, owner in _holes(Pall, allT, pid[Sall], opos):
@@ -1561,9 +1567,10 @@ def bevel(pos, nrm, tris, width, min_deg=BEVEL_DEG, max_share=BEVEL_MAX_SHARE, p
         ids = []
         for x in tri_ids:
             if part[Sall[x]] == own:
-                ids.append(x)
+                ids.append(add(Pall[x][None], Nall[x][None], int(Sall[x]), pt, Mall[x][None])[0])
             else:                                    # a corner of another mesh: a copy of it in this one
                 ids.append(add(Pall[x][None], Nall[x][None], s0, pt, [[s0]])[0])
+            fixed.append(ids[-1])
         fill_t.append(ids)
         fill_p.append(pt)
     if fill_t:
@@ -1572,9 +1579,11 @@ def bevel(pos, nrm, tris, width, min_deg=BEVEL_DEG, max_share=BEVEL_MAX_SHARE, p
     Pall = np.concatenate(out_pos)
     src_all, uvt_all = np.concatenate(out_src), np.concatenate(out_uvt)
     host_t, host_b, own_t, own_b = _uv_lookup(pos, tris, pid, fnu, part, Pall, src_all, uvt_all)
+    fix = np.zeros(len(Pall), bool)
+    fix[fixed] = True
     return {"pos": Pall, "nrm": np.concatenate(out_nrm), "tris": np.concatenate(out_tris),
             "src": src_all, "uv_tri": uvt_all, "mix": np.concatenate(out_mix),
-            "host_tri": host_t, "host_bary": host_b, "own_tri": own_t, "own_bary": own_b,
+            "host_tri": host_t, "host_bary": host_b, "own_tri": own_t, "own_bary": own_b, "fixed": fix,
             "parent": np.concatenate(out_parent), "edges": int(hard.sum())}
 
 
@@ -1608,9 +1617,10 @@ def _bevel_check(raw):
     return m, None
 
 
-def _bevel_write(m, newp, nrm, tris, src, uvt, mix, parent, host, own):
+def _bevel_write(m, newp, nrm, tris, src, uvt, mix, parent, host, own, fixed=None):
     """The mesh chunk of m with the bevelled geometry (local indices); per-vertex and per-triangle arrays follow.
-    host, own: (triangle, barycentrics) per new vertex, local, as bevel's host_tri / own_tri."""
+    host, own: (triangle, barycentrics) per new vertex, local, as bevel's host_tri / own_tri. fixed: per new vertex,
+    a hole fill's corner (bevel's fixed), mapped by uv_tri alone where its UVs would disagree with it."""
     root = m["node"]
     pos_in, tris_in = m["pos"], m["tris"]
     nt, nv = len(tris_in), len(pos_in)
@@ -1675,7 +1685,18 @@ def _bevel_write(m, newp, nrm, tris, src, uvt, mix, parent, host, own):
                 u0 = uv[tri_e[:, 0]]
                 plane = u0 + ga[:, None] * (uv[tri_e[:, 1]] - u0) + gb[:, None] * (uv[tri_e[:, 2]] - u0)
                 fallback = at_own if atlas else np.where((hdet > 1e-12)[:, None], plane, at_own)
-                out[sel] = np.where(runs_on[:, None], at_host, fallback)
+                got = np.where(runs_on[:, None], at_host, fallback)
+                if fixed is not None:
+                    # A hole fill's corner whose UVs disagree with the fill's parent (uv_tri): the parent's mapping, in
+                    # an atlas at the point of the parent nearest the corner, so the fill does not span two charts.
+                    far = fixed[sel] & (hdet > 1e-12) & (np.abs(got - plane).max(1) > 1e-3)
+                    if far.any():
+                        if atlas:
+                            cb, _ = _closest_bary(newp[sel][far], r0[far], r1[far], r2[far])
+                            got[far] = (uv[tri_e[far]] * cb[:, :, None]).sum(1)
+                        else:
+                            got[far] = plane[far]
+                out[sel] = got
             node.data = out.astype('<f4').tobytes()
         else:
             col = np.frombuffer(node.data, np.uint8).reshape(-1, 4).astype(np.int64)
@@ -1763,7 +1784,7 @@ def bevel_meshes(raws, width, min_deg=BEVEL_DEG, max_width=None):
         uvt = loc(res["uv_tri"][g])
         out = _bevel_write(m, res["pos"][g], res["nrm"][g], remap[T], res["src"][g] - offs[k], uvt,
                            res["mix"][g] - offs[k], parent, (loc(res["host_tri"][g]), res["host_bary"][g]),
-                           (loc(res["own_tri"][g]), res["own_bary"][g]))
+                           (loc(res["own_tri"][g]), res["own_bary"][g]), res["fixed"][g])
         info["tris_out"] = len(T)
         info["edges"] = res["edges"]
         results[i] = (out, info)
