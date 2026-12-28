@@ -1871,6 +1871,13 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 	if (welded_ptr) {
 		memcpy(welded_ptr, rock ? Rock_Normals(vertex_begin, num_vertices, min_index, index_begin, index_size, index_count) :
 			welded, size_t(num_vertices) * 16);
+		// Rock normals carry in w whether the place may move (0 on an open edge, vk_rocks.cpp); undisplaced rock reads w
+		// as how far it moved (rock.glsl), so there it is 0.
+		if (rock && !displaced) {
+			for (UINT v = 0; v < num_vertices; ++v) {
+				memset(welded_ptr + size_t(v) * 16 + 12, 0, 4);
+			}
+		}
 	}
 	if (motion_ptr) {
 		memcpy(motion_ptr, VertexMotion.data() + (first_vertex - VertexMotionFirst) * 3, size_t(num_vertices) * 12);

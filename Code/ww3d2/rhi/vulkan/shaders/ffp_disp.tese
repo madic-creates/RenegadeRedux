@@ -6,7 +6,9 @@
 // rock.glsl's parallax reads, same tiles, shifts and mixing; here without the per-draw bedding, so every rock mesh and the
 // soil blended over it move alike). Everything depends on the world place and the smooth normal, both shared at edges
 // (vk_rocks.cpp welds the normals by place over all rock meshes), so no cracks open. Only outward: where rock meets meshes
-// that are not displaced it pushes into them instead of opening a gap. Fades out with distance as Displace_Fade.
+// that are not displaced it pushes into them; at open edges (one rock triangle, w = 0 from vk_rocks.cpp) it does not move at
+// all, so rock stays on the water, ground or mesh it meets. Fades out with distance as Displace_Fade and on walkable rock
+// as Displace_Slope_Share.
 
 #include "ffp_common.glsl"
 
@@ -106,6 +108,9 @@ void main()
 	out_motion = LERP(in_motion);
 	out_view_normal = LERP(in_view_normal);
 	vec4 rock_normal = LERP(in_rock_normal);
+	// w came as whether a place may move: 0 on an open edge (vk_rocks.cpp, vk_displace.h DisplaceEdges), where rock meets
+	// what is not displaced, so the edge stays on it and no gap opens; in between it grows to full.
+	float movable = rock_normal.w;
 	rock_normal.w = 0.0;		// (rock.glsl: how far this place moved out, so the rock is mapped where it was)
 	vec3 position = LERP(in_view_position);
 
@@ -120,7 +125,9 @@ void main()
 		float segment = distance * PIXELS_PER_SEGMENT / max(proj[1][1] * 0.5 * float(stage_misc[1].w), 1.0);
 		float lod = clamp(log2(max(segment * ROCK_TEXELS / ROCK_TILE, 1.0)), 0.0, 10.0);
 		float height = Rock_Relief_Height(world, n, lod);
-		rock_normal.w = height * fall[2].x * fade;
+		// Walkable rock stays where its collision is (vk_displace.h Displace_Slope_Share).
+		float slope = 1.0 - smoothstep(0.55, 0.8, n.z);
+		rock_normal.w = height * fall[2].x * fade * slope * movable;
 		position += n_view * rock_normal.w;
 	}
 	out_rock_normal = rock_normal;

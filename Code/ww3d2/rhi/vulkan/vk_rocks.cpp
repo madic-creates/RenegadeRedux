@@ -61,6 +61,7 @@ struct RockState
 	struct Mesh { uint64_t Data = 0; uint32_t Version = 0; std::vector<uint32_t> Cell; std::vector<float> Normals; };
 	std::unordered_map<uint64_t, Mesh> Meshes;		// by buffer and vertex range
 	std::unordered_set<uint64_t> Added;				// index ranges already in the sums
+	DisplaceEdges Edges;							// rock displacement: which places lie on an open edge (vk_displace.h)
 };
 
 bool Rock_Kind(const std::string &name, RockKind &kind)
@@ -136,7 +137,7 @@ void Device::Destroy_Rock_Resources(void)
 	Rocks = nullptr;
 }
 
-// Smooth normals (object space xyz, 0) of the draw's vertices.
+// Smooth normals (object space xyz) of the draw's vertices; w 1 where displacement may move the place, 0 on an open edge.
 const float *Device::Rock_Normals(size_t vertex_begin, UINT num_vertices, UINT min_index, size_t index_begin, unsigned index_size, UINT index_count)
 {
 	RockState &rocks = *Rocks;
@@ -145,6 +146,7 @@ const float *Device::Rock_Normals(size_t vertex_begin, UINT num_vertices, UINT m
 		rocks.Cells.clear();
 		rocks.Meshes.clear();
 		rocks.Added.clear();
+		rocks.Edges.Clear();
 	}
 	const D3DMATRIX &world = Transforms[D3DTS_WORLD];
 	uint64_t key = SurfaceShape;
@@ -195,6 +197,7 @@ const float *Device::Rock_Normals(size_t vertex_begin, UINT num_vertices, UINT m
 			if (!good) {
 				continue;
 			}
+			rocks.Edges.Add_Triangle(mesh.Cell[corner[0]], mesh.Cell[corner[1]], mesh.Cell[corner[2]]);
 			const float a[3] = { p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2] }, b[3] = { p[2][0] - p[0][0], p[2][1] - p[0][1], p[2][2] - p[0][2] };
 			const float n[3] = { a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0] };
 			const float length = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
@@ -219,6 +222,8 @@ const float *Device::Rock_Normals(size_t vertex_begin, UINT num_vertices, UINT m
 			for (int k = 0; k < 3; ++k) {
 				mesh.Normals[size_t(v) * 4 + k] = (sum[0] * world.m[k][0] + sum[1] * world.m[k][1] + sum[2] * world.m[k][2]) * scale;
 			}
+			// w: may the place move (rock displacement)? Not on an open edge, where rock meets what is not displaced.
+			mesh.Normals[size_t(v) * 4 + 3] = rocks.Edges.Open(mesh.Cell[v]) ? 0.0f : 1.0f;
 		}
 	}
 	return mesh.Normals.data();

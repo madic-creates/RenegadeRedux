@@ -10,6 +10,11 @@
 // Displace_Fade. Portable, no Vulkan: the tests use it.
 
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
 
 namespace vkrhi {
 
@@ -78,5 +83,89 @@ constexpr bool Displace_Failed(bool wanted, bool tessellation_usable)
 {
 	return wanted && !tessellation_usable;
 }
+
+// Walkable rock stays where its collision is (td-d406e0): the share of the displacement by the world normal's up part
+// (z). Walls and overhangs get all of it, rock facing up flatter than about 37 degrees (z 0.8, floors and gentle slopes
+// players walk on) none, smoothstep from z 0.55 (about 57 degrees) on. ffp_disp.tese mirrors it.
+inline float Displace_Slope_Share(float up)
+{
+	float t = (up - 0.55f) / (0.8f - 0.55f);
+	t = std::min(std::max(t, 0.0f), 1.0f);
+	return 1.0f - t * t * (3.0f - 2.0f * t);
+}
+
+// Open edges of the rock (td-d406e0): places (welded vertex cells, vk_rocks.cpp) on an edge that only one rock triangle
+// uses. There rock meets something that is not displaced (water, ground, the open base of a boulder, a neighbour mesh
+// whose vertices do not meet it), so such places must not move: pushed out, the edge lifted off and opened gaps to the
+// sky and floating rock bases (user report M01, 2026-12-28). Each triangle counts once, whatever its corner order or how
+// many passes and index ranges draw it; triangles with two corners in one place are ignored. Version() changes whenever
+// a place's state may have changed.
+class DisplaceEdges
+{
+public:
+	void Add_Triangle(uint32_t a, uint32_t b, uint32_t c)
+	{
+		if (a == b || b == c || a == c) {
+			return;
+		}
+		uint32_t s[3] = { a, b, c };
+		std::sort(s, s + 3);
+		if (!Triangles.insert(Triangle{ s[0], s[1], s[2] }).second) {
+			return;
+		}
+		Add_Edge(s[0], s[1]);
+		Add_Edge(s[1], s[2]);
+		Add_Edge(s[0], s[2]);
+		++Changes;
+	}
+	bool Open(uint32_t place) const
+	{
+		return place < OpenEdges.size() && OpenEdges[place] != 0;
+	}
+	uint32_t Version() const { return Changes; }
+	void Clear()
+	{
+		Triangles.clear();
+		Edges.clear();
+		OpenEdges.clear();
+		++Changes;
+	}
+
+private:
+	struct Triangle
+	{
+		uint32_t A, B, C;
+		bool operator==(const Triangle &o) const { return A == o.A && B == o.B && C == o.C; }
+	};
+	struct Triangle_Hash
+	{
+		size_t operator()(const Triangle &t) const
+		{
+			uint64_t h = (uint64_t(t.A) * 0x9E3779B97F4A7C15ull) ^ (uint64_t(t.B) * 0xC2B2AE3D27D4EB4Full) ^ (uint64_t(t.C) * 0x165667B19E3779F9ull);
+			return size_t(h ^ (h >> 29));
+		}
+	};
+	void Add_Edge(uint32_t low, uint32_t high)		// low < high
+	{
+		const uint32_t uses = ++Edges[(uint64_t(low) << 32) | high];
+		if (uses > 2) {
+			return;
+		}
+		if (OpenEdges.size() <= high) {
+			OpenEdges.resize(size_t(high) + 1, 0);
+		}
+		if (uses == 1) {
+			++OpenEdges[low];
+			++OpenEdges[high];
+		} else {
+			--OpenEdges[low];
+			--OpenEdges[high];
+		}
+	}
+	std::unordered_set<Triangle, Triangle_Hash> Triangles;
+	std::unordered_map<uint64_t, uint32_t> Edges;		// (low place, high place) -> rock triangles using it
+	std::vector<uint32_t> OpenEdges;					// per place: its edges with one triangle
+	uint32_t Changes = 0;
+};
 
 } // namespace vkrhi

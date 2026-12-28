@@ -76,6 +76,45 @@ int main()
 	Check(!Displace_Failed(true, true), "wanted with tessellation: fine");
 	Check(!Displace_Failed(false, false), "not wanted: not failed");
 
+	// Open edges (td-d406e0, M01): an edge only one rock triangle uses is where rock meets water, ground, a prop's open
+	// base or a neighbour mesh that is not welded to it; its places must not move, or a gap opens to the sky.
+	{
+		DisplaceEdges edges;
+		edges.Add_Triangle(0, 1, 2);
+		Check(edges.Open(0) && edges.Open(1) && edges.Open(2), "lone triangle: every corner on an open edge");
+		edges.Add_Triangle(2, 1, 3);		// shares edge 1-2 (other winding)
+		Check(edges.Open(1) && edges.Open(2), "two triangles: the shared edge's ends still lie on outer edges");
+		// Close a fan around place 4: 0-1-2-3 ring, every edge to 4 shared by two triangles.
+		DisplaceEdges fan;
+		fan.Add_Triangle(4, 0, 1);
+		fan.Add_Triangle(4, 1, 2);
+		fan.Add_Triangle(4, 2, 3);
+		Check(fan.Open(4), "open fan: centre on an open edge");
+		fan.Add_Triangle(4, 3, 0);
+		Check(!fan.Open(4), "closed fan: centre inside, displaced");
+		Check(fan.Open(0) && fan.Open(3), "ring places: on the outer edge");
+		fan.Add_Triangle(4, 3, 0);			// the same triangle again (another pass, another index range)
+		Check(!fan.Open(4), "a triangle seen twice counts once");
+		fan.Add_Triangle(0, 3, 4);			// and with its corners rotated and wound the other way
+		Check(!fan.Open(4), "a triangle in another corner order counts once");
+		Check(!fan.Open(99), "a place no triangle uses: not open");
+		fan.Add_Triangle(5, 5, 6);			// collapsed (two corners in one place): ignored
+		Check(!fan.Open(5) && !fan.Open(6), "collapsed triangle: ignored");
+		Check(fan.Version() > 0, "version counts changes");
+		fan.Clear();
+		Check(!fan.Open(0) && !fan.Open(4), "cleared: nothing open");
+	}
+
+	// Walkable rock (floors, gentle slopes) stays where its collision is: full displacement on walls and overhangs, none
+	// facing up flatter than about 37 degrees (world normal z 0.8), smooth in between.
+	Check(Near(Displace_Slope_Share(0.0f), 1.0f), "wall: full");
+	Check(Near(Displace_Slope_Share(-1.0f), 1.0f), "overhang: full");
+	Check(Near(Displace_Slope_Share(1.0f), 0.0f), "floor: none");
+	Check(Near(Displace_Slope_Share(0.85f), 0.0f), "gentle slope: none");
+	Check(Near(Displace_Slope_Share(0.5f), 1.0f), "60 degree slope: full");
+	const float slope_mid = Displace_Slope_Share(0.7f);
+	Check(slope_mid > 0.0f && slope_mid < 1.0f, "45 degrees: partly");
+
 	if (Failures == 0) {
 		std::cout << "DisplaceTests: all passed\n";
 	}
