@@ -23,12 +23,14 @@
 ** same picture at a natural size and a relief with parallax (vk_rockmap.cpp computes it in the background at startup).
 **   - Rock_Kind: which pictures are rock (by file name), how bedded it is and whether snow lies on it;
 **   - Rock_Draw: is the current draw such a surface, or soil blended over one (its edge then follows the relief);
+**     a rock picture blended over ground of another kind is not (vk_rock_layer.h: it keeps the ground's bump map);
 **   - with ray tracing the relief's normal goes out in the motion target (rgb, a = 2 + lit by the sun) and
 **     rt_relight.comp and rt_dynlight.comp light it; without, the shader lights it itself.
 ** The geometry stays as it is: rays, shadows, reflections and collision see the flat triangles and the level's picture.
 */
 
 #include "vk_device.h"
+#include "vk_rock_layer.h"
 #include "vk_rockmap.h"
 #include "ffp_rock_frag.h"
 
@@ -330,7 +332,8 @@ bool Device::Rock_Draw(D3DPRIMITIVETYPE type, RockDrawData &data)
 			cover = !other_base && !texture->Cracked && !texture->Tiberium && !texture->Crystal && !texture->Water && !texture->Fall && !texture->Creek;
 		}
 	}
-	if ((!kind.Rock && !cover) || Rock_Map() == nullptr) {
+	// A rock picture painted over ground of another kind keeps the ground's bump map (vk_rock_layer.h).
+	if ((!kind.Rock && !cover) || (kind.Rock && !Rock_Layer_Shaded(blended, other_base)) || Rock_Map() == nullptr) {
 		return false;
 	}
 	const bool lit_later = RtTlasValid && Rt_Relight_On() && RtRelightBump > 0.0f && Object_Motion_Attached() && !other_base && (blended || Writes_Object_Motion());

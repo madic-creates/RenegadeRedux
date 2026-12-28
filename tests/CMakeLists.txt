@@ -177,6 +177,11 @@ w3d_add_test(ww3d2_displace_tests
     SOURCES ww3d2/DisplaceTests.cpp)
 target_include_directories(ww3d2_displace_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan")
 
+# Which rock draws the rock shader takes (vk_rock_layer.h; header only, portable).
+w3d_add_test(ww3d2_rock_layer_tests
+    SOURCES ww3d2/RockLayerTests.cpp)
+target_include_directories(ww3d2_rock_layer_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan")
+
 # Procedural scatter placement (geometry probe, header only, portable).
 w3d_add_test(ww3d2_scatter_place_tests
     SOURCES ww3d2/ScatterPlaceTests.cpp)

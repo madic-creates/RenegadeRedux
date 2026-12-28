@@ -2330,6 +2330,14 @@ User report after the fix above (M01 intro cutscene, main `a0895162`, displaceme
 - Checked (captures, rendiff and side-by-sides in `~/renegade-captures/td-098764/`): intro frames before/after/off; the floating layer, the swirl and the see-through boulders are gone, the rock-over-sand layers look like displacement off; the td-0998e0 canyon views are unchanged (sky noise only).
 - Remaining: where a low rock wall stands right next to a parked vehicle (the tank at the canyon rim, `seq_034` to `seq_039`) the wall still bulges out over part of it, as displacement only moves outward. Not checked: flicker in motion elsewhere (a single capture per frame cannot show z-fighting that changes with the camera).
 
+### Rock shader: rock pictures painted over sand keep the ground's bump map (2026-12-28)
+
+User report after the fix above (M01 intro, main `7b4e1c26`, HD v10, bump maps and displacement on): the canyon rim looks "organic", marble-like veins that seem to move. Reproduced with the intro at frames `OPENW3D_CAPTURE_SEQUENCE="220 24 10"` (the camera over the rim looking down at the tanks; the user's frames are about `seq_000`, `seq_002` and `seq_014`). Toggles at the same frames: `OPENW3D_ROCKS=0` (rock shader off, bump maps on) makes the rim look like layered rock; `OPENW3D_ROCK_DEPTH=0` removes the worm-like cracks but keeps the marble. So the rock shader itself, not the HD texture or the detail tile: it is made for cliff pictures stretched over 15 to 60 m, blurs the picture where it is stretched and lays the same picture again at 5.3 m by the place in the world. On a rock picture painted by alpha over sand (a ground texture already tiled at its own size) the second, smaller copy of its veins and the blur made the marble, and the parallax slid it with the view.
+
+- **A rock picture blended over ground of another kind is no longer drawn by the rock shader** (`Rock_Layer_Shaded`, `vk_rock_layer.h`, used by `Rock_Draw`): it keeps the generated normal map like its sand base (`Bump_Factor`). Opaque rock and rock blended over rock alone are unchanged. With that the `other_base` branches downstream (`Displace_Layer`'s flat case, `rock.glsl` `fall[1].z`) are no longer reached by rock pictures.
+- Checked (captures, rendiff and side-by-sides in `~/renegade-captures/td-2e4965/`): the rim layer looks like rock with bump maps on, as with the rock shader off; the cliffs and opaque rock are unchanged.
+- Not this change: in the same frames the rim's opaque rock is lifted by displacement toward the close cutscene camera, hides part of the tank and the soldiers and shows stretched streaks on its now steep face (gone with displacement off; `experiments/td-2e4965_scan_after_nodisp`). That is the wall bulging over vehicles (td-635f25).
+
 ## Geometry probe: displaced rock (experimental, OPENW3D_GEO_DISPLACE, off by default) (2026-12-27)
 
 Superseded by "Rock displacement (RockDisplacement)" above (the env variables below are gone).
