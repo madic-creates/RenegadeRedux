@@ -324,6 +324,11 @@ void Context::Destroy(void)
 		}
 		Log("Vulkan: %u device(s) still alive at shutdown (%u references, leaked textures or surfaces); "
 			"the instance is not destroyed\n", unsigned(Devices.size()), unsigned(refs));
+		// Streamline must still go now: left to process exit, its DLL frees its samplers after the driver
+		// has torn down (AV in vkDestroySampler, exit code 3, sometimes a hang that holds the single instance).
+		for (Device *device : Devices) {
+			device->Shutdown_Streamline_Leaked();
+		}
 		return;
 	}
 	Dlss_Shutdown();	// normally done by ~Device already; here when no device was ever created
@@ -652,6 +657,14 @@ bool Device::Create_Device_Objects(void)
 	Log("Vulkan device created: back buffer %ux%u, %s\n", Params.BackBufferWidth, Params.BackBufferHeight,
 		Params.EnableAutoDepthStencil ? "auto depth" : "no depth");
 	return true;
+}
+
+void Device::Shutdown_Streamline_Leaked(void)
+{
+	if (Dev != VK_NULL_HANDLE) {
+		vkDeviceWaitIdle(Dev);
+	}
+	Dlss_Shutdown();	// idempotent; the VkDevice stays alive until process exit
 }
 
 Device::~Device()

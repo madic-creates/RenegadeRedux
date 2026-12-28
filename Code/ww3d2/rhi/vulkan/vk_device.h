@@ -285,6 +285,9 @@ public:
 	ULONG AddRef(void) override { return ++Refs; }
 	ULONG Release(void) override;
 	ULONG Ref_Count(void) const { return Refs; }
+	// Context::Destroy with this device leaked (still referenced at exit): waits for the GPU and shuts
+	// Streamline down while the VkDevice still exists, since ~Device never runs to do it.
+	void Shutdown_Streamline_Leaked(void);
 
 	HRESULT TestCooperativeLevel(void) override { return DeviceLost ? D3DERR_DEVICELOST : D3D_OK; }
 	bool DeviceLost = false;		// for good: the driver was reset, or refused a frame (Check_Lost)
