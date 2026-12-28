@@ -54,7 +54,9 @@ struct RockState
 	std::unordered_map<uint64_t, Layers> Shapes;
 	// The levels' meshes come without normals. Smooth ones, the sum of all rock triangles at a place whatever mesh they
 	// belong to, only decide from which sides the relief is laid on: it then runs on over edges and from mesh to mesh.
-	struct Cell { float Sum[3]; };
+	// Weight and Edges (rock displacement, vk_displace.h Displace_Place_Reach): the summed weights of the unit normals in
+	// Sum and the summed world lengths of the faces' edges at the place, over Corners of them.
+	struct Cell { float Sum[3]; float Weight; float Edges; uint32_t Corners; };
 	std::unordered_map<uint64_t, uint32_t> CellOf;		// place (cm)
 	std::vector<Cell> Cells;
 	uint32_t Version = 0;		// counts added triangle lists
@@ -137,7 +139,8 @@ void Device::Destroy_Rock_Resources(void)
 	Rocks = nullptr;
 }
 
-// Smooth normals (object space xyz) of the draw's vertices; w 1 where displacement may move the place, 0 on an open edge.
+// Smooth normals (object space xyz) of the draw's vertices; w how far displacement may move the place (metres, 0 on an
+// open edge).
 const float *Device::Rock_Normals(size_t vertex_begin, UINT num_vertices, UINT min_index, size_t index_begin, unsigned index_size, UINT index_count)
 {
 	RockState &rocks = *Rocks;
@@ -167,7 +170,7 @@ const float *Device::Rock_Normals(size_t vertex_begin, UINT num_vertices, UINT m
 			}
 			const auto cell = rocks.CellOf.emplace(place, uint32_t(rocks.Cells.size()));
 			if (cell.second) {
-				rocks.Cells.push_back({ { 0.0f, 0.0f, 0.0f } });
+				rocks.Cells.push_back({ { 0.0f, 0.0f, 0.0f }, 0.0f, 0.0f, 0u });
 			}
 			mesh.Cell[v] = cell.first->second;
 		}
@@ -205,11 +208,27 @@ const float *Device::Rock_Normals(size_t vertex_begin, UINT num_vertices, UINT m
 				continue;
 			}
 			const float weight = std::sqrt(length) / length;		// by the triangle's size, not its area: no single large one decides
+			float w[3], at[3][3];
 			for (int k = 0; k < 3; ++k) {
-				const float w = (n[0] * world.m[0][k] + n[1] * world.m[1][k] + n[2] * world.m[2][k]) * weight;
-				for (uint32_t c : corner) {
-					rocks.Cells[mesh.Cell[c]].Sum[k] += w;
+				w[k] = (n[0] * world.m[0][k] + n[1] * world.m[1][k] + n[2] * world.m[2][k]) * weight;
+				for (int c = 0; c < 3; ++c) {
+					at[c][k] = p[c][0] * world.m[0][k] + p[c][1] * world.m[1][k] + p[c][2] * world.m[2][k];
 				}
+			}
+			const float w_length = std::sqrt(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]);
+			float edge[3];		// edge[c]: from corner c to the next one
+			for (int c = 0; c < 3; ++c) {
+				const float *a0 = at[c], *a1 = at[(c + 1) % 3];
+				edge[c] = std::sqrt((a1[0] - a0[0]) * (a1[0] - a0[0]) + (a1[1] - a0[1]) * (a1[1] - a0[1]) + (a1[2] - a0[2]) * (a1[2] - a0[2]));
+			}
+			for (int c = 0; c < 3; ++c) {
+				RockState::Cell &cell = rocks.Cells[mesh.Cell[corner[c]]];
+				for (int k = 0; k < 3; ++k) {
+					cell.Sum[k] += w[k];
+				}
+				cell.Weight += w_length;
+				cell.Edges += edge[c] + edge[(c + 2) % 3];		// the corner's two edges
+				cell.Corners += 2;
 			}
 		}
 	}
@@ -222,8 +241,11 @@ const float *Device::Rock_Normals(size_t vertex_begin, UINT num_vertices, UINT m
 			for (int k = 0; k < 3; ++k) {
 				mesh.Normals[size_t(v) * 4 + k] = (sum[0] * world.m[k][0] + sum[1] * world.m[k][1] + sum[2] * world.m[k][2]) * scale;
 			}
-			// w: may the place move (rock displacement)? Not on an open edge, where rock meets what is not displaced.
-			mesh.Normals[size_t(v) * 4 + 3] = rocks.Edges.Open(mesh.Cell[v]) ? 0.0f : 1.0f;
+			// w: how far the place may move out (rock displacement, metres): not at all on an open edge, where rock meets
+			// what is not displaced; elsewhere by how round the rock is there (vk_displace.h Displace_Place_Reach).
+			const RockState::Cell &cell = rocks.Cells[mesh.Cell[v]];
+			mesh.Normals[size_t(v) * 4 + 3] = rocks.Edges.Open(mesh.Cell[v]) || cell.Corners == 0 ? 0.0f :
+				Displace_Place_Reach(cell.Edges / float(cell.Corners), cell.Weight > 1e-12f ? length / cell.Weight : 0.0f);
 		}
 	}
 	return mesh.Normals.data();

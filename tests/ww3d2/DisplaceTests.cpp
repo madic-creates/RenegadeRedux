@@ -115,6 +115,27 @@ int main()
 	const float slope_mid = Displace_Slope_Share(0.7f);
 	Check(slope_mid > 0.0f && slope_mid < 1.0f, "45 degrees: partly");
 
+	// How far a place may move out (td-0998e0): a share of the rounding radius its faces make there (their edges over the
+	// spread of their normals), so small, hard-edged boulders are not pulled into flaps and concave corners do not fold.
+	{
+		const float flat = Displace_Place_Reach(3.0f, 1.0f);
+		Check(flat >= 1.0f, "flat place: not limited below a metre");
+		const float gentle = Displace_Place_Reach(3.0f, std::cos(0.26f));		// cliff, faces 15 degrees apart from the normal
+		Check(gentle >= DISPLACE_HEIGHT_MAX_CM * 0.01f, "gently curved cliff, 3 m edges: the full height");
+		const float corner = Displace_Place_Reach(0.8f, 0.577f);					// box corner of a small boulder
+		Check(corner > 0.03f && corner <= 0.15f, "boulder corner, 80 cm edges: a few centimetres, at most 15");
+		const float crease = Displace_Place_Reach(0.8f, 0.707f);					// 90 degree edge of that boulder
+		Check(crease > corner && crease <= 0.2f, "boulder edge: little, a bit more than its corner");
+		// A smoothed mesh (edges halved, the faces' angle to the normal halved) is as round as before: about the same reach.
+		const float coarse = Displace_Place_Reach(2.0f, std::cos(0.6f)), fine = Displace_Place_Reach(1.0f, std::cos(0.3f));
+		Check(std::fabs(coarse - fine) < 0.1f * coarse, "subdivided mesh: the same reach");
+		Check(Displace_Place_Reach(0.8f, 0.5f) < Displace_Place_Reach(0.8f, 0.8f), "sharper: less");
+		Check(Displace_Place_Reach(0.4f, 0.7f) < Displace_Place_Reach(0.8f, 0.7f), "smaller: less");
+		Check(Displace_Place_Reach(0.0f, 1.0f) == 0.0f, "no edges: does not move");
+		Check(Displace_Place_Reach(1.0f, 0.0f) >= 0.0f && Displace_Place_Reach(1.0f, -0.5f) >= 0.0f, "opposed faces: not negative");
+		Check(Displace_Place_Reach(1e6f, 1.0f) <= DISPLACE_REACH_MAX_METRES, "bounded");
+	}
+
 	if (Failures == 0) {
 		std::cout << "DisplaceTests: all passed\n";
 	}

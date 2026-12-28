@@ -10,6 +10,7 @@
 // Displace_Fade. Portable, no Vulkan: the tests use it.
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <unordered_map>
@@ -92,6 +93,25 @@ inline float Displace_Slope_Share(float up)
 	float t = (up - 0.55f) / (0.8f - 0.55f);
 	t = std::min(std::max(t, 0.0f), 1.0f);
 	return 1.0f - t * t * (3.0f - 2.0f * t);
+}
+
+// How far a place may move out, in metres (td-0998e0). Displaced along normals that turn, a surface folds once it moves
+// further than its rounding radius, and long before that it stretches: small hard-edged boulders (80 cm faces, 90 degree
+// edges) grew flaps, puffed up and smeared their texture under 70 cm (user report M01, 2026-12-28), concave corners folded
+// over and showed the sky through culled back faces. The radius at a place: its faces' edges over the spread of their
+// normals around the smooth one (a polygon round a circle of radius R has edges L = 2 R sin(a), a its faces' angle to the
+// vertex normal); coherence is the weighted mean cosine of that angle (|sum of unit normals| / sum of weights). A share of
+// it is the reach: gently curved cliffs keep the full height, boulders get a few centimetres. Subdividing a mesh halves
+// both edges and angles, so the reach stays.
+constexpr float DISPLACE_REACH_SHARE = 0.2f;
+constexpr float DISPLACE_REACH_MAX_METRES = 10.0f;
+
+inline float Displace_Place_Reach(float mean_edge_metres, float coherence)
+{
+	const float c = std::min(std::max(coherence, 0.0f), 1.0f);
+	const float spread = std::sqrt(1.0f - c * c);
+	const float radius = std::max(mean_edge_metres, 0.0f) / std::max(2.0f * spread, 1e-3f);
+	return std::min(DISPLACE_REACH_SHARE * radius, DISPLACE_REACH_MAX_METRES);
 }
 
 // Open edges of the rock (td-d406e0): places (welded vertex cells, vk_rocks.cpp) on an edge that only one rock triangle
