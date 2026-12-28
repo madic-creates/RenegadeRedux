@@ -134,6 +134,8 @@ bool LiveOptions::Set_Option (const char *ini_key, int value)
 			Rhi_Set_Enhancement (info.which, value != 0);
 			if (info.which == RhiEnhancement::SMOOTH_VEHICLES) {
 				HDMeshes::Set_Enabled (value != 0);		// models loaded from now on, i.e. fully from the next map
+			} else if (info.which == RhiEnhancement::SMOOTH_CHARACTERS) {
+				HDMeshes::Set_Enabled (value != 0, HDMeshes::Group::CHARACTERS);
 			}
 			return true;
 		}

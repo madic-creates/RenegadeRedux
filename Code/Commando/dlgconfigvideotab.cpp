@@ -232,6 +232,7 @@ static const struct { int Id; RhiEnhancement Which; } VisualUpgradeChecks[] = {
 	{ IDC_SMOOTH_VEHICLES_CHECK, RhiEnhancement::SMOOTH_VEHICLES },
 	{ IDC_ROCK_DISPLACEMENT_CHECK, RhiEnhancement::ROCK_DISPLACEMENT },
 	{ IDC_TERRAIN_MAPPING_CHECK, RhiEnhancement::TERRAIN_MAPPING },
+	{ IDC_SMOOTH_CHARACTERS_CHECK, RhiEnhancement::SMOOTH_CHARACTERS },
 };
 
 // Rock displacement height slider (RockDisplacementHeight): cm, 35..100. The device reads it per draw, so it applies live
@@ -1167,15 +1168,22 @@ DlgConfigVisualUpgradeTabClass::On_Init_Dialog (void)
 			}
 		}
 	}
-	// Smooth vehicles: nothing to switch until the setup generated the models (the box keeps the INI value, unchanged on
-	// close); otherwise the note says that models loaded after a change get it, i.e. from the next map.
-	if (DialogControlClass *note = Get_Dlg_Item (IDC_SMOOTH_VEHICLES_NOTE)) {
-		note->Set_Text_Color (Vector3 (1.0F, 1.0F, 1.0F));
-		if (!HDMeshes::Is_Generated ()) {
-			if (DialogControlClass *check = Get_Dlg_Item (IDC_SMOOTH_VEHICLES_CHECK)) {
-				check->Enable (false);
+	// Smooth vehicles and characters: nothing to switch until the setup generated the models (the box keeps the INI
+	// value, unchanged on close); otherwise the note says that models loaded after a change get it, i.e. from the next
+	// map. An older setup run made only the vehicles: Smooth characters is greyed until the setup runs again.
+	static const struct { int Check; int Note; HDMeshes::Group Group; } SmoothMeshChecks[] = {
+		{ IDC_SMOOTH_VEHICLES_CHECK, IDC_SMOOTH_VEHICLES_NOTE, HDMeshes::Group::VEHICLES },
+		{ IDC_SMOOTH_CHARACTERS_CHECK, IDC_SMOOTH_CHARACTERS_NOTE, HDMeshes::Group::CHARACTERS },
+	};
+	for (const auto &mesh_check : SmoothMeshChecks) {
+		if (DialogControlClass *note = Get_Dlg_Item (mesh_check.Note)) {
+			note->Set_Text_Color (Vector3 (1.0F, 1.0F, 1.0F));
+			if (!HDMeshes::Is_Generated (mesh_check.Group)) {
+				if (DialogControlClass *check = Get_Dlg_Item (mesh_check.Check)) {
+					check->Enable (false);
+				}
+				note->Set_Text (Local_Text (U_CHAR("Not generated (setup option)")));
 			}
-			note->Set_Text (Local_Text (U_CHAR("Not generated (setup option)")));
 		}
 	}
 	Show_Forced_Note (Get_Dlg_Item (IDC_FORCED_NOTE), any_forced);

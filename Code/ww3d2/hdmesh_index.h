@@ -89,36 +89,60 @@ namespace hdmesh
 		return files;	// unterminated: nothing
 	}
 
-	// The SmoothVehicles switch and the index. An explicit value (command line, environment, options screen) wins; the
-	// INI value or --visual-defaults is a default, which capture runs (--capture-map) count as off, so regression
-	// baselines stay comparable whether or not the meshes are generated (as HDTextures::Is_Enabled).
+	// Which switch a model file follows: characters (c_* files: bodies, heads, their LODs) follow SmoothCharacters,
+	// every other generated file (v_*, dsp_*, p_*, w_rock*) SmoothVehicles.
+	enum class Group { VEHICLES, CHARACTERS, COUNT };
+
+	inline Group Group_Of(const char *w3d_name)
+	{
+		const std::string base = Base_Name(w3d_name);
+		return base.compare(0, 2, "c_") == 0 ? Group::CHARACTERS : Group::VEHICLES;
+	}
+
+	// The SmoothVehicles and SmoothCharacters switches and the index. An explicit value (command line, environment,
+	// options screen) wins; the INI value or --visual-defaults is a default, which capture runs (--capture-map) count as
+	// off, so regression baselines stay comparable whether or not the meshes are generated (as HDTextures::Is_Enabled).
+	// The group argument defaults to the vehicles, the switch this index had first.
 	class Index
 	{
 	public:
-		void Set_Files(std::unordered_set<std::string> files) { Files = std::move(files); }
-		void Set_Default(bool on)
+		void Set_Files(std::unordered_set<std::string> files)
 		{
-			if (Current == Setting::DEFAULT_ON || Current == Setting::DEFAULT_OFF) {
-				Current = on ? Setting::DEFAULT_ON : Setting::DEFAULT_OFF;
+			Files = std::move(files);
+			for (size_t &n : Counts) {
+				n = 0;
+			}
+			for (const std::string &name : Files) {
+				++Counts[int(Group_Of(name.c_str()))];
 			}
 		}
-		void Set_Enabled(bool on) { Current = on ? Setting::ON : Setting::OFF; }
+		void Set_Default(bool on, Group group = Group::VEHICLES)
+		{
+			Setting &current = Current[int(group)];
+			if (current == Setting::DEFAULT_ON || current == Setting::DEFAULT_OFF) {
+				current = on ? Setting::DEFAULT_ON : Setting::DEFAULT_OFF;
+			}
+		}
+		void Set_Enabled(bool on, Group group = Group::VEHICLES) { Current[int(group)] = on ? Setting::ON : Setting::OFF; }
 		void Set_Capture_Mode(bool capture) { Capture = capture; }
 
 		bool Has_Files() const { return !Files.empty(); }
+		bool Has_Files(Group group) const { return Counts[int(group)] != 0; }
 		size_t Count() const { return Files.size(); }
+		size_t Count(Group group) const { return Counts[int(group)]; }
 
-		bool Is_Enabled() const
+		bool Is_Enabled(Group group = Group::VEHICLES) const
 		{
-			if (Files.empty()) {
+			if (!Has_Files(group)) {
 				return false;
 			}
-			return Current == Setting::ON || (Current == Setting::DEFAULT_ON && !Capture);
+			const Setting current = Current[int(group)];
+			return current == Setting::ON || (current == Setting::DEFAULT_ON && !Capture);
 		}
 
 		bool Find(const char *w3d_name) const
 		{
-			if (w3d_name == nullptr || *w3d_name == 0 || !Is_Enabled()) {
+			if (w3d_name == nullptr || *w3d_name == 0 || !Is_Enabled(Group_Of(w3d_name))) {
 				return false;
 			}
 			return Files.find(Base_Name(w3d_name)) != Files.end();
@@ -126,8 +150,10 @@ namespace hdmesh
 
 	private:
 		enum class Setting { DEFAULT_ON, DEFAULT_OFF, ON, OFF };
-		Setting Current = Setting::DEFAULT_ON;		// the code default of RhiEnhancement::SMOOTH_VEHICLES
+		// The code defaults of RhiEnhancement::SMOOTH_VEHICLES and SMOOTH_CHARACTERS.
+		Setting Current[int(Group::COUNT)] = { Setting::DEFAULT_ON, Setting::DEFAULT_ON };
 		bool Capture = false;
 		std::unordered_set<std::string> Files;
+		size_t Counts[int(Group::COUNT)] = {};
 	};
 }

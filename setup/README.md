@@ -13,13 +13,17 @@ a Renegade installation or of its archives.
   pipelines the game prebuilds at the first level load (see below)
 - `hd/`: `make_hd.py`, the HD texture generator (`python make_hd.py --game <game folder>`); `hd_recipe.json` holds only
   names and settings, no image data
-- `hd/hd_meshes.py`: smooth vehicle shapes (setup option "Smooth vehicle shapes", unchecked, level 1 or 2). `make_hd.py
-  --meshes 1|2` subdivides the round parts of the 449 vehicle and prop models (`v_*`, `dsp_*`, `p_*`, `w_rock*` of
-  `always.dat` / `Always2.dat`) and writes the files in which a mesh changed to `Data/HD/meshes/` plus `meshes.json`, the list
-  the game loads (game option Smooth vehicles, on by default, does nothing without the files). No GPU needed; on the
-  reference PC level 1 takes about 3 s and 44 MB (401 files), level 2 about 6 s and 118 MB. Collision and hit meshes stay
-  byte for byte (kept hidden, with a render-only copy); meshes the engine sorts (blended) whose blended part is more than half
-  of the mesh (decals, glass) and the skins of `dsp_*` files are left as they are; tyres with a blended hub decal are subdivided (the decal's own triangles are split only where they meet the tread). Each file is written under a temporary name and renamed; files in `meshes/` that no `meshes.json` of the
+- `hd/hd_meshes.py`: smooth vehicle and character shapes (setup option "Smooth vehicle and character shapes", unchecked, level
+  1 or 2). `make_hd.py --meshes 1|2` subdivides the round parts of the 449 vehicle and prop models (`v_*`, `dsp_*`, `p_*`,
+  `w_rock*`) and of the 465 character models (`c_*`: bodies, heads and their LODs) of `always.dat` / `Always2.dat` and writes
+  the files in which a mesh changed to `Data/HD/meshes/` plus `meshes.json`, the list the game loads (game options Smooth
+  vehicles and Smooth characters, both on by default, do nothing without the files). No GPU needed; on the reference PC
+  level 1 takes about 4 s and 75 MB (716 files: 44 MB vehicles and props, 30 MB characters), level 2 about 9 s and 201 MB.
+  Characters round more than vehicles (creases only above 80 degrees, no fold rule for armour plates). Collision and hit
+  meshes stay byte for byte (kept hidden, with a render-only copy; the characters' hidden hit boxes get none); meshes the
+  engine sorts (blended) whose blended part is more than half of the mesh (decals, glass, character shadow cards) are left as
+  they are; tyres with a blended hub decal are subdivided (the decal's own triangles are split only where they meet the
+  tread). Each file is written under a temporary name and renamed; files in `meshes/` that no `meshes.json` of the
   generator listed are never touched, and the uninstaller removes only the listed ones. Without the HD textures the setup runs
   `make_hd.py --game <folder> --no-textures --meshes n`.
 
@@ -51,6 +55,7 @@ The setup recognises an installation by its uninstall entry in Windows or when i
   everything else stays with `realesrgan-x4plus`. Textures change, so only version 7 textures are current and no older set can
   be repaired: an update makes the set again.
 - **Version 10** changed only the material maps (`hd/hd_materials.py`): on vehicles, near-black grey texels (the tyres in the atlases, shadowed grime) get no metal and rubber roughness (0.9) instead of the glossy paint range, weapons keep their dark gunmetal; the humvee's grey tyre tread block and tyre ring are listed as rubber (`RUBBER_REGIONS`); the buggy, APC and car tyre treads (`*_trd`) are rubber, not tank tread metal; the terrazzo floor `cht_terraflr` is polished stone, not dirt. Version 9 textures stay current; their maps are made again (`MATERIALS_SAME_FROM` 10).
+- **Version 11** added only the character meshes (`c_*`, game option Smooth characters) to `--meshes`: textures and material maps of version 10 stay current, so an update of a complete version 10 set writes the new stamp and, when the option is ticked, makes the meshes again.
 - The uninstaller removes the files on the lists and what the game writes (logs, thumbnails), and keeps the rest, unless the
   player chooses to delete everything. It does not follow links that lead out of the folder.
 

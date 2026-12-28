@@ -30,6 +30,9 @@ enum class RhiEnhancement {
 	// Ground pictures laid on from the sides on steep slopes (triplanar) and layer edges that follow the pictures
 	// (vk_terrain.h, terrain.glsl); no other option needed.
 	TERRAIN_MAPPING,
+	// Smooth character shapes (hdmesh.h): the subdivided c_* models (bodies, heads, their LODs) of the same generator as
+	// SMOOTH_VEHICLES, with a switch of their own; applies from the next map like it.
+	SMOOTH_CHARACTERS,
 	COUNT
 };
 
@@ -70,6 +73,7 @@ inline constexpr RhiEnhancementInfo RhiEnhancementTable[] = {
 	{ RhiEnhancement::ROCK_DISPLACEMENT,   "RockDisplacement",  "--rock-displacement",  "OPENW3D_ROCK_DISPLACEMENT", true, false, false },
 	{ RhiEnhancement::SHARP_HUD_TEXT,      "SharpHudText",      "--sharp-hud-text",     "OPENW3D_SHARP_HUD_TEXT",  true,  false, false },
 	{ RhiEnhancement::TERRAIN_MAPPING,     "TerrainMapping",    "--terrain-mapping",    "OPENW3D_TERRAIN_MAPPING", true,  false, false },
+	{ RhiEnhancement::SMOOTH_CHARACTERS,   "SmoothCharacters",  "--smooth-characters",  "OPENW3D_SMOOTH_CHARACTERS", true, false, false },
 };
 
 static_assert(sizeof(RhiEnhancementTable) / sizeof(RhiEnhancementTable[0]) == size_t(RhiEnhancement::COUNT),

@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Smooth vehicle meshes for the HD generator (GEO-02, docs/plans/2026-12-27-visual-geometry-improvements.md Task 2):
-offline subdivision of the round parts of vehicles and props, made on the player's PC from the player's own files.
+"""Smooth vehicle and character meshes for the HD generator (GEO-02, docs/plans/2026-12-27-visual-geometry-improvements.md
+Task 2; characters: docs/RHI_DESIGN.md "Smooth characters"): offline subdivision of the round parts of vehicles, props and
+characters, made on the player's PC from the player's own files.
 
-make() is what setup/hd/make_hd.py --meshes 1|2 runs: it reads the vehicle and prop models (v_*, dsp_*, p_*, w_rock*)
+make() is what setup/hd/make_hd.py --meshes 1|2 runs: it reads the vehicle, prop and character models (v_*, dsp_*, p_*,
+w_rock*, c_*)
 from <game>/Data/always.dat and Always2.dat, subdivides their render meshes and writes the changed files to
 <game>/Data/HD/meshes/<file>.w3d plus meshes.json, the index the game reads (Code/ww3d2/hdmesh.h). Nothing of the
 game's data goes into the repo or the setup.
@@ -34,7 +36,7 @@ edges they share with opaque ones, so a separate hub decal keeps its few triangl
 skins whose hierarchy is not found or that use weighted influences (skins are subdivided in the bind pose; only
 edges whose ends follow the same bone are split, since a new vertex can follow one bone only and would stretch an
 edge between two bones in motion: docs/BENCHMARK.md "Subdivided skins"; --no-skins leaves every skin as it is,
---skins-only v_*,dsp_* subdivides skins only in the vehicle and prop files, as GEO-02 ships it),
+--skins-only v_*,dsp_*,c_* subdivides skins only in the vehicle, prop and character files, as make() does),
 non-normal geometry types (camera aligned, boxes), chunks this probe does not understand, and meshes whose
 triangle count would exceed --max-tris. A file in which no mesh changed is not written.
 """
@@ -785,7 +787,8 @@ def process_w3d(raw, levels=1, crease_deg=35.0, max_tris=200000, split_collision
             name, attr = m["name"], m["attr"]
             full = (m["container"] + '.' + name).upper()
             new = None
-            if split_collision and attr & FLAG_COLLISION_MASK and full in refs:
+            # A hit box hidden in the file (the characters' K_* bone boxes) would get a render copy that is hidden too.
+            if split_collision and attr & FLAG_COLLISION_MASK and not attr & FLAG_HIDDEN and full in refs:
                 new = _copy_name(name, taken)
             if new:
                 copy = _set_header(piece, attr=attr & ~FLAG_COLLISION_MASK, name=new)
@@ -865,12 +868,22 @@ def find_w3d(data_dir, patterns, shared_only=False):
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'hd_version.txt')) as _f:
     HD_VERSION = int(_f.read().split()[0])          # written into meshes.json
 
-# Vehicles and props of always.dat / Always2.dat (docs/geometry-audit.md finding 10); map archives are not read.
-SOURCES = ('v_*.w3d', 'dsp_*.w3d', 'p_*.w3d', 'w_rock*.w3d')
-# Skins subdivided by make(): vehicles (treads and suspension, checked in motion in td-3c2d18) and props (flags,
-# windsocks, swinging chains, Tiberium trees, checked in motion in td-55603c). Only single-bone edges are split, so
-# nothing stretches; the other source files have no skins.
-SKIN_FILES = ('v_*.w3d', 'dsp_*.w3d')
+# Vehicles and props of always.dat / Always2.dat (docs/geometry-audit.md finding 10) and the characters (c_*: bodies,
+# heads and their LODs; the game switches them with SmoothCharacters, the rest with SmoothVehicles, hdmesh_index.h
+# Group_Of); map archives are not read (the campaign's characters are in always.dat too).
+SOURCES = ('v_*.w3d', 'dsp_*.w3d', 'p_*.w3d', 'w_rock*.w3d', 'c_*.w3d')
+# Skins subdivided by make(): vehicles (treads and suspension, checked in motion in td-3c2d18), props (flags,
+# windsocks, swinging chains, Tiberium trees, checked in motion in td-55603c) and characters (soldiers checked in
+# motion in td-3c2d18). Only single-bone edges are split, so nothing stretches; the other source files have no skins.
+SKIN_FILES = ('v_*.w3d', 'dsp_*.w3d', 'c_*.w3d')
+# Characters are organic and low-poly: a limb is a tube of 6 to 8 sides, its long edges bend 45 to 60 degrees, and the
+# lone-fold rule (angular armour) took most of the rest, so with the vehicles' 35 degrees and fold ratio 0.5 about two
+# thirds of a soldier's edges stayed hard and almost nothing rounded (docs/RHI_DESIGN.md "Smooth characters"). They get
+# creases only above 80 degrees (boot soles, collars, helmet rims: the top tenth of a body's bends), at authored normal
+# splits and open edges, and no lone-fold rule.
+CHARACTER_FILES = ('c_*.w3d',)
+CHARACTER_CREASE_DEG = 80.0
+CHARACTER_FOLD_RATIO = 0.0
 INDEX = 'meshes.json'
 
 
@@ -920,7 +933,8 @@ def _reason_key(reason):
 
 def make(game_dir, out_dir, level, skins=True, progress=None):
     """Smooth vehicle meshes: subdivides the vehicle and prop models of <game_dir>/Data/always*.dat at level 1 or 2
-    (normal-only, collision meshes kept byte for byte and hidden with a render-only copy, sorted meshes skipped unless at
+    (normal-only, collision meshes kept byte for byte and hidden with a render-only copy unless the file hides them already,
+    sorted meshes skipped unless at
     most half of them blends) and writes each changed file to out_dir (temporary name, then renamed) and, last, out_dir/meshes.json:
     {"version": <hd version>, "level": n, "skins": bool, "files": [written files]}; the game loads only those.
 
@@ -929,7 +943,7 @@ def make(game_dir, out_dir, level, skins=True, progress=None):
     meshes.json keeps the last run's "files" and adds "pending" (every name this run may write), so an interrupted
     run's files are not taken for the player's by the next run.
 
-    skins: subdivide the skins of v_* and dsp_* files (any other file's skins are kept, reason "skin"). progress(done, total)
+    skins: subdivide the skins of v_*, dsp_* and c_* files (any other file's skins are kept, reason "skin"). progress(done, total)
     is called after each file. Returns the report: per file meshes changed, skipped {mesh: reason}, written, bytes;
     skipped counts per reason; seconds; bytes."""
     t0 = time.monotonic()
@@ -963,9 +977,12 @@ def make(game_dir, out_dir, level, skins=True, progress=None):
         if name in foreign:
             entry["reason"] = "foreign file"
         else:
+            character = any(fnmatch.fnmatch(name, p) for p in CHARACTER_FILES)
             out, info = process_w3d(raw, level, split_collision=True, normal_only=True, extra_hierarchies=htrees,
                                     skins=skins and any(fnmatch.fnmatch(name, p) for p in SKIN_FILES),
-                                    skip_blended=True)
+                                    skip_blended=True,
+                                    **(dict(crease_deg=CHARACTER_CREASE_DEG, fold_ratio=CHARACTER_FOLD_RATIO)
+                                       if character else {}))
             for mesh, m in info.items():
                 if m["skipped"] is None:
                     entry["changed"] += 1

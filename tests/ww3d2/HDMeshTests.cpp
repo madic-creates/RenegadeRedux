@@ -90,6 +90,54 @@ int main()
 		CHECK(!index.Is_Enabled());
 	}
 
+	// Characters (c_* files, SmoothCharacters) have a switch of their own; every other file follows SmoothVehicles.
+	{
+		using hdmesh::Group;
+		CHECK(hdmesh::Group_Of("C_GDI_GR_L0.W3D") == Group::CHARACTERS);
+		CHECK(hdmesh::Group_Of("Data\\c_havoc_head.w3d") == Group::CHARACTERS);
+		CHECK(hdmesh::Group_Of("v_humvee.w3d") == Group::VEHICLES);
+		CHECK(hdmesh::Group_Of("dsp_chain.w3d") == Group::VEHICLES);
+		CHECK(hdmesh::Group_Of("cc_x.w3d") == Group::VEHICLES);		// only the c_ prefix
+		CHECK(hdmesh::Group_Of(nullptr) == Group::VEHICLES);
+
+		const auto both = Parse_Index("{\"files\": [\"v_humvee.w3d\", \"c_gdi_gr_l0.w3d\", \"c_gdi_gr_head.w3d\"]}");
+		Index index;
+		index.Set_Files(both);
+		CHECK(index.Count() == 3);
+		CHECK(index.Count(Group::CHARACTERS) == 2);
+		CHECK(index.Count(Group::VEHICLES) == 1);
+		CHECK(index.Has_Files(Group::CHARACTERS) && index.Has_Files(Group::VEHICLES));
+		CHECK(index.Is_Enabled(Group::CHARACTERS) && index.Is_Enabled(Group::VEHICLES));	// both on by default
+		CHECK(index.Find("c_gdi_gr_l0.w3d") && index.Find("v_humvee.w3d"));
+
+		index.Set_Enabled(false, Group::CHARACTERS);		// --smooth-characters off
+		CHECK(!index.Find("c_gdi_gr_l0.w3d"));
+		CHECK(!index.Find("C_GDI_GR_HEAD.W3D"));
+		CHECK(index.Find("v_humvee.w3d"));
+		index.Set_Enabled(true, Group::CHARACTERS);
+		index.Set_Enabled(false);							// --smooth-vehicles off leaves characters alone
+		CHECK(index.Find("c_gdi_gr_l0.w3d"));
+		CHECK(!index.Find("v_humvee.w3d"));
+
+		// Defaults and capture runs, per group.
+		Index cap;
+		cap.Set_Files(both);
+		cap.Set_Capture_Mode(true);
+		CHECK(!cap.Is_Enabled(Group::CHARACTERS));
+		cap.Set_Enabled(true, Group::CHARACTERS);			// --smooth-characters on in a capture run
+		CHECK(cap.Find("c_gdi_gr_l0.w3d"));
+		CHECK(!cap.Find("v_humvee.w3d"));
+		cap.Set_Default(false, Group::CHARACTERS);			// explicit value kept
+		CHECK(cap.Is_Enabled(Group::CHARACTERS));
+
+		// Generated for vehicles only (an index of an older setup): the characters' switch has nothing to do.
+		Index old;
+		old.Set_Files(files);
+		CHECK(!old.Has_Files(Group::CHARACTERS));
+		CHECK(!old.Is_Enabled(Group::CHARACTERS));
+		CHECK(old.Is_Enabled(Group::VEHICLES));
+	}
+
 	if (Failures == 0) {
 		std::printf("HDMeshTests: all passed\n");
 	}

@@ -90,6 +90,7 @@ constexpr uint32_t Live_Enhancement_Rebuild(RhiEnhancement which)
 		case RhiEnhancement::GROUND_CLUTTER:     return REBUILD_SCATTER;
 		// Generated models the asset manager loads (hdmesh.h): nothing for the renderer; applies from the next map.
 		case RhiEnhancement::SMOOTH_VEHICLES:    return 0;
+		case RhiEnhancement::SMOOTH_CHARACTERS:  return 0;		// the same for the c_* models
 		// Displaced rock draws pick their own pipelines (keyed by FFP_DISPLACE, made on first use, like Smooth
 		// silhouettes' PN pipelines); the draws read the flag again. The tessellation modules exist whenever the GPU has
 		// tessellation, so nothing else is made again.

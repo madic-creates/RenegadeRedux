@@ -1227,6 +1227,33 @@ Generation (all 449 vehicle and prop files of `always.dat` / `Always2.dat`): lev
 - Captures (`capture-set td-9497d7_<old_l2|new_l2> --only geo_vehicles`, `capture td-9497d7_nod_<old_l2|new_l2>`): by eye identical, tyres round, hub decal intact, no cracks along the decal (`sidebyside/geo_veh_buggy_old_new_l2_zoom.png`, old left); diff at most 0.46 % of pixels over 8/255 (`geo_veh_buggy`, mean 0.13), the other views 0.25 % or less.
 - Copies: `~/renegade-captures/td-9497d7/` (`before/`, `after/`, `rendiff/`, `bench/`, `sidebyside/`, `bench_summary.md`, `run_all.sh`).
 
+## Smooth characters (SmoothCharacters) (2026-12-28)
+
+The character models (`c_*`) through the smooth mesh generator with their own switch (`docs/RHI_DESIGN.md` "Smooth characters"). Cross build of branch `td/td-4d4931` (exe `renegade_td-4d4931.exe`), generated files in test HD folders (`OPENW3D_HD_TEXTURES_DIR`, links to the installed set plus a `meshes/` folder of level 1 or 2; the installed set untouched), `--smooth-vehicles off` in every run so only the characters change, RT on (the player's INI). Captures, side-by-sides, rendiff reports, bench summaries and scripts: `~/renegade-captures/td-4d4931/`.
+
+**Crease settings.** First captures with the vehicles' settings (crease 35 degrees, lone-fold ratio 0.5) changed almost nothing by eye: on the minigunner body 300 of 811 welded edges bend more than 35 degrees and the lone-fold rule takes 228 more, so about two thirds stay hard (bend percentiles 50/75/90: 21/53/78 degrees; Havoc 25/57/80). Variants on the same soldiers (`experiments/`, `sidebyside/var_*`, `nopn_*`): crease 65 or 80 degrees with the fold rule off; 80 rounds the helmet dome, shoulders and forearms visibly, so characters use `CHARACTER_CREASE_DEG` 80, `CHARACTER_FOLD_RATIO` 0. Generation: 314 of the 465 `c_*` files written (the rest are animations and hierarchies), 538 meshes, 30 MB at level 1, 82 MB at level 2, about a second more of the generator's 4 / 9 s.
+
+**Look** (Smooth silhouettes off unless said; pixels over 8/255 from `rrtest.py diff`, `rendiff/`):
+
+| Scene | Views | Off vs level 1 | Off vs level 2 | By eye |
+|---|---|---:|---:|---|
+| 64 soldiers on C&C_Field (`OPENW3D_CAPTURE_SOLDIERS=64`, `_AT="56 -36 128"`), multiplayer crowd | `crowd 64 -46 3.5 54 -33 1.0` | 0.3 % | 0.4 % | silhouettes only, small at that size |
+| same, close up | `close1`, `head` (1.2 m and 0.8 m from the front row) | 2.7 %, 3.6 % | 3.2 %, 4.3 % | helmet dome round instead of faceted, chin and shoulders round, pouch corners softer (`sidebyside/head_soldier_off_l1_l2.png`, `close1_soldier_off_l1_l2.png`) |
+| same, player INI (Smooth silhouettes on) | `close1`, `head` | 3.8 %, 5.0 % | | PN triangles already round the stock helmet's outline; the change is mostly shading and the inner edges, small by eye (`pn_on_head_off_l1.png`) |
+| M01 intro cutscene (`OPENW3D_CAPTURE_CAMPAIGN=1`, frames 900, 950, 1000) | Havoc and soldiers at 2-4 m | 7.7 % | 7.9 % | raised arm, shoulders and cap rounder (`cutclose_seq0_soldier_off_l1_l2.png`); part of the difference is animation timing, the cutscene does not repeat exactly |
+| soldiers in action (`_ANIM="H_A_A0A1,H_A_DIV1,H_A_CRESENTKICK,H_A_BODYSLAM"`, sequence 90-115) | `close1` | | 7.4 % | no stretching or cracks at hips, shoulders, elbows in running, diving and kicking poses (`motion_runner_seq2_off_l2.png`, `motion_diver_seq2_off_l2.png`) |
+
+**Cost**: the crowd above in action (`OPENW3D_CAPTURE_SOLDIERS_MOVE="3 2"`), view `crowd`, `rrtest.py bench --seconds 40`, `--upscaler dlss --render-scale 0.67`, player INI (RT on, Smooth silhouettes on: 409 tessellated draws), `OPENW3D_RT_LOG=1`, two runs each (`bench/`):
+
+| Run | Frame avg / p99 | Fence wait | Triangles | CPU in draws | Copied | RT scene |
+|---|---:|---:|---:|---:|---:|---:|
+| off | 7.59 / 9.7, 7.62 / 9.0 ms | 3.9 ms | 67k | 1.43 / 1.41 ms | 5.7 MB | 0.175 ms |
+| level 1 | 7.83 / 8.5, 7.87 / 9.2 ms | 2.7 ms | 181k | 2.55 / 2.56 ms | 11.8 MB | 0.234 ms |
+| level 2 | 9.27 / 10.7, 9.19 / 10.5 ms | 0 | 600k | 5.72 / 5.69 ms | 32.7 MB | 0.415 ms |
+
+- Level 1 (the setup's default): +0.25 ms frame, +1.1 ms CPU in draws at 64 animated soldiers in view (the skin deformation and copies of 2.7 times the triangles; about 0.02 ms per soldier); still GPU-bound (fence wait 2.7 ms). Level 2: CPU-bound, +1.6 ms frame, +4.3 ms CPU in draws, 33 MB copied a frame. The crowd is a worst case; a multiplayer view rarely has more than a dozen soldiers close. Level 2 for characters is worth it only on fast CPUs; the setup's level applies to vehicles and characters alike, and SmoothCharacters can be switched off on its own.
+- Triangles per character are below td-dbe865's all-edges probe (crowd level 2: 830k there, 600k here) because two-bone edges stay unsplit (td-3c2d18).
+
 ## Rock displacement (RockDisplacement) (2026-12-27)
 
 GEO-03 (`docs/RHI_DESIGN.md` "Rock displacement"): the displaced-rock probe as the option `RockDisplacement` with the height `RockDisplacementHeight` (default 70 cm). Cross build of branch `td/td-95cb3b` at `1c3231fd` (exe `renegade_td-95cb3b.exe`), reference settings plus `--bump-maps on` (the relief is part of Bump maps, off at code defaults), benches 60 s, RT on; "off" rows are the same exe with `--rock-displacement off`. Worst-case place: `geo_isl_rock_close` (camera `-35 -105 8` looking at `-35 -56 8`). Runs `td-95cb3b_*` under `build/rrtest/`.

@@ -140,6 +140,7 @@ cRegistryInt cUserOptions::SmoothVehicles(							APPLICATION_SUB_KEY_NAME_OPTION
 cRegistryInt cUserOptions::RockDisplacement(						APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(ROCK_DISPLACEMENT));
 cRegistryInt cUserOptions::SharpHudText(							APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(SHARP_HUD_TEXT));
 cRegistryInt cUserOptions::TerrainMapping(						APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(TERRAIN_MAPPING));
+cRegistryInt cUserOptions::SmoothCharacters(						APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(SMOOTH_CHARACTERS));
 cRegistryInt cUserOptions::RockDisplacementHeight(				APPLICATION_SUB_KEY_NAME_OPTIONS,	"RockDisplacementHeight",			DEFAULT_ROCK_DISPLACEMENT_HEIGHT);
 cRegistryInt cUserOptions::SharpenStrength(						APPLICATION_SUB_KEY_NAME_OPTIONS,	"SharpenStrength",					DEFAULT_SHARPEN_STRENGTH);
 cRegistryInt cUserOptions::ClarityStrength(						APPLICATION_SUB_KEY_NAME_OPTIONS,	"ClarityStrength",					DEFAULT_CLARITY_STRENGTH);
@@ -174,7 +175,7 @@ cRegistryInt &cUserOptions::Enhancement_Option(RhiEnhancement which)
 		&BumpMaps, &SmoothSilhouettes, &SoftParticles, &VolumetricFog, &DynamicLights, &Hdr, &EmissiveLights, &Water,
 		&MotionBlur, &DepthOfField, &VolumetricSmoke, &Grass,
 		&Filmic, &Clouds, &AerialHaze, &ShadowMaps, &ScreenSpaceAO, &Materials, &DetailTextures, &Lens,
-		&Sharpen, &GroundClutter, &SmoothVehicles, &RockDisplacement, &SharpHudText, &TerrainMapping,
+		&Sharpen, &GroundClutter, &SmoothVehicles, &RockDisplacement, &SharpHudText, &TerrainMapping, &SmoothCharacters,
 	};
 	static_assert(sizeof(options) / sizeof(options[0]) == size_t(RhiEnhancement::COUNT), "one option per enhancement");
 	return *options[int(which)];
@@ -695,17 +696,18 @@ cUserOptions::ParseResult cUserOptions::Parse_Command_Line(int argc, char *argv[
 		break;
 	}
 
-	// Smooth vehicle meshes (hdmesh.h) are read by the asset manager, not the device. A flag or OPENW3D_SMOOTH_VEHICLES is
-	// an explicit value (the variable wins, as for the other enhancements); the INI value or --visual-defaults is a
-	// default, which capture runs count as off.
-	{
-		const RhiEnhancementInfo &info = Rhi_Enhancement_Info(RhiEnhancement::SMOOTH_VEHICLES);
+	// Smooth vehicle and character meshes (hdmesh.h) are read by the asset manager, not the device. A flag or
+	// OPENW3D_SMOOTH_VEHICLES / OPENW3D_SMOOTH_CHARACTERS is an explicit value (the variable wins, as for the other
+	// enhancements); the INI value or --visual-defaults is a default, which capture runs count as off.
+	for (const auto &mesh_option : { std::make_pair(RhiEnhancement::SMOOTH_VEHICLES, HDMeshes::Group::VEHICLES),
+			std::make_pair(RhiEnhancement::SMOOTH_CHARACTERS, HDMeshes::Group::CHARACTERS) }) {
+		const RhiEnhancementInfo &info = Rhi_Enhancement_Info(mesh_option.first);
 		const char *env = getenv(info.env);
-		const bool on = Env_Switch_On(env != nullptr && env[0] != 0 ? env : nullptr, Rhi_Get_Enhancement(RhiEnhancement::SMOOTH_VEHICLES));
+		const bool on = Env_Switch_On(env != nullptr && env[0] != 0 ? env : nullptr, Rhi_Get_Enhancement(mesh_option.first));
 		if (Is_Forced(info.ini_key)) {
-			HDMeshes::Set_Enabled(on);
+			HDMeshes::Set_Enabled(on, mesh_option.second);
 		} else {
-			HDMeshes::Set_Default_Enabled(on);
+			HDMeshes::Set_Default_Enabled(on, mesh_option.second);
 		}
 	}
 

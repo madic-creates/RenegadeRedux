@@ -6,7 +6,7 @@
 ;                 [/SOURCE="D:\...\Command & Conquer Renegade"] [/MERGETASKS="!hd,!desktopicon,dlss,fsr,meshes\level2"]
 ;   /DIR = a folder with OpenW3D Renegade in it, or no /DIR and one is installed: updates it. Otherwise: new installation.
 ;   dlss / fsr are off unless given; giving them counts as accepting the NVIDIA / AMD licence. meshes (smooth vehicle
-;   shapes, level 1; meshes\level2 for level 2) is off unless given.
+;   and character shapes, level 1; meshes\level2 for level 2) is off unless given.
 ; Silent uninstall: unins000.exe /VERYSILENT /SUPPRESSMSGBOXES   keeps savegames and settings; /DELETEALL deletes the folder.
 ;
 ; Update: the program files (tools\files.txt of the installed version, files-0.1.0.txt for 0.1.0, plus the new list) are
@@ -25,9 +25,10 @@
 #define RefAlwaysSize "578539390"
 #define RefAlways2Sha "6cec7388c51b5b8591d8aa0cce974243621701990576574eda28dcd03c5e1611"
 #define HDNeedMB "2500"
-; Smooth vehicle shapes (make_hd.py --meshes): about 51 / 141 MB for the 449 vehicle and prop files (docs/BENCHMARK.md).
-#define MeshesL1NeedMB "60"
-#define MeshesL2NeedMB "150"
+; Smooth vehicle and character shapes (make_hd.py --meshes): about 75 / 201 MB for the 716 vehicle, prop and character
+; files written (vehicles and props 44 / 119 MB, characters 30 / 82 MB; docs/BENCHMARK.md "Smooth characters").
+#define MeshesL1NeedMB "85"
+#define MeshesL2NeedMB "215"
 #define BaseNeedMB "450"
 #ifndef SourceURL
   #define SourceURL "https://github.com/Falkenbach636/RenegadeRedux"

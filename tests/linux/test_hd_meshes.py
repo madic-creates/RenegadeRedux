@@ -300,6 +300,15 @@ class SubdivProbeTests(unittest.TestCase):
         self.assertEqual([(struct.unpack_from('<I', s)[0], self.sp.cstr(s[4:])) for s in subs],
                          [(3, "BOX.HULL"), (3, "BOX." + copy["name"])])
 
+    def test_split_collision_skips_hidden_hit_boxes(self):
+        # A hit box that is hidden in the file (the K_* bone boxes of the characters) would get a hidden render copy that
+        # never shows: kept as it is, no copy, the HLOD unchanged.
+        pos, nrm, tris = octahedron()
+        raw = mesh_bytes("K_HEAD", pos, nrm, tris, attr=0x1020) + self.hlod(["BOX.K_HEAD"], [3])
+        out, info = self.run_file(raw, levels=1, crease_deg=80, split_collision=True)
+        self.assertEqual(out, raw)
+        self.assertIn("collision", info["K_HEAD"]["skipped"])
+
     def test_split_collision_needs_hlod(self):
         # A collision mesh no HLOD refers to could not get its render copy instantiated: left as it is.
         pos, nrm, tris = octahedron()
@@ -766,7 +775,7 @@ class HDMeshesTests(unittest.TestCase):
             self.assertEqual(json.loads((out_dir / "meshes.json").read_text())["files"], [])
             self.assertFalse(rep["files"]["v_box.w3d"]["written"])
 
-    def test_sources_vehicles_and_props_of_always_only(self):
+    def test_sources_vehicles_props_and_characters_of_always_only(self):
         r = self.round_mesh()
         with tempfile.TemporaryDirectory() as tmp:
             game = fake_game(tmp, always={"v_a.w3d": r, "dsp_b.w3d": r, "p_c.w3d": r, "w_rock1.w3d": r, "c_man.w3d": r,
@@ -774,7 +783,8 @@ class HDMeshesTests(unittest.TestCase):
                              always2={"v_d.w3d": r}, maps={"C&C_Field.mix": {"v_map.w3d": r}})
             out_dir = game / "Data" / "HD" / "meshes"
             rep = self.hm.make(str(game), str(out_dir), 1)
-            self.assertEqual(sorted(rep["files"]), ["dsp_b.w3d", "p_c.w3d", "v_a.w3d", "v_d.w3d", "w_rock1.w3d"])
+            self.assertEqual(sorted(rep["files"]),
+                             ["c_man.w3d", "dsp_b.w3d", "p_c.w3d", "v_a.w3d", "v_d.w3d", "w_rock1.w3d"])
             self.assertEqual(sorted(p.name for p in out_dir.iterdir() if p.suffix == ".w3d"), sorted(rep["files"]))
 
     def test_skins_in_vehicle_and_prop_files(self):
@@ -793,6 +803,43 @@ class HDMeshesTests(unittest.TestCase):
             self.assertEqual(rep["files"]["v_tank.w3d"]["skipped"], {"SKIN": "skin"})
             self.assertEqual(rep["files"]["dsp_flag.w3d"]["skipped"], {"SKIN": "skin"})
             self.assertFalse(json.loads((out_dir / "meshes.json").read_text())["skins"])
+
+    def test_skins_in_character_files(self):
+        # Characters (c_* bodies and heads, SmoothCharacters) are skins: only single-bone edges are split (td-3c2d18), so
+        # they do not stretch in motion.
+        sp_tests = SubdivProbeTests()
+        sp_tests.sp = self.hm
+        skin, _, _ = sp_tests.skin_file()
+        with tempfile.TemporaryDirectory() as tmp:
+            game = fake_game(tmp, always={"c_gdi_gr_l0.w3d": skin})
+            out_dir = game / "Data" / "HD" / "meshes"
+            rep = self.hm.make(str(game), str(out_dir), 1)
+            self.assertEqual(rep["files"]["c_gdi_gr_l0.w3d"]["skipped"], {})
+            self.assertTrue(rep["files"]["c_gdi_gr_l0.w3d"]["written"])
+            self.assertEqual(json.loads((out_dir / "meshes.json").read_text())["files"], ["c_gdi_gr_l0.w3d"])
+
+    def test_characters_round_where_vehicles_keep_creases(self):
+        # A six-sided tube bends 60 degrees at each long edge: on a vehicle that is a crease (angular armour stays hard),
+        # on a character it is a low-poly limb, rounded (CHARACTER_CREASE_DEG, no lone-fold rule).
+        pos, nrm, tris = cylinder(6)
+        raw = mesh_bytes("TUBE", pos, nrm, tris)
+        with tempfile.TemporaryDirectory() as tmp:
+            game = fake_game(tmp, always={"v_tube.w3d": raw, "c_tube.w3d": raw})
+            out_dir = game / "Data" / "HD" / "meshes"
+            self.hm.make(str(game), str(out_dir), 1)
+            def roundness(name):
+                # Radii of the middle ring (the open ends are creases either way): flat sides between hard corners have
+                # min / max = cos 30 degrees; Loop pulls the corners in towards a circle.
+                m = read_mesh(self.hm, (out_dir / name).read_bytes())
+                ring = m["pos"][np.abs(m["pos"][:, 2] - 0.5) < 1e-6]
+                r = np.linalg.norm(ring[:, :2], axis=1)
+                return float(r.min() / r.max()), float(r.max())
+            ratio_v, corner_v = roundness("v_tube.w3d")
+            ratio_c, corner_c = roundness("c_tube.w3d")
+            self.assertAlmostEqual(corner_v, 1.0, places=5)      # the vehicle's corners stay where they were
+            self.assertAlmostEqual(ratio_v, np.cos(np.pi / 6), places=4)
+            self.assertLess(corner_c, 0.99)
+            self.assertGreater(ratio_c, ratio_v + 0.03)
 
     def test_meshes_written_atomically(self):
         with tempfile.TemporaryDirectory() as tmp:

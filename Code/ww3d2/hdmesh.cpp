@@ -63,8 +63,10 @@ namespace
 		}
 		Meshes.Set_Files(hdmesh::Parse_Index(json));
 		char line[512];
-		snprintf(line, sizeof(line), "HD meshes: %u smooth models in %s, %s", unsigned(Meshes.Count()), path.c_str(),
-			Meshes.Is_Enabled() ? "enabled" : "disabled");
+		snprintf(line, sizeof(line), "HD meshes: %u smooth models in %s, vehicles %u %s, characters %u %s",
+			unsigned(Meshes.Count()), path.c_str(),
+			unsigned(Meshes.Count(hdmesh::Group::VEHICLES)), Meshes.Is_Enabled(hdmesh::Group::VEHICLES) ? "enabled" : "disabled",
+			unsigned(Meshes.Count(hdmesh::Group::CHARACTERS)), Meshes.Is_Enabled(hdmesh::Group::CHARACTERS) ? "enabled" : "disabled");
 		Log(line);
 	}
 
@@ -90,26 +92,26 @@ bool HDMeshes::Find(const char *w3d_name, std::string *path)
 }
 
 // The setters do not read the index: they run while the command line is parsed, before the working directory is final.
-void HDMeshes::Set_Enabled(bool enabled)
+void HDMeshes::Set_Enabled(bool enabled, Group group)
 {
-	Meshes.Set_Enabled(enabled);
+	Meshes.Set_Enabled(enabled, group);
 }
 
-void HDMeshes::Set_Default_Enabled(bool enabled)
+void HDMeshes::Set_Default_Enabled(bool enabled, Group group)
 {
-	Meshes.Set_Default(enabled);
+	Meshes.Set_Default(enabled, group);
 }
 
-bool HDMeshes::Is_Enabled()
+bool HDMeshes::Is_Enabled(Group group)
 {
 	Ensure_Index();
-	return Meshes.Is_Enabled();
+	return Meshes.Is_Enabled(group);
 }
 
-bool HDMeshes::Is_Generated()
+bool HDMeshes::Is_Generated(Group group)
 {
 	Ensure_Index();
-	return Meshes.Has_Files();
+	return Meshes.Has_Files(group);
 }
 
 unsigned HDMeshes::Get_Count()

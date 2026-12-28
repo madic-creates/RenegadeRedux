@@ -106,6 +106,8 @@ int main()
 	CHECK((Live_Enhancement_Rebuild(RhiEnhancement::GROUND_CLUTTER) & (REBUILD_GRASS_TREES | REBUILD_TEXTURES | REBUILD_RELIGHT_PIPELINES)) == 0);
 	// Smooth vehicles: models the asset manager loads (hdmesh.h); the renderer rebuilds nothing.
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::SMOOTH_VEHICLES), true) == 0);
+	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::SMOOTH_CHARACTERS), true) == 0);
+	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::SMOOTH_CHARACTERS), false) == 0);
 	// Rock displacement: displaced rock draws use their own pipelines (keyed by FFP_DISPLACE, made on first use); the
 	// draws read the flag again (REBUILD_FLAGS), nothing else is made again. The height is a uniform: no rebuild.
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::ROCK_DISPLACEMENT), true) == REBUILD_FLAGS);
