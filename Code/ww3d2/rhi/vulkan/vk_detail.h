@@ -19,6 +19,13 @@ constexpr float DETAIL_STRENGTH = 0.85f;
 // DETAIL_FINE_SCALE times this, turned, breaks up the repetition.
 constexpr float DETAIL_TILES_PER_METRE = 0.5f;
 constexpr float DETAIL_FINE_SCALE = 3.7f;
+// Strength factor for busy and dark polished floors (terrazzo, marble, the dark red halls; Detail_Strength_Scale_For_Name):
+// at DETAIL_STRENGTH the faint polished tile changes under 1 % of their pixels (docs/hd-texture-audit.md item 3). Above 1
+// the blend runs past 2 x tile (ffp.frag mix), so the tile's contrast grows by this factor.
+constexpr float DETAIL_BUSY_POLISHED_SCALE = 2.25f;
+// The polished tile's darkest texel (setup/hd/build_detail.py polished, 75/255): with the busy scale the factor must stay
+// above black there.
+constexpr float DETAIL_POLISHED_TILE_MIN = 75.0f / 255.0f;
 
 enum DetailTile {
 	DETAIL_TILE_GRAVEL = 0,		// gravel and dirt (dirt, mud, grass ground, tiberium fields)
@@ -212,6 +219,15 @@ inline int Detail_Tile_For_Name(const char *name)
 {
 	const int c = Detail_Name_Class(name);
 	return c == DETAIL_NAME_POLISHED ? DETAIL_TILE_POLISHED : Detail_Tile_For(c);
+}
+
+// The factor on DETAIL_STRENGTH for a texture's (lower case) file name: DETAIL_BUSY_POLISHED_SCALE for the busy and dark
+// polished floors (terrazzo, marble, the polished red floor), where the plain strength hides the tile behind the floor's
+// own pattern or darkness; 1 for every other name (the plain tiles and bathroom tiles already show it clearly).
+inline float Detail_Strength_Scale_For_Name(const char *name)
+{
+	static const char *const busy[] = { "terraflr", "marbl", "redflr" };
+	return Detail_Name_Class(name) == DETAIL_NAME_POLISHED && detail_names::Has_Any(name, busy) ? DETAIL_BUSY_POLISHED_SCALE : 1.0f;
 }
 
 // A draw blends its tile in only with the option on, a tile for its picture and that tile read from disk (no tiles: the

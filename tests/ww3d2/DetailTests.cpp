@@ -126,6 +126,21 @@ int main()
 		Check(Detail_Tile_For_Name(none) == -1, none);
 	}
 	Check(Detail_Tile_For_Name(nullptr) == -1, "no name: no tile");
+	// Busy and dark polished floors (terrazzo, marble, the dark red halls) hide the faint tile: they get a stronger blend
+	// (docs/hd-texture-audit.md item 3, under 1 % of pixels changed at the plain strength). Every other name keeps 1.
+	for (const char *busy : { "cht_terraflr.tga", "l11_redflr.tga", "cht_marblgrn.tga", "cht_marbl01.tga" }) {
+		Check(Detail_Strength_Scale_For_Name(busy) == DETAIL_BUSY_POLISHED_SCALE, busy);
+	}
+	for (const char *plain : { "cht_tile01.tga", "l05_bthtle01.tga", "l11_woodflr.tga", "l10_alienflr.tga", "hnd_wall01.tga",
+			 "l01_grass.tga", "v_marble.tga", "metal_marbl.tga", "", "x" }) {
+		Check(Detail_Strength_Scale_For_Name(plain) == 1.0f, plain);
+	}
+	Check(Detail_Strength_Scale_For_Name(nullptr) == 1.0f, "no name: scale 1");
+	Check(DETAIL_BUSY_POLISHED_SCALE > 1.5f, "busy polished floors get a clearly stronger blend");
+	// ffp.frag: factor = 1 + strength x (2 x tile - 1); the polished tile's darkest texel (75/255, setup/hd/build_detail.py)
+	// must stay above black at the eye, or the veins turn into black holes.
+	Check(1.0f + DETAIL_STRENGTH * DETAIL_BUSY_POLISHED_SCALE * (2.0f * DETAIL_POLISHED_TILE_MIN - 1.0f) > 0.15f,
+		"busy polished factor stays above black at the darkest tile texel");
 	// Every other name: the tile of its surface type.
 	for (const char *other : { "l01_grass.tga", "cliff_rock2.tga", "hnd_wall01.tga", "bchsnd01.tga", "l05_snow01.tga", "l12_ice01.tga",
 			 "asphalt_road.tga" }) {

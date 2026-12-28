@@ -2036,6 +2036,7 @@ void Device::SetTextureName(RhiBaseTexture *texture, const char *name)
 				"cave", "grnd", "mud", "snow", "snw", "ice", "cbble", "road", "tibgrnd" }) ? 1.0f : 0.0f;
 		// Close-range detail tile (vk_detail.h): kept whatever the option, the draw reads DetailOn.
 		named->DetailTile = Detail_Tile_For_Name(lower.c_str());
+		named->DetailScale = Detail_Strength_Scale_For_Name(lower.c_str());
 		if (named->DetailTile >= 0 && (++DetailTextures == 1 || DetailTextures % 100 == 0)) {
 			Log("Detail textures: %u textures named with a detail tile (%s: %s; %s)%c", DetailTextures, lower.c_str(),
 				Detail_Tile_Name(named->DetailTile), DetailOn ? "on" : "off", 10);

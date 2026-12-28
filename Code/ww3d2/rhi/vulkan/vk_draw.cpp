@@ -2067,8 +2067,11 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 		const Texture *t = static_cast<const Texture *>(Textures[0]);
 		if (Detail_Active(DetailOn, t->DetailTile, true) && t->Tree == 0 && !t->Water && !t->Fall && t->Sky == 0 && !t->Crystal) {
 			static const float strength = getenv("OPENW3D_DETAIL_STRENGTH") ? float(atof(getenv("OPENW3D_DETAIL_STRENGTH"))) : DETAIL_STRENGTH;
+			// Busy and dark polished floors: a stronger blend (OPENW3D_DETAIL_BUSY_SCALE overrides the factor, 1 = the plain strength).
+			static const float busy = getenv("OPENW3D_DETAIL_BUSY_SCALE") ? float(atof(getenv("OPENW3D_DETAIL_BUSY_SCALE"))) : DETAIL_BUSY_POLISHED_SCALE;
+			const float scale = t->DetailScale == DETAIL_BUSY_POLISHED_SCALE ? busy : t->DetailScale;
 			detail_draw = true;
-			c.detail = { strength, DETAIL_TILES_PER_METRE, DETAIL_FINE_SCALE, 1.0f / DETAIL_FADE_END };
+			c.detail = { strength * scale, DETAIL_TILES_PER_METRE, DETAIL_FINE_SCALE, 1.0f / DETAIL_FADE_END };
 			c.inverse_view = Rigid_Inverse(view);		// camera -> world: the tiles are mapped in world space
 		}
 	}
