@@ -821,7 +821,7 @@ class VisualSetTests(unittest.TestCase):
 
     def test_load_visual_set_checked_in_manifest(self):
         entries = rr.load_visual_set(self.MANIFEST)
-        self.assertEqual([e["key"] for e in entries], ["islands", "field", "snow", "interior", "effects", "firing", "rain", "waterfall", "geo_islands", "geo_field", "geo_snow", "geo_vehicles"])
+        self.assertEqual([e["key"] for e in entries], ["islands", "field", "snow", "interior", "effects", "firing", "rain", "waterfall", "geo_islands", "geo_field", "geo_snow", "geo_vehicles", "geo_vehicles_day"])
         for e in entries:
             n = rr.expected_images(e)
             self.assertTrue(6 <= n <= 10, f"{e['key']}: {n} images")

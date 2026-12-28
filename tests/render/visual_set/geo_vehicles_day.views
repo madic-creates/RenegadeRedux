@@ -1,0 +1,20 @@
+# Visual test set views: name eye_x eye_y eye_z target_x target_y target_z (rendercapture.cpp --capture-views).
+# C&C_Hourglass, daylight (daylight 1.44): the geo_vehicles row of bare vehicle models (OPENW3D_CAPTURE_MODELS, see
+# visual_set.json) on the open dirt of the GDI base west of its centre building, at x -15: medium tank y -133, mammoth
+# tank -124, humvee -115, Nod buggy -106, APC -97, barrels pointing south. The close views repeat geo_vehicles.views
+# (camera east of the row looking west) relative to each model, 3.5 m lower; the row view looks east from the hangar
+# side because the centre building stands east of the row.
+# The row from about 16 m.
+geo_vday_row -31 -115 1 -15 -115 -2.5
+# Humvee: wheels and gun mount from 3 m.
+geo_vday_humvee_wheels -12 -116 -2.7 -15 -115 -2.9
+# Medium tank: turret and barrel from above the hull.
+geo_vday_medtnk_turret -11.5 -135 -0.2 -15 -133 -1.3
+# Medium tank: the barrel to its muzzle and the hull front.
+geo_vday_medtnk_barrel -11 -139 -1.1 -15 -136 -1.3
+# Mammoth tank: twin barrels, turret and the track boxes.
+geo_vday_mammoth -7.5 -122.5 0 -15 -124 -1.9
+# Nod buggy: wheels and suspension from 4 m.
+geo_vday_buggy -11 -104.5 -2.5 -15 -106 -2.9
+# APC: hull curves and tracks from the side.
+geo_vday_apc -8 -95 -1.3 -15 -97 -2.3

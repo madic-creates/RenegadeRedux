@@ -41,6 +41,13 @@
        "OPENW3D_CAPTURE_MODELS_AT": "60 -51 180",
        "OPENW3D_CAPTURE_MODELS_SPACING": "10.5"
      },
-     "note": "bare vehicle models in a row on open ground by the GDI refinery (x 48, y -72 to -30): close views of wheels, turrets, barrels and hull curves, and the row from 16 m. Needs the harness fix of 2026-12-27 (models with a views file and MODELS_AT, lowest visible mesh on the ground, muzzle flashes hidden)"}
+     "note": "bare vehicle models in a row on open ground by the GDI refinery (x 48, y -72 to -30): close views of wheels, turrets, barrels and hull curves, and the row from 16 m. Needs the harness fix of 2026-12-27 (models with a views file and MODELS_AT, lowest visible mesh on the ground, muzzle flashes hidden)"},
+    {"key": "geo_vehicles_day", "map": "C&C_Hourglass.mix", "views": "geo_vehicles_day.views",
+     "env": {
+       "OPENW3D_CAPTURE_MODELS": "v_gdi_medtnk,v_gdi_mammth,v_gdi_humvee,v_nod_buggy,v_gdi_apc",
+       "OPENW3D_CAPTURE_MODELS_AT": "-3 -115 180",
+       "OPENW3D_CAPTURE_MODELS_SPACING": "9"
+     },
+     "note": "the geo_vehicles row in daylight (daylight 1.44): the same five bare vehicle models on the open dirt of the Hourglass GDI base (x -15, y -133 to -97), the same close views; for material, reflection and sheen changes that the night map Field hides"}
   ]
 }
