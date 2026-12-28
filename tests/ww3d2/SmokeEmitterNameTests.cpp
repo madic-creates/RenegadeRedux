@@ -27,10 +27,15 @@ int main()
 	Check(Smoke_Emitter_Name("E_TSHELL_TRAIL1"), "case does not matter");
 	Check(Smoke_Emitter_Name("E_C4_SMOKETRAIL"), "the C4 smoke trail is gas");
 	Check(Smoke_Emitter_Name("smoke_column"), "the lingering smoke column is gas");
+	Check(Smoke_Emitter_Name("e_RocketTrail"), "a rocket's smoke trail is gas ('rocket' is not 'rock')");
+	Check(Smoke_Emitter_Name("E_ROCKETTRAIL2"), "a rocket's smoke trail, upper case");
+	Check(Smoke_Emitter_Name("e_rocket_smoke"), "rocket smoke is gas");
 
 	// Solid bits and fire are not.
 	Check(!Smoke_Emitter_Name(nullptr), "no name");
 	Check(!Smoke_Emitter_Name("e_rock"), "rock chips");
+	Check(!Smoke_Emitter_Name("e_rock_dust"), "rock chips with dust in the name stay solid");
+	Check(!Smoke_Emitter_Name("e_rocket_rock_trail"), "a later 'rock' still excludes after a 'rocket'");
 	Check(!Smoke_Emitter_Name("e_tk_roll_dirt"), "track dirt (no gas word)");
 	Check(!Smoke_Emitter_Name("e_trailfire_1"), "a fire trail is fire");
 
