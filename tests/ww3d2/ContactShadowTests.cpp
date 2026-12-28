@@ -60,6 +60,10 @@ int main()
 		Check(Near(out[0], 0.0f) && Near(out[1], 1.0f) && Near(out[2], 0.0f), "world up becomes view up, normalised, translation ignored");
 		const float behind[3] = { 0.0f, 1.0f, 0.0f };
 		Check(Contact_View_Direction(view, behind, out) && Near(out[2], -1.0f), "world +y is in front: view z -1");
+		const float lamp[3] = { 1.0f, 4.0f, 3.0f };
+		float lamp_view[3] = {};
+		Contact_View_Point(view, lamp, lamp_view);
+		Check(Near(lamp_view[0], 6.0f) && Near(lamp_view[1], 9.0f) && Near(lamp_view[2], 3.0f), "a world point takes the translation too");
 		const float zero[3] = { 0.0f, 0.0f, 0.0f };
 		Check(!Contact_View_Direction(view, zero, out), "a zero direction is rejected");
 	}
@@ -111,6 +115,69 @@ int main()
 	const float half = Contact_Factor(1.0f, 0.5f, 1.0f, CONTACT_STRENGTH);
 	Check(half > Contact_Factor(1.0f, 1.0f, 1.0f, CONTACT_STRENGTH) && half < 1.0f, "half in the map's shadow: half the darkening");
 	Check(CONTACT_STRENGTH == RT_SHADOW_STRENGTH, "same strength as the sun shadows");
+
+	// Local lights: intensity by the colour's luminance, none for dim lights, full for bright ones.
+	{
+		const float dim[3] = { 0.05f, 0.05f, 0.05f };
+		const float bright[3] = { 1.0f, 0.9f, 0.8f };
+		const float mid_grey[3] = { 0.35f, 0.35f, 0.35f };
+		Check(Contact_Light_Intensity(dim) == 0.0f, "a dim light throws no contact shadow");
+		Check(Contact_Light_Intensity(bright) == 1.0f, "a bright light throws a full one");
+		const float m = Contact_Light_Intensity(mid_grey);
+		Check(m > 0.0f && m < 1.0f, "in between: partly");
+	}
+	// Distance to the light: full inside atten_start, none from atten_end (the light's own fall-off).
+	Check(Contact_Light_Falloff(1.0f, 2.0f, 10.0f) == 1.0f, "inside atten_start: full");
+	Check(Contact_Light_Falloff(10.0f, 2.0f, 10.0f) == 0.0f, "at atten_end: none");
+	Check(Contact_Light_Falloff(12.0f, 2.0f, 10.0f) == 0.0f, "past atten_end: none");
+	Check(Contact_Light_Falloff(4.0f, 2.0f, 10.0f) > Contact_Light_Falloff(8.0f, 2.0f, 10.0f), "falls with distance");
+	Check(Contact_Light_Falloff(3.0f, 5.0f, 5.0f) == 1.0f && Contact_Light_Falloff(6.0f, 5.0f, 5.0f) == 0.0f, "start = end: a hard edge, no division by zero");
+	// Spot cone: point lights everywhere, spots only inside their cone with a soft rim.
+	Check(Contact_Light_Spot(-1.0f, -2.0f) == 1.0f, "a point light shines everywhere");
+	Check(Contact_Light_Spot(1.0f, 0.8f) == 1.0f, "on a spot's axis: full");
+	Check(Contact_Light_Spot(0.5f, 0.8f) == 0.0f, "outside the cone: none");
+	const float rim = Contact_Light_Spot(0.8f + 0.5f * CONTACT_SPOT_SOFT * 0.2f, 0.8f);
+	Check(rim > 0.0f && rim < 1.0f, "a soft rim at the cone's edge");
+	// March length: the contact length, but it stops short of the lamp (its fixture is no occluder).
+	Check(Near(Contact_Light_Length(5.0f, CONTACT_LENGTH), CONTACT_LENGTH), "far lamp: the full contact length");
+	Check(Near(Contact_Light_Length(0.75f, CONTACT_LENGTH), 0.75f - CONTACT_LIGHT_CLEARANCE), "near lamp: up to the clearance before it");
+	Check(Contact_Light_Length(0.1f, CONTACT_LENGTH) == 0.0f, "at the lamp: no march");
+	// By day, outdoors, the sun outshines the lamps: their contact shadows give way (none indoors, none at night).
+	Check(Contact_Light_Daylight(1.0f, 1.0f, 1.0f) == 1.0f - CONTACT_LIGHT_DAY_DAMP, "outdoors in full sun: damped");
+	Check(Contact_Light_Daylight(0.0f, 1.0f, 1.0f) == 1.0f, "indoors: full");
+	Check(Contact_Light_Daylight(1.0f, 0.0f, 1.0f) == 1.0f, "sun below the horizon: full");
+	Check(Contact_Light_Daylight(1.0f, 1.0f, 0.05f) == 1.0f, "dark sun colour (night): full");
+	Check(CONTACT_LIGHT_DAY_DAMP < 1.0f, "never fully off outdoors");
+	// Selection: the strongest lights near the camera, at most max_out, brightest and nearest first; dim lights and lights
+	// whose reach ends before the far fade never.
+	{
+		struct TestLight
+		{
+			float position[3];
+			float color[3];
+			float atten_start, atten_end;
+		};
+		const TestLight lights[6] = {
+			{ { 0.0f, 5.0f, 0.0f }, { 1.0f, 1.0f, 1.0f }, 1.0f, 8.0f },					// 0 bright, near
+			{ { 0.0f, 300.0f, 0.0f }, { 1.0f, 1.0f, 1.0f }, 1.0f, 8.0f },				// 1 bright, out of reach
+			{ { 0.0f, 3.0f, 0.0f }, { 0.02f, 0.02f, 0.02f }, 1.0f, 8.0f },				// 2 too dim
+			{ { 0.0f, 20.0f, 0.0f }, { 1.0f, 1.0f, 1.0f }, 1.0f, 8.0f },				// 3 bright, farther
+			{ { 0.0f, 2.0f, 0.0f }, { 1.0f, 1.0f, 1.0f }, 1.0f, 8.0f },					// 4 bright, nearest
+			{ { 0.0f, 10.0f, 0.0f }, { 1.0f, 1.0f, 1.0f }, 1.0f, 8.0f },				// 5 bright, middle
+		};
+		const float eye[3] = { 0.0f, 0.0f, 0.0f };
+		int picked[CONTACT_MAX_LIGHTS] = { -1, -1, -1, -1 };
+		const int n = Contact_Select_Lights(lights, 6, eye, CONTACT_MAX_LIGHTS, picked);
+		Check(n == 4, "four bright lights in reach: four picked");
+		Check(picked[0] == 4 && picked[1] == 0 && picked[2] == 5 && picked[3] == 3, "nearest first");
+		int two[2] = { -1, -1 };
+		Check(Contact_Select_Lights(lights, 6, eye, 2, two) == 2 && two[0] == 4 && two[1] == 0, "the cap keeps the strongest");
+		Check(Contact_Select_Lights(lights, 0, eye, CONTACT_MAX_LIGHTS, picked) == 0, "no lights: none");
+		Check(Contact_Light_Score(1.0f, 8.0f, 2.0f) > Contact_Light_Score(1.0f, 8.0f, 10.0f), "score falls with distance");
+		Check(Contact_Light_Score(1.0f, 16.0f, 10.0f) > Contact_Light_Score(1.0f, 8.0f, 10.0f), "a wider reach scores higher");
+		Check(Contact_Light_Score(1.0f, 8.0f, CONTACT_FADE_END + 8.5f) == 0.0f, "reach ends before the far fade: 0");
+		Check(Contact_Light_Score(0.0f, 8.0f, 2.0f) == 0.0f, "no intensity: 0");
+	}
 
 	if (Failures != 0) {
 		std::cerr << Failures << " failure(s)\n";

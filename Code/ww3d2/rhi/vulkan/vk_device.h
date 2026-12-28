@@ -616,6 +616,7 @@ private:
 	bool ContactActive = false;			// option on, HDR on, no RT sun shadows (Contact_Shadows_Active)
 	float ContactStrength = 0.0f;		// OPENW3D_CONTACT_STRENGTH
 	bool ContactDebug = false;			// OPENW3D_CONTACT_DEBUG=1: shows the factor as grey
+	int ContactLightCap = 0;			// local lights marched toward per frame (CONTACT_MAX_LIGHTS, OPENW3D_CONTACT_LIGHTS)
 	uint32_t ContactFrame = 0;			// noise seed under a temporal upscaler
 	VkDescriptorSetLayout ContactSetLayout = VK_NULL_HANDLE;
 	VkPipelineLayout ContactLayout = VK_NULL_HANDLE;
