@@ -1143,7 +1143,7 @@ private:
 	float GrassTime = -100.0f, GrassTimePrevious = 0.0f;
 	uint64_t GrassTimeFrame = ~0ull;
 	D3DMATRIX GrassProjection = {};
-	uint64_t GrassStateFrame = ~0ull;	// the frame a grass draw set GrassProjection and the fog (else a lit ground draw for scatter)
+	uint64_t GrassStateFrame = ~0ull;	// the frame a grass draw set GrassProjection and the fog (else any ground draw for scatter)
 	D3DVIEWPORT9 GrassViewport = {};
 	DWORD GrassFogColor = 0;
 	float GrassFog[4] = {};

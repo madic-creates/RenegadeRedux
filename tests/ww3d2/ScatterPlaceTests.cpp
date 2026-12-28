@@ -475,6 +475,17 @@ int main()
 		std::cout << "short grass: chunk tops rock " << top[0] << " m, rubble " << top[1] << " m, grass at the foot " << grass_at_foot << " m\n";
 	}
 
+	// The camera state clutter is drawn with (td-d21756): a grass draw sets it; without grass in the frame, the first
+	// recorded ground draw of the frame does, prelit or lit. Prelit-only frames (the M01 intro canyon: desert ground and
+	// rock, no grass) kept the projection of an earlier level (the menu's), so the chunks were drawn at wrong places on
+	// screen and seemed to float, or of none (zero: nothing drawn).
+	{
+		Check(Scatter_Takes_Draw_State(true, false), "draw state: a grass draw sets it");
+		Check(Scatter_Takes_Draw_State(true, true), "draw state: a later grass draw sets it again");
+		Check(Scatter_Takes_Draw_State(false, false), "draw state: a prelit or lit ground draw sets it in a frame without grass yet");
+		Check(!Scatter_Takes_Draw_State(false, true), "draw state: a ground draw leaves it once grass set it in this frame");
+	}
+
 	if (Failures == 0) {
 		std::cout << "scatter place tests passed\n";
 	}

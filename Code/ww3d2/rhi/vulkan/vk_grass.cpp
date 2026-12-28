@@ -496,8 +496,9 @@ void Device::Grass_Record_Draw(UINT first_vertex, UINT num_vertices, UINT min_in
 		}
 	}
 	GrassDraws.push_back(draw);
-	// Scatter draws with the grass's projection and fog: from a lit ground draw when the frame has no grass.
-	if (draw.Type >= 0 || (draw.Lit && GrassStateFrame != FrameNumber)) {
+	// Scatter draws with the grass's projection and fog: from any ground draw when the frame has no grass (prelit too:
+	// else a level without grass in view kept another level's projection; vk_scatter_place.h Scatter_Takes_Draw_State).
+	if (Scatter_Takes_Draw_State(draw.Type >= 0, GrassStateFrame == FrameNumber)) {
 		if (draw.Type >= 0) {
 			GrassStateFrame = FrameNumber;
 		}

@@ -616,4 +616,14 @@ inline int8_t Scatter_Grass_Shorten_Byte(float shorten)
 	return int8_t(std::lround(std::min(std::max(shorten, 0.0f), 1.0f) * 127.0f));
 }
 
+// Does a recorded ground draw set the camera state grass and clutter are drawn with (projection, viewport, fog;
+// Device::Grass_Record_Draw)? A grass draw always does; any other ground draw, prelit or lit, while no grass draw has set
+// it in this frame yet ('grass_set_this_frame'). Only lit ones did before (td-d21756): levels with prelit ground and no
+// grass in view (the M01 intro canyon) drew their clutter with an earlier level's projection (the menu's), at wrong
+// places on screen so the chunks seemed to float over the rock, or with none (nothing drawn).
+constexpr bool Scatter_Takes_Draw_State(bool grass_draw, bool grass_set_this_frame)
+{
+	return grass_draw || !grass_set_this_frame;
+}
+
 } // namespace vkrhi
