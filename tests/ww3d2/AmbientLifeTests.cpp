@@ -90,6 +90,18 @@ int main()
 	Check(Ambient_Flock_Frame_End(AMBIENT_FLOCK_LIFE) >= 4.0f * 20.0f, "many wing beats in a flight");
 	Check(std::fabs(Ambient_Flock_Frame_End(1.0f) - 4.0f * AMBIENT_FLOCK_FLAPS) < 1e-5f, "flaps per second");
 
+	// Pictures go into the incircle of the triangle pointgr.cpp maps a cell onto: UVs (0.5, 0), (0, 0.866), (1, 0.866),
+	// corners at circumradius 2 x size (so the incircle is 2 x size across).
+	{
+		const float au = 0.5f, av = 0.0f, bu = 0.0f, bv = 0.866f, cu = 1.0f, cv = 0.866f;
+		const float side = 1.0f;		// (all three sides are about 1)
+		const float centre_u = (au + bu + cu) / 3.0f, centre_v = (av + bv + cv) / 3.0f;
+		Check(std::fabs(AMBIENT_TRI_CENTRE_U - centre_u) < 1e-3f && std::fabs(AMBIENT_TRI_CENTRE_V - centre_v) < 1e-3f, "incircle centre");
+		Check(std::fabs(AMBIENT_TRI_INRADIUS - side / (2.0f * std::sqrt(3.0f))) < 1e-3f, "inradius");
+		Check(std::fabs(AMBIENT_TRI_CENTRE_V + AMBIENT_TRI_INRADIUS - bv) < 1e-3f, "incircle touches the bottom edge");
+		Check(std::fabs(AMBIENT_TRI_PICTURE_PER_SIZE - 2.0f) < 1e-5f, "picture 2 x size across (circumradius 2, inradius 1)");
+	}
+
 	if (Failures == 0) {
 		std::cout << "ambient life tests passed\n";
 	}

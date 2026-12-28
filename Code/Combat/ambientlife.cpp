@@ -42,6 +42,7 @@
 #include "timemgr.h"
 #include "crandom.h"
 #include "part_emt.h"
+#include "part_buf.h"
 #include "texture.h"
 #include "surfaceclass.h"
 #include "v3_rnd.h"
@@ -74,6 +75,9 @@ namespace {
 
 /*
 ** Pictures, drawn once per level (A8R8G8B8, one level: small enough not to need mips).
+** The emitters draw triangles, as the game's own: pointgr.cpp maps a cell onto a triangle inscribed in it, UVs (0.5, 0),
+** (0, 0.866), (1, 0.866), so each picture is drawn inside that triangle's incircle (Tri_Picture); a picture filling the
+** whole cell came out as straight-edged triangles cut out of it.
 */
 TextureClass * PuffTexture = nullptr;		// soft round puff (dust), white
 TextureClass * SparkTexture = nullptr;		// hot point with a glow, white
@@ -142,6 +146,18 @@ template <class F> TextureClass * Make_Texture( int size, F pixel )
 	return texture;
 }
 
+// Where a pixel lies in its cell's picture: u, v over the whole texture (cells x cells pictures), x, y in -1..1 over the
+// incircle of the triangle the cell is drawn on (x right, y down; beyond 1 outside it), cell = its index.
+void Tri_Picture( float u, float v, int cells, float & x, float & y, int & cell )
+{
+	const float n = float( cells );
+	const int cu = std::min( int( u * n ), cells - 1 ), cv = std::min( int( v * n ), cells - 1 );
+	cell = cv * cells + cu;
+	const float lu = u * n - float( cu ), lv = v * n - float( cv );
+	x = ( lu - AMBIENT_TRI_CENTRE_U ) / AMBIENT_TRI_INRADIUS;
+	y = ( lv - AMBIENT_TRI_CENTRE_V ) / AMBIENT_TRI_INRADIUS;
+}
+
 // Distance from p to the segment a-b, and where along it (0..1).
 float Segment_Distance( float px, float py, float ax, float ay, float bx, float by, float & t )
 {
@@ -156,29 +172,33 @@ void Make_Textures( void )
 	if ( PuffTexture != nullptr ) {
 		return;
 	}
-	PuffTexture = Make_Texture( 64, []( float u, float v, float * c ) {
-		const float x = u * 2.0f - 1.0f, y = v * 2.0f - 1.0f;
+	PuffTexture = Make_Texture( 128, []( float u, float v, float * c ) {
+		float x, y;
+		int cell;
+		Tri_Picture( u, v, 1, x, y, cell );
 		const float r = std::sqrt( x * x + y * y );
 		const float n = 0.6f * Value_Noise( u * 6.0f, v * 6.0f ) + 0.4f * Value_Noise( u * 13.0f + 7.0f, v * 13.0f + 3.0f );
 		const float edge = 1.0f - Smooth( 0.35f + 0.35f * n, 1.0f, r );
 		c[0] = c[1] = c[2] = 0.9f + 0.1f * n;
 		c[3] = edge * ( 0.65f + 0.35f * n );
 	} );
-	SparkTexture = Make_Texture( 32, []( float u, float v, float * c ) {
-		const float x = u * 2.0f - 1.0f, y = v * 2.0f - 1.0f;
+	SparkTexture = Make_Texture( 64, []( float u, float v, float * c ) {
+		float x, y;
+		int cell;
+		Tri_Picture( u, v, 1, x, y, cell );
 		const float r2 = x * x + y * y;
 		const float core = std::exp( -r2 * 22.0f ), glow = std::exp( -r2 * 5.0f ) * 0.35f;
 		c[0] = c[1] = c[2] = std::min( core + glow, 1.0f );
 		c[3] = c[0];
 	} );
 	// Four leaves: green, olive, yellow, brown; lens shaped, each turned differently, a darker midrib.
-	LeafTexture = Make_Texture( 128, []( float u, float v, float * c ) {
+	LeafTexture = Make_Texture( 256, []( float u, float v, float * c ) {
 		static const float colors[4][3] = { { 0.32f, 0.45f, 0.16f }, { 0.45f, 0.44f, 0.18f }, { 0.70f, 0.58f, 0.20f }, { 0.48f, 0.30f, 0.14f } };
 		static const float turns[4] = { 0.5f, -0.4f, 1.1f, -1.0f };
 		static const float widths[4] = { 0.36f, 0.28f, 0.42f, 0.32f };
-		const int cell = ( u >= 0.5f ? 1 : 0 ) + ( v >= 0.5f ? 2 : 0 );
-		const float lx = ( u * 2.0f - float( cell & 1 ) ) * 2.0f - 1.0f;
-		const float ly = ( v * 2.0f - float( cell >> 1 ) ) * 2.0f - 1.0f;
+		float lx, ly;
+		int cell;
+		Tri_Picture( u, v, 2, lx, ly, cell );
 		const float cs = std::cos( turns[cell] ), sn = std::sin( turns[cell] );
 		const float x = lx * cs - ly * sn, y = lx * sn + ly * cs;
 		const float half = widths[cell] * std::max( 1.0f - ( x / 0.8f ) * ( x / 0.8f ), 0.0f );
@@ -191,12 +211,14 @@ void Make_Textures( void )
 		c[3] = inside;
 	} );
 	// A bird seen from below or the side: a small body and two bent wings; the four cells are a wing beat.
-	BirdTexture = Make_Texture( 128, []( float u, float v, float * c ) {
+	BirdTexture = Make_Texture( 256, []( float u, float v, float * c ) {
 		static const float elbow[4] = { 0.30f, 0.06f, -0.16f, 0.06f };
 		static const float tip[4] = { 0.55f, 0.10f, -0.42f, 0.10f };
-		const int cell = ( u >= 0.5f ? 1 : 0 ) + ( v >= 0.5f ? 2 : 0 );
-		const float x = ( u * 2.0f - float( cell & 1 ) ) * 2.0f - 1.0f;
-		const float y = -( ( v * 2.0f - float( cell >> 1 ) ) * 2.0f - 1.0f );	// up
+		float x, y;
+		int cell;
+		Tri_Picture( u, v, 2, x, y, cell );
+		x *= 1.12f;		// (wing tips inside the circle)
+		y *= -1.12f;	// up
 		const float ax = std::fabs( x );
 		float t1 = 0.0f, t2 = 0.0f;
 		const float d1 = Segment_Distance( ax, y, 0.04f, 0.0f, 0.45f, elbow[cell], t1 );
@@ -280,12 +302,10 @@ ParticleEmitterClass * Make_Emitter( const EmitterSetup & s )
 
 	ParticlePropertyStruct<float> size = {};
 	float size_times[1] = { s.Life };
-	// Sizes are the picture's width; a triangle particle of size s shows its cell 3.46 s wide (pointgr.cpp). Triangles,
-	// as the game's own emitters: quads came out as flat squares through the RT particle light.
-	const float TRI_CELL = 3.46f;
-	float size_values[1] = { s.SizeEnd / TRI_CELL };
-	size.Start = s.SizeStart / TRI_CELL;
-	size.Rand = s.SizeRandom / TRI_CELL;
+	// Sizes are the picture's width: a triangle particle of size s has its incircle (the picture) 2 s across.
+	float size_values[1] = { s.SizeEnd / AMBIENT_TRI_PICTURE_PER_SIZE };
+	size.Start = s.SizeStart / AMBIENT_TRI_PICTURE_PER_SIZE;
+	size.Rand = s.SizeRandom / AMBIENT_TRI_PICTURE_PER_SIZE;
 	size.NumKeyFrames = 1;
 	size.KeyTimes = size_times;
 	size.Values = size_values;
@@ -393,6 +413,7 @@ float NextProbe = 0.0f;
 bool Outdoors = false;
 Vector3 GroundPoint( 0, 0, 0 );
 bool GroundValid = false;
+int ProbeSurface = -1;
 
 float LastFlock = 0.0f;
 float FlockDelay = AMBIENT_FLOCK_FIRST_DELAY;
@@ -509,15 +530,61 @@ void Probe( const Vector3 & eye )
 	Vector3 roof;
 	Outdoors = GroundValid && !Cast( eye + Vector3( 0, 0, 0.5f ), eye + Vector3( 0, 0, 70.0f ), roof, above );
 	DriftGround = GroundValid ? Ambient_Drift_Ground( surface ) : AmbientDrift::NONE;
+	ProbeSurface = GroundValid ? surface : -1;
 }
 
-void Update_Drift( const Vector3 & eye )
+// OPENW3D_AMBIENT_LOG=1: once a second what the camera's probe found, into _ambient.log in the game folder.
+void Log_State( const Vector3 & eye )
+{
+	static const bool wanted = getenv( "OPENW3D_AMBIENT_LOG" ) != nullptr;
+	static float next = 0.0f;
+	if ( next > AmbientTime + 1.0f ) {
+		next = AmbientTime;		// (a new level)
+	}
+	if ( !wanted || AmbientTime < next ) {
+		return;
+	}
+	next = AmbientTime + 1.0f;
+	static FILE * file = fopen( "_ambient.log", "w" );
+	if ( file == nullptr ) {
+		return;
+	}
+	const Vector3 wind = Wind_Velocity();
+	fprintf( file, "t %.1f eye %.1f %.1f %.1f ground %d %.1f %.1f %.1f surface %d outdoors %d drift %d wind %.1f %.1f leaves %d dust %d "
+		"flocks %d vehicles %d\n", AmbientTime, eye.X, eye.Y, eye.Z, int( GroundValid ), GroundPoint.X, GroundPoint.Y, GroundPoint.Z,
+		ProbeSurface, int( Outdoors ), int( DriftGround ), wind.X, wind.Y, LeafEmitter != nullptr ? ( LeafEmitter->Peek_Buffer() ? LeafEmitter->Peek_Buffer()->Get_Particle_Count() : -2 ) : -1,
+		DriftDustEmitter != nullptr ? ( DriftDustEmitter->Peek_Buffer() ? DriftDustEmitter->Peek_Buffer()->Get_Particle_Count() : -2 ) : -1, int( Flocks.List.size() ), int( Dusts.size() ) );
+	// The first time: where leaves would blow (grass, foliage ground), on a 10 m grid around the camera.
+	static bool scanned = false;
+	if ( !scanned ) {
+		scanned = true;
+		for ( float y = -200.0f; y <= 200.0f; y += 10.0f ) {
+			for ( float x = -200.0f; x <= 200.0f; x += 10.0f ) {
+				Vector3 point;
+				int surface = -1;
+				const Vector3 top( eye.X + x, eye.Y + y, eye.Z + 150.0f );
+				if ( Cast( top, top - Vector3( 0, 0, 400.0f ), point, surface ) && Ambient_Drift_Ground( surface ) == AmbientDrift::LEAVES ) {
+					fprintf( file, "leaves ground %.0f %.0f %.1f surface %d\n", point.X, point.Y, point.Z, surface );
+				}
+			}
+		}
+	}
+	fflush( file );
+}
+
+void Update_Drift( CameraClass * camera, const Vector3 & eye )
 {
 	const Vector3 wind = Wind_Velocity();
 	const float wind_speed = wind.Length();
-	// Born upwind of the camera, so they cross the view.
+	// Born ahead of the camera and upwind of it, so they cross the view.
 	Vector3 centre = GroundValid ? GroundPoint : eye - Vector3( 0, 0, 1.7f );
 	centre.Z += 0.6f;		// (above the ground: see Vehicle_Moved)
+	Vector3 ahead = -camera->Get_Transform().Get_Z_Vector();
+	ahead.Z = 0.0f;
+	if ( ahead.Length2() > 1e-4f ) {
+		ahead.Normalize();
+		centre += ahead * ( AMBIENT_DRIFT_AHEAD * AMBIENT_DRIFT_RADIUS );
+	}
 	if ( wind_speed > 0.01f ) {
 		centre -= wind * ( 0.35f * AMBIENT_DRIFT_RADIUS / wind_speed );
 	}
@@ -527,7 +594,7 @@ void Update_Drift( const Vector3 & eye )
 	const float leaf_rate = Ambient_Drift_Rate( DriftGround == AmbientDrift::LEAVES ? AmbientDrift::LEAVES : AmbientDrift::NONE, Outdoors, wind_speed );
 	if ( leaf_rate > 0.0f && LeafEmitter == nullptr ) {
 		EmitterSetup s;
-		s.Rate = 23.0f;
+		s.Rate = 36.0f;
 		s.BufferSize = AMBIENT_LEAF_MAX_PARTICLES;
 		s.Life = AMBIENT_LEAF_LIFE;
 		s.BaseVelocity = wind * 0.85f + Vector3( 0, 0, 0.9f );
@@ -537,9 +604,9 @@ void Update_Drift( const Vector3 & eye )
 		s.ColorRandom.Set( 0.08f, 0.08f, 0.05f );
 		s.OpacityPeak = 1.0f;
 		s.OpacityRise = 0.08f;
-		s.SizeStart = 0.2f;
-		s.SizeEnd = 0.2f;
-		s.SizeRandom = 0.06f;
+		s.SizeStart = 0.45f;
+		s.SizeEnd = 0.45f;
+		s.SizeRandom = 0.1f;
 		s.Spin = 1.4f;
 		s.FrameRandom = 4.0f;
 		s.FrameMode = W3D_EMITTER_FRAME_MODE_2x2;
@@ -562,6 +629,11 @@ void Update_Drift( const Vector3 & eye )
 
 	const AmbientDrift dust_kind = DriftGround == AmbientDrift::DUST || DriftGround == AmbientDrift::SNOW ? DriftGround : AmbientDrift::NONE;
 	const float dust_rate = Ambient_Drift_Rate( dust_kind, Outdoors, wind_speed );
+	if ( dust_rate > 0.0f && DriftDustEmitter != nullptr && dust_kind != DriftDustKind ) {
+		// Another ground (dust, snow): a new emitter in its colour (Reset_Colors on a running emitter gave a pink haze).
+		Remove_From_Scene( DriftDustEmitter );
+		REF_PTR_RELEASE( DriftDustEmitter );
+	}
 	if ( dust_rate > 0.0f && DriftDustEmitter == nullptr ) {
 		EmitterSetup s;
 		s.Rate = 8.0f;
@@ -572,28 +644,23 @@ void Update_Drift( const Vector3 & eye )
 		s.VelocityRandom = new Vector3SolidBoxRandomizer( Vector3( 0.6f, 0.6f, 0.15f ) );
 		s.BaseVelocity.Z = 0.35f;
 		s.Acceleration.Set( 0.0f, 0.0f, 0.08f );
-		s.OpacityPeak = 0.3f;
+		s.OpacityPeak = 0.45f;
 		s.OpacityRise = 0.3f;
 		s.SizeStart = 2.0f;
 		s.SizeEnd = 4.5f;
 		s.SizeRandom = 0.6f;
 		s.Spin = 0.05f;
 		s.Texture = PuffTexture;
+		Dust_Color( dust_kind == AmbientDrift::SNOW ? AmbientDust::SNOW : AmbientDust::SAND, s.Color );
+		s.ColorEnd = s.Color;
 		DriftDustEmitter = Make_Emitter( s );
+		DriftDustKind = dust_kind;
 		Add_To_Scene( DriftDustEmitter, tm );
 	}
 	if ( DriftDustEmitter != nullptr ) {
 		DriftDustEmitter->Set_Transform( tm );
 		DriftDustEmitter->Set_Base_Velocity( wind + Vector3( 0, 0, 0.35f ) );
 		if ( dust_rate > 0.0f ) {
-			if ( dust_kind != DriftDustKind ) {
-				Vector3 color;
-				Dust_Color( dust_kind == AmbientDrift::SNOW ? AmbientDust::SNOW : AmbientDust::SAND, color );
-				ParticlePropertyStruct<Vector3> colors = {};
-				colors.Start = color;
-				DriftDustEmitter->Reset_Colors( colors );
-				DriftDustKind = dust_kind;
-			}
 			DriftDustEmitter->Set_Emission_Rate( dust_rate );
 			if ( DriftDustEmitter->Is_Stopped() ) {
 				DriftDustEmitter->Start();
@@ -614,18 +681,18 @@ void Send_Flock( CameraClass * camera, const Vector3 & eye, bool in_view )
 	float side = FreeRandom.Get_Float( -45.0f, 45.0f );
 	Vector3 view_dir( 1, 0, 0 );
 	if ( in_view && camera != nullptr ) {
-		// (capture runs) across the view at 60 m, from left to right
+		// (capture runs) across the view at 25 m, from left to right
 		view_dir = -camera->Get_Transform().Get_Z_Vector();
 		view_dir.Z = 0.0f;
 		view_dir.Normalize();
 		angle = std::atan2( -view_dir.X, view_dir.Y );
-		side = 60.0f;
+		side = 25.0f;
 	}
 	const Vector3 dir( std::cos( angle ), std::sin( angle ), 0.0f );
 	const Vector3 across( -dir.Y, dir.X, 0.0f );
 	const float approach = in_view ? 25.0f : 0.5f * AMBIENT_FLOCK_SPEED * AMBIENT_FLOCK_LIFE;
 	Vector3 start = eye - dir * approach + ( in_view ? view_dir * side : across * side );
-	start.Z = in_view ? eye.Z + 12.0f : std::max( ground + height, eye.Z + 12.0f );
+	start.Z = in_view ? eye.Z + 8.0f : std::max( ground + height, eye.Z + 12.0f );
 
 	EmitterSetup s;
 	s.Rate = 50.0f;
@@ -638,9 +705,9 @@ void Send_Flock( CameraClass * camera, const Vector3 & eye, bool in_view )
 	s.VelocityRandom = new Vector3SolidBoxRandomizer( Vector3( 0.5f, 0.5f, 0.25f ) );
 	s.OpacityPeak = 1.0f;
 	s.OpacityRise = 0.04f;
-	s.SizeStart = 1.2f;
-	s.SizeEnd = 1.2f;
-	s.SizeRandom = 0.25f;
+	s.SizeStart = 1.6f;
+	s.SizeEnd = 1.6f;
+	s.SizeRandom = 0.3f;
 	s.FrameEnd = Ambient_Flock_Frame_End( AMBIENT_FLOCK_LIFE );
 	s.FrameRandom = 4.0f;
 	s.FrameMode = W3D_EMITTER_FRAME_MODE_2x2;
@@ -698,7 +765,8 @@ void AmbientLife::Update( CameraClass * camera )
 
 	const Vector3 eye = camera->Get_Position();
 	Probe( eye );
-	Update_Drift( eye );
+	Update_Drift( camera, eye );
+	Log_State( eye );
 
 	// (OPENW3D_AMBIENT_FLOCK_DELAY: when the first flock comes; captures set it and get it across the view)
 	const bool in_view = getenv( "OPENW3D_AMBIENT_FLOCK_DELAY" ) != nullptr;

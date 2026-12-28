@@ -99,6 +99,13 @@ inline float Ambient_Dust_Amount(AmbientDust dust)
 	}
 }
 
+// Triangle sprites (pointgr.cpp): a cell is mapped onto the triangle (0.5, 0), (0, 0.866), (1, 0.866) of it, the corners
+// at circumradius 2 x size. A picture drawn into that triangle's incircle (centre, radius in cell units) shows 2 x size across.
+constexpr float AMBIENT_TRI_CENTRE_U = 0.5f;
+constexpr float AMBIENT_TRI_CENTRE_V = 0.5773f;
+constexpr float AMBIENT_TRI_INRADIUS = 0.2887f;
+constexpr float AMBIENT_TRI_PICTURE_PER_SIZE = 2.0f;
+
 constexpr float AMBIENT_DUST_MIN_SPEED = 2.0f;		// m/s: below it a vehicle kicks up nothing
 constexpr float AMBIENT_DUST_FULL_SPEED = 14.0f;	// m/s: from here on the most
 constexpr float AMBIENT_DUST_MAX_RATE = 26.0f;		// puffs per second of one vehicle at most
@@ -161,7 +168,8 @@ inline AmbientDrift Ambient_Drift_Ground(int surface)
 }
 
 constexpr float AMBIENT_DRIFT_RADIUS = 14.0f;		// m: half size of the box around the camera they are born in
-constexpr int AMBIENT_LEAF_MAX_PARTICLES = 120;
+constexpr float AMBIENT_DRIFT_AHEAD = 0.5f;			// the box's centre lies this share of the radius ahead of the camera
+constexpr int AMBIENT_LEAF_MAX_PARTICLES = 180;
 constexpr int AMBIENT_DRIFT_DUST_MAX_PARTICLES = 40;
 constexpr float AMBIENT_LEAF_LIFE = 5.0f;			// s
 constexpr float AMBIENT_DRIFT_DUST_LIFE = 5.0f;	// s
@@ -174,7 +182,7 @@ inline float Ambient_Drift_Rate(AmbientDrift drift, bool outdoors, float wind)
 	}
 	const float gust = std::min(std::max((wind - 2.0f) / 8.0f, 0.0f), 1.0f);
 	switch (drift) {
-		case AmbientDrift::LEAVES: return 14.0f + 9.0f * gust;
+		case AmbientDrift::LEAVES: return 22.0f + 14.0f * gust;
 		case AmbientDrift::DUST:   return 4.0f + 4.0f * gust;
 		case AmbientDrift::SNOW:   return 4.0f + 3.0f * gust;
 		default:                   return 0.0f;
