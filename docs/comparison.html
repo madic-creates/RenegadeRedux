@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Renegade Redux: before and after</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; background: #111; color: #ddd; font: 16px/1.5 system-ui, sans-serif; }
+  main { max-width: 1720px; margin: 0 auto; padding: 24px 16px 64px; }
+  h1 { font-size: 28px; margin: 0 0 8px; }
+  h2 { font-size: 20px; margin: 48px 0 4px; }
+  p { margin: 4px 0 12px; color: #aaa; max-width: 70ch; }
+  .cmp { position: relative; overflow: hidden; user-select: none; touch-action: pan-y; cursor: ew-resize; background: #000; border-radius: 4px; }
+  .cmp img { display: block; width: 100%; height: auto; pointer-events: none; }
+  .cmp .after { position: absolute; inset: 0; clip-path: inset(0 0 0 50%); }
+  .cmp .bar { position: absolute; top: 0; bottom: 0; left: 50%; width: 2px; margin-left: -1px; background: #fff; box-shadow: 0 0 4px #000; }
+  .cmp .bar::after { content: "\2039 \203A"; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); padding: 4px 10px; border-radius: 16px; background: #fff; color: #111; font-weight: 700; }
+  .cmp .tag { position: absolute; top: 10px; padding: 2px 8px; background: rgba(0,0,0,.7); color: #fff; font-weight: 600; border-radius: 3px; }
+  .cmp .tag.l { left: 10px; } .cmp .tag.r { right: 10px; }
+  .cmp:focus-visible { outline: 2px solid #6af; outline-offset: 2px; }
+</style>
+</head>
+<body>
+<main>
+<h1>Renegade Redux: before and after</h1>
+<p>The same camera views, rendered by the previous build (left of the slider) and by the current one (right). Same settings and resolution; only the executable differs. Drag the slider, or focus an image and use the arrow keys.</p>
+<p>Before: the build installed on 2026-12-24. After: <code>main</code> at <code>afb550e9</code> (2026-12-28), with the HD textures and smoothed meshes (level 1) of that version's generator.</p>
+<div id="list"></div>
+</main>
+<script>
+const shots = [
+  ["Night base lighting (C&C_Field)", "Street lamps light the ground around them and glow in the night air; screens and lamps bloom without washing out the scene.", "field_gdi_ref_sun"],
+  ["", "The Obelisk's lights, the airstrip's red glow and the lamps stand out against the night sky.", "field_obelisk"],
+  ["Explosions", "Explosion cores stay bright without clipping, debris flies out of the blast and the fireball lights its surroundings.", "effects_explosion"],
+  ["Waterfall", "Lit water with more depth and contrast.", "fall_side"],
+  ["Snow and ice cave (C&C_Glacier)", "Light through the cave opening scatters in the air.", "snow_overhang_light"],
+  ["", "Finer surface detail on buildings, haze in the distance.", "snow_nod_ref"],
+  ["Sunset island (C&C_Islands)", "Soft, layered sunset clouds with darker undersides; buildings throw long sunset shadows across the grass.", "islands_nod_ref"],
+  ["", "", "islands_shadow_wall"],
+  ["", "Sand with fine grain, lit water with reflections of the sky.", "rain_shore_water"],
+  ["Interiors", "Light from lamps, screens and doorways falls into the rooms; corners and wall bases darken.", "int_ref_mct"],
+  ["", "", "int_barracks_door_in"],
+  ["", "", "int_wf_mct"],
+];
+const list = document.getElementById("list");
+for (const [title, text, name] of shots) {
+  if (title) { const h = document.createElement("h2"); h.textContent = title; list.append(h); }
+  if (text) { const p = document.createElement("p"); p.textContent = text; list.append(p); }
+  const box = document.createElement("div");
+  box.className = "cmp"; box.tabIndex = 0;
+  box.setAttribute("role", "slider"); box.setAttribute("aria-label", name + ": before and after");
+  box.innerHTML = `<img src="images/comparison/${name}_before.jpg" alt="before" loading="lazy">` +
+    `<img class="after" src="images/comparison/${name}_after.jpg" alt="after" loading="lazy">` +
+    `<div class="bar"></div><span class="tag l">Before</span><span class="tag r">After</span>`;
+  list.append(box);
+  const after = box.querySelector(".after"), bar = box.querySelector(".bar");
+  let pos = 50, drag = false;
+  const set = p => { pos = Math.max(0, Math.min(100, p)); after.style.clipPath = `inset(0 0 0 ${pos}%)`; bar.style.left = pos + "%"; box.setAttribute("aria-valuenow", Math.round(pos)); };
+  const fromEvent = e => { const r = box.getBoundingClientRect(); set((e.clientX - r.left) / r.width * 100); };
+  box.addEventListener("pointerdown", e => { drag = true; box.setPointerCapture(e.pointerId); fromEvent(e); });
+  box.addEventListener("pointermove", e => { if (drag) fromEvent(e); });
+  box.addEventListener("pointerup", () => { drag = false; });
+  box.addEventListener("keydown", e => {
+    if (e.key === "ArrowLeft") { set(pos - 5); e.preventDefault(); }
+    if (e.key === "ArrowRight") { set(pos + 5); e.preventDefault(); }
+  });
+  set(50);
+}
+</script>
+</body>
+</html>

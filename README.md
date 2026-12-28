@@ -85,6 +85,8 @@ NVIDIA DLSS and AMD FSR are optional. They are not part of this repository or th
 
 Every upgrade can be switched off under Options > Configuration > Enhancements.
 
+Before and after screenshots: [docs/COMPARISON.md](docs/COMPARISON.md)
+
 ## If the game runs too slowly
 
 All of this is under Options > Configuration > Enhancements. Most changes there need a restart of the game; the options with a * say so.
