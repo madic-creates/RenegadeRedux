@@ -65,6 +65,7 @@
 #include "wwprofile.h"
 #include "visrasterizer.h"
 #include <cstdio>
+#include "dazzle_halo.h"
 #include <limits.h>
 #include <wwprofile.h>
 
@@ -1058,7 +1059,8 @@ void DazzleRenderObjClass::Render_Dazzle(CameraClass* camera)
 		lens_max_verts=4*lensflare->lic.flare_count;
 	}
 
-	DynamicVBAccessClass vb_access(BUFFER_TYPE_DYNAMIC_DX8,dynamic_fvf_type,static_cast<unsigned int>(vertex_count*2+lens_max_verts));
+	// The dazzle's quad, the halo's fan (dazzle_halo.h), then the lens flare's quads.
+	DynamicVBAccessClass vb_access(BUFFER_TYPE_DYNAMIC_DX8,dynamic_fvf_type,static_cast<unsigned int>(vertex_count+DAZZLE_HALO_VERTEX_COUNT+lens_max_verts));
 	{
 		DynamicVBAccessClass::WriteLockClass lock(&vb_access);
 		VertexFormatXYZNDUV2* verts=lock.Get_Formatted_Vertex_Array();
@@ -1119,7 +1121,7 @@ void DazzleRenderObjClass::Render_Dazzle(CameraClass* camera)
 
 		if (current_halo_intensity) {
 			VertexFormatXYZNDUV2* vertex=verts+dazzle_vertex_count;
-			halo_vertex_count+=4;
+			halo_vertex_count=DAZZLE_HALO_VERTEX_COUNT;
 
 			Vector3 col(
 				halo_color[0]*params->ic.halo_color[0],
@@ -1130,34 +1132,17 @@ void DazzleRenderObjClass::Render_Dazzle(CameraClass* camera)
 			if (col[1]>1.0f) col[1]=1.0f;
 			if (col[2]>1.0f) col[2]=1.0f;
 
-			unsigned color=DX8Wrapper::Convert_Color(col,1.0f);
-
-			dl=current_vloc+(halo_dxt-halo_dyt)*halo_size;
-			reinterpret_cast<Vector3&>(vertex->x)=dl;
-			vertex->u1=0.0f;
-			vertex->v1=0.0f;
-			vertex->diffuse=color;
-			vertex++;
-
-			dl=current_vloc+(halo_dxt+halo_dyt)*halo_size;
-			reinterpret_cast<Vector3&>(vertex->x)=dl;
-			vertex->u1=1.0f;
-			vertex->v1=0.0f;
-			vertex->diffuse=color;
-			vertex++;
-
-			dl=current_vloc-(halo_dxt-halo_dyt)*halo_size;
-			reinterpret_cast<Vector3&>(vertex->x)=dl;
-			vertex->u1=1.0f;
-			vertex->v1=1.0f;
-			vertex->diffuse=color;
-			vertex++;
-
-			dl=current_vloc-(halo_dxt+halo_dyt)*halo_size;
-			reinterpret_cast<Vector3&>(vertex->x)=dl;
-			vertex->u1=0.0f;
-			vertex->v1=1.0f;
-			vertex->diffuse=color;
+			// OpenW3D: a round fan instead of one quad, its colour fading out towards the rim, so the halo pictures'
+			// faint outer ring does not show as a disc with an edge around the light (dazzle_halo.h).
+			for (int i=0;i<DAZZLE_HALO_VERTEX_COUNT;++i) {
+				const DazzleHaloPoint point=Dazzle_Halo_Point(i);
+				dl=current_vloc+(halo_dxt*point.A+halo_dyt*point.B)*halo_size;
+				reinterpret_cast<Vector3&>(vertex->x)=dl;
+				vertex->u1=point.U;
+				vertex->v1=point.V;
+				vertex->diffuse=DX8Wrapper::Convert_Color(col*point.Weight,1.0f);
+				vertex++;
+			}
 		}
 
 		if (lensflare && current_dazzle_intensity>0.0f) {
@@ -1175,29 +1160,32 @@ void DazzleRenderObjClass::Render_Dazzle(CameraClass* camera)
 	}
 
 	int dazzle_poly_count=dazzle_vertex_count>>1;
-	int halo_poly_count=halo_vertex_count>>1;
+	int halo_poly_count=halo_vertex_count ? DAZZLE_HALO_TRIANGLE_COUNT : 0;
 	int lensflare_poly_count=lensflare_vertex_count>>1;
-	int poly_count=halo_poly_count>dazzle_poly_count ? halo_poly_count : dazzle_poly_count;
-	if (lensflare_poly_count>poly_count) poly_count=lensflare_poly_count;
-	if (!poly_count) {
+	// The quads' indices (dazzle and lens flare), then the halo fan's.
+	int poly_count=lensflare_poly_count>dazzle_poly_count ? lensflare_poly_count : dazzle_poly_count;
+	if (!poly_count && !halo_poly_count) {
 		return;
 	}
 
 	DX8Wrapper::Set_Vertex_Buffer(vb_access);
 
-	DynamicIBAccessClass ib_access(BUFFER_TYPE_DYNAMIC_DX8,static_cast<unsigned int>(poly_count*3));
+	DynamicIBAccessClass ib_access(BUFFER_TYPE_DYNAMIC_DX8,static_cast<unsigned int>((poly_count+halo_poly_count)*3));
 	{
 		DynamicIBAccessClass::WriteLockClass lock(&ib_access);
 		unsigned int* inds=lock.Get_Index_Array();
 
 		// Proceed two polygons at a time
 		for (int a=0;a<poly_count/2;a++) {
-			*inds++=short(4*a);
-			*inds++=short(4*a+1);
-			*inds++=short(4*a+2);
-			*inds++=short(4*a);
-			*inds++=short(4*a+2);
-			*inds++=short(4*a+3);
+			*inds++=4*a;
+			*inds++=4*a+1;
+			*inds++=4*a+2;
+			*inds++=4*a;
+			*inds++=4*a+2;
+			*inds++=4*a+3;
+		}
+		if (halo_poly_count) {
+			Dazzle_Halo_Indices(inds,0);
 		}
 	}
 
@@ -1211,7 +1199,7 @@ void DazzleRenderObjClass::Render_Dazzle(CameraClass* camera)
 		DX8Wrapper::Set_Texture(0,types[type]->Get_Halo_Texture());
 		SphereClass sphere(Get_Position(),0.1f);
 
-		DX8Wrapper::Draw_Triangles(0,static_cast<unsigned int>(halo_poly_count),0,static_cast<unsigned int>(vertex_count));
+		DX8Wrapper::Draw_Triangles(static_cast<unsigned int>(poly_count*3),static_cast<unsigned int>(halo_poly_count),0,static_cast<unsigned int>(halo_vertex_count));
 	}
 
 	if (dazzle_poly_count) {

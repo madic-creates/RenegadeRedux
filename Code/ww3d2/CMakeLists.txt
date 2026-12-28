@@ -124,6 +124,7 @@ set(WW3D2_SRC
     coltype.h
     composite.h
     dazzle.h
+    dazzle_halo.h
     ddsfile.h
     hdtexture.h
     hdmesh.h

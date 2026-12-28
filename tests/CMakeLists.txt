@@ -133,6 +133,10 @@ w3d_add_test(ww3d2_clouds_tests
     SOURCES ww3d2/CloudsTests.cpp)
 target_include_directories(ww3d2_clouds_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan")
 
+w3d_add_test(ww3d2_dazzle_halo_tests
+    SOURCES ww3d2/DazzleHaloTests.cpp)
+target_include_directories(ww3d2_dazzle_halo_tests PRIVATE "${code_dir}/ww3d2")
+
 w3d_add_test(ww3d2_haze_tests
     SOURCES ww3d2/HazeTests.cpp)
 target_include_directories(ww3d2_haze_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan")
