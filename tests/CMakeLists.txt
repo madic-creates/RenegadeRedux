@@ -59,6 +59,11 @@ w3d_add_test(wwlib_random_seed_tests
     LIBRARIES wwlib wwdebug wwcommon)
 target_include_directories(wwlib_random_seed_tests PRIVATE "${code_dir}/wwlib")
 
+w3d_add_test(wwlib_vector_preallocated_tests
+    SOURCES wwlib/VectorPreallocatedTests.cpp
+    LIBRARIES wwlib wwdebug wwcommon)
+target_include_directories(wwlib_vector_preallocated_tests PRIVATE "${code_dir}/wwlib")
+
 # Header-only part of the Vulkan renderer, portable.
 w3d_add_test(ww3d2_light_ray_mode_tests
     SOURCES ww3d2/LightRayModeTests.cpp)

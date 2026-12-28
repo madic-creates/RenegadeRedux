@@ -646,10 +646,12 @@ Render2DSentenceClass::Draw_Sentence (uint32 color)
 				//
 				//	Add it to our list
 				//
-				RendererDataStruct render_info;
+				//	(Uninitialized_Add: Add cannot grow the list out of its preallocated buffer, so a sentence
+				//	with more than 16 surfaces lost the renderer, its text, and the texture it holds)
+				//
+				RendererDataStruct &render_info = *Renderers.Uninitialized_Add ();
 				render_info.Renderer	= curr_renderer;
 				render_info.Surface	= curr_surface;
-				Renderers.Add (render_info);
 
 				//
 				//	Now, add this renderer to the surface pending list
@@ -657,7 +659,7 @@ Render2DSentenceClass::Draw_Sentence (uint32 color)
 				for (int surface_index = 0; surface_index < PendingSurfaces.Count (); surface_index ++) {
 					PendingSurfaceStruct &surface_info = PendingSurfaces[surface_index];
 					if (surface_info.Surface == curr_surface) {
-						surface_info.Renderers.Add (curr_renderer);
+						*surface_info.Renderers.Uninitialized_Add () = curr_renderer;
 					}
 				}
 			}

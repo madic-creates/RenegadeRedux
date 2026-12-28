@@ -230,6 +230,9 @@ SphereRenderObjClass::SphereRenderObjClass(const SphereRenderObjClass & src)
 SphereRenderObjClass::~SphereRenderObjClass()
 {
 	REF_PTR_RELEASE(SphereMaterial);
+	// Each blast sphere (pu0605.tga) held its texture forever, and the texture holds the render device (leaked
+	// device at exit). The ring releases its own texture the same way.
+	REF_PTR_RELEASE(SphereTexture);
 } // destructor
 
 /***********************************************************************************************
