@@ -55,7 +55,7 @@ DETAIL_TO_MATERIAL = {
     "tiberium_field": {"dirt"},
     "rock": {"rock"},
     "grass": {"grass"},
-    "wall": {"concrete", "polished", "roof"},     # walls, plaster, floors and shingle: the concrete tile
+    "wall": {"concrete", "polished", "roof", "floor"},     # walls, plaster, floors and shingle: the concrete tile
     "polished": {"polished", "wood"},              # polished floors (tiles, marble, the polished wood floor): the faint tile
 }
 # Words both tables know but class differently, on purpose.
@@ -125,6 +125,17 @@ class NameRuleTests(unittest.TestCase):
             ("shp_deck1", "metal"), ("shp_hull", "metal"), ("19_barel_fuel1", "metal"), ("dsp_metdrums", "metal"),
         ]:
             self.assertEqual(self.cat(stem), cat, stem)
+
+    def test_floors_by_name(self):
+        # tiles, marble and the named polished floors stay polished; other floors are floors (rough by their grain),
+        # diamond plate floors metal, the floor-named flare an effect
+        for stem in ("cht_tile", "com_tile01", "l05_bthtle01", "cht_terraflr", "l11_redflr", "l10_alienflr", "shp_sink"):
+            self.assertEqual(self.cat(stem), "polished", stem)
+        for stem in ("l02_wareflr", "lv8_flr", "lv8_xflr", "atr_floor", "cht_lfloor1", "gd_flor", "shp_engflr"):
+            self.assertEqual(self.cat(stem), "floor", stem)
+        for stem in ("hpad_floor1", "17_ramp_floor", "cht_cplateflr"):
+            self.assertEqual(self.cat(stem), "metal", stem)
+        self.assertEqual(self.cat("flrb0003"), "effect")
 
     def test_rubber_tyre_treads_are_not_metal(self):
         # buggy, APC and car tyre treads carry 'trd' like tank treads, but they are rubber
@@ -204,19 +215,67 @@ class AnalyseTests(unittest.TestCase):
         self.assertLessEqual(stats["roughness"], 0.35)
         self.assertLess(stats["metalness"], 0.01)
 
+    def atlas(self, coat, parts, size=256):
+        """A vehicle atlas: coat colours in vertical bands (the paint, most of the picture), plus small square parts
+        [(rgb, x, y)] of 40 x 40 texels each (guns, pipes, hatches)."""
+        a = np.zeros((size, size, 4), np.uint8)
+        band = size // len(coat)
+        for i, rgb in enumerate(coat):
+            a[:, i * band:(i + 1) * band if i < len(coat) - 1 else size] = \
+                np.asarray(self.picture(rgb, size, seed=10 + i))[:, i * band:(i + 1) * band if i < len(coat) - 1 else size]
+        for j, (rgb, x, y) in enumerate(parts):
+            a[y:y + 40, x:x + 40] = np.asarray(self.picture(rgb, size, seed=20 + j))[y:y + 40, x:x + 40]
+        return Image.fromarray(a, "RGBA")
+
     def test_painted_metal_only_where_unpainted(self):
-        size = 128
-        tan = np.asarray(self.picture((170, 145, 85), size)).copy()
-        grey = np.asarray(self.picture((120, 122, 125), size, seed=2))
-        tan[:, size // 2:] = grey[:, size // 2:]
-        out, stats = self.hm.analyse(Image.fromarray(tan, "RGBA"), "v_gdi_medtnk")
+        # tan paint has no metal; the small grey parts of other greys do
+        parts = [((120, 122, 125), 30, 30), ((95, 96, 99), 150, 60), ((140, 141, 144), 60, 170)]
+        out, stats = self.hm.analyse(self.atlas([(170, 145, 85)], parts), "v_gdi_medtnk")
         self.assertEqual(stats["category"], "painted")
         metal = out[..., 1]
-        inner = slice(16, size - 16)
-        paint = metal[inner, 16:size // 2 - 16].mean()
-        bare = metal[inner, size // 2 + 16:size - 16].mean()
-        self.assertLess(paint, 0.05)
-        self.assertGreater(bare, 0.4)
+        self.assertLess(metal[100:140, 100:140].mean(), 0.05)
+        for _, x, y in parts:
+            self.assertGreater(metal[y + 8:y + 32, x + 8:x + 32].mean(), 0.4, (x, y))
+
+    def test_grey_paint_of_a_vehicle_is_no_metal(self):
+        # Nod's grey: the colours that cover most of a vehicle's atlas are its paint (here a two-tone grey camouflage),
+        # however grey; only the small parts of other greys are bare metal
+        parts = [((150, 151, 154), 30, 30), ((55, 56, 58), 150, 150)]
+        out, stats = self.hm.analyse(self.atlas([(95, 96, 98), (120, 121, 124)], parts), "v_nod_cargo_pln")
+        metal = out[..., 1]
+        self.assertLess(metal[90:130, 20:110].mean(), 0.05)
+        self.assertLess(metal[90:130, 150:236].mean(), 0.05)
+        for _, x, y in parts:
+            self.assertGreater(metal[y + 8:y + 32, x + 8:x + 32].mean(), 0.3, (x, y))
+        # and the paint is matte, not glossy
+        self.assertGreater(out[..., 0][90:130, 20:110].mean(), 0.5)
+
+    def test_weapons_keep_their_gunmetal_however_much_of_it(self):
+        out, stats = self.hm.analyse(self.atlas([(95, 96, 98)], []), "f_gm_rifl")
+        self.assertGreater(stats["metalness"], 0.4)
+
+    def test_paint_on_metal_has_no_metal(self):
+        # a red door and a yellow ladder: paint on metal is not metal (formerly a quarter of the metal stayed)
+        for rgb, stem in (((170, 30, 25), "sec_door01"), ((200, 170, 30), "ladder")):
+            self.assertLess(self.hm.analyse(self.picture(rgb, amp=3), stem)[1]["metalness"], 0.02, stem)
+        # bare grey metal keeps it, also with the blue tint of steel
+        for rgb in ((130, 132, 135), (125, 135, 148)):
+            self.assertGreater(self.hm.analyse(self.picture(rgb, amp=3), "cht_steel_1")[1]["metalness"], 0.5, rgb)
+
+    def test_white_is_not_metal(self):
+        # a white sheet with black lines (grid) is white paint or a light, not chrome
+        out, stats = self.hm.analyse(self.picture((252, 252, 252), amp=1), "grid")
+        self.assertEqual(stats["category"], "metal")
+        self.assertLess(stats["metalness"], 0.05)
+
+    def test_decks_and_hulls_are_worn_rough_metal(self):
+        for stem in ("shp_deck5", "shp_hull", "walkway", "hpad_floor1", "17_ramp_floor"):
+            cat, (lo, hi), base, mode = self.hm.classify_name(stem)
+            self.assertEqual(cat, "metal", stem)
+            self.assertGreaterEqual(lo, 0.5, stem)
+            out, stats = self.hm.analyse(self.picture((130, 132, 135), amp=2), stem)
+            self.assertGreater(stats["roughness"], 0.6, stem)
+            self.assertLess(stats["metalness"], 0.5, stem)      # no metal mirror in the ray traced reflections
 
     def test_painted_dark_rubber_has_no_metal(self):
         # a tyre in a vehicle atlas: near-black, unsaturated rubber next to the paint is not bare metal
@@ -234,10 +293,17 @@ class AnalyseTests(unittest.TestCase):
 
     def test_rubber_region_of_an_atlas_is_matte_and_not_metal(self):
         # the humvee's tyre tread block (top left of its atlas) is mid-grey like bare metal: a listed region makes it rubber
+        # (on tan paint: grey parts over the tread block, around the wheel and elsewhere)
         size = 256
-        grey = self.picture((120, 122, 125), size, seed=4)
-        out, _ = self.hm.analyse(grey, "v_gdi_humvee")
         (_, x0, y0, x1, y1), (_, cx, cy, r0, r1) = self.hm.RUBBER_REGIONS["v_gdi_humvee"]
+        a = np.asarray(self.picture((170, 145, 85), size)).copy()
+        grey = np.asarray(self.picture((120, 122, 125), size, seed=4))
+        w = int((r1 + 0.008) * size)
+        for ys, xs in ((slice(0, int(y1 * size) + 2), slice(0, int(x1 * size) + 2)),
+                       (slice(int(cy * size) - w, int(cy * size) + w), slice(max(0, int(cx * size) - w), int(cx * size) + w)),
+                       (slice(170, 210), slice(170, 210))):
+            a[ys, xs] = grey[ys, xs]
+        out, _ = self.hm.analyse(Image.fromarray(a, "RGBA"), "v_gdi_humvee")
         tread = (slice(int(y0 * size) + 2, int(y1 * size) - 2), slice(int(x0 * size) + 2, int(x1 * size) - 2))
         self.assertLess(out[..., 1][tread].mean(), 0.02)
         self.assertGreater(out[..., 0][tread].mean(), 0.85)
@@ -246,7 +312,7 @@ class AnalyseTests(unittest.TestCase):
         self.assertLess(shoulder[1], 0.02)
         self.assertGreater(shoulder[0], 0.85)
         self.assertGreater(out[int(cy * size), int(cx * size), 1], 0.3)
-        self.assertGreater(out[..., 1][size // 2:, size // 2:].mean(), 0.4)      # grey outside it stays bare metal
+        self.assertGreater(out[..., 1][178:202, 178:202].mean(), 0.4)      # grey outside it stays bare metal
         self.assertEqual(self.hm.RUBBER_REGIONS["vdx_gdi_humvee"], self.hm.RUBBER_REGIONS["v_gdi_humvee"])
 
     def test_dark_gunmetal_on_weapons_stays_metal(self):

@@ -74,7 +74,7 @@ RULES = [
                    'commanche', 'copter', 'a-10', 'hcraft', 'harv', 'hrvstr', 'buggy', 'mammth', 'medtnk', 'medt_',
                    'gboat', 'trnspt', 'transport', 'trike', '<sam', 'cargo', 'container', 'turret', '<tur_', 'scorp',
                    'tailgun', 'a10bmb'),
-     (0.35, 0.62), 0.9, 'painted'),
+     (0.45, 0.75), 0.9, 'painted'),
     ('grass',     ('bush', 'tree', 'leaf', 'leav', 'foliage', 'plant', 'palm', 'fern', 'moss', 'pine', 'juniper',
                    'cactus', 'shrub', 'ivy', 'foxtail'), (0.85, 0.98), 0.0, None),
     ('snow',      ('snow', 'snw', 'snowmts'), (0.55, 0.88), 0.0, None),
@@ -99,13 +99,16 @@ RULES = [
                    'ladder', 'barel', 'barrel', 'drum', 'gun', 'cannon', 'cann', 'missile', 'missle', 'rocket', 'shell',
                    'bulet', 'bolt', 'chain', 'razorw', 'cable', 'door', 'lathe', 'oven', 'stove', 'fridge', 'micro',
                    'brushed', 'blade'), (0.30, 0.65), 0.85, 'metal'),
-    ('polished',  ('tile', 'tle', 'flr', 'flor', 'floor', 'marble', 'marbl', 'polish', 'ceramic', 'porcelain', 'sink',
-                   'toilet'), (0.35, 0.65), 0.0, None),
+    ('polished',  ('tile', 'tle', 'marble', 'marbl', 'polish', 'ceramic', 'porcelain', 'sink', 'toilet', 'terraflr', 'redflr',
+                   'alienflr'), (0.35, 0.65), 0.0, None),
+    # other floors: worn concrete, linoleum, plates and tiles alike; where they fall in the range goes by their grain
+    ('floor',     ('flr', 'flor', 'floor'), (0.40, 0.88), 0.0, None),
     ('plastic',   ('plastic', 'console', 'panel', 'computer', 'comp_', 'cntrl', '^p_'), (0.45, 0.80), 0.0, None),
 ]
 UNKNOWN = ('unknown', (0.80, 0.97), 0.0)
 # painted stems that are weapons (first person and third person models), not vehicles
 WEAPON_PREFIXES = ('w_', 'f_gm_', 'f_cm_')
+WEAPON_ROUGHNESS = (0.35, 0.62)
 # Rubber parts of vehicle atlases the pixels cannot tell from bare metal (lower case stem -> regions in texture
 # coordinates 0..1, top left origin: ('box', x0, y0, x1, y1) or ('ring', cx, cy, r_in, r_out), radii in units of the width
 # and height). The humvee's tyre tread block is mid-grey with black grooves; its tyre's shoulder is painted light grey.
@@ -114,8 +117,10 @@ RUBBER_REGIONS = {
     'v_gdi_humvee': _HUMVEE_TYRE,
     'vdx_gdi_humvee': _HUMVEE_TYRE,     # the damaged humvee, same layout
 }
-# grate / grill metal is perforated: keep it rougher
+# grate / grill metal is perforated: keep it rougher; floors, decks, walkways, ramps, ladders and ship hulls are walked on,
+# weathered or painted steel: rougher still, and only half metal (no mirror in the ray traced reflections)
 ROUGH_METAL_WORDS = ('grate', 'grill', 'mesh', 'diamond', 'tread', 'trd')
+FLOOR_METAL_WORDS = ('flr', 'flor', 'floor', 'deck', 'hull', 'walkway', 'ramp', 'hpad', 'stair', 'ladder')
 # Single textures the words get wrong (lower case stem -> category; the category's range, metal and mode apply).
 OVERRIDES = {
     'shp_beam': 'metal',            # a steel beam, not a beam effect
@@ -146,6 +151,9 @@ OVERRIDES = {
     'v_nod_bgy_trd': 'plastic',     # buggy, APC and car tyre treads: rubber, not tank tread metal
     'v_nod_apc_trd': 'plastic',
     'v_auto_trd': 'plastic',
+    'hpad_floor1': 'metal',         # diamond plate floors
+    '17_ramp_floor': 'metal',
+    'flrb0003': 'effect',           # a red flare
 }
 
 CATEGORY_NAMES = sorted({r[0] for r in RULES} | {UNKNOWN[0]})
@@ -172,8 +180,13 @@ def word_matches(stem, word):
 
 def _result(rule, stem):
     cat, words, rng, metal, mode = rule
+    if mode == 'metal' and any(w in stem for w in FLOOR_METAL_WORDS):
+        return cat, (0.60, 0.85), 0.5, mode
     if mode == 'metal' and any(w in stem for w in ROUGH_METAL_WORDS):
         return cat, (0.50, 0.80), 0.7, mode
+    if mode == 'painted' and stem.startswith(WEAPON_PREFIXES):
+        # weapons: oiled gunmetal and polished stocks, seen close up; vehicles have matte paint
+        return cat, WEAPON_ROUGHNESS, metal, mode
     return cat, rng, metal, mode
 
 
@@ -253,6 +266,26 @@ def skin_mask(rgb):
     return (tone * _ramp(near, 0.45, 0.70)).astype(np.float32)
 
 
+PAINT_LEVELS = 12            # colour quantisation of paint_coat (per channel)
+
+
+def paint_coat(rgb, mask, r):
+    """Weight 0..1 per texel of belonging to the paint of a vehicle atlas: the colours that cover much of the picture.
+    The colours (blurred a little, so grime and noise stay with their coat) are counted in a 3D histogram of PAINT_LEVELS
+    per channel; a texel's share is that of its bin and the bins next to it, over the opaque texels. A coat colour has
+    10 % of the picture or more (the paint of a GDI tank, each grey of a Nod camouflage); bare parts (guns, pipes, hatches,
+    rims) are small and of several greys, well below."""
+    n = PAINT_LEVELS
+    sm = np.stack([blur(rgb[..., c], r) for c in range(3)], -1)
+    q = np.clip((sm * n).astype(np.int32), 0, n - 1)
+    idx = (q[..., 0] * n + q[..., 1]) * n + q[..., 2]
+    hist = np.bincount(idx[mask].ravel(), minlength=n ** 3).astype(np.float32).reshape(n, n, n)
+    p = np.pad(hist, 1)
+    near = sum(p[i:i + n, j:j + n, k:k + n] for i in range(3) for j in range(3) for k in range(3))
+    share = near.ravel()[idx] / max(1, int(mask.sum()))
+    return _ramp(share, 0.12, 0.24).astype(np.float32)
+
+
 def analyse(im, stem):
     w, h = im.size
     scale = min(1.0, ANALYSIS_SIZE / max(w, h))
@@ -281,8 +314,11 @@ def analyse(im, stem):
     # very dark texels read as grime/shadowed cavities: a bit rougher
     rough = np.clip(rough + 0.08 * np.clip(0.15 - lum, 0, 0.15) / 0.15, 0.02, 1.0)
 
-    # metal-looking pixels: unsaturated, mid-bright, smooth
-    look = (np.clip(1.0 - sat / 0.35, 0, 1) * np.clip((lum - 0.15) / 0.35, 0, 1) * np.clip((smooth - 0.3) / 0.5, 0, 1))
+    # metal-looking pixels: neutral grey (steel's faint blue tint still counts; a clear tint is paint), mid-bright, not
+    # white (white is paint, plastic or a light: the metals' albedo in these pictures is a mid grey) and smooth
+    neutral = _ramp(sat, 0.24, 0.12)
+    not_white = _ramp(lum, 0.92, 0.80)
+    look = neutral * not_white * np.clip((lum - 0.15) / 0.35, 0, 1) * np.clip((smooth - 0.3) / 0.5, 0, 1)
     if mode == 'painted':
         # vehicles and weapons: paint (any clear colour, camouflage) has no metal; bare grey parts (guns, pipes,
         # hatches, often dark) do, and are a bit smoother than the paint
@@ -291,16 +327,20 @@ def analyse(im, stem):
         # is its f0, never that dark); the brightness is taken over a small neighbourhood so light speckles in a tyre
         # stay out too. Weapons have no tyres and their gunmetal is dark: they keep the low threshold.
         # Rubber is also matte: those texels go to rubber roughness instead of the glossy paint range.
-        grey = np.clip(1.0 - (sat - 0.10) / 0.12, 0, 1)
+        grey = np.clip(1.0 - (sat - 0.10) / 0.12, 0, 1) * not_white
         rubber = np.zeros_like(lum)
+        coat = np.zeros_like(lum)
         if stem.lower().startswith(WEAPON_PREFIXES):
             bright = np.clip((lum - 0.04) / 0.12, 0, 1)
         else:
+            # the colours that cover much of a vehicle's atlas are its paint, also when they are grey (Nod's grey and its
+            # grey camouflage); bare metal is in the small parts (guns, pipes, hatches) of other greys
+            coat = paint_coat(rgb, alpha > 0.5, r1)
             near = blur(lum, r1)
             bright = np.clip((near - 0.12) / 0.12, 0, 1)
             # (dark pixels have noisy saturation: rubber goes by the absolute chroma instead)
             rubber = np.clip(1.0 - (mx - mn - 0.04) / 0.06, 0, 1) * np.clip((0.18 - near) / 0.08, 0, 1)
-        bare = grey * bright * np.clip((smooth + 0.15) / 0.45, 0, 1) * (1.0 - rubber)
+        bare = grey * bright * np.clip((smooth + 0.15) / 0.45, 0, 1) * (1.0 - rubber) * (1.0 - coat)
         region = rubber_region_mask(stem, lum.shape)
         bare = np.where(region, 0.0, bare)
         rubber = np.where(region, 1.0, rubber)
@@ -312,8 +352,9 @@ def analyse(im, stem):
         shiny = np.clip((lum - 0.08) / 0.25, 0, 1) * np.clip((smooth - 0.15) / 0.45, 0, 1)
         metal = metal_base * (0.4 + 0.6 * shiny)
     elif metal_base > 0:
-        # metal category: keep the base on metal-looking texels, paint / rust lose most of it
-        metal = metal_base * (0.25 + 0.75 * look)
+        # metal category: keep the base on metal-looking texels; grey texels that are not (dark, busy) keep a quarter of
+        # it, paint (a clear colour) and white lose it
+        metal = metal_base * (0.25 * neutral * not_white + 0.75 * look)
         # rust tint (orange-brown, saturated) is not metallic
         rust = (rgb[..., 0] > rgb[..., 1] * 1.15) & (rgb[..., 1] > rgb[..., 2] * 1.1) & (sat > 0.3)
         metal = np.where(rust, metal * 0.2, metal)

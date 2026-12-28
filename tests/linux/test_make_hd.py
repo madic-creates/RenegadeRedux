@@ -220,9 +220,10 @@ class CompressionChoice(unittest.TestCase):
         # character meshes; version 12 added the skin channel to the maps: they are made again, the textures stay
         # version 13 added only the bevelled buildings to the meshes
         # version 14 added only the HUD pictures (Data/HD/hud, make_hud): textures and maps of version 13 stay current
-        self.assertEqual(self.m.VERSION, 14)
+        # version 15 changed only the material maps (paint, tints and floors): they are made again, the textures stay
+        self.assertEqual(self.m.VERSION, 15)
         self.assertEqual(self.m.TEXTURES_SAME_FROM, 9)
-        self.assertEqual(self.m.MATERIALS_SAME_FROM, 12)
+        self.assertEqual(self.m.MATERIALS_SAME_FROM, 15)
         self.assertEqual(self.m.REPAIR_FROM, 9)
 
 

@@ -50,6 +50,10 @@ Version 13 added only the bevelled buildings (game option Smooth buildings) to -
 Version 14 adds only the HUD pictures (hd_recipe.json hud, Data/HD/hud/<stem>.dds, make_hud: realesrgan-x4plus-anime, BC7
 with alpha; game option HD HUD): textures and material maps of version 13 are current, so a --game run or a --repair of a
 version 13 set makes just the HUD pictures (seconds, needs the upscaler) and the new stamp.
+Version 15 changed only the material maps (hd_materials.py: on vehicle atlases the colours that cover much of the picture
+are paint, also grey, so only small bare parts are metal, and the paint is matte; paint, a clear tint and white on metal
+are no metal; floors, decks, walkways and hulls rough, other floors than tiles and marble by their grain): version 9
+textures stay current, the maps are made again (MATERIALS_SAME_FROM).
 
 Prints "PROGRESS <done> <total> <stage>" lines (also written to --progress <file>, last line only).
 Exit code 0: done. 2: no usable Vulkan GPU for the upscaler: the monitor repair is written, no HD
@@ -73,7 +77,7 @@ with open(os.path.join(HERE, 'hd_version.txt')) as _f:
     _v = _f.read().split()
 VERSION, REPAIR_FROM = int(_v[0]), int(_v[2])       # textures of REPAIR_FROM .. VERSION - 1 need only a repair
 TEXTURES_SAME_FROM = 9          # textures of this version and later are the same as VERSION's (9: BC7 for painted textures)
-MATERIALS_SAME_FROM = 12        # material maps of this version and later are the same as VERSION's (12: the skin channel)
+MATERIALS_SAME_FROM = 15        # material maps of this version and later are the same as VERSION's (15: paint and floors)
 
 SCALE = 4
 MAX_OUT = 2048
