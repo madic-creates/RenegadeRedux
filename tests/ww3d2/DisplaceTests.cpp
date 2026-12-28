@@ -160,6 +160,22 @@ int main()
 		Check(!Displace_Layer(true, true), "rock blended over another base: drawn flat like its base");
 	}
 
+	// Close to the camera (td-635f25): a low rock wall right under the M01 intro camera, lifted by its full 70 cm toward
+	// it, rose over the tank and the soldiers behind it. A place moves at most a share of its distance from the camera, so
+	// the bulge covers at most a fixed angle of the view: full height from a few metres on, less the closer it is.
+	{
+		const DisplaceSettings d = Displace_From_Options(true, DISPLACE_HEIGHT_DEFAULT_CM);
+		Check(Near(Displace_View_Reach(10.0f), DISPLACE_NEAR_SHARE * 10.0f), "a share of the distance");
+		Check(Displace_View_Reach(5.0f) >= d.HeightMetres, "from 5 m on: the full default height");
+		Check(Displace_View_Reach(1.5f) < 0.5f * d.HeightMetres, "1.5 m from the camera: under half of it");
+		Check(Displace_View_Reach(0.0f) == 0.0f && Displace_View_Reach(-1.0f) == 0.0f, "at the camera: does not move");
+		Check(Displace_View_Reach(1.0f) < Displace_View_Reach(2.0f), "closer: less");
+		// The angle the bulge covers (reach over distance) is bounded wherever the limit acts.
+		for (float at = 0.25f; at < 5.0f; at += 0.25f) {
+			Check(std::min(d.HeightMetres, Displace_View_Reach(at)) / at <= DISPLACE_NEAR_SHARE + 1e-6f, "bounded angle");
+		}
+	}
+
 	if (Failures == 0) {
 		std::cout << "DisplaceTests: all passed\n";
 	}

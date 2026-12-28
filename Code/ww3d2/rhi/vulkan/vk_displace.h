@@ -114,6 +114,19 @@ inline float Displace_Place_Reach(float mean_edge_metres, float coherence)
 	return std::min(DISPLACE_REACH_SHARE * radius, DISPLACE_REACH_MAX_METRES);
 }
 
+// How far a place may move out by its distance from the camera, in metres (td-635f25). Displacement moves rock toward
+// whoever looks at it, so close to the camera the same 70 cm cover a large part of the view: in the M01 intro the camera
+// passes right over a low rock wall, which rose over the tank and the soldiers behind it and stretched its face into
+// streaks (user report, 2026-12-28). A place moves at most a share of its distance, so the bulge covers at most a fixed
+// angle (about 8.5 degrees): the full default height from 4.7 m on, a third of it 1.5 m away. ffp_disp.tese gets the share
+// per draw (fall[2].y, vk_draw.cpp) and mirrors this.
+constexpr float DISPLACE_NEAR_SHARE = 0.15f;
+
+inline float Displace_View_Reach(float distance_metres, float share = DISPLACE_NEAR_SHARE)
+{
+	return std::max(distance_metres, 0.0f) * share;
+}
+
 // Which sums a rock draw feeds (vk_rocks.cpp Rock_Normals; td-098764). A rock picture blended by alpha over another base
 // (sand under rock in the M01 intro canyon) lies on triangles that are not displaced: fed into the open edges and the reach,
 // it closed the real rock's edge to the sand and was itself lifted up to 70 cm off its base, a translucent, swirled layer

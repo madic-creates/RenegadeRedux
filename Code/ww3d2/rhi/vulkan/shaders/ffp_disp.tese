@@ -8,11 +8,13 @@
 // (vk_rocks.cpp welds the normals by place over all rock meshes), so no cracks open. Only outward: where rock meets meshes
 // that are not displaced it pushes into them; at open edges (one rock triangle, w = 0 from vk_rocks.cpp) it does not move at
 // all, so rock stays on the water, ground or mesh it meets; nowhere further than the rock's roundness there allows
-// (Displace_Place_Reach). Fades out with distance as Displace_Fade and on walkable rock as Displace_Slope_Share.
+// (Displace_Place_Reach), nor by more than a share of its distance from the camera (Displace_View_Reach). Fades out with
+// distance as Displace_Fade and on walkable rock as Displace_Slope_Share.
 
 #include "ffp_common.glsl"
 
-// The height (RockDisplacementHeight, metres) comes per draw in fall[2].x (vk_draw.cpp), so changing it makes no pipeline.
+// The height (RockDisplacementHeight, metres) comes per draw in fall[2].x (vk_draw.cpp), so changing it makes no pipeline;
+// fall[2].y: the share of the distance a place may move at most (vk_displace.h DISPLACE_NEAR_SHARE).
 layout(constant_id = 0) const float FAR_METRES = 40.0;
 layout(constant_id = 1) const float PIXELS_PER_SEGMENT = 6.0;
 
@@ -111,11 +113,13 @@ void main()
 	// w came as how far a place may move out (metres, vk_rocks.cpp): 0 on an open edge (vk_displace.h DisplaceEdges), where
 	// rock meets what is not displaced, so the edge stays on it and no gap opens; elsewhere a share of how round the rock is
 	// there (Displace_Place_Reach), so small hard-edged boulders and concave corners neither stretch into flaps nor fold.
-	float reach = min(rock_normal.w, fall[2].x);
-	rock_normal.w = 0.0;		// (rock.glsl: how far this place moved out, so the rock is mapped where it was)
 	vec3 position = LERP(in_view_position);
-
 	float distance = length(position);
+	// Close to the camera a share of the distance at most (vk_displace.h Displace_View_Reach, the share in fall[2].y), so
+	// a low wall right under the camera does not rise over what stands behind it.
+	float reach = min(min(rock_normal.w, fall[2].x), distance * fall[2].y);
+	rock_normal.w = 0.0;		// (rock.glsl: how far this place moved out, so the rock is mapped where it was)
+
 	// (vk_displace.h Displace_Fade)
 	float fade = 1.0 - smoothstep(FAR_METRES * 0.55, FAR_METRES * 0.9, distance);
 	if (fade > 0.0 && dot(rock_normal.xyz, rock_normal.xyz) > 1e-6) {
