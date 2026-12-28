@@ -381,6 +381,7 @@ void Device::Read_Option_Flags(void)
 	}
 	SmoothSilhouettes = SmoothSilhouettes && TessellationOn;		// PN triangles need tessellation shaders (vk_tessellation.h)
 	Displace.On = Enhancement_Wanted(RhiEnhancement::ROCK_DISPLACEMENT) && DispControlShader != VK_NULL_HANDLE;
+	TerrainOn = Enhancement_Wanted(RhiEnhancement::TERRAIN_MAPPING) && Terrain_Shader() != VK_NULL_HANDLE;
 	Read_Filmic_Flag();
 	Read_Surface_Flags();
 	// The RT part only once Create_Rt_Resources made its pipelines (never without ray queries: RtEnabled stays off).

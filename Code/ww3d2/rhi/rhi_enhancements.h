@@ -27,6 +27,9 @@ enum class RhiEnhancement {
 	// HUD counters (ammunition, health, armour, score) drawn from a TrueType font rasterized at screen resolution instead
 	// of the small bitmap fonts scaled up (font3d_sharp.h, Render2DTextClass); nothing for the device.
 	SHARP_HUD_TEXT,
+	// Ground pictures laid on from the sides on steep slopes (triplanar) and layer edges that follow the pictures
+	// (vk_terrain.h, terrain.glsl); no other option needed.
+	TERRAIN_MAPPING,
 	COUNT
 };
 
@@ -66,6 +69,7 @@ inline constexpr RhiEnhancementInfo RhiEnhancementTable[] = {
 	{ RhiEnhancement::SMOOTH_VEHICLES,     "SmoothVehicles",    "--smooth-vehicles",    "OPENW3D_SMOOTH_VEHICLES", true,  false, false },
 	{ RhiEnhancement::ROCK_DISPLACEMENT,   "RockDisplacement",  "--rock-displacement",  "OPENW3D_ROCK_DISPLACEMENT", true, false, false },
 	{ RhiEnhancement::SHARP_HUD_TEXT,      "SharpHudText",      "--sharp-hud-text",     "OPENW3D_SHARP_HUD_TEXT",  true,  false, false },
+	{ RhiEnhancement::TERRAIN_MAPPING,     "TerrainMapping",    "--terrain-mapping",    "OPENW3D_TERRAIN_MAPPING", true,  false, false },
 };
 
 static_assert(sizeof(RhiEnhancementTable) / sizeof(RhiEnhancementTable[0]) == size_t(RhiEnhancement::COUNT),

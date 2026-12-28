@@ -327,11 +327,12 @@ VkImageView Device::Rock_Map_View(void) const
 	return Rocks != nullptr && !Rocks->Failed && !Rocks->Making.valid() ? Rocks->Map.View : VK_NULL_HANDLE;
 }
 
-// VK_NULL_HANDLE while the rock relief is off (bump maps or ground detail off): a manifest entry recorded in a session
-// with it on then is skipped by the prebuild instead of dereferencing Rocks.
+// VK_NULL_HANDLE while the rock relief is off (bump maps or ground detail off) and there is no terrain mapping's copy of
+// the module (vk_terrain.cpp, the same code): a manifest entry recorded in a session with it on then is skipped by the
+// prebuild instead of dereferencing Rocks.
 VkShaderModule Device::Rock_Shader(void) const
 {
-	return Rocks != nullptr ? Rocks->Shader : VK_NULL_HANDLE;
+	return Rocks != nullptr && Rocks->Shader != VK_NULL_HANDLE ? Rocks->Shader : Terrain_Shader();
 }
 
 // Uploads the relief, made by a thread since the start. Outside rendering.

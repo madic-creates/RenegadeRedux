@@ -74,7 +74,8 @@ bool Rock_Kind(const std::string &name, RockKind &kind);
 void Grass_Triangle(const uint8_t *vertices, const uint8_t *indices, bool wide, uint32_t stride, uint32_t count, uint32_t min_index,
 	const D3DMATRIX &w, uint32_t triangle, float out[9], const uint8_t *vertex_of[3]);
 bool Grass_Covered(const float *t, const float *point);
-struct RockDrawData { float Params[2][4] = {}; };		// rock.glsl fall[0], fall[1]
+struct RockDrawData { float Params[2][4] = {}; };
+struct TerrainState;		// rock.glsl fall[0], fall[1]
 
 // Moves a new image from UNDEFINED to GENERAL (once).
 void Init_Layout(VkCommandBuffer cmd, GpuImage &image);
@@ -184,6 +185,7 @@ public:
 	float Detail = 0.0f;	// fine detail up close (ffp.frag): > 0 soil and rock, the picture itself repeated finer;
 							// < 0 concrete, brick, metal: plain grain (joints and panel lines must not repeat)
 	RockKind Rock;			// natural rock: gets a relief (vk_rocks.cpp)
+	bool Terrain = false;	// ground (sand, dirt, grass, snow): laid on from the sides on steep slopes (vk_terrain.cpp)
 	float BumpScale = 1.0f;	// surface detail from the picture: photographs of rock and soil hold their own shading
 	bool Glow = false;		// name says it glows (lamp, screen, neon...): a light source when drawn unlit
 
@@ -1500,6 +1502,17 @@ private:
 	const float *Rock_Normals(size_t vertex_begin, UINT num_vertices, UINT min_index, size_t index_begin, unsigned index_size, UINT index_count);
 	bool Rock_Place(const float world[3], DisplacePlace &place) const;
 	VkImageView Rock_Map_View(void) const;		// the relief once uploaded, else VK_NULL_HANDLE (no upload: inside a pass)
+	// Terrain mapping (vk_terrain.cpp, terrain.glsl; RhiEnhancement::TERRAIN_MAPPING): ground draws use the rock shader
+	// (ffp.frag compiled with ROCK) in its terrain mode, with smooth normals of their own.
+	TerrainState *Terrain = nullptr;
+	bool TerrainOn = false;			// the option (Read_Option_Flags)
+	void Create_Terrain_Resources(void);
+	void Destroy_Terrain_Resources(void);
+	VkShaderModule Terrain_Shader(void) const;
+	float Terrain_Scale(size_t vertex_begin, UINT num_vertices, UINT min_index, size_t index_begin, unsigned index_size, UINT index_count, bool layer);
+	bool Terrain_Draw(D3DPRIMITIVETYPE type, size_t vertex_begin, UINT num_vertices, UINT min_index, size_t index_begin, unsigned index_size,
+		UINT index_count, RockDrawData &data);
+	const float *Terrain_Normals(size_t vertex_begin, UINT num_vertices, UINT min_index, size_t index_begin, unsigned index_size, UINT index_count);
 	GpuImage Reactive;				// render res, RGBA8, mask in r (upscaler reactive mask; R8 is not taken by Streamline)
 	int Reactive_Mode(void) const;	// 0 none, 1 alpha blend, 2 additive (see ffp.frag)
 	bool World_Masks_Attached(void) const;

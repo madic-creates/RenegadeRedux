@@ -191,6 +191,11 @@ w3d_add_test(ww3d2_rock_layer_tests
     SOURCES ww3d2/RockLayerTests.cpp)
 target_include_directories(ww3d2_rock_layer_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan")
 
+# Terrain mapping: ground pictures, their size on flat ground, steep sides and layer edges (vk_terrain.h; header only, portable).
+w3d_add_test(ww3d2_terrain_tests
+    SOURCES ww3d2/TerrainTests.cpp)
+target_include_directories(ww3d2_terrain_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan")
+
 # Procedural scatter placement (geometry probe, header only, portable).
 w3d_add_test(ww3d2_scatter_place_tests
     SOURCES ww3d2/ScatterPlaceTests.cpp)

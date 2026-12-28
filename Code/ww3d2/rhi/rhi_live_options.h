@@ -96,6 +96,9 @@ constexpr uint32_t Live_Enhancement_Rebuild(RhiEnhancement which)
 		case RhiEnhancement::ROCK_DISPLACEMENT:  return REBUILD_FLAGS;
 		// 2D text: Render2DTextClass picks the sharp atlas or the original font image per draw (font3d_sharp.h).
 		case RhiEnhancement::SHARP_HUD_TEXT:     return 0;
+		// Terrain draws use the rock shader's pipelines (keyed by FFP_ROCK, made on first use; its module exists from the
+		// device's creation on, vk_terrain.cpp); the draws read the flag again.
+		case RhiEnhancement::TERRAIN_MAPPING:    return REBUILD_FLAGS;
 		default:                                 return 0;
 	}
 }

@@ -6,7 +6,8 @@
 // fall[0]: x -1 rock, -2 soil lying on rock; y 1 = rt_relight.comp lights the relief (its normal goes out with the motion),
 // z how bedded (0..1), w depth (m). fall[1]: x snow on it, y 1 = soil lies on it by the vertices' alpha, z 1 = this is a
 // layer over ground of another kind, w > 0: the geometry is displaced by the relief up to that distance (RockDisplacement,
-// ffp_disp.tese, vk_displace.h): the parallax gives way to it there. fall[2].x: the displacement height (m) on such draws.
+// ffp_disp.tese, vk_displace.h): the parallax gives way to it there. fall[2].x: the displacement height (m) on such draws;
+// z: terrain mapping's scale (texture units per metre, 0 off; terrain.glsl Terrain_Sides).
 
 float rock_parallax = 1.0;		// share of the parallax march (Rock_Surface)
 const float PARALLAX_GIVE_WAY = 0.0;	// share of the march displaced geometry takes over (tried 1 and 0.5: worse, see Rock_Surface)
@@ -276,6 +277,18 @@ Rock Rock_Surface(vec2 uv)
 	}
 	float smear = log2(stretch) * 2.2 - 0.6 - max(10.0 - top, 0.0);		// (where it is hardly stretched it stays as it is)
 	vec3 picture = smear > lod_uv ? textureLod(tex0, uv, max(smear, 0.0)).rgb : textureGrad(tex0, uv, ux, uy).rgb;
+	// Terrain mapping (terrain.glsl, fall[2].z its scale): where the level's mapping is stretched on a steep face, the picture
+	// laid on from the sides at its natural size instead; its painted relief went with the stretched mapping.
+	if (fall[2].z > 0.0 && !cover) {
+		float steep = Terrain_Steep(smoothed.z, stretch);
+		if (steep > 0.001) {
+			vec2 side_uv;
+			vec3 side = Terrain_Sides(world, wx, wy, smoothed, fall[2].z, top, side_uv).rgb;
+			steep = Terrain_Edge(steep, Terrain_Height(side, side_uv, top) - Terrain_Height(picture, uv, top));
+			picture = mix(picture, side, steep);
+			painted *= 1.0 - steep;
+		}
+	}
 	vec3 mean = textureLod(tex0, uv, max(top - 4.0, 0.0)).rgb;
 
 	// Snow and plants are no rock: hardly any cracks in them.

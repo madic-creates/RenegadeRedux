@@ -88,7 +88,7 @@ int main()
 				CHECK(envs.insert(info.env).second);
 			}
 		}
-		CHECK(with_env == 25);
+		CHECK(with_env == 26);
 	}
 
 	// New rows of the visual upgrade, appended in this order.
@@ -98,7 +98,8 @@ int main()
 	CHECK(int(RhiEnhancement::SMOOTH_VEHICLES) == int(RhiEnhancement::GROUND_CLUTTER) + 1);
 	CHECK(int(RhiEnhancement::ROCK_DISPLACEMENT) == int(RhiEnhancement::SMOOTH_VEHICLES) + 1);
 	CHECK(int(RhiEnhancement::SHARP_HUD_TEXT) == int(RhiEnhancement::ROCK_DISPLACEMENT) + 1);
-	CHECK(int(RhiEnhancement::SHARP_HUD_TEXT) + 1 == int(RhiEnhancement::COUNT));
+	CHECK(int(RhiEnhancement::TERRAIN_MAPPING) == int(RhiEnhancement::SHARP_HUD_TEXT) + 1);
+	CHECK(int(RhiEnhancement::TERRAIN_MAPPING) + 1 == int(RhiEnhancement::COUNT));
 	Check_Row(RhiEnhancement::FILMIC, "Filmic", "--filmic", true);
 	Check_Row(RhiEnhancement::CLOUDS, "Clouds", "--clouds", true);
 	Check_Row(RhiEnhancement::AERIAL_HAZE, "AerialHaze", "--aerial-haze", true);
@@ -129,6 +130,12 @@ int main()
 		std::strcmp(Rhi_Enhancement_Info(RhiEnhancement::SHARP_HUD_TEXT).env, "OPENW3D_SHARP_HUD_TEXT") == 0);
 	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::SHARP_HUD_TEXT).needs_ray_query);
 	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::SHARP_HUD_TEXT).restart);
+	// Terrain mapping (vk_terrain.h): ground pictures laid on from the sides on steep slopes, layer edges by the pictures.
+	Check_Row(RhiEnhancement::TERRAIN_MAPPING, "TerrainMapping", "--terrain-mapping", true);
+	CHECK(Rhi_Enhancement_Info(RhiEnhancement::TERRAIN_MAPPING).env != nullptr &&
+		std::strcmp(Rhi_Enhancement_Info(RhiEnhancement::TERRAIN_MAPPING).env, "OPENW3D_TERRAIN_MAPPING") == 0);
+	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::TERRAIN_MAPPING).needs_ray_query);
+	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::TERRAIN_MAPPING).restart);
 
 	// Flag lookup.
 	CHECK(Rhi_Enhancement_By_Flag("--ssao") != nullptr && Rhi_Enhancement_By_Flag("--ssao")->which == RhiEnhancement::SCREEN_SPACE_AO);

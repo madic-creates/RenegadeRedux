@@ -112,6 +112,9 @@ int main()
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::ROCK_DISPLACEMENT), false) == REBUILD_FLAGS);
 	// Sharp HUD text: the 2D text picks its atlas per draw, nothing for the device to make again.
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::SHARP_HUD_TEXT), true) == 0);
+	// Terrain mapping: the draws read the flag again and use the rock shader's pipelines (made on first use); nothing else.
+	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::TERRAIN_MAPPING), true) == REBUILD_FLAGS);
+	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::TERRAIN_MAPPING), false) == REBUILD_FLAGS);
 	{
 		RhiOptionState high = a;
 		high.rock_displacement_height = 100;

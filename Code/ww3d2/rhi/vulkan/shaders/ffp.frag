@@ -764,7 +764,8 @@ vec3 Tiberium_Ground(vec3 color)
 }
 
 #ifdef ROCK
-layout(location = 7) in vec4 in_rock_normal;		// smooth (vk_rocks.cpp)
+layout(location = 7) in vec4 in_rock_normal;		// smooth (vk_rocks.cpp, vk_terrain.cpp)
+#include "terrain.glsl"
 #include "rock.glsl"
 #endif
 #include "sky_clouds.glsl"
@@ -838,7 +839,16 @@ void main()
 	vec3 soil = cracked ? Cracked_Soil(soil_glow, soil_field) : vec3(0.0);
 
 #ifdef ROCK
-	Rock rock = Rock_Surface(Projected(in_tex0, tex_gen[0].z));
+	// fall[0].x -3: terrain mapping (terrain.glsl), else rock (rock.glsl). (Uniform per draw: the derivatives are valid.)
+	bool terrain_mode = fall[0].x < -2.5;
+	Rock rock;
+	TerrainLook terrain;
+	if (terrain_mode) {
+		terrain = Terrain_Surface(Projected(in_tex0, tex_gen[0].z));
+		bump = mix(bump, 1.0, terrain.steep);		// (the generated normal map follows the stretched mapping)
+	} else {
+		rock = Rock_Surface(Projected(in_tex0, tex_gen[0].z));
+	}
 #endif
 
 	for (int stage = 0; stage < 2; ++stage) {
@@ -867,6 +877,9 @@ void main()
 #ifdef ROCK
 			if (stage == 0 && fall[0].x > -1.5) {
 				g_texture.rgb = rock.color;
+			}
+			if (stage == 0 && terrain_mode) {
+				g_texture = mix(g_texture, vec4(terrain.side.rgb * detail_factor, terrain.side.a), terrain.steep);
 			}
 #endif
 		} else {
@@ -901,7 +914,17 @@ void main()
 	// pictures (particle_params.w, vk_draw.cpp) are all their own light.
 	float emissive_share = (vs_flags.x & VS_LIGHTING) != 0 ? clamp(in_specular.a, 0.0, 1.0) : (particle_params.w > 0.5 ? 1.0 : 0.0);
 #ifdef ROCK
-	color = vec4(color.rgb * rock.light, rock.alpha < 1.0 ? rock.alpha : color.a);
+	if (terrain_mode) {
+		// A layer: its share by the vertices' alpha becomes the edge (the picture's own alpha stays in it).
+		if (fall[0].w > 0.5) {
+			color.a = in_diffuse.a > 0.002 ? clamp(color.a * terrain.edge / in_diffuse.a, 0.0, 1.0) : color.a;
+		}
+		if (fall[1].x > 0.5) {		// OPENW3D_TERRAIN_DEBUG: the sides' share red, layers blue
+			color.rgb = mix(color.rgb, fall[0].w > 0.5 ? vec3(0.0, 0.2, 1.0) : vec3(1.0, 0.0, 0.0), fall[0].w > 0.5 ? 0.5 : terrain.steep * 0.8);
+		}
+	} else {
+		color = vec4(color.rgb * rock.light, rock.alpha < 1.0 ? rock.alpha : color.a);
+	}
 #endif
 	if (ps_flags.z != 0) {
 		color.rgb = clamp(color.rgb + in_specular.rgb, 0.0, 1.0);
@@ -1006,7 +1029,7 @@ void main()
 	}
 	out_motion = vec4(in_motion, vs_flags.w != 0 ? 0.75 : 1.0);		// (0.75: a thing that moves, no traces on it)
 #ifdef ROCK
-	if (rock.lit_later) {
+	if (!terrain_mode && rock.lit_later) {
 		out_motion = vec4(rock.normal, 2.0 + clamp(rock.sun, 0.0, 1.0));		// rt_relight.comp; motion.comp knows it stands still
 	}
 #endif

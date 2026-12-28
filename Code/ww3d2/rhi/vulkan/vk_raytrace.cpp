@@ -52,6 +52,7 @@
 #include "vk_rt_exposure.h"
 #include "vk_rt_targets.h"
 #include "vk_water_raster.h"
+#include "vk_terrain.h"
 #include "../../hdtexture.h"
 #include "rt_debug_comp.h"
 #include "rt_lighting_comp.h"
@@ -2043,6 +2044,7 @@ void Device::SetTextureName(RhiBaseTexture *texture, const char *name)
 				Detail_Tile_Name(named->DetailTile), DetailOn ? "on" : "off", 10);
 		}
 		Rock_Kind(lower, named->Rock);
+		named->Terrain = !named->Rock.Rock && !named->Tiberium && !named->Water && !named->Crystal && vkrhi::Terrain_Kind(lower);
 		named->BumpScale = named->Cracked && GrassOn ? 0.0f :		// (its relief comes with the cracks)
 			named->Concrete ? 1.0f : has({ "bchsnd", "beach", "snd.", "sand", "snow" }) ? 0.0f :
 			(has({ "mtn", "mnt", "cliff", "rock", "rck", "drt", "dirt", "grass", "gras", "grs", "gravel", "scree", "cave", "grnd", "bushes", "mud" }) ? 0.3f :

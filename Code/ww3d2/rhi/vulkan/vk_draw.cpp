@@ -943,6 +943,7 @@ bool Device::Create_Draw_Resources(void)
 	Create_Tree_Resources();
 	Create_Traces();
 	Create_Rock_Resources();
+	Create_Terrain_Resources();
 	Log("Soft particles: %s, lit: %s, glow %.2f%c", SoftParticles ? "on" : "off", LitParticles ? "on" : RasterLitParticles ? "raster (no ray queries)" : "off",
 		LitParticles ? ParticleGlowStrength : 0.0f, 10);
 	if (!Create_Upscale_Resources()) {
@@ -1028,6 +1029,7 @@ void Device::Destroy_Draw_Resources(void)
 	}
 	if (VertexShader) vkDestroyShaderModule(Dev, VertexShader, nullptr);
 	Destroy_Rock_Resources();
+	Destroy_Terrain_Resources();
 	if (FragmentShader) vkDestroyShaderModule(Dev, FragmentShader, nullptr);
 	if (LeanFragmentShader) vkDestroyShaderModule(Dev, LeanFragmentShader, nullptr);
 	LeanFragmentShader = VK_NULL_HANDLE;
@@ -1663,6 +1665,10 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 
 	RockDrawData rock_data;
 	const bool rock = !Debug_Draw() && Rock_Draw(type, rock_data);
+	// Terrain mapping (vk_terrain.cpp): ground that is not the rock shader's takes the same shader in its terrain mode.
+	RockDrawData terrain_data;
+	const bool terrain = !rock && !Debug_Draw() &&
+		Terrain_Draw(type, vertex_begin, num_vertices, min_index, index_begin, index_size, index_count, terrain_data);
 	// Rock displacement: rock (and the soil blended over it, so it stays on it) tessellated and displaced; rock.glsl
 	// learns where (fall[1].w: the cut-off distance) and takes its parallax back there. Bump maps off or no tessellation:
 	// today's draw, no displaced pipeline bound.
@@ -1866,14 +1872,14 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 	uint8_t *constants_ptr = Allocate_Ring(sizeof(DrawConstants), UniformAlignment, constants_offset);
 	uint8_t *motion_ptr = vertex_motion ? Allocate_Ring(size_t(num_vertices) * 12, 16, motion_offset) : nullptr;
 	VkDeviceSize welded_offset = 0;
-	uint8_t *welded_ptr = welded || rock ? Allocate_Ring(size_t(num_vertices) * 16, 16, welded_offset) : nullptr;
-	if (!vertex_ptr || !index_ptr || !constants_ptr || (vertex_motion && !motion_ptr) || ((welded || rock) && !welded_ptr)) {
+	uint8_t *welded_ptr = welded || rock || terrain ? Allocate_Ring(size_t(num_vertices) * 16, 16, welded_offset) : nullptr;
+	if (!vertex_ptr || !index_ptr || !constants_ptr || (vertex_motion && !motion_ptr) || ((welded || rock || terrain) && !welded_ptr)) {
 		return D3DERR_OUTOFVIDEOMEMORY;
 	}
 	const double copy_start = perf_timer.Perf ? Perf_Now() : 0.0;
 	if (welded_ptr) {
 		memcpy(welded_ptr, rock ? Rock_Normals(vertex_begin, num_vertices, min_index, index_begin, index_size, index_count) :
-			welded, size_t(num_vertices) * 16);
+			terrain ? Terrain_Normals(vertex_begin, num_vertices, min_index, index_begin, index_size, index_count) : welded, size_t(num_vertices) * 16);
 		// Rock normals carry in w how far the place may move (metres, 0 on an open edge, vk_rocks.cpp); undisplaced rock reads w
 		// as how far it moved (rock.glsl), so there it is 0.
 		if (rock && !displaced) {
@@ -2155,10 +2161,19 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 		memcpy(&c.fall[0], rock_data.Params, sizeof(rock_data.Params));
 		// (ffp_disp.tese: the displacement height in metres, read per draw so RockDisplacementHeight needs no rebuild)
 		// fall[2].y: the share of its distance from the camera a place may move at most (Displace_Near_Share).
-		c.fall[2] = { displaced ? float(Displace_Height_Now()) * 0.01f : 0.0f, Displace_Near_Share(), 0.0f, 0.0f };
+		// fall[2].z: terrain mapping (terrain.glsl): the picture's size, texture units per metre (0: no sides).
+		const float terrain_scale = TerrainOn ? Terrain_Scale(vertex_begin, num_vertices, min_index, index_begin, index_size, index_count,
+			RenderStates[D3DRS_ALPHABLENDENABLE] != 0) : 0.0f;
+		c.fall[2] = { displaced ? float(Displace_Height_Now()) * 0.01f : 0.0f, Displace_Near_Share(), std::max(terrain_scale, 0.0f), 0.0f };
 		if (rock_data.Params[0][0] > -1.5f) {
 			c.motion_misc.w = 0.0f;		// its own fine detail instead
 		}
+	}
+	if (terrain) {
+		c.inverse_view = Rigid_Inverse(view);
+		c.particle_sun = { SunDirection[0], SunDirection[1], SunDirection[2], SunValid ? 1.0f : 0.0f };
+		memcpy(&c.fall[0], terrain_data.Params, sizeof(terrain_data.Params));
+		c.fall[2] = { 0.0f, 0.0f, 0.0f, 0.0f };
 	}
 	if (water_raster) {
 		// (ffp_common.glsl fall[]: 9 raster water; material_sun_color carries the sun's colour, material.z stays 0)
@@ -2211,7 +2226,7 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 	VertexMotionDraw = vertex_motion;
 	PnDraw = welded != nullptr;
 	ParticleLitDraw = particle_lit;
-	RockDrawOn = rock;
+	RockDrawOn = rock || terrain;
 	DisplaceDraw = displaced;
 	LeanDraw = c.fall[0].x == 0.0f && c.particle_params.x <= 0.0f && c.particle_params.z <= 0.0f;		// none of ffp.frag's special paths (LEAN)
 	VkPipeline pipeline = Get_Pipeline(type);
@@ -2323,7 +2338,7 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 
 	const VkBuffer vertex_buffers[4] = { ring, DefaultAttributes, vertex_motion ? ring : DefaultAttributes, ring };
 	const VkDeviceSize vertex_offsets[4] = { vertex_offset, 0, vertex_motion ? motion_offset : 0, welded_offset };
-	vkCmdBindVertexBuffers(cmd, 0, welded || rock ? 4 : (vertex_motion ? 3 : 2), vertex_buffers, vertex_offsets);
+	vkCmdBindVertexBuffers(cmd, 0, welded || rock || terrain ? 4 : (vertex_motion ? 3 : 2), vertex_buffers, vertex_offsets);
 	// The ring stays bound as the index buffer at offset 0 (one bind per index type); the draw's indices start at
 	// first_index (Allocate_Ring aligns to 16 bytes, a multiple of either index size).
 	const VkIndexType index_type = index_size == 4 ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_UINT16;

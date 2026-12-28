@@ -286,6 +286,7 @@ set(WW3D2_VULKAN_SRC
     rhi/vulkan/vk_lens.cpp
     rhi/vulkan/vk_water.cpp
     rhi/vulkan/vk_rocks.cpp
+    rhi/vulkan/vk_terrain.cpp
     rhi/vulkan/vk_rockmap.cpp
     rhi/vulkan/vk_weather.cpp
     rhi/vulkan/vk_scene.cpp
@@ -314,13 +315,13 @@ foreach(shader ${WW3D2_SHADERS})
     list(APPEND WW3D2_SHADER_HEADERS "${header}")
     list(APPEND WW3D2_VULKAN_SRC "rhi/vulkan/shaders/${shader}")
 endforeach()
-# ffp.frag once more for natural rock (rock.glsl, vk_rocks.cpp)
+# ffp.frag once more for natural rock (rock.glsl, vk_rocks.cpp) and terrain mapping (terrain.glsl, vk_terrain.cpp)
 set(header "${WW3D2_SHADER_OUT}/ffp_rock_frag.h")
 add_custom_command(
     OUTPUT "${header}"
     COMMAND "${GLSLANG_VALIDATOR}" -V --target-env vulkan1.3 -DROCK --vn ffp_rock_frag_spv
         -I"${WW3D2_SHADER_DIR}" -o "${header}" "${WW3D2_SHADER_DIR}/ffp.frag"
-    DEPENDS "${WW3D2_SHADER_DIR}/ffp.frag" "${WW3D2_SHADER_DIR}/rock.glsl" "${WW3D2_SHADER_DIR}/ffp_common.glsl" "${WW3D2_SHADER_DIR}/crystal.glsl" "${WW3D2_SHADER_DIR}/cracks.glsl" "${WW3D2_SHADER_DIR}/shadow_map.glsl"
+    DEPENDS "${WW3D2_SHADER_DIR}/ffp.frag" "${WW3D2_SHADER_DIR}/rock.glsl" "${WW3D2_SHADER_DIR}/terrain.glsl" "${WW3D2_SHADER_DIR}/ffp_common.glsl" "${WW3D2_SHADER_DIR}/crystal.glsl" "${WW3D2_SHADER_DIR}/cracks.glsl" "${WW3D2_SHADER_DIR}/shadow_map.glsl"
     COMMENT "Compiling ffp.frag for rock"
     VERBATIM)
 list(APPEND WW3D2_SHADER_HEADERS "${header}")

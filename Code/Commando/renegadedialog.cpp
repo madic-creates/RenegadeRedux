@@ -1699,8 +1699,8 @@ static const DialogResource dialog_IDD_CONFIG_ENHANCEMENTS = {
 // middle and right columns so the slider has room (rows 36 and 48).
 // Smooth vehicle shapes (row 64) with its note beside it: "Not generated (setup option)" or when a change applies.
 // Rock displacement (row 76) with its height slider beside it (middle and right columns, like the sharpening sliders)
-// and its note under it (row 88): "Needs Bump maps" while Bump maps is off.
-// Last row bottom 88 + 10 = 98, forced note 100..110, i.e. dialog y 59 + 110 = 169, far inside the 400x300 options
+// and its note under it (row 88): "Needs Bump maps" while Bump maps is off. Terrain mapping (row 100).
+// Last row bottom 100 + 10 = 110, forced note 112..122, i.e. dialog y 59 + 122 = 181, far inside the 400x300 options
 // screen and the tab control (59..255).
 static const DialogResourceControl controls_IDD_CONFIG_VISUAL_UPGRADE[] = {
 	{ CONTROL_BUTTON,     4,   0,  84,  10, IDC_FILMIC_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Filmic look") },
@@ -1731,11 +1731,13 @@ static const DialogResourceControl controls_IDD_CONFIG_VISUAL_UPGRADE[] = {
 	{ CONTROL_SLIDER,   156,  76,  84,  10, IDC_ROCK_HEIGHT_SLIDER, WS_VISIBLE|TBS_BOTTOM|WS_TABSTOP|TBS_HORZ|TBS_BOTH|WS_CHILD|TBS_RIGHT|TBS_NOTICKS, nullptr },
 	{ CONTROL_STATIC,   240,  76,  24,  10, IDC_ROCK_HEIGHT_SETTING, WS_VISIBLE|WS_GROUP|SS_CENTERIMAGE|WS_CHILD|SS_RIGHT, U_CHAR("70 cm") },
 	{ CONTROL_STATIC,     4,  88, 260,  10, IDC_ROCK_DISPLACEMENT_NOTE, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("Rock displacement: needs Bump maps.") },
-	{ CONTROL_STATIC,     0, 100, 265,  10, IDC_FORCED_NOTE, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("Greyed out: set by the command line or an environment variable.") },
+	// Terrain mapping (TerrainMapping, vk_terrain.h): ground laid on from the sides on steep slopes, layer edges.
+	{ CONTROL_BUTTON,     4, 100,  84,  10, IDC_TERRAIN_MAPPING_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Terrain mapping") },
+	{ CONTROL_STATIC,     0, 112, 265,  10, IDC_FORCED_NOTE, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("Greyed out: set by the command line or an environment variable.") },
 };
 static const DialogResource dialog_IDD_CONFIG_VISUAL_UPGRADE = {
 	(int)RenegadeDialogID::IDD_CONFIG_VISUAL_UPGRADE,
-	  0,   0, 265, 123,
+	  0,   0, 265, 135,
 	U_CHAR("Visual upgrade"),
 	controls_IDD_CONFIG_VISUAL_UPGRADE, ARRAYSIZE(controls_IDD_CONFIG_VISUAL_UPGRADE)
 };
