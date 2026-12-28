@@ -180,7 +180,8 @@ bool Device::Rebuild_Relight_Pipelines(RhiApplyResult &result)
 	if (RtLayout == VK_NULL_HANDLE) {
 		return true;		// no ray queries: no relighting, as at start
 	}
-	// Ray counts follow the upscaler, the surface detail the bump map option (BumpStrength, re-read before the groups).
+	// Ray counts follow the upscaler, the surface detail the bump map option (BumpStrength, re-read before the groups), the
+	// sun-averted contrast RayTracedSunContrast (Create_Relight_Pipelines reads it).
 	Destroy_Relight_Pipelines();
 	if (Create_Relight_Pipelines() && !Test_Fail_Group("relight")) {
 		return true;

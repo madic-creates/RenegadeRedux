@@ -92,6 +92,7 @@ namespace
 			{ "RayTracedReflections", &cUserOptions::RayTracedReflections },
 			{ "RayTracedGI",          &cUserOptions::RayTracedGI },
 			{ "RayTracedRelight",     &cUserOptions::RayTracedRelight },
+			{ "RayTracedSunContrast", &cUserOptions::RayTracedSunContrast },
 			{ "RayTracedAOStrength",  &cUserOptions::RayTracedAOStrength },
 			{ "SharpenStrength",      &cUserOptions::SharpenStrength },
 			{ "ClarityStrength",      &cUserOptions::ClarityStrength },
@@ -156,6 +157,7 @@ bool LiveOptions::Set_Option (const char *ini_key, int value)
 		{ "RayTracedReflections", &cUserOptions::RayTracedReflections, Rhi_Set_Ray_Traced_Reflections },
 		{ "RayTracedGI",          &cUserOptions::RayTracedGI,          Rhi_Set_Ray_Traced_GI },
 		{ "RayTracedRelight",     &cUserOptions::RayTracedRelight,     Rhi_Set_Ray_Traced_Relight },
+		{ "RayTracedSunContrast", &cUserOptions::RayTracedSunContrast, Rhi_Set_Ray_Traced_Sun_Contrast },
 	};
 	for (const RtOption &rt : rt_options) {
 		if (_stricmp (rt.IniKey, ini_key) == 0) {

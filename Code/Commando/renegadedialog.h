@@ -950,6 +950,7 @@ enum class RenegadeDialogID {
 #define IDC_HD_HUD_CHECK                1774
 #define IDC_AMBIENT_LIFE_CHECK          1775
 #define IDC_METAL_GLINT_CHECK           1776
+#define IDC_RT_SUN_CONTRAST_CHECK       1777
 #define IDC_VISIT_WEB_BUTTON            11037
 #define IDC_EXIT_BUTTON                 11038
 

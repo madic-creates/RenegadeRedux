@@ -466,7 +466,7 @@ bool Rhi_Get_Ray_Traced_GI(void);
 void Rhi_Set_Ray_Traced_Relight(bool on);
 bool Rhi_Get_Ray_Traced_Relight(void);
 // Sun-averted contrast of relighting (RayTracedSunContrast, on by default): faces turned away from the sun read darker.
-// Read when the device is created; OPENW3D_RT_RELIGHT_AVERTED overrides the strength.
+// Read when the relight pipelines are made (device creation, live apply); OPENW3D_RT_RELIGHT_AVERTED overrides the strength.
 void Rhi_Set_Ray_Traced_Sun_Contrast(bool on);
 bool Rhi_Get_Ray_Traced_Sun_Contrast(void);
 // Vulkan rendering enhancements (Video options / command line); read when the device is created.

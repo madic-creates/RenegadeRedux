@@ -1196,6 +1196,14 @@ DlgConfigVisualUpgradeTabClass::On_Init_Dialog (void)
 			}
 		}
 	}
+	// Sun-averted contrast of RT level lighting (RayTracedSunContrast). A forced one shows what the relight pipelines use:
+	// OPENW3D_RT_RELIGHT_AVERTED is a strength, above 0 counts as on.
+	Check_Dlg_Button (IDC_RT_SUN_CONTRAST_CHECK, cUserOptions::RayTracedSunContrast.Get () != 0);
+	if (Grey_If_Forced (Get_Dlg_Item (IDC_RT_SUN_CONTRAST_CHECK), cUserOptions::Is_Forced ("RayTracedSunContrast"))) {
+		Check_Dlg_Button (IDC_RT_SUN_CONTRAST_CHECK,
+			Env_Switch_On (getenv ("OPENW3D_RT_RELIGHT_AVERTED"), Rhi_Get_Ray_Traced_Sun_Contrast ()));
+		any_forced = true;
+	}
 	// HD HUD: nothing to switch until the setup made the pictures (the box keeps the INI value, unchanged on close).
 	if (HDTextures::Get_Hud_Count () == 0) {
 		if (DialogControlClass *check = Get_Dlg_Item (IDC_HD_HUD_CHECK)) {
@@ -1246,6 +1254,9 @@ DlgConfigVisualUpgradeTabClass::On_Destroy (void)
 		if (slider != nullptr && !cUserOptions::Is_Forced ("RockDisplacementHeight")) {
 			Set_Live_Option_If_Changed ("RockDisplacementHeight", Clamp_Rock_Height (slider->Get_Pos ()));
 		}
+	}
+	if (!cUserOptions::Is_Forced ("RayTracedSunContrast")) {
+		Set_Live_Option_If_Changed ("RayTracedSunContrast", Is_Dlg_Button_Checked (IDC_RT_SUN_CONTRAST_CHECK) ? 1 : 0);
 	}
 	{
 		int clutter = 0;		// the switch and the density are separate settings

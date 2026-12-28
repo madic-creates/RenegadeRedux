@@ -30,6 +30,7 @@ struct RhiOptionState {
 	int ground_clutter_density;			// 1 low, 2 high (GroundClutterDensity)
 	int rock_displacement_height;		// cm, 35..100 (RockDisplacementHeight); read per draw, never rebuilds
 	bool rt_shadows, rt_ao, rt_reflections, rt_gi, rt_relight;
+	bool rt_sun_contrast;				// RayTracedSunContrast: a specialization constant of the relight pipelines
 	int rt_ao_strength;					// 0..100
 	int upscaler;						// int(RhiUpscaler)
 	float render_scale;					// effective, 1 with DLAA
@@ -167,6 +168,12 @@ inline uint32_t Live_Rebuild_Set(const RhiOptionState &old_state, const RhiOptio
 		if (old_state.rt_shadows != new_state.rt_shadows) {
 			set |= REBUILD_SHADOW_MAPS | REBUILD_HDR;
 		}
+	}
+
+	// Sun-averted contrast is baked into the relight pipelines (vk_raytrace.cpp Create_Relight_Pipelines); they exist
+	// whenever there are ray queries, so they are made again also while relighting is off.
+	if (has_ray_query && old_state.rt_sun_contrast != new_state.rt_sun_contrast) {
+		set |= REBUILD_RELIGHT_PIPELINES;
 	}
 
 	// Relight samples come from the upscaler (vk_raytrace.cpp), so its pipelines follow an upscaler change.

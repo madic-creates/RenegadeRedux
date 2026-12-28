@@ -25,6 +25,7 @@ static RhiOptionState Defaults()
 	s.ground_clutter_density = 2;
 	s.rock_displacement_height = 70;
 	s.rt_shadows = s.rt_ao = s.rt_reflections = s.rt_gi = s.rt_relight = true;
+	s.rt_sun_contrast = true;
 	s.rt_ao_strength = 100;
 	s.upscaler = int(RhiUpscaler::DLSS);
 	s.render_scale = 0.67f;
@@ -203,6 +204,18 @@ int main()
 		RhiOptionState e = a;
 		e.rt_reflections = false;
 		CHECK(Live_Rebuild_Set(a, e, true) == (REBUILD_FLAGS | REBUILD_HISTORY));
+
+		// Sun-averted contrast is a specialization constant of the relight pipelines (vk_raytrace.cpp): only they are made
+		// again, also while relighting is off (they exist whenever there are ray queries).
+		RhiOptionState f = a;
+		f.rt_sun_contrast = false;
+		CHECK(Live_Rebuild_Set(a, f, true) == (REBUILD_FLAGS | REBUILD_RELIGHT_PIPELINES));
+		CHECK(Live_Rebuild_Set(a, f, false) == 0);
+		RhiOptionState g = f;
+		g.rt_relight = false;
+		RhiOptionState h = g;
+		h.rt_sun_contrast = true;
+		CHECK(Live_Rebuild_Set(g, h, true) == (REBUILD_FLAGS | REBUILD_RELIGHT_PIPELINES));
 	}
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::VOLUMETRIC_SMOKE), false) == 0);
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::DYNAMIC_LIGHTS), false) == 0);

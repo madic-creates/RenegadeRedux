@@ -1703,8 +1703,8 @@ static const DialogResource dialog_IDD_CONFIG_ENHANCEMENTS = {
 // and its note under it (row 112): "Needs Bump maps" while Bump maps is off. Terrain mapping (row 124), Contact shadows
 // beside it (middle column), HD movies (right column). Skin shading (row 136), Impact craters beside it (middle column),
 // Vehicle headlights (right column). HD HUD (row 148), Ambient life beside it (middle column), Metal glint (right column).
-// Last row bottom 148 + 10 = 158, forced note 160..170, i.e. dialog y 59 + 170 = 229, inside the 400x300 options
-// screen and the tab control (59..255).
+// Sun-averted contrast of RT level lighting (row 160). Last row bottom 160 + 10 = 170, forced note 172..182, i.e. dialog
+// y 59 + 182 = 241, inside the 400x300 options screen and the tab control (59..255).
 static const DialogResourceControl controls_IDD_CONFIG_VISUAL_UPGRADE[] = {
 	{ CONTROL_BUTTON,     4,   0,  84,  10, IDC_FILMIC_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Filmic look") },
 	{ CONTROL_BUTTON,     4,  12,  84,  10, IDC_CLOUDS_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Sunlit clouds") },
@@ -1758,11 +1758,14 @@ static const DialogResourceControl controls_IDD_CONFIG_VISUAL_UPGRADE[] = {
 	{ CONTROL_BUTTON,    92, 148,  84,  10, IDC_AMBIENT_LIFE_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Ambient life") },
 	// Metal glint (MetalGlint, rhi_metal_glint.h): bare metal at fresh bullet holes catches the light; traces, so with Bump maps on.
 	{ CONTROL_BUTTON,   180, 148,  84,  10, IDC_METAL_GLINT_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Metal glint") },
-	{ CONTROL_STATIC,     0, 160, 265,  10, IDC_FORCED_NOTE, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("Greyed out: set by the command line or an environment variable.") },
+	// Sun-averted contrast (RayTracedSunContrast, vk_rt_defaults.h): faces turned away from the sun read darker under RT level
+	// lighting. Not an enhancement row: the dialog handles it beside the table (dlgconfigvideotab.cpp).
+	{ CONTROL_BUTTON,     4, 160,  84,  10, IDC_RT_SUN_CONTRAST_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Sun-averted contrast") },
+	{ CONTROL_STATIC,     0, 172, 265,  10, IDC_FORCED_NOTE, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("Greyed out: set by the command line or an environment variable.") },
 };
 static const DialogResource dialog_IDD_CONFIG_VISUAL_UPGRADE = {
 	(int)RenegadeDialogID::IDD_CONFIG_VISUAL_UPGRADE,
-	  0,   0, 265, 171,
+	  0,   0, 265, 183,
 	U_CHAR("Visual upgrade"),
 	controls_IDD_CONFIG_VISUAL_UPGRADE, ARRAYSIZE(controls_IDD_CONFIG_VISUAL_UPGRADE)
 };

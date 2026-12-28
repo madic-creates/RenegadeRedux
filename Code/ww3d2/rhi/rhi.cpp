@@ -181,6 +181,7 @@ RhiOptionState Rhi_Current_Option_State(void)
 	state.rt_reflections = Rhi_Get_Ray_Traced_Reflections();
 	state.rt_gi = Rhi_Get_Ray_Traced_GI();
 	state.rt_relight = Rhi_Get_Ray_Traced_Relight();
+	state.rt_sun_contrast = Rhi_Get_Ray_Traced_Sun_Contrast();
 	state.rt_ao_strength = Rhi_Get_Ray_Traced_AO_Strength();
 	state.upscaler = int(Rhi_Get_Upscaler());
 	state.render_scale = Rhi_Get_Render_Scale();
