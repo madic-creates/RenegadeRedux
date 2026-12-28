@@ -192,6 +192,10 @@ w3d_add_test(ww3d2_fire_group_seed_tests
     SOURCES ww3d2/FireGroupSeedTests.cpp)
 target_include_directories(ww3d2_fire_group_seed_tests PRIVATE "${code_dir}/ww3d2")
 
+w3d_add_test(ww3d2_smoke_emitter_name_tests
+    SOURCES ww3d2/SmokeEmitterNameTests.cpp)
+target_include_directories(ww3d2_smoke_emitter_name_tests PRIVATE "${code_dir}/ww3d2")
+
 # Enhancement options table (portable, no Vulkan).
 w3d_add_test(ww3d2_enhancement_table_tests
     SOURCES ww3d2/EnhancementTableTests.cpp)
