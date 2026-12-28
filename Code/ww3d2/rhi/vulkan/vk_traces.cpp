@@ -25,7 +25,8 @@
 ** the picture, before the relighting, so a mark has the light, shadows and fog of the ground it is on, lies on it
 ** exactly, and goes over the borders of meshes. Things that move are told by the alpha of the object motion.
 **
-** Four rings of fixed size (tracks, footprints, scorch marks, holes): the oldest mark makes room for a new one.
+** Four rings of fixed size (tracks, footprints, scorch marks and craters, holes): the oldest mark makes room for a new
+** one, so the budget is bounded; every mark also fades by its life (craters CRATER_LIFE, rhi_crater.h).
 */
 
 #include "vk_device.h"
@@ -48,9 +49,10 @@ void Make_Trace_Atlas(std::vector<std::vector<uint32_t>> &levels);		// vk_tracet
 namespace {
 
 constexpr int RING_COUNT = 4;
-constexpr int MARKS[RING_COUNT] = { 1024, 256, 64, 384 };
-constexpr int FIRST_MARK[RING_COUNT] = { 0, 1024, 1280, 1344 };
-constexpr int TRACE_COUNT = 1728;
+constexpr int MARKS[RING_COUNT] = { 1024, 256, 96, 384 };		// scorch marks: a heavy blast makes 3 and a crater
+constexpr int FIRST_MARK[RING_COUNT] = { 0, 1024, 1280, 1376 };
+constexpr int TRACE_COUNT = 1760;
+static_assert(FIRST_MARK[3] + MARKS[3] == TRACE_COUNT && FIRST_MARK[2] + MARKS[2] == FIRST_MARK[3], "rings follow each other");
 constexpr float REACH[RING_COUNT][2] = { { 80.0f, 130.0f }, { 25.0f, 45.0f }, { 130.0f, 200.0f }, { 35.0f, 60.0f } };
 constexpr float EMBER_SECONDS = 16.0f;
 
@@ -73,7 +75,7 @@ struct TraceFrame
 int Ring_Of(int kind)
 {
 	return kind <= int(RhiTraceKind::TRACK) || kind == int(RhiTraceKind::RUBBER) ? 0 : kind == int(RhiTraceKind::BOOT) ? 1 :
-		kind <= int(RhiTraceKind::SCORCH_2) ? 2 : 3;
+		kind <= int(RhiTraceKind::SCORCH_2) || kind == int(RhiTraceKind::CRATER) ? 2 : 3;
 }
 
 } // namespace
@@ -286,7 +288,7 @@ int Device::AddTrace(const RhiTrace &trace, int id)
 		sum += value;
 	}
 	const int kind = int(trace.Kind);
-	if (!std::isfinite(sum) || trace.HalfWidth <= 0.0f || kind < 0 || kind > 15) {
+	if (!std::isfinite(sum) || trace.HalfWidth <= 0.0f || kind < 0 || kind > int(RhiTraceKind::CRATER)) {
 		return -1;
 	}
 	TracesState &s = *TraceData;

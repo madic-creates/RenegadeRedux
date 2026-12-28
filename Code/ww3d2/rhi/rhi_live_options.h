@@ -109,6 +109,8 @@ constexpr uint32_t Live_Enhancement_Rebuild(RhiEnhancement which)
 		case RhiEnhancement::HD_MOVIES:          return 0;
 		// The same for the headlights' screen-space pass (vk_headlights.cpp); the dynamic light list reads the option per frame.
 		case RhiEnhancement::HEADLIGHTS:         return REBUILD_HDR | REBUILD_HISTORY;
+		// The game reads it at each blast (Combat/traces.cpp); craters already made stay.
+		case RhiEnhancement::IMPACT_CRATERS:     return 0;
 		default:                                 return 0;
 	}
 }

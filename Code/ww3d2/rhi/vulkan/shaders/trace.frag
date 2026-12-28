@@ -60,6 +60,37 @@ float noise(vec3 p)
 		mix(mix(hash(i + vec3(0,0,1)), hash(i + vec3(1,0,1)), f.x), mix(hash(i + vec3(0,1,1)), hash(i + vec3(1,1,1)), f.x), f.y), f.z);
 }
 
+// Lasting impact craters (kind 16, rhi_crater.h): the ground's height in half sizes at r (1 = edge of the mark), as
+// Crater_Height there.
+float crater_height(float r)
+{
+	if (r >= 1.0) {
+		return 0.0;
+	}
+	float x = min(r / 0.55, 1.0);
+	float bowl = -0.15 * (1.0 - x * x) * (1.0 - x * x);
+	float d = (r - 0.55) / 0.13;
+	float rim = 0.055 / (1.0 + d * d);
+	float t = clamp((r - 0.7) / 0.3, 0.0, 1.0);
+	return (bowl + rim) * (1.0 - t * t * (3.0 - 2.0 * t));
+}
+
+// The crater at q (across, along; half sizes): an uneven outline and lumps of thrown-out earth on and beyond the rim.
+float crater_radius(vec2 q, float seed)
+{
+	float a = atan(q.y, q.x);
+	vec2 c = vec2(cos(a), sin(a));
+	float wobble = 1.0 + 0.20 * (noise(vec3(c * 1.6, seed * 7.0)) - 0.5) + 0.08 * (noise(vec3(c * 4.5, seed * 7.0 + 3.0)) - 0.5);
+	return length(q) / wobble;
+}
+float crater_ground(vec2 q, float seed, float detail)
+{
+	float r = crater_radius(q, seed);
+	float lumps = (noise(vec3(q * 7.0, seed * 13.0)) - 0.5) * 0.7 + (noise(vec3(q * 19.0, seed * 5.0)) - 0.5) * 0.3 * detail;
+	float thrown = smoothstep(0.3, 0.55, r) * (1.0 - smoothstep(0.8, 1.0, r));
+	return crater_height(r) + lumps * (0.006 + 0.022 * thrown);
+}
+
 void main()
 {
 	ivec2 pixel = ivec2(gl_FragCoord.xy);
@@ -103,11 +134,71 @@ void main()
 		if (size > 1e-12) {
 			n /= size;
 			float facing = dot(n, normal) * (dot(n, to_eye) < 0.0 ? -1.0 : 1.0);
-			strength *= mix(smoothstep(0.25, 0.6, facing), 1.0, smoothstep(40.0, 80.0, distance));
+			// Craters only on what lies like the ground under them: not up the foot of a wall.
+			strength *= mix(kind == 16 ? smoothstep(0.8, 0.94, facing) : smoothstep(0.25, 0.6, facing), 1.0, smoothstep(40.0, 80.0, distance));
 		}
 	}
 	if (strength <= 0.003) {
 		discard;
+	}
+
+	if (kind == 16) {		// crater: no picture, the ground is shaded as if it had the crater's shape
+		if (pc.embers != 0) {
+			discard;
+		}
+		float seed = t.state.y;
+		vec2 q = vec2(t.look.w > 0.5 ? -u : u, along * 2.0 - 1.0);
+		vec3 cworld = p + eye.xyz;
+		float pixel_size = distance * screen.z / max(t.start.w, 0.05);		// one pixel in half sizes
+		float detail = 1.0 - smoothstep(0.02, 0.06, pixel_size);
+		float e = max(0.012, pixel_size);
+		float h = crater_ground(q, seed, detail);
+		vec2 slope = vec2(crater_ground(q + vec2(e, 0.0), seed, detail) - crater_ground(q - vec2(e, 0.0), seed, detail),
+			crater_ground(q + vec2(0.0, e), seed, detail) - crater_ground(q - vec2(0.0, e), seed, detail)) / (2.0 * e);
+		float r = crater_radius(q, seed);
+		vec3 x = normalize(side) * (t.look.w > 0.5 ? -1.0 : 1.0);
+		vec3 y = normalize(t.end.xyz - t.start.xyz);
+		vec3 bent = normalize(normal - (x * slope.x + y * slope.y) * 2.2);		// shallow: the light is drawn out a little
+		float facing = sun.w > 0.5 ? dot(normal, sun.xyz) : 0.0;
+		vec3 light = normalize(mix(vec3(0.35, 0.2, 0.9) + to_eye * 0.3, sun.xyz, smoothstep(0.0, 0.15, facing)));
+		const float ambient = 0.25;
+		float flat_light = max(dot(normal, light), 0.0) + ambient;
+		float relief = clamp((max(dot(bent, light), 0.0) + ambient) / flat_light, 0.25, 2.2);
+		// The rim's shadow in the bowl: a few steps toward the light over the crater's shape.
+		vec2 toward = vec2(dot(light, x), dot(light, y));
+		float rise = dot(light, normal), across = length(toward), shade = 0.0;
+		if (across > 0.05) {
+			toward /= across;
+			for (int i = 1; i <= 6; ++i) {
+				float s = 0.07 * float(i);
+				float above = crater_ground(q + toward * s, seed, 0.0) - (h + s * rise / across);
+				shade = max(shade, smoothstep(0.0, 0.02, above));
+			}
+		}
+		relief *= 1.0 - 0.6 * shade * smoothstep(0.0, 0.1, rise);
+		// Churned earth: dark in the bowl, mottled clods over the rim; the colour of the ground beyond.
+		float mottle = noise(cworld * 3.1 + seed * 11.0) * 0.6 + noise(cworld * 11.0) * 0.4 * detail;
+		float inside = 1.0 - smoothstep(0.45, 0.62, r);
+		float clods = smoothstep(0.55, 0.75, noise(cworld * 5.3 + seed * 3.0));
+		vec3 earth = mix(vec3(0.66, 0.61, 0.55) + 0.24 * mottle - 0.22 * clods, vec3(0.40, 0.37, 0.34) + 0.16 * mottle, inside);
+		earth *= mix(0.72, 1.0, smoothstep(0.0, 0.5, r));		// deeper is darker
+		float crest = (r - 0.55) / 0.07;
+		earth *= 1.0 + 0.22 * exp(-crest * crest);		// fresh earth on the crest of the rim
+		float cover = 1.0 - smoothstep(0.78, 1.0, r);
+		vec3 crater = mix(vec3(1.0), earth, cover) * mix(1.0, relief, 1.0 - smoothstep(0.92, 1.0, r));
+		if (grass > 0.0) {
+			crater = mix(crater, vec3(1.0), 0.25);
+		}
+		float cclear = 1.0;
+		float cdepth = fog.w >= 4.0 ? distance : abs((mat3(view) * p).z);
+		int cmode = int(fog.w + 0.5) & 3;
+		if (cmode == 3) cclear = (fog.y - cdepth) / max(fog.y - fog.x, 1e-6);
+		else if (cmode == 1) cclear = exp(-fog.z * cdepth);
+		else if (cmode == 2) cclear = exp(-(fog.z * cdepth) * (fog.z * cdepth));
+		cclear = clamp(cclear, 0.0, 1.0);
+		out_color = vec4(clamp(mix(vec3(1.0), crater, strength * cclear), 0.0, 2.0) * 0.5, 1.0);
+		out_reactive = vec4(0.0);
+		return;
 	}
 
 	// The tile: tracks repeat in the middle half of theirs.

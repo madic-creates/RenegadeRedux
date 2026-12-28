@@ -350,6 +350,11 @@ w3d_add_test(ww3d2_headlight_tests
     SOURCES ww3d2/HeadlightTests.cpp)
 target_include_directories(ww3d2_headlight_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan" "${code_dir}/ww3d2/rhi")
 
+# Lasting impact craters: which blasts leave one, its size and the ground's profile in it (portable, header only).
+w3d_add_test(ww3d2_impact_crater_tests
+    SOURCES ww3d2/ImpactCraterTests.cpp)
+target_include_directories(ww3d2_impact_crater_tests PRIVATE "${code_dir}/ww3d2/rhi")
+
 w3d_add_test(ww3d2_sharpen_tests
     SOURCES ww3d2/SharpenTests.cpp)
 target_include_directories(ww3d2_sharpen_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan")

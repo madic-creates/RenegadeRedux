@@ -1701,7 +1701,8 @@ static const DialogResource dialog_IDD_CONFIG_ENHANCEMENTS = {
 // (setup option)" or when a change applies.
 // Rock displacement (row 88) with its height slider beside it (middle and right columns, like the sharpening sliders)
 // and its note under it (row 100): "Needs Bump maps" while Bump maps is off. Terrain mapping (row 112), Contact shadows
-// beside it (middle column), HD movies (right column). Skin shading (row 124), Vehicle headlights beside it (right column).
+// beside it (middle column), HD movies (right column). Skin shading (row 124), Impact craters beside it (middle column),
+// Vehicle headlights (right column).
 // Last row bottom 124 + 10 = 134, forced note 136..146, i.e. dialog y 59 + 146 = 205, far inside the 400x300 options
 // screen and the tab control (59..255).
 static const DialogResourceControl controls_IDD_CONFIG_VISUAL_UPGRADE[] = {
@@ -1744,6 +1745,8 @@ static const DialogResourceControl controls_IDD_CONFIG_VISUAL_UPGRADE[] = {
 	{ CONTROL_BUTTON,   180, 112,  84,  10, IDC_HD_MOVIES_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("HD movies") },
 	// Skin shading (SkinShading, vk_skin.h): subsurface scattering on skin found by the generated material maps.
 	{ CONTROL_BUTTON,     4, 124,  84,  10, IDC_SKIN_SHADING_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Skin shading") },
+	// Lasting impact craters under heavy blasts (ImpactCraters, rhi_crater.h): traces, so with Bump maps on.
+	{ CONTROL_BUTTON,    92, 124,  84,  10, IDC_IMPACT_CRATERS_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Impact craters") },
 	// Vehicle headlights as spot lights (Headlights, vk_headlights.h).
 	{ CONTROL_BUTTON,   180, 124,  84,  10, IDC_HEADLIGHTS_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Vehicle headlights") },
 	{ CONTROL_STATIC,     0, 136, 265,  10, IDC_FORCED_NOTE, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("Greyed out: set by the command line or an environment variable.") },

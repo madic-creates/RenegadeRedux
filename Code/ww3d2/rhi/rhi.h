@@ -176,7 +176,8 @@ struct RhiWeather
 
 // A mark on the level's surfaces (RhiDevice::AddTrace): a piece of a tyre track, a footprint, a scorch mark, a
 // bullet hole. It lies between two cross-sections, so pieces that share one join without a gap in curves.
-enum class RhiTraceKind : int { TYRE, TRACK, BOOT, SCORCH, SCORCH_2, STONE, STONE_2, STONE_3, METAL, METAL_2, WOOD, WOOD_2, SOIL, SOIL_2, BURN, RUBBER };
+// CRATER: the ground of a heavy blast (rhi_crater.h), shaded in trace.frag without a picture of the atlas.
+enum class RhiTraceKind : int { TYRE, TRACK, BOOT, SCORCH, SCORCH_2, STONE, STONE_2, STONE_3, METAL, METAL_2, WOOD, WOOD_2, SOIL, SOIL_2, BURN, RUBBER, CRATER };
 enum class RhiTraceGround : int { NEUTRAL, SAND, DIRT, MUD, GRASS, SNOW };
 struct RhiTrace
 {

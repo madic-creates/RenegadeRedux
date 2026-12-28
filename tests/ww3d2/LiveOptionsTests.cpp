@@ -130,6 +130,8 @@ int main()
 	// light list every frame.
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::HEADLIGHTS), true) == (REBUILD_FLAGS | REBUILD_HDR | REBUILD_HISTORY));
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::HEADLIGHTS), false) == (REBUILD_FLAGS | REBUILD_HDR | REBUILD_HISTORY));
+	// Impact craters: the game reads the switch at each blast; only new marks follow it, nothing for the device.
+	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::IMPACT_CRATERS), true) == 0);
 	{
 		RhiOptionState high = a;
 		high.rock_displacement_height = 100;

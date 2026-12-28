@@ -44,6 +44,9 @@ enum class RhiEnhancement {
 	// Vehicle headlights as spot lights (vk_headlights.h): the RT dynamic light pass lights the surfaces with shadow rays
 	// when it runs, a screen-space pass otherwise; the beam in the air in every mode.
 	HEADLIGHTS,
+	// Lasting impact craters under heavy blasts (rhi_crater.h): a trace like the scorch marks, so effective only while traces
+	// are (Bump maps); the game reads the switch at each blast, only new marks follow a change.
+	IMPACT_CRATERS,
 	COUNT
 };
 
@@ -89,6 +92,7 @@ inline constexpr RhiEnhancementInfo RhiEnhancementTable[] = {
 	{ RhiEnhancement::HD_MOVIES,           "HdMovies",          "--hd-movies",          "OPENW3D_HD_MOVIES",       true,  false, false },
 	{ RhiEnhancement::SKIN_SHADING,        "SkinShading",       "--skin-shading",       "OPENW3D_SKIN_SHADING",    true,  false, false },
 	{ RhiEnhancement::HEADLIGHTS,          "Headlights",        "--headlights",         "OPENW3D_HEADLIGHTS",      true,  false, false },
+	{ RhiEnhancement::IMPACT_CRATERS,      "ImpactCraters",     "--impact-craters",     "OPENW3D_IMPACT_CRATERS",  true,  false, false },
 };
 
 static_assert(sizeof(RhiEnhancementTable) / sizeof(RhiEnhancementTable[0]) == size_t(RhiEnhancement::COUNT),

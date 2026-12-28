@@ -1233,9 +1233,18 @@ the other passes); `OPENW3D_FIRE=0` turns all of it off, `OPENW3D_FIRE_SHIMMER` 
   the picture (2 x source x destination) before the relighting, so marks take the light, shadow and fog of what is under them and
   cross mesh borders. Not on things that move: draws of dynamic objects that have moved (and skins) write 0.75 into the object
   motion's alpha (`vs_flags.w`). Pictures made at start (4 x 4 tiles of 256: normal, colour factor, cover). Rings of 1024 track
-  pieces, 256 footprints, 64 scorch marks, 384 holes: the oldest fades and makes room. Grass is pressed flat under tracks
+  pieces, 256 footprints, 96 scorch marks and craters, 384 holes: the oldest fades and makes room. Grass is pressed flat under tracks
   (`grass.vert` binding 2: 512 x 512 texels of 0.5 m repeating every 256 m; rises again over two minutes). Test hook
   `OPENW3D_TRACE_TEST` (see `traces.cpp`). Visual only: nothing saved or sent.
+- **Impact craters** (2026-12-28, `ImpactCraters`, `--impact-craters`, `OPENW3D_IMPACT_CRATERS`, on by default; rides on Traces, so
+  only with `Bump maps`; `rhi_crater.h`, `traces.cpp` `Traces::Scorch`, `trace.frag` kind 16): a blast with a decal radius of at
+  least 2 m on ground that faces up (tank shells, rockets, barrels; grenades have 0) leaves a round `RhiTraceKind::CRATER` under its
+  scorch marks, 1.15 x the radius in half size (at most 4.5 m), 300 s life, in the scorch ring. No atlas picture: `trace.frag`
+  shades the ground as if it had the profile of `Crater_Height` (bowl 0.15, rim 0.055 half sizes, uneven outline and thrown-out
+  lumps from noise), with the relief light drawn out 2.2 x, the rim's shadow in the bowl (six steps toward the light) and churned
+  earth (dark in the bowl, mottled clods and a light crest on the rim). Stricter facing test than other marks (0.8 to 0.94), so it
+  does not climb wall feet. The game reads the switch at each blast; craters already made stay. Captures:
+  `~/renegade-captures/td-d2285d/` (`OPENW3D_TRACE_TEST` booms on Field and Islands, the effects view after the smoke at frame 777).
 - **Tiberium** (2026-12-16, with the `Grass` option; `vk_grass.cpp` `Tib_*`, `tiberium.vert/.frag`, `tibmist.vert/.frag`,
   `crystal.glsl`, `cracks.glsl`, `ffp.frag` `Cracked_Soil` / `Crystal_Mesh`): ground whose texture is `l03_tibgrnd` becomes dry,
   cracked soil made of the picture around the field (`Tib_Find_Soils`: the layer under its blended rim or the level ground beside its
