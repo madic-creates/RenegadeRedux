@@ -132,8 +132,11 @@ class NameRuleTests(unittest.TestCase):
             self.assertEqual(self.cat(stem), cat, stem)
 
     def test_logo_is_not_wood(self):
-        self.assertNotEqual(self.cat("ref_gdilogo"), "wood")
-        self.assertNotEqual(self.cat("ref_nodlogo"), "wood")
+        for stem in ("ref_gdilogo", "ref_nodlogo", "v_nodlogo", "22_nodlogo"):
+            self.assertNotEqual(self.cat(stem), "wood", stem)
+        # 'log' at a word start still means a log.
+        for stem in ("l05_log", "logs"):
+            self.assertEqual(self.cat(stem), "wood", stem)
 
     def test_override_table(self):
         self.assertTrue(self.hm.OVERRIDES)
