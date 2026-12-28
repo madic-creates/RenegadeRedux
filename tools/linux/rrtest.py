@@ -1399,7 +1399,9 @@ def run_capture(cfg: Config, args, out: Path, label: str, map_name: str, env: di
                 staged = stage_views_file(cfg, views, stage_name)
                 game_args += ["--capture-views", staged]
             game_args += args.game_args
-            code = run_game(cfg, exe_name, game_args, env, out, timeout=600, wrapper=args.wrapper)
+            # OPENW3D_CAPTURE_TIMEOUT raises the harness's own 300 s limit for long sequences; keep 300 s above it.
+            limit = max(600.0, float(env.get("OPENW3D_CAPTURE_TIMEOUT", 0) or 0) + 300.0)
+            code = run_game(cfg, exe_name, game_args, env, out, timeout=limit, wrapper=args.wrapper)
         finally:
             _unstage(cfg, staged)
             unstage_data_files(data_files)

@@ -3,10 +3,10 @@
 Usage: python -I tools/linux/sbs_video.py <run_prefix> <out.mp4> [--only NAME ...] [--skip-capture] [--seconds S]
 Example: python -I tools/linux/sbs_video.py td-e25f2f_sbs build/rrtest/td-e25f2f_sbs.mp4
 
-Scenes: the intro cutscene of the first mission (OPENW3D_CAPTURE_CAMPAIGN, captured in chunks because the harness
-stops after 5 minutes of real time; the fixed 1/30 s steps make the chunks join), then held views of the visual test
+Scenes: the intro cutscene of the first mission (OPENW3D_CAPTURE_CAMPAIGN, one game start per side with the
+harness timeout raised by OPENW3D_CAPTURE_TIMEOUT, so there are no seams), then held views of the visual test
 set (tests/render/visual_set), each a few seconds of game time with OPENW3D_CAPTURE_SEQUENCE_VIEW. Every run goes
-through rrtest.py capture into <results>/<run_prefix>_<scene>_<off|on>[_<chunk>]; --skip-capture reuses them.
+through rrtest.py capture into <results>/<run_prefix>_<scene>_<off|on>; --skip-capture reuses them.
 
 Off: every RhiEnhancement flag off, ray tracing off, HD textures off, debris off, no upscaler (the original look).
 On: every RhiEnhancement flag on, every ray traced option on, HD textures and debris on, TAAU at full resolution.
@@ -30,7 +30,7 @@ FPS = 30
 INI_NAME = "rrtest_ini_sbs_video.ini"	# the player's INI with the capture size, staged in the game folder
 
 INTRO_FRAMES = 2190			# M01 intro: HUD appears at about 73 s
-INTRO_CHUNK = 550			# frames per game start (harness timeout of 300 s real time)
+INTRO_TIMEOUT = 3600		# s of real time for the whole intro in one game start (default harness limit is 300 s)
 
 # (name, title, views file, view, extra env). Held views start at frame 60 (history settled); the effect scenes
 # use their visual-set camera and timing.
@@ -108,13 +108,10 @@ def capture_scenes(prefix: str, only: set[str] | None, seconds: float, scratch: 
 	"""{scene: (title, {False: [frames], True: [frames]})}"""
 	runs = {}
 	if only is None or "intro" in only:
-		parts = {False: [], True: []}
-		for on in (False, True):
-			for c, start in enumerate(range(0, INTRO_FRAMES, INTRO_CHUNK)):
-				n = min(INTRO_CHUNK, INTRO_FRAMES - start)
-				env = {"OPENW3D_CAPTURE_CAMPAIGN": "1", "OPENW3D_CAPTURE_SEQUENCE": f"{start} {n} 1"}
-				parts[on].append(capture(f"{prefix}_intro_{'on' if on else 'off'}_{c}", "M01.mix", env, None, on))
-		runs["intro"] = ("Mission 1: intro", {on: frames_of(d) for on, d in parts.items()})
+		env = {"OPENW3D_CAPTURE_CAMPAIGN": "1", "OPENW3D_CAPTURE_SEQUENCE": f"0 {INTRO_FRAMES} 1",
+			   "OPENW3D_CAPTURE_TIMEOUT": str(INTRO_TIMEOUT)}
+		dirs = {on: capture(f"{prefix}_intro_{'on' if on else 'off'}", "M01.mix", env, None, on) for on in (False, True)}
+		runs["intro"] = ("Mission 1: intro", {on: frames_of([d]) for on, d in dirs.items()})
 	n = round(seconds * FPS)
 	for name, title, views_file, view, extra in SCENES:
 		if only is not None and name not in only:

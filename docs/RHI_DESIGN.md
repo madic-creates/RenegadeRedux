@@ -1344,6 +1344,8 @@ the other passes); `OPENW3D_FIRE=0` turns all of it off, `OPENW3D_FIRE_SHIMMER` 
 - **Capture test hooks** `OPENW3D_CAPTURE_CAMPAIGN=<difficulty>` starts the campaign as the difficulty menu does
   (movies skipped; the first mission's intro cutscene runs), and `OPENW3D_CAPTURE_SEQUENCE="start count step"`
   captures seq_000.tga… with the game's own camera while game time runs.
+- **Capture test hook** `OPENW3D_CAPTURE_TIMEOUT=<seconds>`: replaces the harness's 300 s real-time limit, for long
+  sequences such as the whole M01 intro in one game start; rrtest waits that long plus 300 s.
 - **Capture test hook** `OPENW3D_CAPTURE_DOLLY="dx dy dz"`: the camera moves that many metres per frame
   through the preroll and the captured frame (arriving at the view), for testing a moving camera.
 - **Capture test hook** `OPENW3D_CAPTURE_OBJECT=<preset>[,<preset>…]`: game objects (e.g. `GDI_Medium_Tank`,

@@ -135,7 +135,7 @@ std::chrono::steady_clock::time_point PlayStart;
 double		PlayGameSeconds = 0.0;
 int			PlayBlastStep = -1;					// last 1/30 s step of the play that OPENW3D_CAPTURE_BLASTS saw
 int			PlayFrames = 0;						// frames of the play so far (OPENW3D_CAPTURE_FIRE counts them)
-const float	TIMEOUT_SECONDS = 300.0f;			// give up after 5 minutes of real time
+float			TimeoutSeconds = 300.0f;			// give up after 5 minutes of real time (OPENW3D_CAPTURE_TIMEOUT=seconds overrides)
 const int	LEAVE_MAX_FRAMES = 600;			// frames to wait for the level to unload before exiting anyway
 
 // Runtime state
@@ -1612,11 +1612,14 @@ void RenderCaptureClass::Think(void)
 		Input::Set_Ignore_User_Input(true);		// the user's mouse/keyboard must not change the captured scene
 		TimeManager::Set_Fixed_Frame_Ticks(STEP_TICKS);
 		StartSeconds = TimeManager::Get_Seconds();
+		if (const char *timeout = getenv("OPENW3D_CAPTURE_TIMEOUT"); timeout != nullptr && atof(timeout) > 0.0) {
+			TimeoutSeconds = float(atof(timeout));
+		}
 		Set_State(CaptureState::WAIT_MENU);
 	}
 
 	++StateFrames;
-	if (TimeManager::Get_Seconds() - StartSeconds > TIMEOUT_SECONDS) {
+	if (TimeManager::Get_Seconds() - StartSeconds > TimeoutSeconds) {
 		Fail((std::string("timeout in state ") + State_Name(State)).c_str());
 		return;
 	}
