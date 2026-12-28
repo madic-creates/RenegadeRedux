@@ -8,7 +8,8 @@ w_rock*, c_*)
 from <game>/Data/always.dat and Always2.dat, subdivides their render meshes and writes the changed files to
 <game>/Data/HD/meshes/<file>.w3d plus meshes.json, the index the game reads (Code/ww3d2/hdmesh.h). It also bevels the
 base buildings (bevel(), docs/RHI_DESIGN.md "Smooth buildings"): the structure files of always.dat (mg<xxx>_*,
-mn<xxx>_*) and the building shells in the map terrain files (mp_field.w3d ...). Nothing of the game's data goes into
+mn<xxx>_*), the building shells in the multiplayer terrain files (mp_field.w3d ...) and the buildings of the campaign
+levels, picked by shape (campaign_buildings). Nothing of the game's data goes into
 the repo or the setup.
 
 The command line is the subdivision probe this grew from (docs/geometry-audit.md), kept for measurements:
@@ -44,6 +45,7 @@ triangle count would exceed --max-tris. A file in which no mesh changed is not w
 """
 import argparse
 import fnmatch
+import hashlib
 import json
 import os
 import re
@@ -883,6 +885,145 @@ def holds_buildings(name, raw):
     return any(BUILDING_MESH_RE.match(n) for n in _mesh_names(raw))
 
 
+# Campaign maps (M00..M13) name their buildings per mission (CH-E_WALL1, AR2-E_BARN004, COM^EXT08, ...) and split one
+# house into many small meshes by material, next to rocks, cliffs and terrain in the same level file. Building meshes are
+# picked by shape there (campaign_buildings): most of their area is exactly vertical wall (within WALL_NZ, about 3
+# degrees; rocks, cliffs and mountains have almost none) and those walls stand at right angles to each other (within
+# PICK_SQUARE_DEG of one direction modulo 90 degrees; carved stones and faceted rock walls are vertical but point every
+# way). Flat meshes that touch such walls join them (roofs, floors, steps: at most PICK_PLANES directions), so the eaves
+# are rounded too; meshes that touch each other are bevelled together, like the shells split by material above.
+WALL_NZ = 0.05
+PICK_WALL_SHARE = 0.5
+PICK_WALL_AREA = 2.0
+PICK_SQUARE_DEG = 5.0
+PICK_SQUARE_SHARE = 0.6
+PICK_PLANE_DEG = 5.0
+PICK_PLANE_SHARE = 0.9
+PICK_PLANES = 2
+PICK_WELD = 0.01
+# Campaign buildings are bevelled only where faces meet at more than this: box corners, eaves and frames (90 degrees). Their
+# stone walls have ridged tops (two slopes meeting at about 60 degrees) whose plank and stone pictures already run at a
+# grazing angle; a strip there smeared them into a comb of streaks (td-d165b9 captures, M03 village).
+CAMPAIGN_BEVEL_DEG = 70.0
+# Map files that are not looked at: models the vehicle and character groups own, and the cinematic and object files
+# (x*: animated sets, o_*: barrels and billboards); a building inside one of them is not a level's building.
+PICK_SKIP = ('x*.w3d', 'o_*.w3d', 'h_*.w3d')
+
+
+def holds_campaign_buildings(name, raw):
+    """A campaign map file whose building meshes are picked by shape: not a model of another group, with at least one
+    wall mesh. M[GN]xxx names do not count there: the tutorial's level holds real MGBAR... shells, which the shape
+    picks too, but M02's MNTTOP1+ is a mountain top."""
+    if is_building(name) or any(fnmatch.fnmatch(name, p) for p in SOURCES + PICK_SKIP):
+        return False
+    for t, o, s in chunks(raw):
+        if t == MESH:
+            try:
+                if is_wall_mesh(read_mesh(raw[o:o + 8 + s])):
+                    return True
+            except (KeyError, ValueError, struct.error):
+                continue
+    return False
+
+
+# The campaign's map archives (M00_Tutorial.mix, M01.mix ... M13.mix); multiplayer maps are C&C_*.mix.
+CAMPAIGN_ARCHIVE_RE = re.compile(r'^m\d\d.*\.mix$', re.IGNORECASE)
+
+
+def map_files(data_dir, keep):
+    """({lower name: bytes}, clashes) of the .w3d files of the campaign archives (CAMPAIGN_ARCHIVE_RE) that
+    keep(name, bytes) accepts and that always*.dat does not hold. The game finds a generated file by its name alone, so
+    a name that two archives (any map's) hold with different contents is left out and listed in clashes."""
+    arcs = sorted(f for f in os.listdir(data_dir) if f.lower().endswith(('.mix', '.dat')))
+    seen, found, shared = {}, {}, set()
+    for arc in arcs:
+        try:
+            idx = mix_index(os.path.join(data_dir, arc))
+        except (ValueError, OSError, struct.error) as e:
+            print('skip', arc, e, flush=True)
+            continue
+        with open(os.path.join(data_dir, arc), 'rb') as f:
+            for name, off, size in idx:
+                key = name.lower()
+                if not key.endswith('.w3d') or '\\' in key or '/' in key:
+                    continue
+                if arc.lower().startswith('always'):
+                    shared.add(key)
+                    continue
+                f.seek(off)
+                raw = f.read(size)
+                seen.setdefault(key, set()).add(hashlib.sha1(raw).digest())
+                if key not in found and CAMPAIGN_ARCHIVE_RE.match(arc) and keep(key, raw):
+                    found[key] = raw
+    clashes = {k for k in found if len(seen[k]) > 1}
+    return {k: r for k, r in found.items() if k not in clashes and k not in shared}, clashes
+
+
+def _shape(m):
+    """(wall share, wall area, square share, planar share) of a mesh's triangle area (see campaign_buildings)."""
+    pos, tris = m["pos"], m["tris"]
+    fn = _face_normals(pos, tris)
+    a = np.linalg.norm(fn, axis=1)
+    total = a.sum()
+    if total <= 0:
+        return 0.0, 0.0, 0.0, 0.0
+    n = fn / np.maximum(a, 1e-30)[:, None]
+    wall = np.abs(n[:, 2]) < WALL_NZ
+    wa = a[wall].sum()
+    square = 0.0
+    if wa > 0:
+        # Four times the azimuth: walls at right angles to each other fall on one angle.
+        q = 4 * np.arctan2(n[wall, 1], n[wall, 0])
+        mean = np.angle((a[wall] * np.exp(1j * q)).sum())
+        off = np.abs(np.angle(np.exp(1j * (q - mean))))
+        square = a[wall][off <= np.radians(4 * PICK_SQUARE_DEG)].sum() / wa
+    left, planar = np.ones(len(n), bool), 0.0
+    for _ in range(PICK_PLANES):
+        if not left.any():
+            break
+        i = np.flatnonzero(left)[np.argmax(a[left])]
+        same = left & (n @ n[i] >= np.cos(np.radians(PICK_PLANE_DEG)))
+        planar += a[same].sum()
+        left &= ~same
+    return wa / total, wa / 2, square, planar / total
+
+
+def _pickable(m):
+    return (len(m["tris"]) > 0 and not m["attr"] & FLAG_HIDDEN and not m["attr"] & FLAG_GEOMETRY_MASK)
+
+
+def is_wall_mesh(m):
+    """A mesh that is mostly upright walls at right angles to each other (campaign_buildings)."""
+    if not _pickable(m):
+        return False
+    share, area, square, _ = _shape(m)
+    return share >= PICK_WALL_SHARE and area >= PICK_WALL_AREA and square >= PICK_SQUARE_SHARE
+
+
+def campaign_buildings(meshes):
+    """{index: group} of the building meshes among [(index, read_mesh dict)] that lie in one space (bevel_w3d pick):
+    wall meshes, the flat meshes that touch them and the rest of a named structure that has a wall mesh, grouped by
+    touching (sharing a vertex position within PICK_WELD) and by structure name."""
+    keys = {k: {tuple(p) for p in np.round(m["pos"] / PICK_WELD).astype(np.int64).tolist()} for k, m in meshes}
+    walls = [k for k, m in meshes if is_wall_mesh(m)]
+    if not walls:
+        return {}
+    near = set().union(*(keys[k] for k in walls))
+    flat = [k for k, m in meshes if k not in walls and _pickable(m) and not keys[k].isdisjoint(near)
+            and _shape(m)[3] >= PICK_PLANE_SHARE]
+    # A structure named like the multiplayer shells (the tutorial's MGBAR^000...) comes whole once one of its meshes is
+    # a wall mesh: their sloped and curved parts fail the shape test. M02's MNTTOP1+ has none.
+    structure = {k: _structure(m["name"]) for k, m in meshes if BUILDING_MESH_RE.match(m["name"])}
+    built = {structure[k] for k in walls if k in structure}
+    named = [k for k, m in meshes if structure.get(k) in built and k not in walls and k not in flat and _pickable(m)]
+    picked = sorted(walls + flat + named)
+    pairs = [(i, j) for i in range(len(picked)) for j in range(i + 1, len(picked))
+             if not keys[picked[i]].isdisjoint(keys[picked[j]])
+             or (picked[i] in structure and structure[picked[i]] == structure.get(picked[j]))]
+    lab = _labels(len(picked), np.array(pairs, np.int64).reshape(-1, 2))
+    return {k: int(lab[i]) for i, k in enumerate(picked)}
+
+
 def _labels(n, pairs):
     """Connected components of n items joined by pairs (k, 2): the smallest member's index per item."""
     lab = np.arange(n)
@@ -1638,13 +1779,14 @@ def _structure(name):
     return name[:5].upper()
 
 
-def bevel_w3d(raw, width, min_deg=BEVEL_DEG, only=None, max_width=None):
+def bevel_w3d(raw, width, min_deg=BEVEL_DEG, only=None, max_width=None, pick=None):
     """Bevels the meshes of a building .w3d file (only: a pattern the mesh name must match, for terrain files: there the
     meshes of each structure, by the first five letters of their names, are bevelled together; in a building file all
-    meshes on one bone of its HLOD). Other chunks are copied. Returns (bytes, {mesh name: info}); meshes left out by
-    `only` are not reported."""
+    meshes on one bone of its HLOD). pick(list of (index, read_mesh dict) on one bone) -> {index: group}: the meshes to
+    bevel instead of `only`, those of one group together (campaign_buildings). Other chunks are copied. Returns (bytes,
+    {mesh name: info}); meshes left out by `only` or `pick` are not reported."""
     pieces, groups, names = [], {}, {}
-    bones = {}
+    bones, candidates = {}, {}
     for t, o, s in chunks(raw):
         if t == HLOD:
             for n in parse(raw[o:o + 8 + s]):
@@ -1660,11 +1802,18 @@ def bevel_w3d(raw, width, min_deg=BEVEL_DEG, only=None, max_width=None):
         pieces.append(piece)
         if t == MESH:
             m = read_mesh(piece)
-            if only is None or only.match(m["name"]):
-                full = (m["container"] + '.' + m["name"]).upper()
+            full = (m["container"] + '.' + m["name"]).upper()
+            if pick is not None:
+                candidates.setdefault(bones.get(full, 0), []).append((k, m))
+            elif only is None or only.match(m["name"]):
                 key = _structure(m["name"]) if only is not None else bones.get(full, 0)
                 groups.setdefault(key, []).append(k)
                 names[k] = m["name"]
+    for bone, ms in candidates.items():
+        by_k = dict(ms)
+        for k, key in pick(ms).items():
+            groups.setdefault((bone, key), []).append(k)
+            names[k] = by_k[k]["name"]
     report = {}
     for key, ks in groups.items():
         for k, (out, info) in zip(ks, bevel_meshes([pieces[k] for k in ks], width, min_deg, max_width)):
@@ -1819,6 +1968,15 @@ def make(game_dir, out_dir, level, skins=True, progress=None):
                     if is_building(n)})
     terrain = find_w3d(data_dir, ['*.w3d'], keep=holds_buildings)
     sources.update(terrain)
+    # Campaign maps: structures only a map holds (the tutorial's mg*_ag_3) and level files whose buildings are picked
+    # by shape (campaign_buildings).
+    keep = lambda n, r: is_building(n) or holds_campaign_buildings(n, r)
+    local, clashes = map_files(data_dir, keep)
+    campaign = {n for n in local if not is_building(n)}
+    for n in campaign | clashes:            # a campaign level file found by the name rule above (M02's MNTTOP1+)
+        if terrain.pop(n, None) is not None:
+            sources.pop(n, None)
+    sources.update({n: r for n, r in local.items() if n not in sources})
     htrees = {}
     for raw in sources.values():
         htrees.update(hierarchies(raw))
@@ -1848,11 +2006,12 @@ def make(game_dir, out_dir, level, skins=True, progress=None):
             entry["reason"] = "foreign file"
         else:
             character = any(fnmatch.fnmatch(name, p) for p in CHARACTER_FILES)
-            if is_building(name) or name in terrain:
+            if is_building(name) or name in terrain or name in campaign:
                 raw = _repaired(name, raw)
                 lv = level if level in BEVEL_WIDTH else 1
-                out, info = bevel_w3d(raw, BEVEL_WIDTH[lv], only=BUILDING_MESH_RE if name in terrain else None,
-                                      max_width=BEVEL_MAX_WIDTH[lv])
+                out, info = bevel_w3d(raw, BEVEL_WIDTH[lv], CAMPAIGN_BEVEL_DEG if name in campaign else BEVEL_DEG,
+                                      only=BUILDING_MESH_RE if name in terrain else None, max_width=BEVEL_MAX_WIDTH[lv],
+                                      pick=campaign_buildings if name in campaign else None)
             else:
                 out, info = process_w3d(raw, level, split_collision=True, normal_only=True, extra_hierarchies=htrees,
                                         skins=skins and any(fnmatch.fnmatch(name, p) for p in SKIN_FILES),
@@ -1875,13 +2034,17 @@ def make(game_dir, out_dir, level, skins=True, progress=None):
         if progress:
             progress(i + 1, len(names))
 
+    for name in sorted(clashes):
+        report["files"].setdefault(name, {"changed": 0, "skipped": {}, "written": False, "bytes": 0,
+                                          "reason": "name in several archives"})
+
     for name in owned - set(written):
         try:
             os.remove(os.path.join(out_dir, present.get(name, name)))
         except FileNotFoundError:
             pass
     _write_index(out_dir, {"version": HD_VERSION, "level": level, "skins": skins, "files": sorted(written),
-                           "buildings": sorted(n for n in written if n in terrain)})
+                           "buildings": sorted(n for n in written if n in terrain or n in campaign)})
     report["seconds"] = round(time.monotonic() - t0, 3)
     report["bytes"] = total
     report["meshes_changed"] = sum(e["changed"] for e in report["files"].values())

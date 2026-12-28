@@ -1394,5 +1394,167 @@ class BevelTests(unittest.TestCase):
             self.assertEqual(self.hm.is_building(name), want, name)
 
 
+def campaign_house(scale=4.0, turn_deg=0.0, at=(0.0, 0.0, 0.0), container="L99"):
+    """A campaign building as the level files hold it: walls and roof are separate meshes with mission names (no
+    M[GN]xxx), four walls in one mesh, the roof (top face) in another; turned about z by turn_deg."""
+    pos, nrm, tris = cube(shared_normals=False)
+    r = rot(quat((0, 0, 1), turn_deg))
+    pos = (pos * scale) @ r.T + np.asarray(at)
+    nrm = nrm @ r.T
+    walls = mesh_bytes("CH-E_WALL1", pos[:16], nrm[:16], tris[:8], attr=0x20, container=container)
+    roof = mesh_bytes("CH-E_ROOF1", pos[20:24], nrm[20:24], tris[10:12] - 20, attr=0x20, container=container)
+    return walls, roof
+
+
+def rock(scale=5.0, at=(0.0, 0.0, 0.0), seed=3):
+    """An irregular boulder: an octahedron with jittered corners (sharp edges at odd angles, no vertical walls)."""
+    pos, _, tris = octahedron()
+    pos = pos * scale + np.random.default_rng(seed).uniform(-0.8, 0.8, pos.shape) + np.asarray(at)
+    fn = np.cross(pos[tris[:, 1]] - pos[tris[:, 0]], pos[tris[:, 2]] - pos[tris[:, 0]])
+    nrm = np.zeros_like(pos)
+    np.add.at(nrm, tris.ravel(), np.repeat(fn, 3, axis=0))
+    return pos, nrm / np.linalg.norm(nrm, axis=1, keepdims=True), tris
+
+
+def ground(size=60.0, z=0.0):
+    pos = np.array([[-size, -size, z], [size, -size, z], [size, size, z], [-size, size, z]], float)
+    return pos, np.tile([0.0, 0.0, 1.0], (4, 1)), np.array([[0, 1, 2], [0, 2, 3]])
+
+
+@unittest.skipIf(np is None, "numpy not installed")
+class CampaignBuildingTests(unittest.TestCase):
+    """SmoothBuildings on campaign maps: building meshes picked by shape, not by an M[GN]xxx name."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.hm = load()
+
+    def tris_of(self, raw):
+        return {m["name"]: len(m["tris"]) for m in
+                (self.hm.read_mesh(raw[o:o + 8 + s]) for t, o, s in self.hm.chunks(raw) if t == 0)}
+
+    def test_wall_meshes_picked_rocks_and_ground_not(self):
+        walls, roof = campaign_house()
+        rp, rn, rt = rock(at=(30.0, 0.0, 3.0))
+        gp, gn, gt = ground(z=-0.5)
+        raw = (walls + roof + mesh_bytes("AR1-ROCKS02", rp, rn, rt, attr=0x20, container="L99")
+               + mesh_bytes("AR1-2P-TER01", gp, gn, gt, attr=0x20, container="L99"))
+        out, info = self.hm.bevel_w3d(raw, 0.25, pick=self.hm.campaign_buildings, max_width=0.6)
+        self.assertEqual(sorted(info), ["CH-E_ROOF1", "CH-E_WALL1"])
+        n = self.tris_of(out)
+        self.assertGreater(n["CH-E_WALL1"], 8)
+        self.assertGreater(n["CH-E_ROOF1"], 2)            # the roof joins the walls it touches: its rim is rounded too
+        self.assertEqual(n["AR1-ROCKS02"], len(rt))
+        self.assertEqual(n["AR1-2P-TER01"], 2)
+        self.assertTrue(out.endswith(mesh_bytes("AR1-ROCKS02", rp, rn, rt, attr=0x20, container="L99")
+                                     + mesh_bytes("AR1-2P-TER01", gp, gn, gt, attr=0x20, container="L99")))
+
+    def test_turned_buildings_are_picked(self):
+        walls, roof = campaign_house(turn_deg=27.0)
+        out, info = self.hm.bevel_w3d(walls + roof, 0.25, pick=self.hm.campaign_buildings, max_width=0.6)
+        self.assertEqual(sorted(info), ["CH-E_ROOF1", "CH-E_WALL1"])
+        self.assertGreater(self.tris_of(out)["CH-E_WALL1"], 8)
+
+    def test_round_and_faceted_walls_are_not_picked(self):
+        # A vertical prism of irregular facets (a carved stone, a cliff) has vertical faces but no box corners.
+        k = 7
+        ang = np.cumsum(np.random.default_rng(5).uniform(0.6, 1.2, k))
+        ang = ang / ang[-1] * 2 * np.pi
+        ring = np.stack([4 * np.cos(ang), 4 * np.sin(ang)], 1)
+        pos, nrm, tris = [], [], []
+        for i in range(k):
+            a, b = ring[i], ring[(i + 1) % k]
+            n = np.array([b[1] - a[1], a[0] - b[0], 0.0])
+            q = len(pos)
+            pos += [(*a, 0), (*b, 0), (*b, 6), (*a, 6)]
+            nrm += [n / np.linalg.norm(n)] * 4
+            tris += [(q, q + 1, q + 2), (q, q + 2, q + 3)]
+        raw = mesh_bytes("AR1-LITHOS01", np.array(pos, float), np.array(nrm), np.array(tris), container="L99")
+        out, info = self.hm.bevel_w3d(raw, 0.25, pick=self.hm.campaign_buildings, max_width=0.6)
+        self.assertEqual(info, {})
+        self.assertEqual(out, raw)
+
+    def test_named_structure_comes_whole(self):
+        # The tutorial's MGBAR^xxx shell: walls pass the shape test, a sloped faceted part does not, but belongs to it.
+        walls, _ = campaign_house(container="TUT")
+        walls = walls.replace(b"CH-E_WALL1", b"MGBAR^000\0")
+        rp, rn, rt = rock(at=(30.0, 0.0, 3.0))
+        part = mesh_bytes("MGBAR^003", rp, rn, rt, attr=0x20, container="TUT")
+        top = mesh_bytes("MNTTOP1+", rp + 100, rn, rt, attr=0x20, container="TUT")
+        out, info = self.hm.bevel_w3d(walls + part + top, 0.25, pick=self.hm.campaign_buildings, max_width=0.6)
+        self.assertEqual(sorted(info), ["MGBAR^000", "MGBAR^003"])
+        self.assertGreater(self.tris_of(out)["MGBAR^003"], len(rt))
+
+    def test_buildings_far_apart_are_bevelled_apart(self):
+        a, ar = campaign_house()
+        b, br = campaign_house(at=(50.0, 0.0, 0.0))
+        b = b.replace(b"CH-E_WALL1", b"CH-E_WALL2")
+        out, info = self.hm.bevel_w3d(a + ar + b, 0.25, pick=self.hm.campaign_buildings, max_width=0.6)
+        self.assertEqual(sorted(info), ["CH-E_ROOF1", "CH-E_WALL1", "CH-E_WALL2"])
+        self.assertGreater(self.tris_of(out)["CH-E_WALL2"], 8)
+
+    def test_make_bevels_campaign_level_files(self):
+        walls, roof = campaign_house()
+        rp, rn, rt = rock(at=(30.0, 0.0, 3.0))
+        stones = mesh_bytes("AR1-ROCKS02", rp, rn, rt, attr=0x20, container="L98")
+        with tempfile.TemporaryDirectory() as tmp:
+            game = fake_game(tmp, always={}, maps={
+                "M99.mix": {"l99.w3d": walls + roof + stones, "rocks.w3d": stones, "cabin001.w3d": walls},
+                "M98.mix": {"cabin001.w3d": walls + roof},      # the same name, other content: the game can't tell
+                "M00_Tutorial.mix": {"mgbar_ag_3.w3d": walls + roof}})
+            out_dir = Path(tmp) / "out"
+            rep = self.hm.make(str(game), str(out_dir), 1)
+            index = json.loads((out_dir / "meshes.json").read_text())
+            self.assertEqual(index["files"], ["l99.w3d", "mgbar_ag_3.w3d"])
+            self.assertEqual(index["buildings"], ["l99.w3d"])  # mg*_ files are buildings by name already
+            self.assertEqual(rep["files"]["l99.w3d"]["changed"], 2)
+            self.assertEqual(rep["files"]["cabin001.w3d"]["reason"], "name in several archives")
+            self.assertGreater(self.tris_of((out_dir / "mgbar_ag_3.w3d").read_bytes())["CH-E_WALL1"], 8)
+
+    def test_campaign_level_ignores_structure_like_names(self):
+        # M02's mountain top is called MNTTOP1+: in a campaign level the shape decides, not the M[GN]xxx name.
+        walls, roof = campaign_house()
+        rp, rn, rt = rock(at=(30.0, 0.0, 3.0))
+        mount = mesh_bytes("MNTTOP1+", rp, rn, rt, attr=0x20, container="L02A")
+        with tempfile.TemporaryDirectory() as tmp:
+            game = fake_game(tmp, always={}, maps={"M02.mix": {"l02a.w3d": walls + roof + mount}})
+            out_dir = Path(tmp) / "out"
+            rep = self.hm.make(str(game), str(out_dir), 1)
+            self.assertEqual(rep["files"]["l02a.w3d"]["changed"], 2)
+            self.assertEqual(self.tris_of((out_dir / "l02a.w3d").read_bytes())["MNTTOP1+"], len(rt))
+
+    def test_campaign_files_bevel_only_steep_edges(self):
+        # Campaign walls have ridged tops (about 60 degrees) whose pictures smeared into streaks on a strip: campaign
+        # files use CAMPAIGN_BEVEL_DEG, the base structures and multiplayer shells keep BEVEL_DEG.
+        walls, roof = campaign_house()
+        seen = {}
+        orig = self.hm.bevel_w3d
+
+        def spy(raw, width, min_deg=self.hm.BEVEL_DEG, **kw):
+            seen[len(seen)] = (min_deg, kw.get("pick") is not None)
+            return orig(raw, width, min_deg, **kw)
+        self.hm.bevel_w3d = spy
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                game = fake_game(tmp, always={"mgbar_ag_2.w3d": walls}, maps={"M99.mix": {"l99.w3d": walls + roof}})
+                self.hm.make(str(game), str(Path(tmp) / "out"), 1)
+        finally:
+            self.hm.bevel_w3d = orig
+        self.assertEqual(sorted(seen.values()), sorted([(self.hm.BEVEL_DEG, False),
+                                                        (self.hm.CAMPAIGN_BEVEL_DEG, True)]))
+        self.assertGreater(self.hm.CAMPAIGN_BEVEL_DEG, 65)       # the ridged wall tops of M03 stay sharp
+        self.assertLess(self.hm.CAMPAIGN_BEVEL_DEG, 90)          # box corners still round
+
+    def test_multiplayer_terrain_keeps_the_name_rule(self):
+        # mp_*.w3d with MGxxx/MNxxx shells: only those are bevelled (reviewed in td-da644b), not other box meshes.
+        walls, roof = campaign_house()
+        pos, nrm, tris = cube(shared_normals=False)
+        shell = mesh_bytes("MGBAR_WALL", pos * 4 + 20, nrm, tris, attr=0x20, container="MP_X")
+        with tempfile.TemporaryDirectory() as tmp:
+            game = fake_game(tmp, always={}, maps={"C&C_X.mix": {"mp_x.w3d": shell + walls + roof}})
+            rep = self.hm.make(str(game), str(Path(tmp) / "out"), 1)
+            self.assertEqual(rep["files"]["mp_x.w3d"]["changed"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()

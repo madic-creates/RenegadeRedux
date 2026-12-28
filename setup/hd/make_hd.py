@@ -54,6 +54,8 @@ Version 15 changed only the material maps (hd_materials.py: on vehicle atlases t
 are paint, also grey, so only small bare parts are metal, and the paint is matte; paint, a clear tint and white on metal
 are no metal; floors, decks, walkways and hulls rough, other floors than tiles and marble by their grain): version 9
 textures stay current, the maps are made again (MATERIALS_SAME_FROM).
+Version 16 changed only --meshes: Smooth buildings also bevels the campaign maps' own buildings, picked by shape
+(hd_meshes.campaign_buildings), and no longer M02's mountain top; textures and material maps of version 15 stay current.
 
 Prints "PROGRESS <done> <total> <stage>" lines (also written to --progress <file>, last line only).
 Exit code 0: done. 2: no usable Vulkan GPU for the upscaler: the monitor repair is written, no HD

@@ -26,11 +26,12 @@
 #define RefAlwaysSize "578539390"
 #define RefAlways2Sha "6cec7388c51b5b8591d8aa0cce974243621701990576574eda28dcd03c5e1611"
 #define HDNeedMB "2500"
-; Smooth vehicle, character and building shapes (make_hd.py --meshes): about 140 / 266 MB for the 769 files written
-; (vehicles and props 44 / 119 MB, characters 30 / 82 MB, buildings 66 MB at either level: 6 MB building files and 60 MB
-; map terrain files with the shells; docs/BENCHMARK.md "Smooth buildings").
-#define MeshesL1NeedMB "155"
-#define MeshesL2NeedMB "285"
+; Smooth vehicle, character and building shapes (make_hd.py --meshes): about 254 / 381 MB for the 887 files written
+; (vehicles and props 44 / 119 MB, characters 30 / 82 MB, buildings about 180 MB at either level: 8 MB building files,
+; 60 MB multiplayer terrain files with the shells and about 115 MB campaign level files; docs/BENCHMARK.md "Smooth
+; buildings").
+#define MeshesL1NeedMB "270"
+#define MeshesL2NeedMB "400"
 #define BaseNeedMB "450"
 ; HD cutscene movies (make_movies.py): about 900 MB for the 14 movies, plus up to 1.5 GB of work files while it runs.
 #define MoviesNeedMB "2500"
