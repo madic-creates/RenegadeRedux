@@ -126,7 +126,7 @@ bool Device::Ensure_Scene_Targets(void)
 	Destroy_Image_Deferred(SceneDepth);
 	Destroy_Image_Deferred(ObjectMotion);
 	Destroy_Image_Deferred(Reactive);
-	SceneStorage = (RtEnabled || SsaoActive) && color_format == VK_FORMAT_R16G16B16A16_SFLOAT;		// (Rt_In_Place; SSAO applies in place)
+	SceneStorage = (RtEnabled || SsaoActive || ContactActive) && color_format == VK_FORMAT_R16G16B16A16_SFLOAT;		// (Rt_In_Place; SSAO and contact shadows apply in place)
 	if (!Create_Image(SceneColor, color_format, width, height, 1,
 			(SceneStorage ? VK_IMAGE_USAGE_STORAGE_BIT : 0) | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT)) {
 		return false;
@@ -316,6 +316,7 @@ void Device::SetRenderPhase(RhiRenderPhase phase)
 		Barrier_All(cmd);
 		Shadow_End_World(cmd);	// sun shadow maps without RT: this frame's casters, sampled by the next frame
 		Ssao_Pass(cmd);			// screen-space AO without RT AO (in place, before the RT passes and the haze)
+		Contact_Pass(cmd);		// screen-space contact shadows without RT sun shadows (in place, reads this frame's shadow map)
 		Rt_End_World(cmd);		// acceleration structures for this frame + ray traced passes
 		Hdr_Resolve(cmd);		// HDR: bloom + tone map back into 0..1
 		if (!Run_Temporal_Upscaler(cmd)) {

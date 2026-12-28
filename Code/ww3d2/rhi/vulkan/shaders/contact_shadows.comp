@@ -1,0 +1,158 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// Screen-space contact shadows (RhiEnhancement::CONTACT_SHADOWS, vk_contact_shadows.cpp / vk_contact_shadows.h): per render
+// pixel a short march toward the sun through the world depth. A step whose pixel shows a surface in front of the ray point
+// (by more than the bias, up to the assumed thickness) is a hit; the strongest hit, weaker toward the ray's end, is the
+// occlusion. Weighted by the sun's height, the surface's facing (N.L of the depth normal) and the distance fades; times the
+// shadow map's lit fraction (no second shadow where the map already shades) and its roof layer (no sun indoors) when the
+// map is valid. Out: r = that occlusion (0 open, 1 blocked), g = distance to the camera (the apply filter).
+// Grass blades and tree leaves (GrassHeight != 0) never occlude: thin, noisy, and the tree crowns cast through the shadow
+// map. A grass pixel takes world up as its normal (shaded like the ground under it).
+
+#include "contact_common.glsl"
+
+#define SHADOW_CLUTTER
+#define SHADOW_MAP_BINDING 3
+#define SHADOW_STATE_BINDING 4
+#include "shadow_map.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(constant_id = 0) const int STEPS = 16;				// vk_contact_shadows.h CONTACT_STEPS
+layout(constant_id = 1) const float LENGTH = 1.0;			// CONTACT_LENGTH (m)
+layout(constant_id = 2) const float THICKNESS = 0.3;		// CONTACT_THICKNESS (m)
+layout(constant_id = 3) const float THICKNESS_PER_M = 0.01;	// CONTACT_THICKNESS_PER_METRE
+layout(constant_id = 4) const float BIAS = 0.02;			// CONTACT_BIAS (m)
+layout(constant_id = 5) const float BIAS_PER_M = 0.002;		// CONTACT_BIAS_PER_METRE
+
+layout(set = 0, binding = 0) uniform sampler2D depth;			// point clamp, render size
+layout(set = 0, binding = 1) uniform sampler2D grass_height;	// render size, R16F (1 x 1 dummy without grass this frame)
+layout(set = 0, binding = 2, rgba16f) uniform writeonly image2D result;
+
+bool foliage_at(ivec2 q)
+{
+	ivec2 size = textureSize(grass_height, 0);
+	if (size.x <= 1) {
+		return false;
+	}
+	return texelFetch(grass_height, clamp(q, ivec2(0), size - 1), 0).r != 0.0;
+}
+
+float depth_at(ivec2 q)
+{
+	return texelFetch(depth, clamp(q, ivec2(0), ivec2(pc.size.xy) - 1), 0).r;
+}
+
+// Neighbour difference on one axis, preferring the side whose depth continues the surface (no edge), as ssao.comp.
+vec3 neighbour(ivec2 p, ivec2 step_dir, vec3 centre, float d)
+{
+	float da = depth_at(p + step_dir);
+	float db = depth_at(p - step_dir);
+	if (abs(da - d) <= abs(db - d)) {
+		return contact_view_at(vec2(p + step_dir) + 0.5, da) - centre;
+	}
+	return centre - contact_view_at(vec2(p - step_dir) + 0.5, db);
+}
+
+// 4 x 4 Bayer, 0..15 / 16.
+float bayer4(ivec2 p)
+{
+	const int m[16] = int[16](0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5);
+	return float(m[(p.y & 3) * 4 + (p.x & 3)]) / 16.0;
+}
+
+// Interleaved gradient noise (Jimenez 2014), moved per frame under a temporal upscaler.
+float ign(vec2 p)
+{
+	return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+}
+
+float smooth01(float low, float high, float x)
+{
+	return smoothstep(low, high, x);
+}
+
+void main()
+{
+	ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+	if (p.x >= int(pc.size.x) || p.y >= int(pc.size.y)) {
+		return;
+	}
+	float d = depth_at(p);
+	if (contact_sky(d)) {
+		imageStore(result, p, vec4(0.0, 1e4, 0.0, 0.0));
+		return;
+	}
+	vec3 P = contact_view_at(vec2(p) + 0.5, d);
+	float dist = length(P);
+	// Distance fades (Contact_Distance_Fade): the SSAO near fade (weapon, own body) times the far fade.
+	float fade = clamp((dist - pc.fade.x) / (pc.fade.y - pc.fade.x), 0.0, 1.0) * (1.0 - smooth01(pc.fade.z, pc.fade.w, dist));
+	vec3 L = pc.sun.xyz;
+	vec3 n;
+	if (foliage_at(p)) {
+		n = pc.up.xyz;
+	} else {
+		n = normalize(cross(neighbour(p, ivec2(1, 0), P, d), neighbour(p, ivec2(0, 1), P, d)));
+		n = dot(n, P) > 0.0 ? -n : n;		// toward the camera
+	}
+	float weight = fade * pc.sun.w * smooth01(0.0, 0.2, dot(n, L));		// (Contact_Facing)
+	if (weight <= 0.0) {
+		imageStore(result, p, vec4(0.0, dist, 0.0, 0.0));
+		return;
+	}
+
+	// The shadow map (when valid this frame): its lit fraction and the roof layer gate the contact shadow.
+	if (pc.size.z > 0.5) {
+		float lit_static, lit_dynamic;
+		if (Shadow_Cascade_Lit(P, n, lit_static, lit_dynamic)) {
+			weight *= Shadow_Fade(min(lit_static, lit_dynamic), abs(P.z));
+		}
+		vec4 rp = shadow_roof * vec4(P, 1.0);
+		if (all(lessThanEqual(abs(rp.xy), vec2(1.0)))) {
+			weight *= Shadow_Lit(6.0, vec3(rp.xy, rp.z - shadow_params.w));
+		}
+		if (weight <= 0.0) {
+			imageStore(result, p, vec4(0.0, dist, 0.0, 0.0));
+			return;
+		}
+	}
+
+	float bias = BIAS + BIAS_PER_M * dist;
+	float thickness = THICKNESS + THICKNESS_PER_M * dist;
+	vec3 origin = P + n * bias;
+	float jitter = pc.size.w > 0.0 ? ign(vec2(p) + pc.size.w * vec2(5.588238, 7.348932)) : bayer4(p);
+	float occlusion = 0.0;
+	for (int i = 0; i < STEPS; ++i) {
+		float t = (float(i) + 1.0 - jitter) / float(STEPS);		// (Contact_Step_Fraction)
+		vec3 Q = origin + L * (LENGTH * t);
+		vec4 clip = pc.proj * vec4(Q, 1.0);
+		if (clip.w <= 1e-4) {
+			break;
+		}
+		vec2 ndc = clip.xy / clip.w;
+		vec2 q = vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5) * pc.size.xy;
+		if (any(lessThan(q, vec2(0.0))) || any(greaterThanEqual(q, pc.size.xy))) {
+			break;
+		}
+		ivec2 qi = ivec2(q);
+		if (qi == p) {
+			continue;
+		}
+		float ds = depth_at(qi);
+		if (contact_sky(ds) || foliage_at(qi)) {
+			continue;
+		}
+		// The scene surface at the ray point's exact screen position (no half-pixel error on slopes).
+		vec3 S = contact_view_at(q, ds);
+		float in_front = abs(Q.z) - abs(S.z);
+		if (in_front > BIAS + BIAS_PER_M * abs(S.z)) {
+			float hit = 1.0 - smooth01(thickness, thickness * 1.5, in_front);		// (Contact_Hit)
+			occlusion = max(occlusion, hit * (1.0 - 0.6 * t * t));					// (Contact_Hit_Weight)
+			if (occlusion >= 0.999) {
+				break;
+			}
+		}
+	}
+	imageStore(result, p, vec4(occlusion * weight, dist, 0.0, 0.0));
+}

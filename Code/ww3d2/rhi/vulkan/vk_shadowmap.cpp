@@ -608,6 +608,39 @@ bool Device::Shadow_Clutter_Descriptors(VkDescriptorImageInfo &map, VkDescriptor
 	return true;
 }
 
+// Contact shadows (vk_contact_shadows.cpp), after Shadow_End_World: the map now holds this frame's casters and ShadowLight
+// its cascades, so a ShadowState of its own is written (the cached one, Shadow_Prepare_State, describes last frame's map for
+// the draws of this frame and stays as it is). True when the map is valid; otherwise a zeroed state that is not read.
+bool Device::Shadow_Post_World_Descriptors(VkDescriptorImageInfo &map, VkDescriptorBufferInfo &state)
+{
+	map = { ShadowSampler, ShadowMap.View, VK_IMAGE_LAYOUT_GENERAL };
+	state = {};
+	VkDeviceSize offset = 0;
+	uint8_t *ptr = Allocate_Ring(sizeof(ShadowStateData), UniformAlignment, offset);
+	if (ptr == nullptr) {
+		return false;
+	}
+	state = { Frames[FrameIndex].Ring, offset, sizeof(ShadowStateData) };
+	ShadowStateData data = {};
+	D3DMATRIX inverse_view;
+	const bool valid = ShadowMapsActive && ShadowMapValid && HaveWorldCamera && ShadowMap.View != VK_NULL_HANDLE && Rt_Invert(WorldView, inverse_view);
+	if (valid) {
+		for (int c = 0; c < SHADOW_CASCADES; ++c) {
+			data.matrix[c] = Multiply4(inverse_view, ShadowLight[c]);
+			data.splits[c] = ShadowSplits[c];
+			data.offsets[c] = ShadowOffsets[c];
+		}
+		data.roof = Multiply4(inverse_view, ShadowRoof);
+		data.splits[3] = ShadowSplits[SHADOW_CASCADES - 1] * (1.0f - SHADOW_FADE);
+		data.params[0] = RT_SHADOW_STRENGTH;
+		data.params[1] = RT_SHADOW_FLOOR;
+		data.params[2] = 1.0f / float(std::max(ShadowMapSize, 1));
+		data.params[3] = SHADOW_ROOF_MARGIN / (2.0f * SHADOW_DISTANCE + SHADOW_ROOF_REACH);
+	}
+	memcpy(ptr, &data, sizeof(data));
+	return valid;
+}
+
 // The descriptors of ffp.frag name the map (or the 1 x 1 dummy) in GENERAL layout on every draw, so a new image leaves
 // UNDEFINED as soon as it is made (Shadow_Ensure_Map), even while the pass is off and the map is never sampled. The
 // calls before the world pass and in Shadow_End_World are then no-ops kept as a guard.

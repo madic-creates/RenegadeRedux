@@ -100,6 +100,8 @@ constexpr uint32_t Live_Enhancement_Rebuild(RhiEnhancement which)
 		// Terrain draws use the rock shader's pipelines (keyed by FFP_ROCK, made on first use; its module exists from the
 		// device's creation on, vk_terrain.cpp); the draws read the flag again.
 		case RhiEnhancement::TERRAIN_MAPPING:    return REBUILD_FLAGS;
+		// As SSAO: made with the HDR resources (vk_contact_shadows.cpp, from Create_Hdr_Resources), applies in place.
+		case RhiEnhancement::CONTACT_SHADOWS:    return REBUILD_HDR | REBUILD_HISTORY;
 		default:                                 return 0;
 	}
 }
@@ -143,9 +145,10 @@ inline uint32_t Live_Rebuild_Set(const RhiOptionState &old_state, const RhiOptio
 		if (old_state.rt_ao != new_state.rt_ao) {
 			set |= REBUILD_HDR;
 		}
-		// RT sun shadows on/off decides whether the shadow maps stand in for them (Shadow_Maps_Active, vk_shadowmap.h).
+		// RT sun shadows on/off decides whether the shadow maps stand in for them (Shadow_Maps_Active, vk_shadowmap.h) and
+		// whether the contact shadows run (Contact_Shadows_Active, made with the HDR resources).
 		if (old_state.rt_shadows != new_state.rt_shadows) {
-			set |= REBUILD_SHADOW_MAPS;
+			set |= REBUILD_SHADOW_MAPS | REBUILD_HDR;
 		}
 	}
 

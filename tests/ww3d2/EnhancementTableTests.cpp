@@ -88,7 +88,7 @@ int main()
 				CHECK(envs.insert(info.env).second);
 			}
 		}
-		CHECK(with_env == 27);
+		CHECK(with_env == 28);
 	}
 
 	// New rows of the visual upgrade, appended in this order.
@@ -100,7 +100,8 @@ int main()
 	CHECK(int(RhiEnhancement::SHARP_HUD_TEXT) == int(RhiEnhancement::ROCK_DISPLACEMENT) + 1);
 	CHECK(int(RhiEnhancement::TERRAIN_MAPPING) == int(RhiEnhancement::SHARP_HUD_TEXT) + 1);
 	CHECK(int(RhiEnhancement::SMOOTH_CHARACTERS) == int(RhiEnhancement::TERRAIN_MAPPING) + 1);
-	CHECK(int(RhiEnhancement::SMOOTH_CHARACTERS) + 1 == int(RhiEnhancement::COUNT));
+	CHECK(int(RhiEnhancement::CONTACT_SHADOWS) == int(RhiEnhancement::SMOOTH_CHARACTERS) + 1);
+	CHECK(int(RhiEnhancement::CONTACT_SHADOWS) + 1 == int(RhiEnhancement::COUNT));
 	Check_Row(RhiEnhancement::FILMIC, "Filmic", "--filmic", true);
 	Check_Row(RhiEnhancement::CLOUDS, "Clouds", "--clouds", true);
 	Check_Row(RhiEnhancement::AERIAL_HAZE, "AerialHaze", "--aerial-haze", true);
@@ -142,6 +143,12 @@ int main()
 	CHECK(Rhi_Enhancement_Info(RhiEnhancement::SMOOTH_CHARACTERS).env != nullptr &&
 		std::strcmp(Rhi_Enhancement_Info(RhiEnhancement::SMOOTH_CHARACTERS).env, "OPENW3D_SMOOTH_CHARACTERS") == 0);
 	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::SMOOTH_CHARACTERS).needs_ray_query);
+	// Screen-space contact shadows (2026-12-28): on by default, for every GPU, only while RT sun shadows do not run.
+	Check_Row(RhiEnhancement::CONTACT_SHADOWS, "ContactShadows", "--contact-shadows", true);
+	CHECK(Rhi_Enhancement_Info(RhiEnhancement::CONTACT_SHADOWS).env != nullptr &&
+		std::strcmp(Rhi_Enhancement_Info(RhiEnhancement::CONTACT_SHADOWS).env, "OPENW3D_CONTACT_SHADOWS") == 0);
+	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::CONTACT_SHADOWS).needs_ray_query);
+	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::CONTACT_SHADOWS).restart);
 
 	// Flag lookup.
 	CHECK(Rhi_Enhancement_By_Flag("--ssao") != nullptr && Rhi_Enhancement_By_Flag("--ssao")->which == RhiEnhancement::SCREEN_SPACE_AO);

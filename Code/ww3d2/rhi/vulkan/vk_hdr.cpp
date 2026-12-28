@@ -115,6 +115,7 @@ bool Device::Create_Hdr_Resources(void)
 	}
 	Create_Haze_Resources();		// vk_haze.cpp: needs the HDR image
 	Create_Ssao_Resources();		// vk_ssao.cpp: works on the HDR image in place
+	Create_Contact_Resources();		// vk_contact_shadows.cpp: in place too
 	Log("HDR: on (bloom %.2f above %.2f + knee %.2f, lamps above %.2f x %.2f, sun disc x %.2f, shoulder %.2f, exposure %.2f, filmic %s)%c", HdrBloomStrength,
 		HdrBloomThreshold, BLOOM_KNEE, HdrBloomGlowThreshold, HdrBloomGlowGain, HdrSunDiscGain, HdrShoulder,
 		HdrExposure, Filmic_Active(HdrOn, FilmicOn) ? "on" : "off", 10);
@@ -131,6 +132,7 @@ void Device::Destroy_Hdr_Resources(void)
 	}
 	Destroy_Haze_Resources();
 	Destroy_Ssao_Resources();
+	Destroy_Contact_Resources();
 	for (GpuImage &image : BloomDown) {
 		Destroy_Image_Deferred(image);
 	}

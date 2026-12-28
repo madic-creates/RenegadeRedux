@@ -2028,7 +2028,7 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 	// spares them too, through an alpha raised above 1 that the bloom reads as no glow (ffp.frag ADD_SHARE, vk_rt_defaults.h
 	// Ao_Effect_Alpha).
 	if (c.particle_params.w == 0.0f && RenderStates[D3DRS_ALPHABLENDENABLE] != 0 && RenderStates[D3DRS_DESTBLEND] == D3DBLEND_ONE &&
-			!Object_Motion_Attached() && (SsaoActive || RtAoStrength > 0.0f)) {
+			!Object_Motion_Attached() && (SsaoActive || ContactActive || RtAoStrength > 0.0f)) {
 		c.particle_params.w = 2.0f;
 	}
 	c.ps_flags = { RenderStates[D3DRS_ALPHATESTENABLE] ? int(RenderStates[D3DRS_ALPHAFUNC]) : 0, fog ? 1 : 0,

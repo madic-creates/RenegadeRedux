@@ -610,6 +610,19 @@ private:
 	bool Create_Ssao_Resources(void);
 	void Destroy_Ssao_Resources(void);
 	void Ssao_Pass(VkCommandBuffer cmd);
+	// Screen-space contact shadows toward the sun (vk_contact_shadows.cpp, RhiEnhancement::CONTACT_SHADOWS,
+	// vk_contact_shadows.h): only with HDR and when RT sun shadows do not run; after SSAO, in place on SceneColor.
+	bool ContactActive = false;			// option on, HDR on, no RT sun shadows (Contact_Shadows_Active)
+	float ContactStrength = 0.0f;		// OPENW3D_CONTACT_STRENGTH
+	bool ContactDebug = false;			// OPENW3D_CONTACT_DEBUG=1: shows the factor as grey
+	uint32_t ContactFrame = 0;			// noise seed under a temporal upscaler
+	VkDescriptorSetLayout ContactSetLayout = VK_NULL_HANDLE;
+	VkPipelineLayout ContactLayout = VK_NULL_HANDLE;
+	VkPipeline ContactPipeline = VK_NULL_HANDLE, ContactApplyPipeline = VK_NULL_HANDLE;
+	GpuImage ContactRaw;				// render size RGBA16F: occlusion, distance
+	bool Create_Contact_Resources(void);
+	void Destroy_Contact_Resources(void);
+	void Contact_Pass(VkCommandBuffer cmd);
 	// Sun shadow maps without ray tracing (vk_shadowmap.cpp, RhiEnhancement::SHADOW_MAPS, vk_shadowmap.h): the world pass's
 	// opaque casters are drawn into a cascaded map when it ends; the next frame's ffp.frag samples it (SHADOW_MAPS).
 	struct ShadowCaster {
@@ -685,6 +698,9 @@ private:
 	int Shadow_Receiver_Flags(bool other_camera, bool special);
 	void Shadow_Descriptors(VkDeviceSize constants_offset, VkDescriptorImageInfo &map, VkDescriptorBufferInfo &state);
 	void Shadow_Prepare_State(void);
+	// After Shadow_End_World: the map and a ShadowState for this frame's casters and camera (the contact shadows sample it
+	// in a compute pass). False (dummy state, map view still valid if any) when the map is not valid this frame.
+	bool Shadow_Post_World_Descriptors(VkDescriptorImageInfo &map, VkDescriptorBufferInfo &state);
 	bool Shadow_Clutter_Descriptors(VkDescriptorImageInfo &map, VkDescriptorBufferInfo &state, bool &receives);
 	void Shadow_Init_Layout(VkCommandBuffer cmd);
 	void Shadow_End_World(VkCommandBuffer cmd);

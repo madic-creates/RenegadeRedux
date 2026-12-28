@@ -1,0 +1,58 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// Screen-space contact shadows (vk_contact_shadows.cpp): a depth-aware 3 x 3 filter of the march's occlusion (it smooths the
+// per-pixel dither of the ray start), then the HDR world image is darkened in place by
+// max(1 - strength x occlusion, floor) (vk_contact_shadows.h Contact_Factor; the sun shadows' strength and floor).
+// Emissive light is spared as by SSAO (the world draws leave 1 - its share in the alpha, vk_rt_defaults.h Ao_Spare); sky
+// pixels are left alone; where the upscaler's reactive mask marks blended effects the darkening fades out by it.
+
+#include "contact_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform sampler2D raw;			// point clamp, render size: r occlusion, g distance
+layout(set = 0, binding = 1) uniform sampler2D depth;		// point clamp, render size
+layout(set = 0, binding = 2, rgba16f) uniform image2D scene;	// render size, read and written
+layout(set = 0, binding = 3) uniform sampler2D reactive;	// point clamp, render size (dummy without a temporal upscaler)
+
+void main()
+{
+	ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+	if (p.x >= int(pc.size.x) || p.y >= int(pc.size.y)) {
+		return;
+	}
+	float d = texelFetch(depth, p, 0).r;
+	if (contact_sky(d)) {
+		return;
+	}
+	vec4 centre = texelFetch(raw, p, 0);
+	float tolerance = max(pc.apply.w * centre.g, 1e-3);
+	ivec2 size = ivec2(pc.size.xy);
+	float sum = 0.0;
+	float weight = 0.0;
+	for (int y = -1; y <= 1; ++y) {
+		for (int x = -1; x <= 1; ++x) {
+			vec4 s = texelFetch(raw, clamp(p + ivec2(x, y), ivec2(0), size - 1), 0);
+			float w = (x == 0 && y == 0 ? 2.0 : 1.0) * clamp(1.0 - abs(s.g - centre.g) / tolerance, 0.0, 1.0);
+			sum += s.r * w;
+			weight += w;
+		}
+	}
+	float occlusion = weight > 1e-4 ? sum / weight : centre.r;
+	if (occlusion <= 0.0 && pc.apply.z < 0.5) {
+		return;
+	}
+	float factor = max(1.0 - pc.apply.x * occlusion, pc.apply.y);
+	if (pc.up.w > 0.5) {
+		factor = mix(factor, 1.0, clamp(texelFetch(reactive, p, 0).r, 0.0, 1.0));
+	}
+	vec4 c = imageLoad(scene, p);
+	float share = min(abs(1.0 - c.a), 1.0);		// (Ao_Share_From_Alpha)
+	factor = factor + (1.0 - factor) * share;		// (Ao_Spare)
+	if (pc.apply.z > 0.5) {
+		imageStore(scene, p, vec4(vec3(factor), c.a));
+		return;
+	}
+	imageStore(scene, p, vec4(c.rgb * factor, c.a));
+}

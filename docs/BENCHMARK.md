@@ -1033,6 +1033,7 @@ VU-19 (bloom tuning, `docs/RHI_DESIGN.md` "Bloom tuning") changes constants and 
 | VU-20 vignette (corners 0.85, edges 0.91) and film grain (+-0.015, midtone-weighted) after the upscaler (needs HDR; also without RT); **option, default off, not counted** | `--lens` (off) | 0.08 (pass `lens` 0.08; frame 4.50 on / 4.40 off) | 0.09 (pass 0.09; 6.14 / 5.94) | 1.78 / 3.34 (unchanged) | 2026-12-26 | `6aeb81e8` |
 | VU-18b grading strength (contrast around display mid-grey 0.46, stronger per-level grades; constants only, needs HDR) | `--filmic` (on) | 0.00 (same pass and instructions, not benched) | 0.00 (same) | 1.78 / 3.34 (unchanged) | 2026-12-27 | `b4b940a7` + VU-18b |
 | Soft particles on by default (depth fade; with RT the RT particle light, without it the VU-17 raster light; keeps the RT scene on) | `--soft-particles` (on, was off) | 0.00 (4.59 on / 4.59 off; world raster 0.55 / 0.55) | 0.04 (6.30 / 6.26; world raster 0.89 / 0.80). Fight: +0.03 (11.04 / 11.02; world raster 1.18 / 1.05) | 1.78 / 3.38 | 2026-12-27 | `52b555e7` |
+| Screen-space contact shadows toward the sun (only without RT sun shadows; needs HDR; two compute passes at render resolution, 16 steps); **non-RT only, not counted** | `--contact-shadows` (on) | 0.14 / 0.19 in two pairs (4.85 on / 4.71 off, 4.60 / 4.41; `OPENW3D_RT=0`) | within run noise (4.93 / 4.76 and 4.71 / 5.19, `OPENW3D_RT=0`) | unchanged | 2026-12-28 | branch `td/td-eb5851` |
 
 ## Visual upgrade result (2026-12-27)
 

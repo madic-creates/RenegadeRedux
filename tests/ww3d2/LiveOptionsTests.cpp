@@ -117,6 +117,9 @@ int main()
 	// Terrain mapping: the draws read the flag again and use the rock shader's pipelines (made on first use); nothing else.
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::TERRAIN_MAPPING), true) == REBUILD_FLAGS);
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::TERRAIN_MAPPING), false) == REBUILD_FLAGS);
+	// Contact shadows are made with the HDR resources and apply in place (SceneColor with storage usage), as SSAO.
+	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::CONTACT_SHADOWS), true) == (REBUILD_FLAGS | REBUILD_HDR | REBUILD_HISTORY));
+	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::CONTACT_SHADOWS), false) == (REBUILD_FLAGS | REBUILD_HDR | REBUILD_HISTORY));
 	{
 		RhiOptionState high = a;
 		high.rock_displacement_height = 100;
@@ -168,10 +171,11 @@ int main()
 		d.rt_reflections = false;
 		d.rt_relight = false;
 		// RT AO on/off also decides whether SSAO runs (made with the HDR resources, vk_ssao.cpp); RT sun shadows on/off
-		// whether the shadow maps run (they stand in for them, Shadow_Maps_Active).
+		// whether the shadow maps run (they stand in for them, Shadow_Maps_Active) and whether the contact shadows run
+		// (made with the HDR resources too, vk_contact_shadows.cpp).
 		CHECK(Live_Rebuild_Set(a, d, true) == (REBUILD_FLAGS | REBUILD_HISTORY | REBUILD_HDR | REBUILD_SHADOW_MAPS));
 		d.rt_ao = true;
-		CHECK(Live_Rebuild_Set(a, d, true) == (REBUILD_FLAGS | REBUILD_HISTORY | REBUILD_SHADOW_MAPS));
+		CHECK(Live_Rebuild_Set(a, d, true) == (REBUILD_FLAGS | REBUILD_HISTORY | REBUILD_HDR | REBUILD_SHADOW_MAPS));
 		CHECK(Live_Rebuild_Set(a, d, false) == 0);
 
 		RhiOptionState e = a;

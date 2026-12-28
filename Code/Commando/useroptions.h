@@ -131,6 +131,7 @@ class cUserOptions
 		static cRegistryInt TerrainMapping;			// rhi_enhancements.h TERRAIN_MAPPING (vk_terrain.h)
 		static cRegistryInt SmoothCharacters;		// rhi_enhancements.h SMOOTH_CHARACTERS, hdmesh.h
 		static cRegistryInt RockDisplacementHeight;	// cm, 35..100 (default 70)
+		static cRegistryInt ContactShadows;			// rhi_enhancements.h CONTACT_SHADOWS, vk_contact_shadows.h
 		static cRegistryInt SharpenStrength;		// percent, CAS sharpness (0 = CAS off)
 		static cRegistryInt ClarityStrength;		// percent, Clarity local contrast (0 = off)
 		// The registry option of an enhancement table row (key and default from rhi_enhancements.h).

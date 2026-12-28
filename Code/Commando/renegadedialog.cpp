@@ -1700,7 +1700,8 @@ static const DialogResource dialog_IDD_CONFIG_ENHANCEMENTS = {
 // Smooth vehicle shapes (row 64) and smooth character shapes (row 76), each with its note beside it: "Not generated
 // (setup option)" or when a change applies.
 // Rock displacement (row 88) with its height slider beside it (middle and right columns, like the sharpening sliders)
-// and its note under it (row 100): "Needs Bump maps" while Bump maps is off. Terrain mapping (row 112).
+// and its note under it (row 100): "Needs Bump maps" while Bump maps is off. Terrain mapping (row 112), Contact shadows
+// beside it (middle column).
 // Last row bottom 112 + 10 = 122, forced note 124..134, i.e. dialog y 59 + 134 = 193, far inside the 400x300 options
 // screen and the tab control (59..255).
 static const DialogResourceControl controls_IDD_CONFIG_VISUAL_UPGRADE[] = {
@@ -1737,6 +1738,8 @@ static const DialogResourceControl controls_IDD_CONFIG_VISUAL_UPGRADE[] = {
 	{ CONTROL_STATIC,     4, 100, 260,  10, IDC_ROCK_DISPLACEMENT_NOTE, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("Rock displacement: needs Bump maps.") },
 	// Terrain mapping (TerrainMapping, vk_terrain.h): ground laid on from the sides on steep slopes, layer edges.
 	{ CONTROL_BUTTON,     4, 112,  84,  10, IDC_TERRAIN_MAPPING_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Terrain mapping") },
+	// Screen-space contact shadows (ContactShadows, vk_contact_shadows.h).
+	{ CONTROL_BUTTON,    92, 112,  84,  10, IDC_CONTACT_SHADOWS_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Contact shadows") },
 	{ CONTROL_STATIC,     0, 124, 265,  10, IDC_FORCED_NOTE, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("Greyed out: set by the command line or an environment variable.") },
 };
 static const DialogResource dialog_IDD_CONFIG_VISUAL_UPGRADE = {
