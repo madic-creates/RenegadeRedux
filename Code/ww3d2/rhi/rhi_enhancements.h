@@ -24,6 +24,9 @@ enum class RhiEnhancement {
 	// Rock displaced by its relief (vk_displace.h, ffp_disp.tesc / .tese): effective only with BUMP_MAPS on and GPU
 	// tessellation; height RockDisplacementHeight (35..100 cm, default 70).
 	ROCK_DISPLACEMENT,
+	// HUD counters (ammunition, health, armour, score) drawn from a TrueType font rasterized at screen resolution instead
+	// of the small bitmap fonts scaled up (font3d_sharp.h, Render2DTextClass); nothing for the device.
+	SHARP_HUD_TEXT,
 	COUNT
 };
 
@@ -62,6 +65,7 @@ inline constexpr RhiEnhancementInfo RhiEnhancementTable[] = {
 	{ RhiEnhancement::GROUND_CLUTTER,      "GroundClutter",     "--ground-clutter",     "OPENW3D_GROUND_CLUTTER",  true,  false, false },
 	{ RhiEnhancement::SMOOTH_VEHICLES,     "SmoothVehicles",    "--smooth-vehicles",    "OPENW3D_SMOOTH_VEHICLES", true,  false, false },
 	{ RhiEnhancement::ROCK_DISPLACEMENT,   "RockDisplacement",  "--rock-displacement",  "OPENW3D_ROCK_DISPLACEMENT", true, false, false },
+	{ RhiEnhancement::SHARP_HUD_TEXT,      "SharpHudText",      "--sharp-hud-text",     "OPENW3D_SHARP_HUD_TEXT",  true,  false, false },
 };
 
 static_assert(sizeof(RhiEnhancementTable) / sizeof(RhiEnhancementTable[0]) == size_t(RhiEnhancement::COUNT),

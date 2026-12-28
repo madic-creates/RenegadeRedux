@@ -138,6 +138,7 @@ cRegistryInt cUserOptions::Sharpen(								APPLICATION_SUB_KEY_NAME_OPTIONS,	ENH
 cRegistryInt cUserOptions::GroundClutter(							APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(GROUND_CLUTTER));
 cRegistryInt cUserOptions::SmoothVehicles(							APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(SMOOTH_VEHICLES));
 cRegistryInt cUserOptions::RockDisplacement(						APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(ROCK_DISPLACEMENT));
+cRegistryInt cUserOptions::SharpHudText(							APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(SHARP_HUD_TEXT));
 cRegistryInt cUserOptions::RockDisplacementHeight(				APPLICATION_SUB_KEY_NAME_OPTIONS,	"RockDisplacementHeight",			DEFAULT_ROCK_DISPLACEMENT_HEIGHT);
 cRegistryInt cUserOptions::SharpenStrength(						APPLICATION_SUB_KEY_NAME_OPTIONS,	"SharpenStrength",					DEFAULT_SHARPEN_STRENGTH);
 cRegistryInt cUserOptions::ClarityStrength(						APPLICATION_SUB_KEY_NAME_OPTIONS,	"ClarityStrength",					DEFAULT_CLARITY_STRENGTH);
@@ -172,7 +173,7 @@ cRegistryInt &cUserOptions::Enhancement_Option(RhiEnhancement which)
 		&BumpMaps, &SmoothSilhouettes, &SoftParticles, &VolumetricFog, &DynamicLights, &Hdr, &EmissiveLights, &Water,
 		&MotionBlur, &DepthOfField, &VolumetricSmoke, &Grass,
 		&Filmic, &Clouds, &AerialHaze, &ShadowMaps, &ScreenSpaceAO, &Materials, &DetailTextures, &Lens,
-		&Sharpen, &GroundClutter, &SmoothVehicles, &RockDisplacement,
+		&Sharpen, &GroundClutter, &SmoothVehicles, &RockDisplacement, &SharpHudText,
 	};
 	static_assert(sizeof(options) / sizeof(options[0]) == size_t(RhiEnhancement::COUNT), "one option per enhancement");
 	return *options[int(which)];

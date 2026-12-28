@@ -110,6 +110,8 @@ int main()
 	// draws read the flag again (REBUILD_FLAGS), nothing else is made again. The height is a uniform: no rebuild.
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::ROCK_DISPLACEMENT), true) == REBUILD_FLAGS);
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::ROCK_DISPLACEMENT), false) == REBUILD_FLAGS);
+	// Sharp HUD text: the 2D text picks its atlas per draw, nothing for the device to make again.
+	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::SHARP_HUD_TEXT), true) == 0);
 	{
 		RhiOptionState high = a;
 		high.rock_displacement_height = 100;

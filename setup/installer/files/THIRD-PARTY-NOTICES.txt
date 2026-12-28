@@ -35,6 +35,10 @@ Built into renegade.exe and renegadeserver.exe:
   Vulkan headers, Copyright (c) The Khronos Group Inc. Apache 2.0 or MIT (licenses\vulkan-headers-LICENSE.txt)
   LZO, Copyright (c) Markus F.X.J. Oberhumer. GPL, part of the released Renegade source code
 
+Font used for the HUD text (fonts\ShareTechMono-Regular.ttf):
+  Share Tech Mono, Copyright (c) 2012 Carrois Type Design, Ralph du Carrois. SIL Open Font License 1.1
+  (licenses\ShareTechMono-OFL.txt). https://github.com/google/fonts/tree/main/ofl/sharetechmono
+
 NVIDIA Streamline 2.14.16 (sl.common.dll, sl.interposer.dll, sl.pcl.dll, sl.reflex.dll; sl.dlss.dll only
   with the DLSS option)
   MIT-style licence (licenses\NVIDIA-Streamline-license.txt; third-party parts:

@@ -94,6 +94,8 @@ constexpr uint32_t Live_Enhancement_Rebuild(RhiEnhancement which)
 		// silhouettes' PN pipelines); the draws read the flag again. The tessellation modules exist whenever the GPU has
 		// tessellation, so nothing else is made again.
 		case RhiEnhancement::ROCK_DISPLACEMENT:  return REBUILD_FLAGS;
+		// 2D text: Render2DTextClass picks the sharp atlas or the original font image per draw (font3d_sharp.h).
+		case RhiEnhancement::SHARP_HUD_TEXT:     return 0;
 		default:                                 return 0;
 	}
 }

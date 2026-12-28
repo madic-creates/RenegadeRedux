@@ -37,6 +37,8 @@
 #include "ww3d.h"
 #include "refcount.h"
 #include "font3d.h"
+#include "font3d_sharp.h"
+#include "wwmath.h"
 #include "rect.h"
 #include "texture.h"
 #include "matrix4.h"
@@ -657,7 +659,8 @@ Render2DTextClass::Render2DTextClass(Font3DInstanceClass *font) :
 	Font(nullptr),
 	WrapWidth(0),
 	ClipRect(0, 0, 0, 0),
-	IsClippedEnabled(false)
+	IsClippedEnabled(false),
+	SharpOversample(0)
 {
 	Set_Coordinate_Range( RectClass( -320, -240, 320, 240 ) );
 	Set_Font( font );
@@ -684,14 +687,48 @@ void	Render2DTextClass::Reset(void)
 void	Render2DTextClass::Set_Font( Font3DInstanceClass *font )
 {
 	REF_PTR_SET(Font,font);
+	SharpOversample = 0;
 
 	if ( Font != nullptr ) {
-		Set_Texture( Font->Peek_Texture() );
+		Use_Texture( 0 );
+	}
+}
 
-	#define	BLOCK_CHAR	0
+#define	BLOCK_CHAR	0
+
+// The original font image (0) or the sharp atlas at that oversampling, with the block character's UVs from it.
+void	Render2DTextClass::Use_Texture( int oversample )
+{
+	SharpOversample = oversample;
+	if ( oversample > 0 ) {
+		Set_Texture( Font->Peek_Sharp_Texture( oversample ) );
+		BlockUV = Font->Sharp_Char_UV( oversample, BLOCK_CHAR );
+	} else {
+		Set_Texture( Font->Peek_Texture() );
 		BlockUV = Font->Char_UV( BLOCK_CHAR );
-		// Inset it a bit to be sure we have no edge problems
-		BlockUV.Inflate( Vector2(-BlockUV.Width()/4, -BlockUV.Height()/4) );
+	}
+	// Inset it a bit to be sure we have no edge problems
+	BlockUV.Inflate( Vector2(-BlockUV.Width()/4, -BlockUV.Height()/4) );
+}
+
+// OpenW3D: sharp HUD text. A font drawn larger than its pixels (the HUD at 1440 lines, HUD scale) is drawn from a
+// TrueType atlas at about the screen's resolution. One texture per renderer, so the choice changes only while it
+// holds no characters (the HUD resets its counters every frame; a text drawn once keeps the look it was drawn with).
+void	Render2DTextClass::Select_Texture( void )
+{
+	if ( Font == nullptr || Vertices.Count() != 0 ) {
+		return;
+	}
+	int oversample = 0;
+	if ( Font3DDataClass::Sharp_Text_Enabled() && Font->Font_Height() > 0 && ScreenResolution.Height() > 0 ) {
+		const float pixels_per_unit = ScreenResolution.Height() * WWMath::Fabs( CoordinateScale.Y ) * 0.5f;
+		const int s = SharpFont::Oversample( Font->Char_Height() * pixels_per_unit / Font->Font_Height() );
+		if ( s > 1 && Font->Peek_Sharp_Texture( s ) != nullptr ) {
+			oversample = s;
+		}
+	}
+	if ( oversample != SharpOversample ) {
+		Use_Texture( oversample );
 	}
 }
 
@@ -721,8 +758,15 @@ void	Render2DTextClass::Draw_Char( unichar_t ch, unsigned int color )
 		RectClass screen( Cursor.X, Cursor.Y, Cursor.X + Font->Char_Width(ch), Cursor.Y + char_height );
 
 		Internal_Add_Quad_Indicies( Vertices.Count() );
-		Internal_Add_Quad_Vertices( screen );
-		Internal_Add_Quad_UVs( Font->Char_UV( ch ) );
+		if ( SharpOversample > 0 ) {
+			// The character's atlas cell around the original quad: same place, the TrueType glyph inside.
+			const SharpFont::Rect q = SharpFont::Screen_Quad( SharpFont::Rect{ screen.Left, screen.Top, screen.Right, screen.Bottom }, Font->Font_Height() );
+			Internal_Add_Quad_Vertices( RectClass( q.left, q.top, q.right, q.bottom ) );
+			Internal_Add_Quad_UVs( Font->Sharp_Char_UV( SharpOversample, ch ) );
+		} else {
+			Internal_Add_Quad_Vertices( screen );
+			Internal_Add_Quad_UVs( Font->Char_UV( ch ) );
+		}
 		Internal_Add_Quad_Colors( color );
 
 		DrawExtents += screen;
@@ -742,6 +786,8 @@ void	Render2DTextClass::Draw_Text( const char * text, unsigned int color )
 void	Render2DTextClass::Draw_Text( const unichar_t * text, unsigned int color )
 {
 	WWMEMLOG(MEM_GEOMETRY);
+
+	Select_Texture();
 
 	// Reset the Extents
 	DrawExtents = RectClass( Location, Location );

@@ -143,6 +143,7 @@ static const struct { int Id; RhiEnhancement Which; } EnhancementChecks[] = {
 	{ IDC_HDR_CHECK, RhiEnhancement::HDR },
 	{ IDC_MOTION_BLUR_CHECK, RhiEnhancement::MOTION_BLUR },
 	{ IDC_DEPTH_OF_FIELD_CHECK, RhiEnhancement::DEPTH_OF_FIELD },
+	{ IDC_SHARP_HUD_TEXT_CHECK, RhiEnhancement::SHARP_HUD_TEXT },
 };
 
 // Ray tracing checkboxes: option, INI key, the environment variable the device reads, and the value set at start.

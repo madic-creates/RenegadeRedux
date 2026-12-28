@@ -254,8 +254,11 @@ private:
 	RectClass				BlockUV;
 	RectClass				ClipRect;
 	bool						IsClippedEnabled;
+	int						SharpOversample;		// OpenW3D: > 0 draws from the font's sharp atlas (font3d_sharp.h)
 
 	void	Draw_Char( unichar_t ch, unsigned int color );
+	void	Select_Texture( void );
+	void	Use_Texture( int oversample );
 };
 
 #endif	// RENDER2D_H

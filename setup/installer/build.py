@@ -112,6 +112,9 @@ def main():
     cp(os.path.join(HERE, "files", "openw3d.ini"), os.path.join(APP, "openw3d.ini"))
     # Pipelines the first session prebuilds at level load (made by tools/linux/rrtest.py default-manifest).
     cp(os.path.join(HERE, "files", "vk_pipeline_manifest_default.txt"), os.path.join(APP, "vk_pipeline_manifest_default.txt"))
+    # TrueType font of the sharp HUD text (Code/ww3d2/font3d_sharp.h), loaded from fonts/ in the game folder.
+    for name in os.listdir(os.path.join(HERE, "files", "fonts")):
+        cp(os.path.join(HERE, "files", "fonts", name), os.path.join(APP, "fonts", name))
     with open(os.path.join(HERE, "files", "THIRD-PARTY-NOTICES.txt"), encoding="utf-8") as f:
         notices = f.read().replace("{{SOURCE_URL}}", SOURCE_URL)
     with open(os.path.join(APP, "THIRD-PARTY-NOTICES.txt"), "w", encoding="utf-8", newline="\r\n") as f:

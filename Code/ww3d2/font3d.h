@@ -112,11 +112,26 @@ public:
 	*/
 	TextureClass *	Peek_Texture( void )								{ return Texture; }
 
+	/*
+	** OpenW3D: sharp HUD text (font3d_sharp.h). The font's characters rasterized from a TrueType font at
+	** 'oversample' atlas pixels per font pixel, built on first use; nullptr when the TrueType font is missing.
+	** Sharp_Char_UV is the character's cell, drawn on SharpFont::Screen_Quad around the original quad.
+	*/
+	TextureClass *	Peek_Sharp_Texture( int oversample );
+	RectClass		Sharp_Char_UV( int oversample, unichar_t ch );
+	int				Font_Height( void ) const							{ return CharHeight; }
+	// Whether HUD text is drawn sharp: SharpHudText option, OPENW3D_SHARP_HUD_TEXT wins.
+	static bool		Sharp_Text_Enabled( void );
+
 private:
 	/*
 	** The material (texture) which holds the font
 	*/
 	TextureClass *		Texture;
+
+	TextureClass *		SharpTexture[ 5 ];		// per oversample 1..SharpFont::MAX_OVERSAMPLE
+	bool					SharpFailed[ 5 ];
+	bool					Build_Sharp( int oversample );
 
 	/*
 	** Normalized texture page offsets for each character
@@ -162,6 +177,9 @@ public:
 	** access texture material
 	*/
 	TextureClass *Peek_Texture( void ) { return FontData->Peek_Texture(); }
+	TextureClass *Peek_Sharp_Texture( int oversample ) { return FontData->Peek_Sharp_Texture( oversample ); }
+	RectClass		Sharp_Char_UV( int oversample, unichar_t ch ) { return FontData->Sharp_Char_UV( oversample, ch ); }
+	int				Font_Height( void ) const { return FontData->Font_Height(); }		// unscaled, in font pixels
 
 	/*
 	** The non-scaled monospace char width in pixels ( set to 0 for proportional spaced font )

@@ -667,9 +667,10 @@ def sha256(path: Path) -> str:
     return h.hexdigest()
 
 
-def deploy_files(build_dir: Path, game_dir: Path, exe_name: str, vendor_dlls=()) -> list[str]:
+def deploy_files(build_dir: Path, game_dir: Path, exe_name: str, vendor_dlls=(), font_dir=None) -> list[str]:
     """Copy build_dir/renegade.exe to game_dir/exe_name plus the stub DLLs, and each of vendor_dlls (paths) that the
-    game folder does not have yet (an existing one is never replaced). Returns what was written."""
+    game folder does not have yet (an existing one is never replaced), and the files of font_dir (the setup's HUD
+    font) into game_dir/fonts/ when they differ. Returns what was written."""
     check_deploy_name(exe_name)
     for dll in vendor_dlls:
         if Path(dll).name.lower() in PROTECTED:
@@ -691,6 +692,13 @@ def deploy_files(build_dir: Path, game_dir: Path, exe_name: str, vendor_dlls=())
         if not d.exists():
             _copy_atomic(s, d)
             written.append(s.name)
+    if font_dir is not None and Path(font_dir).is_dir():
+        for s in sorted(Path(font_dir).iterdir()):
+            d = Path(game_dir) / "fonts" / s.name
+            if s.is_file() and not _same_file_content(s, d):
+                d.parent.mkdir(exist_ok=True)
+                _copy_atomic(s, d)
+                written.append("fonts/" + s.name)
     return written
 
 
@@ -1003,7 +1011,8 @@ def cmd_deploy(cfg: Config, args) -> int:
         print(f"rrtest: no FidelityFX DLLs in {fsr_sdk}/bin: --upscaler fsr needs them in the game folder "
               "(run `rrtest.py fetch-sdk fsr --force`)", flush=True)
     with cfg.lock(f"deploy {name}"):
-        written = deploy_files(cfg.build_dir, cfg.game_dir, name, vendor)
+        written = deploy_files(cfg.build_dir, cfg.game_dir, name, vendor,
+                               font_dir=cfg.tree / "setup" / "installer" / "files" / "fonts")
     print(f"rrtest: deployed {', '.join(written)} to {cfg.game_dir}")
     return 0
 

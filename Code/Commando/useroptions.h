@@ -127,6 +127,7 @@ class cUserOptions
 		static cRegistryInt GroundClutter;			// phase 3 (rhi_enhancements.h GROUND_CLUTTER)
 		static cRegistryInt SmoothVehicles;			// phase 3 (rhi_enhancements.h SMOOTH_VEHICLES, hdmesh.h)
 		static cRegistryInt RockDisplacement;		// phase 3 (rhi_enhancements.h ROCK_DISPLACEMENT, vk_displace.h)
+		static cRegistryInt SharpHudText;			// HUD counters from a TrueType font (rhi_enhancements.h SHARP_HUD_TEXT, font3d_sharp.h)
 		static cRegistryInt RockDisplacementHeight;	// cm, 35..100 (default 70)
 		static cRegistryInt SharpenStrength;		// percent, CAS sharpness (0 = CAS off)
 		static cRegistryInt ClarityStrength;		// percent, Clarity local contrast (0 = off)

@@ -43,6 +43,13 @@
 #include "texture.h"
 #include "vector2i.h"
 #include "wwlib/wwstring.h"
+#include "font3d_sharp.h"
+#include "render2dsentence.h"
+#include "rhi/rhi.h"
+#include "rhi/rhi_live_options.h"
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
 
 static	SurfaceClass	*_surface;
 
@@ -56,6 +63,8 @@ static	SurfaceClass	*_surface;
 Font3DDataClass::Font3DDataClass( const char *filename )
 {
 	Texture = nullptr;
+	memset( SharpTexture, 0, sizeof( SharpTexture ) );
+	memset( SharpFailed, 0, sizeof( SharpFailed ) );
 	Load_Font_Image( filename);
 	Name = strdup( filename);
     Name = openw3d::string_to_upper( Name);
@@ -75,6 +84,215 @@ Font3DDataClass::~Font3DDataClass(void)
 	}
 
 	REF_PTR_RELEASE(Texture);
+	for ( int i = 0; i < int( sizeof( SharpTexture ) / sizeof( SharpTexture[0] ) ); i++ ) {
+		REF_PTR_RELEASE( SharpTexture[i] );
+	}
+}
+
+
+/***********************************************************************************************
+ * Sharp HUD text (font3d_sharp.h)                                                             *
+ ***********************************************************************************************/
+bool	Font3DDataClass::Sharp_Text_Enabled( void )
+{
+	static const char *env = getenv( Rhi_Enhancement_Info( RhiEnhancement::SHARP_HUD_TEXT ).env );
+	return Env_Switch_On( env != nullptr && env[0] != 0 ? env : nullptr, Rhi_Get_Enhancement( RhiEnhancement::SHARP_HUD_TEXT ) );
+}
+
+// The TrueType font file the setup installs; registered with the font system once.
+static bool Sharp_Font_Installed( void )
+{
+	static int state = -1;
+	if ( state < 0 ) {
+		FILE *file = fopen( SharpFont::FILE_NAME, "rb" );
+		state = file != nullptr ? 1 : 0;
+		if ( file != nullptr ) {
+			fclose( file );
+			FontCharsClass::Add_Font( SharpFont::FILE_NAME );
+		} else {
+			WWDEBUG_SAY(( "Sharp HUD text: %s not found, the HUD keeps its bitmap fonts\n", SharpFont::FILE_NAME ));
+		}
+	}
+	return state == 1;
+}
+
+// Rows of a rasterized character that have any coverage: [top, bottom], false if none.
+static bool Glyph_Rows( FontCharsClass *font, unichar_t ch, int &top, int &bottom )
+{
+	const int w = font->Get_Char_Width( ch ), h = font->Get_Char_Height();
+	if ( w <= 0 || h <= 0 ) {
+		return false;
+	}
+	uint16 *buffer = new uint16[w * h];
+	memset( buffer, 0, sizeof( uint16 ) * w * h );
+	font->Blit_Char( ch, buffer, w * int( sizeof( uint16 ) ), 0, 0 );
+	top = -1;
+	bottom = -1;
+	for ( int y = 0; y < h; y++ ) {
+		for ( int x = 0; x < w; x++ ) {
+			if ( ( buffer[y * w + x] & 0xF000 ) != 0 ) {
+				if ( top < 0 ) {
+					top = y;
+				}
+				bottom = y;
+				break;
+			}
+		}
+	}
+	delete [] buffer;
+	return top >= 0;
+}
+
+bool	Font3DDataClass::Build_Sharp( int oversample )
+{
+	if ( !Sharp_Font_Installed() || CharHeight == 0 ) {
+		return false;
+	}
+	const SharpFont::Layout layout = SharpFont::Atlas_Layout( CharHeight, oversample );
+	const int wanted = int( SharpFont::DIGIT_HEIGHT * CharHeight * oversample + 0.5f );
+
+	// One measurement at a first guess, then the point size whose digits have the wanted height.
+	int point_size = CharHeight * oversample;
+	FontCharsClass *font = NEW_REF( FontCharsClass, () );
+	font->Initialize_GDI_Font( SharpFont::FACE_NAME, point_size, true );
+	int top = 0, bottom = 0;
+	if ( !Glyph_Rows( font, (unichar_t)'0', top, bottom ) ) {
+		REF_PTR_RELEASE( font );
+		WWDEBUG_SAY(( "Sharp HUD text: %s draws no digits\n", SharpFont::FACE_NAME ));
+		return false;
+	}
+	point_size = SharpFont::Point_Size_For( point_size, bottom - top + 1, wanted );
+	REF_PTR_RELEASE( font );
+	font = NEW_REF( FontCharsClass, () );
+	font->Initialize_GDI_Font( SharpFont::FACE_NAME, point_size, true );
+	if ( !Glyph_Rows( font, (unichar_t)'0', top, bottom ) ) {
+		REF_PTR_RELEASE( font );
+		return false;
+	}
+	const int line_height = font->Get_Char_Height();
+
+	SurfaceClass *surface = NEW_REF( SurfaceClass, ( layout.width, layout.height, WW3D_FORMAT_A4R4G4B4, SurfaceClass::POOL_SYSTEMMEM ) );
+	int pitch = 0;
+	uint16 *bits = (uint16 *)surface->Lock( &pitch );
+	if ( bits == nullptr ) {
+		REF_PTR_RELEASE( surface );
+		REF_PTR_RELEASE( font );
+		return false;
+	}
+	const int stride = pitch / int( sizeof( uint16 ) );
+	for ( int y = 0; y < layout.height; y++ ) {
+		memset( bits + y * stride, 0, sizeof( uint16 ) * layout.width );
+	}
+
+	// Cell 0: the block character (Render2DTextClass::Draw_Block), solid white.
+	for ( int y = 0; y < layout.cell; y++ ) {
+		for ( int x = 0; x < layout.cell; x++ ) {
+			bits[y * stride + x] = 0xFFFF;
+		}
+	}
+
+	// Every character the original font has, but the controls (0x7F..0x9F) and the space.
+	uint16 *glyph = new uint16[layout.cell * 2 * line_height];
+	for ( int code = 0x21; code < 256; code++ ) {
+		if ( ( code >= 0x7F && code <= 0x9F ) || CharWidthTable[code] == 0 ) {
+			continue;
+		}
+		const int w = font->Get_Char_Width( (unichar_t)code );
+		if ( w <= 0 || w > layout.cell * 2 ) {
+			continue;
+		}
+		memset( glyph, 0, sizeof( uint16 ) * w * line_height );
+		font->Blit_Char( (unichar_t)code, glyph, w * int( sizeof( uint16 ) ), 0, 0 );
+		const int gx = SharpFont::Glyph_X( layout, code, w );
+		const int gy = SharpFont::Line_Y( layout, code, top, bottom );
+		const int cx0 = SharpFont::Cell_X( layout, code ), cy0 = SharpFont::Cell_Y( layout, code );
+		for ( int y = 0; y < line_height; y++ ) {
+			const int ty = gy + y;
+			if ( ty < cy0 || ty >= cy0 + layout.cell ) {
+				continue;		// outside the cell (a tall accent at small sizes)
+			}
+			for ( int x = 0; x < w; x++ ) {
+				const int tx = gx + x;
+				if ( tx < cx0 || tx >= cx0 + layout.cell ) {
+					continue;
+				}
+				bits[ty * stride + tx] = glyph[y * w + x];
+			}
+		}
+	}
+	delete [] glyph;
+
+	// The dark rim, half an original font pixel wide (a square dilation of the glyph coverage, rows then columns),
+	// under every glyph; cell 0 (the block) stays solid white.
+	{
+		const int r = SharpFont::Rim_Radius( oversample );
+		const int n = layout.width * layout.height;
+		uint8 *cover = new uint8[n];
+		uint8 *tmp = new uint8[n];
+		for ( int y = 0; y < layout.height; y++ ) {
+			for ( int x = 0; x < layout.width; x++ ) {
+				cover[y * layout.width + x] = uint8( bits[y * stride + x] >> 12 );
+			}
+		}
+		for ( int y = 0; y < layout.height; y++ ) {
+			for ( int x = 0; x < layout.width; x++ ) {
+				uint8 m = 0;
+				for ( int dx = -r; dx <= r; dx++ ) {
+					const int xx = x + dx;
+					if ( xx >= 0 && xx < layout.width && cover[y * layout.width + xx] > m ) {
+						m = cover[y * layout.width + xx];
+					}
+				}
+				tmp[y * layout.width + x] = m;
+			}
+		}
+		for ( int y = 0; y < layout.height; y++ ) {
+			for ( int x = 0; x < layout.width; x++ ) {
+				if ( x < layout.cell && y < layout.cell ) {
+					continue;		// the block
+				}
+				uint8 m = 0;
+				for ( int dy = -r; dy <= r; dy++ ) {
+					const int yy = y + dy;
+					if ( yy >= 0 && yy < layout.height && tmp[yy * layout.width + x] > m ) {
+						m = tmp[yy * layout.width + x];
+					}
+				}
+				const SharpFont::Texel t = SharpFont::Over_Rim( cover[y * layout.width + x] / 15.0f, m / 15.0f );
+				const uint16 a = uint16( t.alpha * 15.0f + 0.5f );
+				const uint16 g = uint16( t.white * 15.0f + 0.5f );
+				bits[y * stride + x] = uint16( ( a << 12 ) | ( g << 8 ) | ( g << 4 ) | g );
+			}
+		}
+		delete [] tmp;
+		delete [] cover;
+	}
+	surface->Unlock();
+	REF_PTR_RELEASE( font );
+
+	SharpTexture[oversample] = NEW_REF( TextureClass, ( surface, TextureClass::MIP_LEVELS_1 ) );
+	REF_PTR_RELEASE( surface );
+	WWDEBUG_SAY(( "Sharp HUD text: %s %dx: %s %d pt, %dx%d atlas\n", Name != nullptr ? Name : "?", oversample,
+		SharpFont::FACE_NAME, point_size, layout.width, layout.height ));
+	return true;
+}
+
+TextureClass *	Font3DDataClass::Peek_Sharp_Texture( int oversample )
+{
+	if ( oversample < 1 || oversample > SharpFont::MAX_OVERSAMPLE ) {
+		return nullptr;
+	}
+	if ( SharpTexture[oversample] == nullptr && !SharpFailed[oversample] ) {
+		SharpFailed[oversample] = !Build_Sharp( oversample );
+	}
+	return SharpTexture[oversample];
+}
+
+RectClass	Font3DDataClass::Sharp_Char_UV( int oversample, unichar_t ch )
+{
+	const SharpFont::Layout layout = SharpFont::Atlas_Layout( CharHeight, oversample );
+	const SharpFont::Rect uv = SharpFont::Cell_UV( layout, ch & 0xFF );
+	return RectClass( uv.left, uv.top, uv.right, uv.bottom );
 }
 
 

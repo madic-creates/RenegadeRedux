@@ -509,6 +509,20 @@ class DeployTests(unittest.TestCase):
             with self.assertRaises(rr.ToolError):
                 rr.deploy_files(build, game, "renegade_xwin.exe", [build / "scripts.dll"])
 
+    def test_deploy_adds_the_hud_font(self):
+        with tempfile.TemporaryDirectory() as d:
+            build, game, fonts = Path(d) / "build", Path(d) / "game", Path(d) / "fonts"
+            for p in (build, game, fonts):
+                p.mkdir()
+            (build / "renegade.exe").write_bytes(b"new")
+            (fonts / "ShareTechMono-Regular.ttf").write_bytes(b"ttf")
+            written = rr.deploy_files(build, game, "renegade_xwin.exe", font_dir=fonts)
+            self.assertIn("fonts/ShareTechMono-Regular.ttf", written)
+            self.assertEqual((game / "fonts" / "ShareTechMono-Regular.ttf").read_bytes(), b"ttf")
+            # Same content: not written again.
+            written = rr.deploy_files(build, game, "renegade_xwin.exe", font_dir=fonts)
+            self.assertNotIn("fonts/ShareTechMono-Regular.ttf", written)
+
 
 EXPORTS_TEXT = """File: x/swresample-7.dll
 Format: COFF-x86-64
