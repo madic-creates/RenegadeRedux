@@ -454,6 +454,8 @@ void	RadarManager::Update( const Matrix3D & player_tm, const Vector2 & center )
 		CompassRenderers[CurrentCompassRendererIndex]=new Render2DSentenceClass();
 		FontCharsClass *font = StyleMgrClass::Peek_Font( StyleMgrClass::FONT_INGAME_TXT );
 		CompassRenderers[CurrentCompassRendererIndex]->Set_Font( font );
+		// OpenW3D: dark 1 px rim for readability over bright and busy scenes (SharpHudText, render2dsentence_rim.h)
+		CompassRenderers[CurrentCompassRendererIndex]->Enable_Rim( true );
 		CompassRenderers[CurrentCompassRendererIndex]->Reset();
 		CompassRenderers[CurrentCompassRendererIndex]->Build_Sentence(TRANSLATE(dir[CurrentCompassRendererIndex]));
 		Vector2 text_size=CompassRenderers[CurrentCompassRendererIndex]->Get_Text_Extents(TRANSLATE(dir[CurrentCompassRendererIndex]));

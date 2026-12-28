@@ -204,6 +204,11 @@ public:
 	// Force all alphas
 	void	Force_Alpha( float alpha );
 
+	// OpenW3D: dark 1 px rim around the text for in-game HUD text (target names, chat, messages), drawn while the
+	// SharpHudText option is on (render2dsentence_rim.h). Applies to the next Draw_Sentence. Menus leave it off.
+	void	Enable_Rim( bool onoff )							{ HasRim = onoff; }
+	bool	Has_Rim( void ) const								{ return HasRim; }
+
 private:
 
 	//
@@ -245,6 +250,8 @@ private:
 	void	Record_Sentence_Chunk (void);
 	void	Allocate_New_Surface (const unichar_t *text);
 	void	Release_Pending_Surfaces (void);
+	Render2DClass *	Find_Renderer (SurfaceClass *surface);
+	void	Add_Chunk_Quad (Render2DClass *renderer, const SentenceDataStruct &data, int surface_width, const Vector2 &offset, uint32 color, bool add_to_extents);
 
 	//
 	//	Private member data
@@ -268,6 +275,7 @@ private:
 	RectClass										ClipRect;
 	RectClass										DrawExtents;
 	bool												IsClippedEnabled;
+	bool												HasRim;
 
 	uint16 *											LockedPtr;
 	int												LockedStride;

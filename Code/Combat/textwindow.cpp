@@ -644,6 +644,9 @@ TextWindowClass::Build_View (void)
 	//
 	TextRenderers[0] = new Render2DSentenceClass;
 	TextRenderers[1] = new Render2DSentenceClass;
+	// OpenW3D: dark 1 px rim for readability over bright and busy scenes (SharpHudText, render2dsentence_rim.h)
+	TextRenderers[0]->Enable_Rim (true);
+	TextRenderers[1]->Enable_Rim (true);
 
 	TextRenderers[0]->Set_Font (header_font);
 	TextRenderers[1]->Set_Font (font);

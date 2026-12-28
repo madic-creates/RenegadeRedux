@@ -117,6 +117,8 @@ void MultiHUDClass::Init(void)
 #endif
 
 		NameRenderer = new Render2DSentenceClass;
+		// OpenW3D: dark 1 px rim for readability over bright and busy scenes (SharpHudText, render2dsentence_rim.h)
+		NameRenderer->Enable_Rim(true);
 		StyleMgrClass::Assign_Font(NameRenderer, StyleMgrClass::FONT_INGAME_TXT);
 		NameRenderer->Set_Mono_Spaced(true);
 

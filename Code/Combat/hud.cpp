@@ -321,6 +321,8 @@ static	void	Powerup_Init( void )
 
 	FontCharsClass * font = StyleMgrClass::Peek_Font( StyleMgrClass::FONT_INGAME_TXT );
 	PowerupTextRenderer = new Render2DSentenceClass();
+	// OpenW3D: dark 1 px rim for readability over bright and busy scenes (SharpHudText, render2dsentence_rim.h)
+	PowerupTextRenderer->Enable_Rim( true );
 	PowerupTextRenderer->Set_Font( font );
 
 	WWASSERT( LeftPowerupIconList.Count() == 0 );
@@ -623,6 +625,8 @@ static void HUD_Help_Text_Init( void )
 	//	Configure the renderer
 	//
 	HUDHelpTextRenderer = new Render2DSentenceClass;
+	// OpenW3D: dark 1 px rim for readability over bright and busy scenes (SharpHudText, render2dsentence_rim.h)
+	HUDHelpTextRenderer->Enable_Rim( true );
 	HUDHelpTextRenderer->Set_Font( font );
 	HUDHelpTextExtents.Set (0, 0);
 	HUDHelpTextTimer = 0;
@@ -734,6 +738,8 @@ static	void	Weapon_Init( void )
 
 	FontCharsClass *chars_font = StyleMgrClass::Peek_Font( StyleMgrClass::FONT_INGAME_TXT );
 	WeaponNameRenderer = new Render2DSentenceClass();
+	// OpenW3D: dark 1 px rim for readability over bright and busy scenes (SharpHudText, render2dsentence_rim.h)
+	WeaponNameRenderer->Enable_Rim( true );
 	WeaponNameRenderer->Set_Font( chars_font );
 //	WeaponNameRenderer->Set_Coordinate_Range( Render2DClass::Get_Screen_Resolution() );
 
@@ -1000,6 +1006,8 @@ static	void	Weapon_Chart_Init( void )
 
 	FontCharsClass *chars_font = StyleMgrClass::Peek_Font( StyleMgrClass::FONT_INGAME_TXT );
 	WeaponChartKeynameRenderer = new Render2DSentenceClass();
+	// OpenW3D: dark 1 px rim for readability over bright and busy scenes (SharpHudText, render2dsentence_rim.h)
+	WeaponChartKeynameRenderer->Enable_Rim( true );
 	WeaponChartKeynameRenderer->Set_Font( chars_font );
 }
 
@@ -1414,6 +1422,8 @@ static	void	Target_Init( void )
 
 	FontCharsClass *chars_font = StyleMgrClass::Peek_Font( StyleMgrClass::FONT_INGAME_TXT );
 	TargetNameRenderer = new Render2DSentenceClass();
+	// OpenW3D: dark 1 px rim for readability over bright and busy scenes (SharpHudText, render2dsentence_rim.h)
+	TargetNameRenderer->Enable_Rim( true );
 	TargetNameRenderer->Set_Font( chars_font );
 	InfoDebugRenderer = new Render2DSentenceClass();
 	InfoDebugRenderer->Set_Font( chars_font );
@@ -1903,6 +1913,8 @@ static	void	Objective_Init( void )
 
 	FontCharsClass *font = StyleMgrClass::Peek_Font( StyleMgrClass::FONT_INGAME_TXT );
 	ObjectiveTextRenderer = new Render2DSentenceClass();
+	// OpenW3D: dark 1 px rim for readability over bright and busy scenes (SharpHudText, render2dsentence_rim.h)
+	ObjectiveTextRenderer->Enable_Rim( true );
 	ObjectiveTextRenderer->Set_Font( font );
 
 	CurrentObjectiveIndex=0;

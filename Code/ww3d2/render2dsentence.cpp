@@ -40,6 +40,10 @@
 #include "wwprofile.h"
 #include "wwmemlog.h"
 #include "dx8wrapper.h"
+#include "font3d.h"
+#include "render2dsentence_rim.h"
+#include "rhi/rhi_live_options.h"
+#include <cstdlib>
 #include <algorithm>
 
 #ifdef OPENW3D_FREETYPE_BUILD
@@ -87,6 +91,7 @@ Render2DSentenceClass::Render2DSentenceClass (void) :
 	CurrTextureSize (0),
 	MonoSpaced (false),
 	IsClippedEnabled (false),
+	HasRim (false),
 	ClipRect (0, 0, 0, 0),
 	BaseLocation (0, 0),
 	LockedPtr (nullptr),
@@ -595,6 +600,19 @@ Render2DSentenceClass::Build_Textures (void)
 
 ////////////////////////////////////////////////////////////////////////////////////
 //
+//	Rim_Option_On: the rim's option, SharpHudText unless OPENW3D_SENTENCE_RIM=0
+//
+////////////////////////////////////////////////////////////////////////////////////
+static bool
+Rim_Option_On (void)
+{
+	static const char *env = getenv (SentenceRim::ENV);
+	return Font3DDataClass::Sharp_Text_Enabled () && Env_Switch_On (env != nullptr && env[0] != 0 ? env : nullptr, true);
+}
+
+
+////////////////////////////////////////////////////////////////////////////////////
+//
 //	Draw_Sentence
 //
 ////////////////////////////////////////////////////////////////////////////////////
@@ -607,142 +625,188 @@ Render2DSentenceClass::Draw_Sentence (uint32 color)
 	DrawExtents.Set (0, 0, 0, 0);
 
 	//
-	//	Loop over all the parts of the sentence
+	//	OpenW3D: dark 1 px rim (render2dsentence_rim.h). Pass 0 draws every chunk once per neighbouring pixel in the
+	//	rim colour, pass 1 the text over it, so no chunk's rim covers a neighbouring chunk's text.
 	//
-	for (int index = 0; index < SentenceData.Count (); index ++) {
-		SentenceDataStruct &data = SentenceData[index];
+	const bool additive	= (Shader.Get_Dst_Blend_Func () == ShaderClass::DSTBLEND_ONE);
+	const bool rim			= SentenceRim::Draws_Rim (Rim_Option_On (), HasRim, additive);
+
+	for (int pass = rim ? 0 : 1; pass < 2; pass ++) {
 
 		//
-		//	Has the surface changed?
+		//	Loop over all the parts of the sentence
 		//
-		if (data.Surface != curr_surface) {
-			curr_surface = data.Surface;
+		for (int index = 0; index < SentenceData.Count (); index ++) {
+			SentenceDataStruct &data = SentenceData[index];
 
 			//
-			//	Try to find a renderer that uses the same "texture"
+			//	Has the surface changed?
 			//
-			bool found = false;
-			for (int renderer_index = 0; renderer_index < Renderers.Count (); renderer_index ++) {
-				if (Renderers[renderer_index].Surface == curr_surface) {
-					found = true;
-					curr_renderer = Renderers[renderer_index].Renderer;
-					break;
-				}
+			if (data.Surface != curr_surface) {
+				curr_surface = data.Surface;
+				curr_renderer = Find_Renderer (curr_surface);
 			}
 
 			//
-			//	Create a new renderer if we couldn't find an appropriate one
+			//	Get the dimensions of the surface
 			//
-			if (found == false) {
+			SurfaceClass::SurfaceDescription desc;
+			curr_surface->Get_Description (desc);
 
-				//
-				//	Allocate a new renderer
-				//
-				curr_renderer = new Render2DClass;
-				curr_renderer->Set_Coordinate_Range (Render2DClass::Get_Screen_Resolution ());
-				ShaderClass *curr_shader = curr_renderer->Get_Shader ();
-				(*curr_shader) = Shader;
-
-				//
-				//	Add it to our list
-				//
-				//	(Uninitialized_Add: Add cannot grow the list out of its preallocated buffer, so a sentence
-				//	with more than 16 surfaces lost the renderer, its text, and the texture it holds)
-				//
-				RendererDataStruct &render_info = *Renderers.Uninitialized_Add ();
-				render_info.Renderer	= curr_renderer;
-				render_info.Surface	= curr_surface;
-
-				//
-				//	Now, add this renderer to the surface pending list
-				//
-				for (int surface_index = 0; surface_index < PendingSurfaces.Count (); surface_index ++) {
-					PendingSurfaceStruct &surface_info = PendingSurfaces[surface_index];
-					if (surface_info.Surface == curr_surface) {
-						*surface_info.Renderers.Uninitialized_Add () = curr_renderer;
-					}
+			if (pass == 0) {
+				for (int i = 0; i < SentenceRim::OFFSET_COUNT; i ++) {
+					const SentenceRim::Offset &offset = SentenceRim::OFFSETS[i];
+					Add_Chunk_Quad (curr_renderer, data, desc.Width, Vector2 (float(offset.x), float(offset.y)),
+						SentenceRim::Rim_Color (color), false);
 				}
+			} else {
+				Add_Chunk_Quad (curr_renderer, data, desc.Width, Vector2 (0, 0), color, true);
 			}
 		}
+	}
 
-		//
-		//	Get the dimensions of the surface
-		//
-		SurfaceClass::SurfaceDescription desc;
-		curr_surface->Get_Description (desc);
+	return ;
+}
 
-		//
-		//	Add a quad that contains this sentence chunk
-		//
-		RectClass screen_rect	= data.ScreenRect;
-		screen_rect.Scale (Render2DClass::Get_UI_Text_Scale ());	// OpenW3D: HUD text
-		screen_rect					+= Location;
-		RectClass uv_rect			= data.UVRect;
 
-		//
-		//	Clip the quad (as necessary)
-		//
-		bool add_quad = true;
-		if (IsClippedEnabled) {
-
-			//
-			//	Check for completely clipped
-			//
-			if (	screen_rect.Right <= ClipRect.Left ||
-					screen_rect.Bottom <= ClipRect.Top)
-			{
-				add_quad = false;
-			/*} else if (	screen_rect.Top < ClipRect.Top ||
-							screen_rect.Bottom > ClipRect.Bottom)
-			{
-				add_quad = false;*/
-			} else {
-
-				//
-				//	Clip the polygons to the specified area
-				//
-				RectClass clipped_rect;
-				clipped_rect.Left		= std::max (screen_rect.Left, ClipRect.Left);
-				clipped_rect.Right	= std::min (screen_rect.Right, ClipRect.Right);
-				clipped_rect.Top		= std::max (screen_rect.Top, ClipRect.Top);
-				clipped_rect.Bottom	= std::min (screen_rect.Bottom, ClipRect.Bottom);
-
-				//
-				//	Clip the texture to the specified area
-				//
-				RectClass clipped_uv_rect;
-				float percent				= ((clipped_rect.Left - screen_rect.Left) / screen_rect.Width ());
-				clipped_uv_rect.Left		= uv_rect.Left + (uv_rect.Width () * percent);
-
-				percent						= ((clipped_rect.Right - screen_rect.Left) / screen_rect.Width ());
-				clipped_uv_rect.Right	= uv_rect.Left + (uv_rect.Width () * percent);
-
-				percent						= ((clipped_rect.Top - screen_rect.Top) / screen_rect.Height ());
-				clipped_uv_rect.Top		= uv_rect.Top + (uv_rect.Height () * percent);
-
-				percent						= ((clipped_rect.Bottom - screen_rect.Top) / screen_rect.Height ());
-				clipped_uv_rect.Bottom	= uv_rect.Top + (uv_rect.Height () * percent);
-
-				//
-				//	Use the clipped rectangles to render
-				//
-				screen_rect = clipped_rect;
-				uv_rect		= clipped_uv_rect;
-			}
+////////////////////////////////////////////////////////////////////////////////////
+//
+//	Find_Renderer: the renderer that draws from this surface, made if there is none
+//
+////////////////////////////////////////////////////////////////////////////////////
+Render2DClass *
+Render2DSentenceClass::Find_Renderer (SurfaceClass *surface)
+{
+	//
+	//	Try to find a renderer that uses the same "texture"
+	//
+	for (int renderer_index = 0; renderer_index < Renderers.Count (); renderer_index ++) {
+		if (Renderers[renderer_index].Surface == surface) {
+			return Renderers[renderer_index].Renderer;
 		}
+	}
 
-		if (add_quad) {
-			uv_rect *=  1.0F / ((float)desc.Width);
-			curr_renderer->Add_Quad (screen_rect, uv_rect, color);
+	//
+	//	Allocate a new renderer
+	//
+	Render2DClass *renderer = new Render2DClass;
+	renderer->Set_Coordinate_Range (Render2DClass::Get_Screen_Resolution ());
+	ShaderClass *curr_shader = renderer->Get_Shader ();
+	(*curr_shader) = Shader;
+
+	//
+	//	Add it to our list
+	//
+	//	(Uninitialized_Add: Add cannot grow the list out of its preallocated buffer, so a sentence
+	//	with more than 16 surfaces lost the renderer, its text, and the texture it holds)
+	//
+	RendererDataStruct &render_info = *Renderers.Uninitialized_Add ();
+	render_info.Renderer	= renderer;
+	render_info.Surface	= surface;
+
+	//
+	//	Now, add this renderer to the surface pending list
+	//
+	for (int surface_index = 0; surface_index < PendingSurfaces.Count (); surface_index ++) {
+		PendingSurfaceStruct &surface_info = PendingSurfaces[surface_index];
+		if (surface_info.Surface == surface) {
+			*surface_info.Renderers.Uninitialized_Add () = renderer;
+		}
+	}
+
+	return renderer;
+}
+
+
+////////////////////////////////////////////////////////////////////////////////////
+//
+//	Add_Chunk_Quad: one quad of a sentence chunk, moved by offset screen pixels, clipped
+//
+////////////////////////////////////////////////////////////////////////////////////
+void
+Render2DSentenceClass::Add_Chunk_Quad
+(
+	Render2DClass *				renderer,
+	const SentenceDataStruct &	data,
+	int								surface_width,
+	const Vector2 &				offset,
+	uint32							color,
+	bool								add_to_extents
+)
+{
+	//
+	//	Add a quad that contains this sentence chunk
+	//
+	RectClass screen_rect	= data.ScreenRect;
+	screen_rect.Scale (Render2DClass::Get_UI_Text_Scale ());	// OpenW3D: HUD text
+	screen_rect					+= Location;
+	screen_rect					+= offset;		// OpenW3D: rim
+	RectClass uv_rect			= data.UVRect;
+
+	//
+	//	Clip the quad (as necessary)
+	//
+	bool add_quad = true;
+	if (IsClippedEnabled) {
+
+		//
+		//	Check for completely clipped
+		//
+		if (	screen_rect.Right <= ClipRect.Left ||
+				screen_rect.Bottom <= ClipRect.Top)
+		{
+			add_quad = false;
+		/*} else if (	screen_rect.Top < ClipRect.Top ||
+						screen_rect.Bottom > ClipRect.Bottom)
+		{
+			add_quad = false;*/
+		} else {
 
 			//
-			//	Add this rectangle to the total draw extents
+			//	Clip the polygons to the specified area
 			//
-			if (DrawExtents.Width () == 0) {
-				DrawExtents = screen_rect;
-			} else {
-				DrawExtents += screen_rect;
-			}
+			RectClass clipped_rect;
+			clipped_rect.Left		= std::max (screen_rect.Left, ClipRect.Left);
+			clipped_rect.Right	= std::min (screen_rect.Right, ClipRect.Right);
+			clipped_rect.Top		= std::max (screen_rect.Top, ClipRect.Top);
+			clipped_rect.Bottom	= std::min (screen_rect.Bottom, ClipRect.Bottom);
+
+			//
+			//	Clip the texture to the specified area
+			//
+			RectClass clipped_uv_rect;
+			float percent				= ((clipped_rect.Left - screen_rect.Left) / screen_rect.Width ());
+			clipped_uv_rect.Left		= uv_rect.Left + (uv_rect.Width () * percent);
+
+			percent						= ((clipped_rect.Right - screen_rect.Left) / screen_rect.Width ());
+			clipped_uv_rect.Right	= uv_rect.Left + (uv_rect.Width () * percent);
+
+			percent						= ((clipped_rect.Top - screen_rect.Top) / screen_rect.Height ());
+			clipped_uv_rect.Top		= uv_rect.Top + (uv_rect.Height () * percent);
+
+			percent						= ((clipped_rect.Bottom - screen_rect.Top) / screen_rect.Height ());
+			clipped_uv_rect.Bottom	= uv_rect.Top + (uv_rect.Height () * percent);
+
+			//
+			//	Use the clipped rectangles to render
+			//
+			screen_rect = clipped_rect;
+			uv_rect		= clipped_uv_rect;
+		}
+	}
+
+	if (add_quad) {
+		uv_rect *=  1.0F / ((float)surface_width);
+		renderer->Add_Quad (screen_rect, uv_rect, color);
+
+		//
+		//	Add this rectangle to the total draw extents
+		//
+		if (!add_to_extents) {
+		} else if (DrawExtents.Width () == 0) {
+			DrawExtents = screen_rect;
+		} else {
+			DrawExtents += screen_rect;
 		}
 	}
 

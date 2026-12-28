@@ -220,6 +220,11 @@ w3d_add_test(ww3d2_sharp_font_tests
     SOURCES ww3d2/SharpFontTests.cpp)
 target_include_directories(ww3d2_sharp_font_tests PRIVATE "${code_dir}/ww3d2")
 
+# Dark rim around in-game sentence text (portable, header only).
+w3d_add_test(ww3d2_sentence_rim_tests
+    SOURCES ww3d2/SentenceRimTests.cpp)
+target_include_directories(ww3d2_sentence_rim_tests PRIVATE "${code_dir}/ww3d2")
+
 # Live graphics options: option snapshot and rebuild set (portable, no Vulkan).
 w3d_add_test(ww3d2_live_options_tests
     SOURCES ww3d2/LiveOptionsTests.cpp)

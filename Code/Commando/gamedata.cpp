@@ -132,6 +132,8 @@ void cGameData::Onetime_Init(void)
 	WWDEBUG_SAY(("cGameData::Onetime_Init\n"));
 	if (!ConsoleBox.Is_Exclusive()) {
 		PTextRenderer = new Render2DSentenceClass;
+		// OpenW3D: dark 1 px rim for readability over bright and busy scenes (SharpHudText, render2dsentence_rim.h)
+		PTextRenderer->Enable_Rim(true);
 		StyleMgrClass::Assign_Font(PTextRenderer, StyleMgrClass::FONT_INGAME_TXT);
 		PTextRenderer->Set_Mono_Spaced(true);
 		PTextRenderer->Set_Clipping_Rect(Render2DClass::Get_Screen_Resolution());
