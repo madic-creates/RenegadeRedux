@@ -183,6 +183,21 @@ int main()
 		}
 	}
 
+	// Ray traced passes find each pixel's surface in the scene, which has the rock undisplaced (td-e54357): displaced rock
+	// further out than the view ray's tolerance found nothing, level relighting skipped it (dark patches on the M08 rock
+	// bank). Such a pixel is looked for back along the rock's normal, far enough for the most the rock may move there.
+	{
+		const DisplaceSettings d = Displace_From_Options(true, DISPLACE_HEIGHT_DEFAULT_CM);
+		const float tolerance = 15.0f * 0.02f + 0.05f;		// rt_primary_tolerance at 15 m
+		Check(Near(Displace_Normal_Search(0.0f, 15.0f, tolerance), 2.0f * tolerance), "no displacement: the tolerance");
+		Check(Displace_Normal_Search(d.HeightMetres, 15.0f, tolerance) >= d.HeightMetres + 2.0f * tolerance, "the full height and both tolerances");
+		// The relief normal leans from the smooth one: at 60 degrees the way back to the undisplaced surface is twice as long.
+		Check(Displace_Normal_Search(d.HeightMetres, 15.0f, tolerance) >= 2.0f * d.HeightMetres, "a normal leaning 60 degrees: still found");
+		Check(Near(Displace_Normal_Search(d.HeightMetres, 2.0f, 0.0f), 2.0f * Displace_View_Reach(2.0f)), "close to the camera: as far as it may move there");
+		Check(Displace_Normal_Search(DISPLACE_HEIGHT_MAX_CM * 0.01f, 100.0f, 0.0f) <= 2.0f * DISPLACE_HEIGHT_MAX_CM * 0.01f + 1e-6f, "bounded by the height");
+		Check(Near(Displace_Normal_Search(-1.0f, 15.0f, -1.0f), 0.0f), "nonsense in: nothing");
+	}
+
 	if (Failures == 0) {
 		std::cout << "DisplaceTests: all passed\n";
 	}

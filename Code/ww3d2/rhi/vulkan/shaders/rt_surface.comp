@@ -13,6 +13,7 @@ layout(local_size_x = 8, local_size_y = 8) in;
 
 layout(set = 0, binding = 0) uniform sampler2D scene_depth;
 layout(set = 0, binding = 1) uniform accelerationStructureEXT scene;
+layout(set = 0, binding = 4) uniform sampler2D relief;		// rock (rock.glsl): rgb normal, a = 2 + sunlit; else a < 1.5
 layout(set = 1, binding = 7, rgba32ui) uniform writeonly uimage2D surface_out;
 
 layout(push_constant) uniform Constants
@@ -21,7 +22,8 @@ layout(push_constant) uniform Constants
 	vec4 eye;			// camera position (world)
 	vec4 render;		// width, height, jitter x, jitter y (render pixels)
 	vec4 sun;
-	vec4 params;		// x = 1: water has its own pass, y = 1: the shadow pass shows a debug view (every surface)
+	vec4 params;		// x = 1: water has its own pass, y = 1: the shadow pass shows a debug view (every surface),
+						// z = the rock displacement height (m, 0: no rock displaced)
 } pc;
 
 shared uint lists;
@@ -55,12 +57,27 @@ uint find_surface(ivec2 p)
 	rayQueryEXT query;
 	RT_PRIMARY(query, grass, world, pc.eye.xyz, view_dir, distance);
 	RT_PROCEED(query)
-	if (rayQueryGetIntersectionTypeEXT(query, true) == gl_RayQueryCommittedIntersectionNoneEXT) {
-		imageStore(surface_out, p, uvec4(0u));
-		return bits;
+	bool found = rayQueryGetIntersectionTypeEXT(query, true) != gl_RayQueryCommittedIntersectionNoneEXT;
+	float t = found ? rayQueryGetIntersectionTEXT(query, true) : 0.0;
+	found = found && (grass || abs(t - distance) <= rt_primary_tolerance(distance));
+	// Displaced rock (ffp_disp.tese): the scene has it undisplaced, up to the height behind the drawn surface along its
+	// normal. Not found along the view ray: looked for from the drawn place back along the rock's normal (vk_displace.h
+	// Displace_Normal_Search), and taken as seen at the drawn depth.
+	if (!found && !grass && pc.params.z > 0.0 && textureSize(relief, 0).x > 1) {
+		vec4 rock = texelFetch(relief, p, 0);
+		if (rock.w > 1.5 && dot(rock.xyz, rock.xyz) > 1e-4) {
+			vec3 n = normalize(rock.xyz);
+			n = dot(n, view_dir) > 0.0 ? -n : n;
+			float reach = min(pc.params.z, distance * 0.15);		// (vk_displace.h DISPLACE_NEAR_SHARE)
+			float tolerance = rt_primary_tolerance(distance);
+			rayQueryInitializeEXT(query, scene, gl_RayFlagsCullBackFacingTrianglesEXT, RT_SEEN, world + n * tolerance, 0.0,
+				-n, 2.0 * (reach + tolerance));
+			RT_PROCEED(query)
+			found = rayQueryGetIntersectionTypeEXT(query, true) != gl_RayQueryCommittedIntersectionNoneEXT;
+			t = distance;
+		}
 	}
-	float t = rayQueryGetIntersectionTEXT(query, true);
-	if (!grass && abs(t - distance) > rt_primary_tolerance(distance)) {
+	if (!found) {
 		imageStore(surface_out, p, uvec4(0u));		// something the scene does not have
 		return bits;
 	}

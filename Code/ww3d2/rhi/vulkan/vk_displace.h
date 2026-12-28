@@ -143,6 +143,25 @@ inline float Displace_View_Reach(float distance_metres, float share = DISPLACE_N
 	return std::max(distance_metres, 0.0f) * share;
 }
 
+// Where the ray traced passes find a displaced rock pixel's surface (td-e54357). The scene has the rock undisplaced, and
+// rt_surface.comp takes a hit along the view ray only within a tolerance of the drawn depth (2 % of the distance + 5 cm):
+// displaced rock further out than that found nothing, level relighting skipped those pixels and they kept the baked
+// light: dark hard-edged patches over the M08 rock bank where the relief is high, a step line where the bank meets the
+// sand, and soft cracks (the relief's light is applied by the relighting). Tried first: looking further behind along the
+// view ray (up to the height over the cosine to the normal); at creases it went past the rock's edge and took the light
+// of rock further behind (a dark band along the top of the bank). So a pixel not found along the view ray is looked for
+// from its drawn place back along the rock's normal (the relief normal in the motion target, vk_rocks.cpp): displacement
+// moves only outward along the smooth normal, at most as far as the rock may move there (its height, a share of the
+// distance close to the camera, Displace_View_Reach). The ray starts a tolerance out and runs twice the reach plus the
+// tolerance on both sides, as the relief normal leans up to 60 degrees from the smooth one. The surface found is taken
+// as seen at the drawn depth, so the passes light the displaced place. rt_surface.comp mirrors it (the height comes in
+// its push constants, 0 when no rock is displaced).
+inline float Displace_Normal_Search(float height_metres, float distance_metres, float tolerance_metres)
+{
+	const float reach = std::min(std::max(height_metres, 0.0f), Displace_View_Reach(distance_metres));
+	return 2.0f * (reach + std::max(tolerance_metres, 0.0f));
+}
+
 // Which sums a rock draw feeds (vk_rocks.cpp Rock_Normals; td-098764). A rock picture blended by alpha over another base
 // (sand under rock in the M01 intro canyon) lies on triangles that are not displaced: fed into the open edges and the reach,
 // it closed the real rock's edge to the sand and was itself lifted up to 70 cm off its base, a translucent, swirled layer
