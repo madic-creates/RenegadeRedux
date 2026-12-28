@@ -112,6 +112,9 @@ constexpr uint32_t Live_Enhancement_Rebuild(RhiEnhancement which)
 		case RhiEnhancement::HEADLIGHTS:         return REBUILD_HDR | REBUILD_HISTORY;
 		// The game reads it at each blast (Combat/traces.cpp); craters already made stay.
 		case RhiEnhancement::IMPACT_CRATERS:     return 0;
+		// HD HUD pictures (hdtexture_hud.h): textures the game loads; liveoptions.cpp asks for REBUILD_TEXTURES itself, only
+		// when the effective switch changed (no pictures generated: nothing to reload), like the HD textures option.
+		case RhiEnhancement::HD_HUD:             return 0;
 		default:                                 return 0;
 	}
 }

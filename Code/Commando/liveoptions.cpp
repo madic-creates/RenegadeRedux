@@ -138,6 +138,14 @@ bool LiveOptions::Set_Option (const char *ini_key, int value)
 				HDMeshes::Set_Enabled (value != 0, HDMeshes::Group::CHARACTERS);
 			} else if (info.which == RhiEnhancement::SMOOTH_BUILDINGS) {
 				HDMeshes::Set_Enabled (value != 0, HDMeshes::Group::BUILDINGS);
+			} else if (info.which == RhiEnhancement::HD_HUD) {
+				// The loaded HUD textures are reloaded by the next apply, only when the effective switch changed (like HD
+				// textures); the HUD's coordinates follow the original's size (TextureClass::Get_Original_Width).
+				const bool was_enabled = HDTextures::Is_Hud_Enabled ();
+				HDTextures::Set_Hud_Enabled (value != 0);
+				if (HDTextures::Is_Hud_Enabled () != was_enabled) {
+					TexturesPending = true;
+				}
 			}
 			return true;
 		}

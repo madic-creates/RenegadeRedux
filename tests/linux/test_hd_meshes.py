@@ -923,6 +923,9 @@ class HDMeshesTests(unittest.TestCase):
             (hd / "materials" / (stem + "_mat.png")).write_bytes(b"PNG old")
         for f in ("materials.txt", "materials.json"):
             (hd / "materials" / f).write_text("old")
+        (hd / "hud").mkdir()
+        for stem in recipe.get("hud", ()):             # HD HUD pictures (version 14)
+            (hd / "hud" / (stem + ".dds")).write_bytes(b"DDS old")
         (hd / "version.txt").write_text(f"{version}\n")
         (game / "Data" / "mgwep_ag_2.w3d").write_bytes(b"monitor")
         return hd
@@ -930,6 +933,25 @@ class HDMeshesTests(unittest.TestCase):
     def run_make_hd(self, *args):
         return subprocess.run([sys.executable, "-I", str(ROOT / "setup" / "hd" / "make_hd.py"), *args],
                               capture_output=True, text=True, timeout=300)
+
+    def test_version_12_and_13_install_without_upscaler_keeps_the_set(self):
+        # A version 12 or 13 set lacks only the HUD pictures; without the upscaler they cannot be made: the run warns, keeps
+        # every file and the old stamp (the next setup run tries again) and does not fail (the setup would remove the set).
+        for version in (12, 13):
+            with tempfile.TemporaryDirectory() as tmp:
+                game = fake_game(Path(tmp) / "game", always={"v_a.w3d": self.round_mesh()})
+                hd = self.make_install(game, version)
+                for p in (hd / "hud").iterdir():
+                    p.unlink()
+                r = self.run_make_hd("--game", str(game))
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertIn("HD HUD pictures not made", r.stdout)
+                self.assertEqual(int((hd / "version.txt").read_text()), version)
+                recipe = json.loads((ROOT / "setup" / "hd" / "hd_recipe.json").read_text())
+                self.assertTrue(all((hd / (s + ".dds")).exists() for s in recipe["hd"]))
+                r = self.run_make_hd("--repair", str(hd), "--listed")
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertEqual(int((hd / "version.txt").read_text()), version)
 
     def test_current_install_meshes_only(self):
         # No upscaler and no texconv (not in the repo): a complete set of the current version needs neither for the meshes.

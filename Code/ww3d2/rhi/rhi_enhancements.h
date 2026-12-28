@@ -50,6 +50,9 @@ enum class RhiEnhancement {
 	// Bevelled base buildings (hdmesh.h): the mg*_ / mn*_ models of the same generator with rounded hard edges; collision
 	// keeps the original shapes (MeshModelClass::Set_Collision_Model). Applies from the next map like SMOOTH_VEHICLES.
 	SMOOTH_BUILDINGS,
+	// HUD and purchase-screen pictures the setup upscaled (hdtexture_hud.h, setup/hd/make_hd.py make_hud): loaded from
+	// <HD folder>\hud in place of the archive's; nothing for the device. Does nothing without the files.
+	HD_HUD,
 	COUNT
 };
 
@@ -97,6 +100,7 @@ inline constexpr RhiEnhancementInfo RhiEnhancementTable[] = {
 	{ RhiEnhancement::HEADLIGHTS,          "Headlights",        "--headlights",         "OPENW3D_HEADLIGHTS",      true,  false, false },
 	{ RhiEnhancement::IMPACT_CRATERS,      "ImpactCraters",     "--impact-craters",     "OPENW3D_IMPACT_CRATERS",  true,  false, false },
 	{ RhiEnhancement::SMOOTH_BUILDINGS,    "SmoothBuildings",   "--smooth-buildings",   "OPENW3D_SMOOTH_BUILDINGS", true, false, false },
+	{ RhiEnhancement::HD_HUD,              "HdHud",             "--hd-hud",             "OPENW3D_HD_HUD",          true,  false, false },
 };
 
 static_assert(sizeof(RhiEnhancementTable) / sizeof(RhiEnhancementTable[0]) == size_t(RhiEnhancement::COUNT),

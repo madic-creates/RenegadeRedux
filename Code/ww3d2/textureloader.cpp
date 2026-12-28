@@ -1478,6 +1478,32 @@ static bool	Get_Texture_Information(
 	return true;
 }
 
+// The size of the game's own picture of an HD-replaced texture: the thumbnail cache describes it, else the archive's
+// DDS header (read without the HD override), else a TGA's.
+static bool Get_Original_Size(const char* filename, unsigned& w, unsigned& h)
+{
+	for (ThumbnailManagerClass* thumb_man=ThumbnailManagerClass::Peek_List().Head();thumb_man;thumb_man=thumb_man->Succ()) {
+		if (ThumbnailClass* thumb=thumb_man->Peek_Thumbnail_Instance(filename)) {
+			w=thumb->Get_Original_Texture_Width();
+			h=thumb->Get_Original_Texture_Height();
+			return w>0 && h>0;
+		}
+	}
+	DDSFileClass dds_file(filename, 0, false);
+	if (dds_file.Is_Available()) {
+		w=dds_file.Get_Width(0);
+		h=dds_file.Get_Height(0);
+		return w>0 && h>0;
+	}
+	Targa targa;
+	if (targa.Open(filename, TGA_READMODE) != 0) {
+		return false;
+	}
+	w=targa.Header.Width;
+	h=targa.Header.Height;
+	return w>0 && h>0;
+}
+
 bool TextureLoadTaskClass::Begin_Compressed_Load(void)
 {
 	unsigned orig_w,orig_h,orig_mip_count;
@@ -1489,6 +1515,12 @@ bool TextureLoadTaskClass::Begin_Compressed_Load(void)
 
 	// Keep HD replacements within the configured size limit by skipping their top mip levels.
 	if (is_hd) {
+		// The original's size for 2D coordinates in its pixels (TextureClass::Get_Original_Width; the HD HUD pictures).
+		unsigned ow=0,oh=0;
+		if (Get_Original_Size(Texture->Get_Full_Path(),ow,oh)) {
+			Texture->OriginalWidth=int(ow);
+			Texture->OriginalHeight=int(oh);
+		}
 		const unsigned max_size=HDTextures::Get_Max_Size();
 		unsigned extra=0;
 		while (orig_mip_count>extra+1 && ((orig_w>>extra)>max_size || (orig_h>>extra)>max_size)) {

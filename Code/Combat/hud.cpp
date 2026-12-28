@@ -380,7 +380,7 @@ static	void	Powerup_Add( const unichar_t * name, int number, const char * textur
 //	SurfaceClass::SurfaceDescription surface_desc;
 //	data->Renderer->Peek_Texture()->Get_Level_Description( surface_desc );
 //	float size = surface_desc.Width;		// Assume square
-	float size = float(data->Renderer->Peek_Texture()->Get_Width()); // Assume square
+	float size = float(data->Renderer->Peek_Texture()->Get_Original_Width()); // Assume square; the original's pixels also with HD HUD
 	data->UV = uv;
 	if ( size > 0 ) {
 		data->UV.Scale( Vector2( 1/size, 1/size ) );
@@ -957,7 +957,7 @@ static	void	Weapon_Update( void )
 //			SurfaceClass::SurfaceDescription surface_desc;
 //			WeaponImageRenderer->Peek_Texture()->Get_Level_Description( surface_desc );
 //			float size = surface_desc.Width;		// Assume square
-			float size = float(WeaponImageRenderer->Peek_Texture()->Get_Width()); // Assume square
+			float size = float(WeaponImageRenderer->Peek_Texture()->Get_Original_Width()); // Assume square; the original's pixels also with HD HUD
 			if ( size > 0 ) {
 				uv.Scale( Vector2( 1/size, 1/size ) );
 			}
@@ -1107,7 +1107,7 @@ static	void	Build_Weapon_Chart_Icons( void )
 //					SurfaceClass::SurfaceDescription surface_desc;
 //					renderer->Peek_Texture()->Get_Level_Description( surface_desc );
 //					float size = surface_desc.Width;		// Assume square
-					float size = float(renderer->Peek_Texture()->Get_Width()); // Assume square
+					float size = float(renderer->Peek_Texture()->Get_Original_Width()); // Assume square; the original's pixels also with HD HUD
 					if ( size > 0 ) {
 						uv.Scale( Vector2( 1/size, 1/size ) );
 					}

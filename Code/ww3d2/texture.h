@@ -163,6 +163,17 @@ class TextureClass : public RefCountClass
 			return Height;
 		}
 
+		// OpenW3D: the size of the game's own picture, which 2D pixel coordinates (the HUD's) were made for: an HD
+		// replacement (hdtexture.h) loads larger. The loaded size while no replacement was loaded; zero while unknown.
+		int Get_Original_Width()
+		{
+			return OriginalWidth > 0 ? OriginalWidth : Width;
+		}
+		int Get_Original_Height()
+		{
+			return OriginalHeight > 0 ? OriginalHeight : Height;
+		}
+
 		void Init();
 
 		// Time, after which the texture is invalidated if not used. Set to zero to indicate infinite.
@@ -283,6 +294,8 @@ class TextureClass : public RefCountClass
 
 		int Width;
 		int Height;
+		int OriginalWidth = 0;		// set by the loader when an HD replacement is loaded (Get_Original_Width)
+		int OriginalHeight = 0;
 
 		// Support for self-managed textures
 

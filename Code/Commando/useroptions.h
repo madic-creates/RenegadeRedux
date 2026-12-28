@@ -134,6 +134,7 @@ class cUserOptions
 		static cRegistryInt SkinShading;			// rhi_enhancements.h SKIN_SHADING (vk_skin.h)
 		static cRegistryInt ImpactCraters;			// rhi_enhancements.h IMPACT_CRATERS (rhi_crater.h, Combat/traces.cpp)
 		static cRegistryInt SmoothBuildings;		// rhi_enhancements.h SMOOTH_BUILDINGS, hdmesh.h
+		static cRegistryInt HdHud;					// rhi_enhancements.h HD_HUD (hdtexture_hud.h)
 		static cRegistryInt RockDisplacementHeight;	// cm, 35..100 (default 70)
 		static cRegistryInt ContactShadows;			// rhi_enhancements.h CONTACT_SHADOWS, vk_contact_shadows.h
 		static cRegistryInt Headlights;				// rhi_enhancements.h HEADLIGHTS, vk_headlights.h

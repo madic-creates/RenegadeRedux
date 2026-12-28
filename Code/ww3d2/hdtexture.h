@@ -36,6 +36,11 @@
 //                                                              bigger replacements drop top mips)
 //   --hd-textures-dir <path>      OPENW3D_HD_TEXTURES_DIR=... (override folder)
 //
+// HD HUD (hdtexture_hud.h): the HUD and purchase-screen pictures the setup upscaled are in the hud subfolder
+// (Data\HD\hud\hud_main.dds). They follow their own option HdHud (--hd-hud, OPENW3D_HD_HUD, on by default, counts as off
+// in capture runs unless explicit), not the switches above; a world replacement of the same name wins while HD textures
+// are on. The HUD's 2D coordinates are pixels of the original (TextureClass::Get_Original_Width).
+//
 // ----------------------------------------------------------------------------
 
 namespace HDTextures
@@ -75,6 +80,13 @@ namespace HDTextures
 
 	// Number of replacements found in the override folder.
 	unsigned Get_Count();
+
+	// HD HUD (hdtexture_hud.h). explicit: command line, environment, options screen; default: the INI value or
+	// --visual-defaults, which capture runs count as off.
+	void Set_Hud_Enabled(bool enabled);
+	void Set_Hud_Default_Enabled(bool enabled);
+	bool Is_Hud_Enabled();			// on and the pictures are there
+	unsigned Get_Hud_Count();		// pictures in the hud subfolder (0: not generated)
 
 	// The override folder (Data\HD unless --hd-textures-dir / OPENW3D_HD_TEXTURES_DIR); the smooth vehicle meshes live in
 	// its meshes subfolder (hdmesh.h).

@@ -8,6 +8,7 @@ usage: python -I make_hd.py --game "<target folder>" [--meshes 0|1|2] [--no-text
 Reads <game>/Data/*.mix|*.dat (always.dat, Always2.dat, maps) and writes
   <game>/Data/HD/<stem>.dds                 HD textures (1239)
   <game>/Data/HD/materials/<stem>_mat.png   material maps (1333) + materials.txt + materials.json
+  <game>/Data/HD/hud/<stem>.dds              HD HUD pictures (hd_recipe.json hud: 136, make_hud; game option HD HUD)
   <game>/Data/HD/detail/<name>.png          close-range detail tiles (7, procedural: build_detail.py; also without a GPU)
   <game>/Data/HD/meshes/<file>.w3d          smooth vehicle, prop and character meshes and bevelled buildings (the base
                                             structures and the map terrain files with their shells), only with --meshes 1|2 (hd_meshes.py; level 1
@@ -46,6 +47,9 @@ Version 12 adds the skin channel to the material maps (alpha: faces, hands and o
 option Skin shading) and the skin share as a sixth column of materials.txt: version 9 textures stay current, the maps are
 made again (MATERIALS_SAME_FROM).
 Version 13 added only the bevelled buildings (game option Smooth buildings) to --meshes, the same way.
+Version 14 adds only the HUD pictures (hd_recipe.json hud, Data/HD/hud/<stem>.dds, make_hud: realesrgan-x4plus-anime, BC7
+with alpha; game option HD HUD): textures and material maps of version 13 are current, so a --game run or a --repair of a
+version 13 set makes just the HUD pictures (seconds, needs the upscaler) and the new stamp.
 
 Prints "PROGRESS <done> <total> <stage>" lines (also written to --progress <file>, last line only).
 Exit code 0: done. 2: no usable Vulkan GPU for the upscaler: the monitor repair is written, no HD
@@ -53,7 +57,7 @@ textures or material maps (the game runs with the original textures). 1: error.
 
 Tools (looked up next to this file first, then one folder up):
   realesrgan/realesrgan-ncnn-vulkan.exe, realesrgan/vcomp140.dll, realesrgan/models/realesrgan-x4plus.{param,bin},
-  realesrgan/models/4xLSDIRCompactC3.{param,bin}
+  realesrgan/models/4xLSDIRCompactC3.{param,bin}, realesrgan/models/realesrgan-x4plus-anime.{param,bin} (HUD pictures)
   texconv/texconv.exe
 Which texture gets which treatment is in hd_recipe.json (names only, no image data).
 """
@@ -82,6 +86,8 @@ NO_WINDOW = 0x08000000 | 0x00004000     # CREATE_NO_WINDOW | BELOW_NORMAL_PRIORI
 ESRGAN_ARGS = {'pack': ['-j', '2:2:2'], 'redo': ['-j', '1:1:1', '-t', '400'], 'extra': ['-j', '1:1:1', '-t', '600']}
 SAFE_ARGS = ['-j', '1:1:1', '-t', '128']
 X4PLUS, LSDIR = 'realesrgan-x4plus', '4xLSDIRCompactC3'
+UI_NET = 'realesrgan-x4plus-anime'     # HUD pictures: flat UI art with clean lines (same Real-ESRGAN release, BSD-3)
+HUD_DIR = 'hud'                         # <HD folder>/hud/<stem>.dds: the game reads them only with HD HUD on (hdtexture.h)
 # upscaler networks per model class (hd_recipe.json lsdir / lsdir_blend); blend = per-pixel average of both pictures
 MODELS = {'x4plus': (X4PLUS,), 'lsdir': (LSDIR,), 'blend': (X4PLUS, LSDIR)}
 
@@ -293,7 +299,8 @@ def model_for(recipe, stem):
 
 
 def missing_models(models_dir):
-    return [n + e for n in (X4PLUS, LSDIR) for e in ('.param', '.bin') if not os.path.exists(os.path.join(models_dir, n + e))]
+    return [n + e for n in (X4PLUS, LSDIR, UI_NET) for e in ('.param', '.bin')
+            if not os.path.exists(os.path.join(models_dir, n + e))]
 
 
 def esrgan_cmd(inp, dst_dir, net, extra):
@@ -763,10 +770,12 @@ def detail_tiles(hd_dir):
         print('WARNING: detail tiles not made:', type(e).__name__, e, flush=True)
 
 
-def is_complete(hd_dir, recipe):
+def is_complete(hd_dir, recipe, hud=True):
+    """Every file of the set is there; hud=False leaves the HUD pictures out (make_hud makes them on their own)."""
     want = [s + '.dds' for s in recipe['hd']] + [f'materials/{s}_mat.png' for s in recipe['materials']]
     want += [f'detail/{n}.png' for n in build_detail.TILES]
-    return all(os.path.exists(os.path.join(hd_dir, f)) for f in want + ['materials/materials.txt', 'materials/materials.json'])
+    return (all(os.path.exists(os.path.join(hd_dir, f)) for f in want + ['materials/materials.txt', 'materials/materials.json'])
+            and (not hud or hud_done(hd_dir, recipe)))
 
 
 def write_version(hd_dir):
@@ -944,9 +953,127 @@ def repair_set(hd_dir, recipe, listed, prog, meshes=0):
     if not materials_current(hd_dir, recipe):
         remake_materials(hd_dir, recipe, Progress(prog.path))
     make_meshes(os.path.dirname(os.path.dirname(os.path.abspath(hd_dir))), meshes, Progress(prog.path))
+    data = os.path.dirname(os.path.abspath(hd_dir))
+    if (not hud_done(hd_dir, recipe) and is_complete(hd_dir, recipe, hud=False)
+            and os.path.exists(os.path.join(data, 'always.dat'))):
+        # e.g. a version 12 or 13 set: everything but the HUD pictures (a failure keeps the old stamp; the next update tries again)
+        make_hud(data, hd_dir, recipe, os.path.join(os.path.dirname(data), '_hd_work'), Progress(prog.path))
     if is_complete(hd_dir, recipe):
         write_version(hd_dir)
     return 0
+
+
+# ---------------------------------------------------------------- HUD pictures (game option HD HUD)
+
+def hud_path(hd_dir, stem):
+    return os.path.join(hd_dir, HUD_DIR, stem + '.dds')
+
+
+def hud_done(hd_dir, recipe):
+    return all(os.path.exists(hud_path(hd_dir, s)) for s in recipe.get('hud', ()))
+
+
+def hud_pad(w, h):
+    """Edge padding of the upscaler input (each side): context for the network at the border, at least MIN_IN in all."""
+    return max(8, -(-(MIN_IN - min(w, h)) // 2))
+
+
+def hud_prepare(stem, src, d):
+    """<stem>.png (RGB) and, unless opaque, <stem>_alpha.png (the alpha as a grey picture) for the upscaler. The edge is
+    repeated outward: UI art does not tile, so the wrap padding of the world textures would bleed the opposite side in."""
+    h, w = src.shape[:2]
+    p = hud_pad(w, h)
+    padded = np.pad(src, ((p, p), (p, p), (0, 0)), mode='edge')
+    Image.fromarray(padded[..., :3], 'RGB').save(os.path.join(d, stem + '.png'))
+    if alpha_kind(src[..., 3]) != 'opaque':
+        a = padded[..., 3]
+        Image.fromarray(np.stack([a, a, a], -1), 'RGB').save(os.path.join(d, stem + '_alpha.png'))
+
+
+def hud_finish(stem, src, d):
+    """RGBA picture at exactly 4x the original (the HUD's pixel coordinates scale with it), or None if an upscale is
+    missing. RGB keeps the original's tone; the alpha is the network's, so the rims stay as sharp as the colours."""
+    h, w = src.shape[:2]
+    p = hud_pad(w, h) * SCALE
+    oh, ow = h * SCALE, w * SCALE
+    f = os.path.join(d, stem + '.png')
+    if not os.path.exists(f):
+        return None
+    up = np.asarray(Image.open(f).convert('RGB'))[p:p + oh, p:p + ow]
+    rgb = match_tone(up, src[..., :3])
+    if alpha_kind(src[..., 3]) == 'opaque':
+        a = np.full((oh, ow), 255, np.uint8)
+    else:
+        fa = os.path.join(d, stem + '_alpha.png')
+        if not os.path.exists(fa):
+            return None
+        a = np.asarray(Image.open(fa).convert('L'))[p:p + oh, p:p + ow]
+        a = match_tone(a[..., None], src[..., 3:4])[..., 0]
+        a[a < 3] = 0                    # no faint veil where the original is clear
+    return Image.fromarray(np.dstack([rgb, a]), 'RGBA')
+
+
+def make_hud(data, hd_dir, recipe, work, prog, gpu_checked=False):
+    """The HUD pictures (hd_recipe.json hud) into <hd_dir>/hud: realesrgan-x4plus-anime, BC7 with alpha in a DX10 DDS.
+    Returns 0 when all are there, 2 without a usable GPU, 1 on an error. Each file is moved into place in one step; the
+    game uses whichever are there (the rest keep the originals)."""
+    stems = sorted(s for s in recipe.get('hud', ()) if not os.path.exists(hud_path(hd_dir, s)))
+    if not stems:
+        return 0
+    t0 = time.time()
+    if not ESRGAN or not TEXCONV:
+        print('HUD pictures skipped: upscaler or texconv not found next to make_hd.py', flush=True)
+        return 1
+    missing = missing_models(os.path.join(os.path.dirname(ESRGAN), 'models'))
+    if missing:
+        print('ERROR: upscaler model files missing next to make_hd.py:', ' '.join(missing), flush=True)
+        return 1
+    hwork = os.path.join(work, 'hud')
+    shutil.rmtree(hwork, ignore_errors=True)
+    d_src, d_in, d_up, d_png, d_dds = (os.path.join(hwork, n) for n in ('src', 'in', 'up', 'png', 'dds'))
+    for p in (d_in, d_up, d_png, d_dds, os.path.join(hd_dir, HUD_DIR)):
+        os.makedirs(p, exist_ok=True)
+    prog.total = len(archives(data)) + 3
+    try:
+        extract(data, d_src, set(stems), prog)
+        stems = [s for s in stems if source_file(d_src, s)]
+        if not stems:
+            return 0
+        if not gpu_checked and not gpu_check(hwork):
+            print('HUD pictures skipped: the upscaler found no usable Vulkan GPU.', flush=True)
+            return 2
+        srcs = {s: load_src(d_src, s) for s in stems}
+        for s, src in srcs.items():
+            hud_prepare(s, src, d_in)
+        failed = esrgan(d_in, d_up, ['-j', '1:1:1'], os.path.join(hwork, 'esrgan.log'), net=UI_NET)
+        prog('hud upscale')
+        pngs = []
+        for s, src in srcs.items():
+            img = hud_finish(s, src, d_up)
+            if img is None:
+                continue
+            png = os.path.join(d_png, s + '.png')
+            img.save(png)
+            pngs.append(png)
+        for i in range(0, len(pngs), 16):
+            texconv(pngs[i:i + 16], d_dds, 0, 'BC7_UNORM')
+        prog('hud compress')
+        made = 0
+        for s in stems:
+            f = os.path.join(d_dds, s + '.dds')
+            if os.path.exists(f):
+                os.replace(f, hud_path(hd_dir, s))
+                made += 1
+        prog('hud')
+    except Exception as e:      # noqa: BLE001
+        print('ERROR: HUD pictures:', type(e).__name__, e, flush=True)
+        return 1
+    finally:
+        shutil.rmtree(hwork, ignore_errors=True)
+    if failed:
+        print('WARNING: HUD upscale failed (original kept) for:', ' '.join(sorted(set(failed))), flush=True)
+    print(f'make_hd: {made} HD HUD pictures of {len(stems)}, {time.time() - t0:.0f} s', flush=True)
+    return 0 if hud_done(hd_dir, recipe) else 1
 
 
 # ---------------------------------------------------------------- main
@@ -991,9 +1118,15 @@ def main():
     detail_tiles(hd_dir)                        # first: also players whose GPU cannot run the upscaler get them
     marker = os.path.join(work, 'version')      # the textures made with this work folder are of this version
     if (not only and not a.force and not os.path.exists(marker) and textures_current(hd_dir, recipe)
-            and is_complete(hd_dir, recipe) and os.path.exists(os.path.join(data, 'mgwep_ag_2.w3d'))):
+            and is_complete(hd_dir, recipe, hud=False) and os.path.exists(os.path.join(data, 'mgwep_ag_2.w3d'))):
         if not materials_current(hd_dir, recipe):
             remake_materials(hd_dir, recipe, Progress(a.progress))  # e.g. version 5: the maps of the new name rules
+        rc = make_hud(data, hd_dir, recipe, work, Progress(a.progress))     # e.g. version 12 or 13: only the HUD pictures
+        if not a.keep_work:
+            shutil.rmtree(work, ignore_errors=True)
+        if rc:      # the world set stays as it is (a failed run would make the setup remove it); no new stamp, so
+            print('WARNING: HD HUD pictures not made; the game keeps the original HUD', flush=True)   # the next one tries again
+            return 0
         write_version(hd_dir)                   # e.g. a complete version 4 set: same textures, new stamp
         print('make_hd: the HD textures are current; nothing else to make', flush=True)
         return 0
@@ -1074,7 +1207,11 @@ def main():
         with open(os.path.join(stat_dir, f)) as fh:
             manifest[f[:-5]] = json.load(fh)
     write_materials_index(mat_dir, manifest)
-    if not only:        # the setup makes or repairs the textures when this differs from its own version
+    hud = {'hud': [s for s in recipe.get('hud', ()) if not only or s in only]}
+    rc = make_hud(data, hd_dir, hud, work, Progress(a.progress), gpu_checked=bool(todo))
+    if rc:
+        print('WARNING: HD HUD pictures not complete; the game uses the original HUD where one is missing', flush=True)
+    if not only and not rc:     # the setup makes or repairs the textures when this differs from its own version
         write_version(hd_dir)
     prog('done')
     if not a.keep_work:

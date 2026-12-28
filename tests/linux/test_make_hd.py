@@ -105,8 +105,8 @@ class ModelChoice(unittest.TestCase):
 
     def test_missing_models(self):
         with tempfile.TemporaryDirectory() as d:
-            self.assertEqual(len(self.m.missing_models(d)), 4)
-            for n in ("realesrgan-x4plus", "4xLSDIRCompactC3"):
+            self.assertEqual(len(self.m.missing_models(d)), 6)
+            for n in ("realesrgan-x4plus", "4xLSDIRCompactC3", "realesrgan-x4plus-anime"):
                 for ext in (".param", ".bin"):
                     open(os.path.join(d, n + ext), "wb").close()
             self.assertEqual(self.m.missing_models(d), [])
@@ -219,10 +219,109 @@ class CompressionChoice(unittest.TestCase):
         # version 10 changed only the material maps: version 9 textures stay current; version 11 added only the
         # character meshes; version 12 added the skin channel to the maps: they are made again, the textures stay
         # version 13 added only the bevelled buildings to the meshes
-        self.assertEqual(self.m.VERSION, 13)
+        # version 14 added only the HUD pictures (Data/HD/hud, make_hud): textures and maps of version 13 stay current
+        self.assertEqual(self.m.VERSION, 14)
         self.assertEqual(self.m.TEXTURES_SAME_FROM, 9)
         self.assertEqual(self.m.MATERIALS_SAME_FROM, 12)
         self.assertEqual(self.m.REPAIR_FROM, 9)
+
+
+class RecipeHud(unittest.TestCase):
+    """hud: the 2D pictures of the HUD and the purchase screen (game option HD HUD), names only."""
+
+    def test_hud_list(self):
+        r = recipe()
+        hud = r["hud"]
+        self.assertEqual(hud, sorted(set(hud)))
+        for s in ("hud_main", "hud_chatpbox", "hud_radar", "hud_health", "hud_autoguns", "hud_chainguns", "hud_armor1",
+                  "hud_keycard_red", "hud_obje_arrow", "hud_star", "hud_target brackets", "hd_reticle", "hd_reticle_hit",
+                  "hud_cnc_g_apc", "hud_driverseat"):
+            self.assertIn(s, hud)
+        for s in hud:
+            self.assertTrue(s.startswith(("hud_", "hd_reticle")), s)
+            self.assertEqual(s, s.lower())
+            # not also a world texture: the game looks in Data/HD first, so a stem in both would never reach hud/
+            self.assertNotIn(s, r["hd"])
+            self.assertNotIn(s, r["materials"])
+
+
+@unittest.skipIf(np is None, "numpy and Pillow not installed")
+class HudPictures(unittest.TestCase):
+    """make_hud: edge padding (UI art does not tile), alpha upscaled by the same network, exactly 4x the original."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.m = load()
+
+    def test_model_and_folder(self):
+        self.assertEqual(self.m.UI_NET, "realesrgan-x4plus-anime")
+        self.assertIn("realesrgan-x4plus-anime.bin", self.m.missing_models("/nonexistent"))
+        self.assertEqual(self.m.hud_path("/x/HD", "hud_main"), os.path.join("/x/HD", "hud", "hud_main.dds"))
+
+    def test_prepare_pads_with_the_edge_not_the_opposite_side(self):
+        m = self.m
+        src = np.zeros((16, 16, 4), np.uint8)
+        src[:, :8, :3] = 255            # left half white, right half black
+        src[..., 3] = 255
+        src[4:12, 4:12, 3] = 100        # a translucent middle
+        with tempfile.TemporaryDirectory() as d:
+            m.hud_prepare("t", src, d)
+            rgb = np.asarray(Image.open(os.path.join(d, "t.png")))
+            al = np.asarray(Image.open(os.path.join(d, "t_alpha.png")))
+        p = m.hud_pad(16, 16)
+        self.assertGreaterEqual(rgb.shape[0], m.MIN_IN)
+        self.assertEqual(rgb.shape[:2], (16 + 2 * p, 16 + 2 * p))
+        self.assertEqual(int(rgb[p, 0, 0]), 255)            # left pad = left edge (white); wrap would give black
+        self.assertEqual(int(rgb[p, -1, 0]), 0)
+        self.assertEqual(al.shape[:2], rgb.shape[:2])
+        self.assertEqual(int(al[p + 8, p + 8, 0]), 100)     # alpha as a grey picture
+
+    def run_finish(self, rgb_up, alpha_up, src):
+        m = self.m
+        with tempfile.TemporaryDirectory() as d:
+            Image.fromarray(rgb_up).save(os.path.join(d, "t.png"))
+            if alpha_up is not None:
+                Image.fromarray(alpha_up).save(os.path.join(d, "t_alpha.png"))
+            img = m.hud_finish("t", src, d)
+            return None if img is None else np.asarray(img)
+
+    def test_finish_crops_keeps_tone_and_takes_the_network_alpha(self):
+        m = self.m
+        src = np.zeros((16, 16, 4), np.uint8)
+        src[..., :3] = 90
+        src[..., 3] = 255
+        src[:, 8:, 3] = 0
+        p = m.hud_pad(16, 16) * m.SCALE
+        n = 16 * m.SCALE + 2 * p
+        up = np.full((n, n, 3), 110, np.uint8)              # the network brightened it: the tone match takes it back
+        a = np.zeros((n, n, 3), np.uint8)
+        a[:, :p + 32] = 255                                 # sharp edge exactly at the middle (4 x 8 = 32)
+        out = self.run_finish(up, a, src)
+        self.assertEqual(out.shape, (64, 64, 4))
+        self.assertLessEqual(abs(float(out[..., :3].mean()) - 90), 2)
+        self.assertEqual(int(out[10, 31, 3]), 255)
+        self.assertEqual(int(out[10, 32, 3]), 0)            # no bicubic blur across the edge
+
+    def test_opaque_stays_opaque_and_missing_upscale_fails(self):
+        m = self.m
+        src = np.full((8, 8, 4), 200, np.uint8)
+        src[..., 3] = 255
+        p = m.hud_pad(8, 8) * m.SCALE
+        n = 8 * m.SCALE + 2 * p
+        out = self.run_finish(np.full((n, n, 3), 200, np.uint8), np.zeros((n, n, 3), np.uint8), src)
+        self.assertEqual(out.shape, (32, 32, 4))
+        self.assertEqual(int(out[..., 3].min()), 255)       # the alpha picture is not even read for opaque art
+        self.assertIsNone(self.run_finish(np.full((n, n, 3), 200, np.uint8), None, np.dstack([src[..., :3], src[..., 3] // 2])))
+
+    def test_done_and_complete_need_the_hud_pictures(self):
+        m = self.m
+        r = {"hd": {"a": "pack"}, "materials": {}, "hud": ["hud_x"]}
+        with tempfile.TemporaryDirectory() as d:
+            self.assertFalse(m.hud_done(d, r))
+            os.makedirs(os.path.join(d, "hud"))
+            open(os.path.join(d, "hud", "hud_x.dds"), "wb").close()
+            self.assertTrue(m.hud_done(d, r))
+            self.assertTrue(m.hud_done(d, {"hd": {}, "materials": {}}))     # an older recipe without the list
 
 
 if __name__ == "__main__":

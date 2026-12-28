@@ -65,6 +65,7 @@ The setup recognises an installation by its uninstall entry in Windows or when i
 - **Version 11** added only the character meshes (`c_*`, game option Smooth characters) to `--meshes`: textures and material maps of version 10 stay current, so an update of a complete version 10 set writes the new stamp and, when the option is ticked, makes the meshes again.
 - **Version 12** adds the skin channel to the material maps (`hd/hd_materials.py`, alpha: faces, hands and other bare skin of the character pictures, for the game option Skin shading) and the skin share as a sixth column of `materials.txt`. Version 9 textures stay current; their maps are made again (`MATERIALS_SAME_FROM` 12, CPU only, about half a minute).
 - **Version 13** added only the bevelled buildings (game option Smooth buildings) to `--meshes`, the same way as version 11: textures of version 9 and material maps of version 12 stay current.
+- **Version 14** adds only the HD HUD pictures (`hd_recipe.json` `hud`: the 136 `hud_*` and `hd_reticle*` pictures of the HUD and the purchase screen, for the game option HD HUD): `make_hud` upscales them 4x with `realesrgan-x4plus-anime` (flat UI art with clean lines; the alpha channel by the same network, edge padding instead of the world textures' wrap) and writes BC7 with alpha to `Data/HD/hud/<stem>.dds` (about 42 MB, about half a minute with the upscaler). Textures and material maps of version 13 stay current: the update's repair run (and a `--game` run) makes just these pictures and then the new stamp; without a usable graphics card it warns, keeps the set and its old stamp, and the next update tries again.
 - The uninstaller removes the files on the lists and what the game writes (logs, thumbnails), and keeps the rest, unless the
   player chooses to delete everything. It does not follow links that lead out of the folder.
 
@@ -86,7 +87,8 @@ prebuilds the loading level's pipelines first; the tool writes the tags, never e
 1. Build the game (see the main README) with `-DW3D_STREAMLINE_DIR` and `-DW3D_FIDELITYFX_DIR` set, so that DLSS,
    Reflex and FSR can be used when a player chooses them.
 2. Get the tools. They are not in this repository:
-   - `hd/realesrgan/`: `realesrgan-ncnn-vulkan.exe`, `vcomp140.dll` and `models/realesrgan-x4plus.*` from
+   - `hd/realesrgan/`: `realesrgan-ncnn-vulkan.exe`, `vcomp140.dll`, `models/realesrgan-x4plus.*` and
+     `models/realesrgan-x4plus-anime.*` (the HUD pictures) from
      [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN/releases) (ncnn Vulkan build, 20220424)
    - `hd/realesrgan/models/4xLSDIRCompactC3.param` and `.bin` from
      [upscayl/custom-models](https://github.com/upscayl/custom-models/tree/main/models): the author's

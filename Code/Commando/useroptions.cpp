@@ -147,6 +147,7 @@ cRegistryInt cUserOptions::SkinShading(							APPLICATION_SUB_KEY_NAME_OPTIONS,	
 cRegistryInt cUserOptions::Headlights(							APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(HEADLIGHTS));
 cRegistryInt cUserOptions::ImpactCraters(						APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(IMPACT_CRATERS));
 cRegistryInt cUserOptions::SmoothBuildings(						APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(SMOOTH_BUILDINGS));
+cRegistryInt cUserOptions::HdHud(									APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(HD_HUD));
 cRegistryInt cUserOptions::RockDisplacementHeight(				APPLICATION_SUB_KEY_NAME_OPTIONS,	"RockDisplacementHeight",			DEFAULT_ROCK_DISPLACEMENT_HEIGHT);
 cRegistryInt cUserOptions::SharpenStrength(						APPLICATION_SUB_KEY_NAME_OPTIONS,	"SharpenStrength",					DEFAULT_SHARPEN_STRENGTH);
 cRegistryInt cUserOptions::ClarityStrength(						APPLICATION_SUB_KEY_NAME_OPTIONS,	"ClarityStrength",					DEFAULT_CLARITY_STRENGTH);
@@ -183,7 +184,7 @@ cRegistryInt &cUserOptions::Enhancement_Option(RhiEnhancement which)
 		&Filmic, &Clouds, &AerialHaze, &ShadowMaps, &ScreenSpaceAO, &Materials, &DetailTextures, &Lens,
 		&Sharpen, &GroundClutter, &SmoothVehicles, &RockDisplacement, &SharpHudText, &TerrainMapping, &SmoothCharacters,
 		&ContactShadows, &HdMovies, &SkinShading, &Headlights, &ImpactCraters,
-		&SmoothBuildings,
+		&SmoothBuildings, &HdHud,
 	};
 	static_assert(sizeof(options) / sizeof(options[0]) == size_t(RhiEnhancement::COUNT), "one option per enhancement");
 	return *options[int(which)];
@@ -717,6 +718,17 @@ cUserOptions::ParseResult cUserOptions::Parse_Command_Line(int argc, char *argv[
 			HDMeshes::Set_Enabled(on, mesh_option.second);
 		} else {
 			HDMeshes::Set_Default_Enabled(on, mesh_option.second);
+		}
+	}
+	// HD HUD pictures (hdtexture_hud.h): read by the texture loader, the same rules as the smooth meshes.
+	{
+		const RhiEnhancementInfo &info = Rhi_Enhancement_Info(RhiEnhancement::HD_HUD);
+		const char *env = getenv(info.env);
+		const bool on = Env_Switch_On(env != nullptr && env[0] != 0 ? env : nullptr, Rhi_Get_Enhancement(RhiEnhancement::HD_HUD));
+		if (Is_Forced(info.ini_key)) {
+			HDTextures::Set_Hud_Enabled(on);
+		} else {
+			HDTextures::Set_Hud_Default_Enabled(on);
 		}
 	}
 

@@ -1702,8 +1702,8 @@ static const DialogResource dialog_IDD_CONFIG_ENHANCEMENTS = {
 // Rock displacement (row 100) with its height slider beside it (middle and right columns, like the sharpening sliders)
 // and its note under it (row 112): "Needs Bump maps" while Bump maps is off. Terrain mapping (row 124), Contact shadows
 // beside it (middle column), HD movies (right column). Skin shading (row 136), Impact craters beside it (middle column),
-// Vehicle headlights (right column).
-// Last row bottom 136 + 10 = 146, forced note 148..158, i.e. dialog y 59 + 158 = 217, far inside the 400x300 options
+// Vehicle headlights (right column). HD HUD (row 148).
+// Last row bottom 148 + 10 = 158, forced note 160..170, i.e. dialog y 59 + 170 = 229, inside the 400x300 options
 // screen and the tab control (59..255).
 static const DialogResourceControl controls_IDD_CONFIG_VISUAL_UPGRADE[] = {
 	{ CONTROL_BUTTON,     4,   0,  84,  10, IDC_FILMIC_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Filmic look") },
@@ -1752,7 +1752,9 @@ static const DialogResourceControl controls_IDD_CONFIG_VISUAL_UPGRADE[] = {
 	{ CONTROL_BUTTON,    92, 136,  84,  10, IDC_IMPACT_CRATERS_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Impact craters") },
 	// Vehicle headlights as spot lights (Headlights, vk_headlights.h).
 	{ CONTROL_BUTTON,   180, 136,  84,  10, IDC_HEADLIGHTS_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Vehicle headlights") },
-	{ CONTROL_STATIC,     0, 148, 265,  10, IDC_FORCED_NOTE, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("Greyed out: set by the command line or an environment variable.") },
+	// HD HUD (HdHud, hdtexture_hud.h): the HUD pictures the setup upscaled, when it made them.
+	{ CONTROL_BUTTON,     4, 148,  84,  10, IDC_HD_HUD_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("HD HUD") },
+	{ CONTROL_STATIC,     0, 160, 265,  10, IDC_FORCED_NOTE, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("Greyed out: set by the command line or an environment variable.") },
 };
 static const DialogResource dialog_IDD_CONFIG_VISUAL_UPGRADE = {
 	(int)RenegadeDialogID::IDD_CONFIG_VISUAL_UPGRADE,

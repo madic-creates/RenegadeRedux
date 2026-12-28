@@ -101,6 +101,7 @@ def file_lists():
     with open(os.path.join(SETUP, "hd", "hd_recipe.json"), encoding="utf-8") as f:
         recipe = json.load(f)
     hd = [f"Data/HD/{s}.dds" for s in recipe["hd"]] + [f"Data/HD/materials/{s}_mat.png" for s in recipe["materials"]]
+    hd += [f"Data/HD/hud/{s}.dds" for s in recipe.get("hud", ())]     # HD HUD pictures (make_hud, version 14)
     hd += ["Data/HD/materials/materials.txt", "Data/HD/materials/materials.json", "Data/mgwep_ag_2.w3d"]
     write("files.txt", sorted(ours), f"; version {VERSION}\n")
     write("origlist.txt", orig)
@@ -169,7 +170,8 @@ def main():
     hd_src = os.path.join(SETUP, "hd")
     hd_dst = os.path.join(APP, "tools", "hd")
     if os.path.isfile(os.path.join(hd_src, "make_hd.py")):
-        nets = [f"realesrgan/models/{n}{e}" for n in ("realesrgan-x4plus", "4xLSDIRCompactC3") for e in (".param", ".bin")]
+        nets = [f"realesrgan/models/{n}{e}" for n in ("realesrgan-x4plus", "4xLSDIRCompactC3", "realesrgan-x4plus-anime")
+                for e in (".param", ".bin")]
         missing = [n for n in nets if not os.path.isfile(os.path.join(hd_src, n))]
         if missing:
             sys.exit("setup/hd is missing upscaler models (see setup/README.md): " + ", ".join(missing))

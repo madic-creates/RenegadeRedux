@@ -114,6 +114,10 @@ int main()
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::SKIN_SHADING), false) == REBUILD_FLAGS);
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::SMOOTH_BUILDINGS), true) == 0);
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::SMOOTH_BUILDINGS), false) == 0);
+	// HD HUD: nothing for the renderer's snapshot; the game reloads the textures itself (liveoptions.cpp, REBUILD_TEXTURES
+	// only when the effective switch changed, like HD textures).
+	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::HD_HUD), true) == 0);
+	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::HD_HUD), false) == 0);
 	// Rock displacement: displaced rock draws use their own pipelines (keyed by FFP_DISPLACE, made on first use); the
 	// draws read the flag again (REBUILD_FLAGS), nothing else is made again. The height is a uniform: no rebuild.
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::ROCK_DISPLACEMENT), true) == REBUILD_FLAGS);

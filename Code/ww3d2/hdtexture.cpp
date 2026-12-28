@@ -17,6 +17,7 @@
 */
 
 #include "hdtexture.h"
+#include "hdtexture_hud.h"
 #include "hdmaterial_line.h"
 #include "wwdebug.h"
 
@@ -46,6 +47,8 @@ namespace
 
 	std::once_flag IndexOnce;
 	std::unordered_set<std::string> Index;		// lower case stems of the .dds files in Directory
+	std::unordered_set<std::string> HudIndex;	// the same of Directory\hud (HD HUD, hdtexture_hud.h)
+	hdhud::Switch HudSwitch;
 	std::atomic<unsigned> LoggedLoads{0};
 
 	struct Material { float Roughness, Metalness, Ao, Skin; };
@@ -104,21 +107,29 @@ namespace
 		LogLoads = Parse_Switch(getenv("OPENW3D_HD_TEXTURES_LOG"), on) && on;
 	}
 
-	void Build_Index()
+	void Index_Folder(const std::string& folder, std::unordered_set<std::string>& index)
 	{
-		Read_Environment();
 		std::error_code ec;
-		std::filesystem::directory_iterator it(Directory, ec), end;
+		std::filesystem::directory_iterator it(folder, ec), end;
 		for (; !ec && it != end; it.increment(ec)) {
 			if (!it->is_regular_file(ec)) continue;
 			const std::filesystem::path& p = it->path();
 			if (Lower(p.extension().string()) != ".dds") continue;
-			Index.insert(Lower(p.stem().string()));
+			index.insert(Lower(p.stem().string()));
 		}
+	}
+
+	void Build_Index()
+	{
+		Read_Environment();
+		Index_Folder(Directory, Index);
+		Index_Folder(Directory + "\\hud", HudIndex);
+		HudSwitch.Set_Capture_Mode(CaptureMode);
 		char line[512];
 		const bool enabled = !Index.empty() && EnabledSetting != Setting::OFF && !(EnabledSetting == Setting::DEFAULT && CaptureMode);
-		snprintf(line, sizeof(line), "HD textures: %u replacements in %s, %s, max size %u",
-			unsigned(Index.size()), Directory.c_str(), enabled ? "enabled" : "disabled", MaxSize);
+		snprintf(line, sizeof(line), "HD textures: %u replacements in %s, %s, max size %u; HD HUD: %u pictures, %s",
+			unsigned(Index.size()), Directory.c_str(), enabled ? "enabled" : "disabled", MaxSize,
+			unsigned(HudIndex.size()), !HudIndex.empty() && HudSwitch.Is_On() ? "enabled" : "disabled");
 		Log(line);
 	}
 
@@ -228,14 +239,38 @@ unsigned HDTextures::Get_Count()
 	return unsigned(Index.size());
 }
 
+void HDTextures::Set_Hud_Enabled(bool enabled)
+{
+	HudSwitch.Set_Enabled(enabled);		// the index sets only the capture mode, which an explicit value ignores
+}
+
+void HDTextures::Set_Hud_Default_Enabled(bool enabled)
+{
+	HudSwitch.Set_Default(enabled);
+}
+
+bool HDTextures::Is_Hud_Enabled()
+{
+	Ensure_Index();
+	return !HudIndex.empty() && HudSwitch.Is_On();
+}
+
+unsigned HDTextures::Get_Hud_Count()
+{
+	Ensure_Index();
+	return unsigned(HudIndex.size());
+}
+
 bool HDTextures::Find(const char* texture_name, std::string* path)
 {
-	if (!texture_name || !*texture_name || !Is_Enabled()) return false;
+	if (!texture_name || !*texture_name) return false;
+	Ensure_Index();
 	const std::string stem = Stem_Of(texture_name);
 	// Lightmaps ("name+\N.tga") and anything else not in the pack keep the original.
-	if (Index.find(stem) == Index.end()) return false;
+	const hdhud::Source source = hdhud::Pick(Index.count(stem) != 0, Is_Enabled(), HudIndex.count(stem) != 0, Is_Hud_Enabled());
+	if (source == hdhud::Source::NONE) return false;
 	if (path) {
-		*path = Directory + "\\" + stem + ".dds";
+		*path = Directory + (source == hdhud::Source::HUD ? "\\hud\\" : "\\") + stem + ".dds";
 		if (LogLoads && LoggedLoads.fetch_add(1) < 4000) {
 			Log(("HD texture: " + std::string(texture_name) + " -> " + *path).c_str());
 		}

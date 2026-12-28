@@ -88,7 +88,7 @@ int main()
 				CHECK(envs.insert(info.env).second);
 			}
 		}
-		CHECK(with_env == 33);
+		CHECK(with_env == 34);
 	}
 
 	// New rows of the visual upgrade, appended in this order.
@@ -106,7 +106,8 @@ int main()
 	CHECK(int(RhiEnhancement::HEADLIGHTS) == int(RhiEnhancement::SKIN_SHADING) + 1);
 	CHECK(int(RhiEnhancement::IMPACT_CRATERS) == int(RhiEnhancement::HEADLIGHTS) + 1);
 	CHECK(int(RhiEnhancement::SMOOTH_BUILDINGS) == int(RhiEnhancement::IMPACT_CRATERS) + 1);
-	CHECK(int(RhiEnhancement::SMOOTH_BUILDINGS) + 1 == int(RhiEnhancement::COUNT));
+	CHECK(int(RhiEnhancement::HD_HUD) == int(RhiEnhancement::SMOOTH_BUILDINGS) + 1);
+	CHECK(int(RhiEnhancement::HD_HUD) + 1 == int(RhiEnhancement::COUNT));
 	Check_Row(RhiEnhancement::FILMIC, "Filmic", "--filmic", true);
 	Check_Row(RhiEnhancement::CLOUDS, "Clouds", "--clouds", true);
 	Check_Row(RhiEnhancement::AERIAL_HAZE, "AerialHaze", "--aerial-haze", true);
@@ -184,6 +185,12 @@ int main()
 		std::strcmp(Rhi_Enhancement_Info(RhiEnhancement::SMOOTH_BUILDINGS).env, "OPENW3D_SMOOTH_BUILDINGS") == 0);
 	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::SMOOTH_BUILDINGS).needs_ray_query);
 	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::SMOOTH_BUILDINGS).restart);
+	// HD HUD (hdtexture_hud.h): the HUD pictures the setup upscaled (Data\HD\hud); on by default, reloaded live.
+	Check_Row(RhiEnhancement::HD_HUD, "HdHud", "--hd-hud", true);
+	CHECK(Rhi_Enhancement_Info(RhiEnhancement::HD_HUD).env != nullptr &&
+		std::strcmp(Rhi_Enhancement_Info(RhiEnhancement::HD_HUD).env, "OPENW3D_HD_HUD") == 0);
+	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::HD_HUD).needs_ray_query);
+	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::HD_HUD).restart);
 
 	// Flag lookup.
 	CHECK(Rhi_Enhancement_By_Flag("--ssao") != nullptr && Rhi_Enhancement_By_Flag("--ssao")->which == RhiEnhancement::SCREEN_SPACE_AO);

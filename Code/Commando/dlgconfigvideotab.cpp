@@ -239,6 +239,7 @@ static const struct { int Id; RhiEnhancement Which; } VisualUpgradeChecks[] = {
 	{ IDC_HEADLIGHTS_CHECK, RhiEnhancement::HEADLIGHTS },
 	{ IDC_IMPACT_CRATERS_CHECK, RhiEnhancement::IMPACT_CRATERS },
 	{ IDC_SMOOTH_BUILDINGS_CHECK, RhiEnhancement::SMOOTH_BUILDINGS },
+	{ IDC_HD_HUD_CHECK, RhiEnhancement::HD_HUD },
 };
 
 // Rock displacement height slider (RockDisplacementHeight): cm, 35..100. The device reads it per draw, so it applies live
@@ -1191,6 +1192,12 @@ DlgConfigVisualUpgradeTabClass::On_Init_Dialog (void)
 				}
 				note->Set_Text (Local_Text (U_CHAR("Not generated (setup option)")));
 			}
+		}
+	}
+	// HD HUD: nothing to switch until the setup made the pictures (the box keeps the INI value, unchanged on close).
+	if (HDTextures::Get_Hud_Count () == 0) {
+		if (DialogControlClass *check = Get_Dlg_Item (IDC_HD_HUD_CHECK)) {
+			check->Enable (false);
 		}
 	}
 	Show_Forced_Note (Get_Dlg_Item (IDC_FORCED_NOTE), any_forced);

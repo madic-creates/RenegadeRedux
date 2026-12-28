@@ -439,6 +439,11 @@ w3d_add_test(ww3d2_hd_mesh_tests
     SOURCES ww3d2/HDMeshTests.cpp)
 target_include_directories(ww3d2_hd_mesh_tests PRIVATE "${code_dir}/ww3d2")
 
+# HD HUD pictures: the HdHud switch and the world / HUD folder pick (hdtexture_hud.h, portable).
+w3d_add_test(ww3d2_hd_hud_tests
+    SOURCES ww3d2/HDHudTests.cpp)
+target_include_directories(ww3d2_hd_hud_tests PRIVATE "${code_dir}/ww3d2")
+
 # BC7 HD textures: DDS header parser (DX9 FourCC and DX10) and the BC7 block decoder, checked against Pillow (portable headers).
 w3d_add_test(ww3d2_dds_bc7_tests
     SOURCES ww3d2/DdsBc7Tests.cpp)
