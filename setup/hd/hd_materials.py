@@ -95,6 +95,16 @@ RULES = [
     ('plastic',   ('plastic', 'console', 'panel', 'computer', 'comp_', 'cntrl', '^p_'), (0.45, 0.80), 0.0, None),
 ]
 UNKNOWN = ('unknown', (0.80, 0.97), 0.0)
+# painted stems that are weapons (first person and third person models), not vehicles
+WEAPON_PREFIXES = ('w_', 'f_gm_', 'f_cm_')
+# Rubber parts of vehicle atlases the pixels cannot tell from bare metal (lower case stem -> regions in texture
+# coordinates 0..1, top left origin: ('box', x0, y0, x1, y1) or ('ring', cx, cy, r_in, r_out), radii in units of the width
+# and height). The humvee's tyre tread block is mid-grey with black grooves; its tyre's shoulder is painted light grey.
+_HUMVEE_TYRE = (('box', 0.0, 0.0, 0.117, 0.107), ('ring', 0.1084, 0.2622, 0.0557, 0.1035))
+RUBBER_REGIONS = {
+    'v_gdi_humvee': _HUMVEE_TYRE,
+    'vdx_gdi_humvee': _HUMVEE_TYRE,     # the damaged humvee, same layout
+}
 # grate / grill metal is perforated: keep it rougher
 ROUGH_METAL_WORDS = ('grate', 'grill', 'mesh', 'diamond', 'tread', 'trd')
 # Single textures the words get wrong (lower case stem -> category; the category's range, metal and mode apply).
@@ -124,6 +134,9 @@ OVERRIDES = {
     'l01-balus02': 'wood',
     'l01-balus03': 'wood',
     'l01-balus04': 'wood',
+    'v_nod_bgy_trd': 'plastic',     # buggy, APC and car tyre treads: rubber, not tank tread metal
+    'v_nod_apc_trd': 'plastic',
+    'v_auto_trd': 'plastic',
 }
 
 CATEGORY_NAMES = sorted({r[0] for r in RULES} | {UNKNOWN[0]})
@@ -164,6 +177,25 @@ def classify_name(stem):
         if any(word_matches(stem, w) for w in rule[1]):
             return _result(rule, stem)
     return UNKNOWN + (None,)
+
+
+def rubber_region_mask(stem, shape):
+    """Boolean mask (shape h, w) of the texture's listed rubber regions (RUBBER_REGIONS)."""
+    h, w = shape
+    mask = np.zeros(shape, bool)
+    regions = RUBBER_REGIONS.get(stem.lower(), ())
+    if not regions:
+        return mask
+    v, u = (np.mgrid[:h, :w] + 0.5) / np.array([h, w], np.float32)[:, None, None]
+    for kind, *a in regions:
+        if kind == 'box':
+            x0, y0, x1, y1 = a
+            mask |= (u >= x0) & (u < x1) & (v >= y0) & (v < y1)
+        else:
+            cx, cy, r0, r1 = a
+            d = np.hypot(u - cx, v - cy)
+            mask |= (d >= r0) & (d < r1)
+    return mask
 
 
 def box_blur(a, r):
@@ -224,11 +256,27 @@ def analyse(im, stem):
     if mode == 'painted':
         # vehicles and weapons: paint (any clear colour, camouflage) has no metal; bare grey parts (guns, pipes,
         # hatches, often dark) do, and are a bit smoother than the paint
-        # (edges and highlights make bare parts read busy, so smoothness only weakens it)
-        bare = (np.clip(1.0 - (sat - 0.10) / 0.12, 0, 1) * np.clip((lum - 0.04) / 0.12, 0, 1) *
-                np.clip((smooth + 0.15) / 0.45, 0, 1))
+        # (edges and highlights make bare parts read busy, so smoothness only weakens it).
+        # On vehicles near-black grey is rubber (the tyres in the atlas) or shadowed grime, not metal (a metal's albedo
+        # is its f0, never that dark); the brightness is taken over a small neighbourhood so light speckles in a tyre
+        # stay out too. Weapons have no tyres and their gunmetal is dark: they keep the low threshold.
+        # Rubber is also matte: those texels go to rubber roughness instead of the glossy paint range.
+        grey = np.clip(1.0 - (sat - 0.10) / 0.12, 0, 1)
+        rubber = np.zeros_like(lum)
+        if stem.lower().startswith(WEAPON_PREFIXES):
+            bright = np.clip((lum - 0.04) / 0.12, 0, 1)
+        else:
+            near = blur(lum, r1)
+            bright = np.clip((near - 0.12) / 0.12, 0, 1)
+            # (dark pixels have noisy saturation: rubber goes by the absolute chroma instead)
+            rubber = np.clip(1.0 - (mx - mn - 0.04) / 0.06, 0, 1) * np.clip((0.18 - near) / 0.08, 0, 1)
+        bare = grey * bright * np.clip((smooth + 0.15) / 0.45, 0, 1) * (1.0 - rubber)
+        region = rubber_region_mask(stem, lum.shape)
+        bare = np.where(region, 0.0, bare)
+        rubber = np.where(region, 1.0, rubber)
         metal = metal_base * bare
         rough = rough - 0.15 * bare
+        rough = rough + (0.90 - rough) * rubber
     elif mode == 'tinted':
         # brass and gold trim: coloured metal (f0 = albedo), so saturation does not count against it
         shiny = np.clip((lum - 0.08) / 0.25, 0, 1) * np.clip((smooth - 0.15) / 0.45, 0, 1)

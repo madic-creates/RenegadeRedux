@@ -126,6 +126,12 @@ class NameRuleTests(unittest.TestCase):
         ]:
             self.assertEqual(self.cat(stem), cat, stem)
 
+    def test_rubber_tyre_treads_are_not_metal(self):
+        # buggy, APC and car tyre treads carry 'trd' like tank treads, but they are rubber
+        for stem in ("v_nod_bgy_trd", "v_nod_apc_trd", "v_auto_trd"):
+            self.assertEqual(self.cat(stem), "plastic", stem)
+            self.assertEqual(self.hm.classify_name(stem)[2], 0.0, stem)
+
     def test_logo_is_not_wood(self):
         for stem in ("ref_gdilogo", "ref_nodlogo", "v_nodlogo", "22_nodlogo"):
             self.assertNotEqual(self.cat(stem), "wood", stem)
@@ -212,6 +218,43 @@ class AnalyseTests(unittest.TestCase):
         self.assertLess(paint, 0.05)
         self.assertGreater(bare, 0.4)
 
+    def test_painted_dark_rubber_has_no_metal(self):
+        # a tyre in a vehicle atlas: near-black, unsaturated rubber next to the paint is not bare metal
+        size = 128
+        tan = np.asarray(self.picture((170, 145, 85), size)).copy()
+        rubber = np.asarray(self.picture((30, 29, 28), size, amp=8, seed=3))
+        tan[:, size // 2:] = rubber[:, size // 2:]
+        out, stats = self.hm.analyse(Image.fromarray(tan, "RGBA"), "v_gdi_humvee")
+        self.assertEqual(stats["category"], "painted")
+        metal = out[..., 1]
+        inner = slice(16, size - 16)
+        self.assertLess(metal[inner, size // 2 + 16:size - 16].mean(), 0.05)
+        # and it is matte, not the glossy paint range
+        self.assertGreater(out[..., 0][inner, size // 2 + 16:size - 16].mean(), 0.8)
+
+    def test_rubber_region_of_an_atlas_is_matte_and_not_metal(self):
+        # the humvee's tyre tread block (top left of its atlas) is mid-grey like bare metal: a listed region makes it rubber
+        size = 256
+        grey = self.picture((120, 122, 125), size, seed=4)
+        out, _ = self.hm.analyse(grey, "v_gdi_humvee")
+        (_, x0, y0, x1, y1), (_, cx, cy, r0, r1) = self.hm.RUBBER_REGIONS["v_gdi_humvee"]
+        tread = (slice(int(y0 * size) + 2, int(y1 * size) - 2), slice(int(x0 * size) + 2, int(x1 * size) - 2))
+        self.assertLess(out[..., 1][tread].mean(), 0.02)
+        self.assertGreater(out[..., 0][tread].mean(), 0.85)
+        # the tyre ring around the wheel rim, not the rim inside it
+        shoulder = out[int((cy - (r0 + r1) / 2) * size), int(cx * size)]
+        self.assertLess(shoulder[1], 0.02)
+        self.assertGreater(shoulder[0], 0.85)
+        self.assertGreater(out[int(cy * size), int(cx * size), 1], 0.3)
+        self.assertGreater(out[..., 1][size // 2:, size // 2:].mean(), 0.4)      # grey outside it stays bare metal
+        self.assertEqual(self.hm.RUBBER_REGIONS["vdx_gdi_humvee"], self.hm.RUBBER_REGIONS["v_gdi_humvee"])
+
+    def test_dark_gunmetal_on_weapons_stays_metal(self):
+        # weapons have no tyres: their dark grey gunmetal keeps the metal
+        out, stats = self.hm.analyse(self.picture((40, 41, 43), amp=3), "w_rifl")
+        self.assertEqual(stats["category"], "painted")
+        self.assertGreater(stats["metalness"], 0.4)
+
     def test_brass_trim_is_metal(self):
         out, stats = self.hm.analyse(self.picture((190, 150, 60)), "gdi_trim")
         self.assertEqual(stats["category"], "trim")
@@ -294,8 +337,9 @@ class RemakeMaterialsTests(unittest.TestCase):
     def test_maps_are_not_remade_over_old_textures(self):
         # Version 7 changed the textures: a version 5 or 6 set is made again in full, never given new maps over old
         # textures. The setup does not repair it (HDRepairFrom = REPAIR_FROM), and a repair run by hand without texconv
-        # stops before the maps and the stamp.
-        self.assertLessEqual(self.mh.MATERIALS_SAME_FROM, self.mh.TEXTURES_SAME_FROM)
+        # stops before the maps and the stamp. (MATERIALS_SAME_FROM may be newer than TEXTURES_SAME_FROM, as in version
+        # 10: the remake then runs only over current textures, which this checks.)
+        self.assertLessEqual(self.mh.TEXTURES_SAME_FROM, self.mh.VERSION)
         self.assertGreater(self.mh.REPAIR_FROM, 6)
         for version in (5, 6):
             with tempfile.TemporaryDirectory() as tmp, mock.patch.object(self.mh, "TEXCONV", None):

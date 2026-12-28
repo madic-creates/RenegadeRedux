@@ -35,6 +35,8 @@ current, so a version 7 set gets the tiles again in the seconds-long repair.
 Version 9 compresses the opaque vehicle, weapon, character and logo textures (hd_recipe.json bc7) as BC7 in a DX10 DDS
 instead of BC1 (no blocky hue steps on painted gradients; twice the size): the game reads BC7 since this version, and
 only textures of version 9 are current, so older sets are made again (REPAIR_FROM 9).
+Version 10 changed only the material maps again (near-black vehicle texels, the tyres in the atlases: no metal, matte; buggy,
+APC and car tyre treads are rubber): a version 9 set keeps its textures and gets the maps made again (MATERIALS_SAME_FROM).
 
 Prints "PROGRESS <done> <total> <stage>" lines (also written to --progress <file>, last line only).
 Exit code 0: done. 2: no usable Vulkan GPU for the upscaler: the monitor repair is written, no HD
@@ -58,7 +60,7 @@ with open(os.path.join(HERE, 'hd_version.txt')) as _f:
     _v = _f.read().split()
 VERSION, REPAIR_FROM = int(_v[0]), int(_v[2])       # textures of REPAIR_FROM .. VERSION - 1 need only a repair
 TEXTURES_SAME_FROM = 9          # textures of this version and later are the same as VERSION's (9: BC7 for painted textures)
-MATERIALS_SAME_FROM = 6         # material maps of this version and later are the same as VERSION's (6: new name rules)
+MATERIALS_SAME_FROM = 10        # material maps of this version and later are the same as VERSION's (10: no metal on dark vehicle rubber)
 
 SCALE = 4
 MAX_OUT = 2048

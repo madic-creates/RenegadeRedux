@@ -216,8 +216,10 @@ class CompressionChoice(unittest.TestCase):
         self.assertEqual(bc7[-2:], ["--", "a.png"])
 
     def test_version_9_remakes_older_textures(self):
-        self.assertEqual(self.m.VERSION, 9)
+        # version 10 changed only the material maps: version 9 textures stay current
+        self.assertEqual(self.m.VERSION, 10)
         self.assertEqual(self.m.TEXTURES_SAME_FROM, 9)
+        self.assertEqual(self.m.MATERIALS_SAME_FROM, 10)
         self.assertEqual(self.m.REPAIR_FROM, 9)
 
 
