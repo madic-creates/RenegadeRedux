@@ -849,6 +849,12 @@ BEVEL_MAX_SHARE = 0.3
 # few metres, td-da644b review).
 BEVEL_RUN_SHARE = 0.06
 BEVEL_MAX_WIDTH = {1: 0.6, 2: 0.9}
+# A triangle whose smallest height is below this (metres) has no mapping across its width worth extending: the UV
+# gradient there is rounding noise of its corners (slivers micrometres wide closing T-junctions, M05 5_VILL_C011 and
+# M01 PRSN-GTOWER; extended over a bevel's centimetres it reached UVs hundreds of tiles away).
+BEVEL_SOUND_HEIGHT = 1e-3
+# Moved corners whose triangles' mappings differ by more than this (tiles) at the corner's new place get a vertex each.
+BEVEL_UV_TOL = 1e-3
 
 
 def is_building(name):
@@ -1023,6 +1029,35 @@ def campaign_buildings(meshes):
              or (picked[i] in structure and structure[picked[i]] == structure.get(picked[j]))]
     lab = _labels(len(picked), np.array(pairs, np.int64).reshape(-1, 2))
     return {k: int(lab[i]) for i, k in enumerate(picked)}
+
+
+def _sound(pos, tris):
+    """Per triangle: its smallest height reaches BEVEL_SOUND_HEIGHT (its mapping may be extended over its plane)."""
+    q = pos[tris]
+    area2 = np.linalg.norm(np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0]), axis=1)
+    longest = np.max([np.linalg.norm(q[:, (i + 1) % 3] - q[:, i], axis=1) for i in range(3)], axis=0)
+    return area2 >= BEVEL_SOUND_HEIGHT * np.maximum(longest, 1e-30)
+
+
+def _uv_gradients(pos, tris, uvs):
+    """Per triangle, the gradients (3-vectors in its plane) of every UV component of every stage in uvs: (nt, 2 *
+    stages, 3). NaN for a triangle that is not _sound."""
+    q = pos[tris]
+    e1, e2 = q[:, 1] - q[:, 0], q[:, 2] - q[:, 0]
+    g11, g12, g22 = (e1 * e1).sum(1), (e1 * e2).sum(1), (e2 * e2).sum(1)
+    det = g11 * g22 - g12 * g12
+    inv = 1 / np.where(det > 0, det, 1)
+    out = []
+    for uv in uvs:
+        u = uv[tris]
+        for k in range(2):
+            d1, d2 = u[:, 1, k] - u[:, 0, k], u[:, 2, k] - u[:, 0, k]
+            a = (g22 * d1 - g12 * d2) * inv
+            b = (g11 * d2 - g12 * d1) * inv
+            out.append(a[:, None] * e1 + b[:, None] * e2)
+    g = np.stack(out, 1) if out else np.zeros((len(tris), 0, 3))
+    g[~_sound(pos, tris) | (det <= 0)] = np.nan
+    return g
 
 
 def _labels(n, pairs):
@@ -1258,8 +1293,39 @@ def _holes(P, T, origin, opos, tol=1e-3, max_len=8):
                     yield t, int(owner[chain[0]])
 
 
+def _mapping_classes(vert, sector, face, offset, uv_grad):
+    """Per triangle corner: the corner whose triangle's mapping it shares at its moved place (-1: not split). Corners of
+    one (vertex, sector) share a mapping when their triangles' UVs differ by at most BEVEL_UV_TOL there; a triangle
+    without a sound mapping (NaN gradients) joins the first."""
+    cls = np.full(len(vert), -1, np.int64)
+    if uv_grad is None or uv_grad.shape[1] == 0:
+        return cls
+    o = offset[sector]
+    mv = np.where(np.linalg.norm(o, axis=1) > 0)[0]
+    if not len(mv):
+        return cls
+    # UV change along the move, per corner, in its triangle's mapping (both start from the vertex's own UVs).
+    along = np.einsum('ckx,cx->ck', uv_grad[face[mv]], o[mv])
+    bad = np.isnan(along).any(1)
+    order = np.lexsort((bad, sector[mv], vert[mv]))          # per (vertex, sector): sound triangles first
+    groups = np.split(order, np.where(np.diff(vert[mv][order]) | np.diff(sector[mv][order]))[0] + 1)
+    for g in groups:
+        if len(g) == 1:
+            continue
+        reps = []
+        for i in g:
+            for r in reps:
+                if bad[i] or bad[r] or np.abs(along[i] - along[r]).max() <= BEVEL_UV_TOL:
+                    cls[mv[i]] = mv[r]
+                    break
+            else:
+                reps.append(i)
+                cls[mv[i]] = mv[i]
+    return cls
+
+
 def bevel(pos, nrm, tris, width, min_deg=BEVEL_DEG, max_share=BEVEL_MAX_SHARE, part=None, max_width=None,
-          run_share=None):
+          run_share=None, uv_grad=None):
     """Bevels the hard edges of a mesh. Returns None when it has none, else a dict:
     pos, nrm (new vertices), tris (new triangles), src (per new vertex: the input vertex whose per-vertex values it
     copies), uv_tri (per new vertex: the input triangle it was made from, -1: it stays where src is and copies its
@@ -1282,7 +1348,12 @@ def bevel(pos, nrm, tris, width, min_deg=BEVEL_DEG, max_share=BEVEL_MAX_SHARE, p
     belong to one side's mesh (src and parent of that mesh); colours are only averaged within a mesh.
 
     max_width: when given, an edge's width is run_share (BEVEL_RUN_SHARE) of the straight run of hard edges it is part
-    of, between `width` and max_width."""
+    of, between `width` and max_width.
+
+    uv_grad: per input triangle, the gradients of its UVs (_uv_gradients). Triangles of one sector around a vertex agree
+    on its UVs but may be mapped with different gradients (faces mapped one by one); a moved corner then gets a vertex
+    per mapping (its uv_tri one of them), so every face keeps its texture exactly, with a small UV seam along the edge
+    they share near the corner instead of one face's texture sliding."""
     pos = np.asarray(pos, np.float64)
     tris = np.asarray(tris, np.int64)
     nt = len(tris)
@@ -1434,9 +1505,10 @@ def bevel(pos, nrm, tris, width, min_deg=BEVEL_DEG, max_share=BEVEL_MAX_SHARE, p
     wb = wh * np.minimum(share[sector[h1b]], share[sector[h2b]])
     offset, _ = offsets(wa, wb)
 
-    # Moved corners: one new vertex per (input vertex, sector).
+    # Moved corners: one new vertex per (input vertex, sector, mapping).
     vert = tris.reshape(-1)
-    key = np.stack([vert, sector], 1)
+    mapping = _mapping_classes(vert, sector, face, offset, uv_grad)
+    key = np.stack([vert, sector, mapping], 1)
     uk, first_corner, cvid = np.unique(key, axis=0, return_index=True, return_inverse=True)
     cvid = cvid.reshape(-1)
     nv0 = len(uk)
@@ -1444,7 +1516,7 @@ def bevel(pos, nrm, tris, width, min_deg=BEVEL_DEG, max_share=BEVEL_MAX_SHARE, p
     out_pos = [pos[uk[:, 0]] + offset[uk[:, 1]]]
     out_nrm = [np.asarray(nrm, np.float64)[uk[:, 0]]]
     out_src = [uk[:, 0]]
-    out_uvt = [np.where(moved, face[first_corner], -1)]
+    out_uvt = [np.where(moved, face[np.where(uk[:, 2] >= 0, uk[:, 2], first_corner)], -1)]
     out_mix = [np.repeat(uk[:, 0:1], 4, 1)]
     out_tris = [cvid.reshape(-1, 3)]
     out_parent = [np.arange(nt)]
@@ -1617,6 +1689,19 @@ def _bevel_check(raw):
     return m, None
 
 
+def _texcoords(m):
+    """The per-vertex UV arrays of every texture stage of mesh m."""
+    nv = len(m["pos"])
+    out = []
+    for p in _passes(m["node"].kids):
+        for n in p.kids:
+            if n.typ == STAGE and n.sub:
+                for st in n.kids:
+                    if st.typ == TEXCOORDS and len(st.data) == 8 * nv:
+                        out.append(np.frombuffer(st.data, '<f4').reshape(-1, 2).astype(np.float64))
+    return out
+
+
 def _bevel_write(m, newp, nrm, tris, src, uvt, mix, parent, host, own, fixed=None):
     """The mesh chunk of m with the bevelled geometry (local indices); per-vertex and per-triangle arrays follow.
     host, own: (triangle, barycentrics) per new vertex, local, as bevel's host_tri / own_tri. fixed: per new vertex,
@@ -1645,10 +1730,10 @@ def _bevel_write(m, newp, nrm, tris, src, uvt, mix, parent, host, own, fixed=Non
             uv = np.frombuffer(node.data, '<f4').reshape(-1, 2).astype(np.float64)
             out = uv[src].copy()
             if len(sel):
-                # The triangle at the new place gives the UVs when its patch runs on from src's (texture stays in
-                # place). Else, in an atlas (the lightmaps: a patch per few triangles, where a triangle's mapping
-                # extended over its plane reads the next patch or empty atlas), the nearest point of a triangle that
-                # uses src; in a tiled picture the plane mapping of the triangle the vertex was made from.
+                # In an atlas (the lightmaps: a patch per few triangles, where a triangle's mapping extended over its
+                # plane reads the next patch or empty atlas) the triangle at the new place gives the UVs when its patch
+                # runs on from src's (texture stays in place), else the nearest point of a triangle that uses src. In a
+                # tiled picture the plane mapping of the triangle the vertex was made from (uv_tri).
                 ht, hb = host[0][sel], host[1][sel]
                 ot, ob = own[0][sel], own[1][sel]
                 at_host = (uv[tris_in[ht]] * hb[:, :, None]).sum(1)
@@ -1673,6 +1758,7 @@ def _bevel_write(m, newp, nrm, tris, src, uvt, mix, parent, host, own, fixed=Non
                 # Only an atlas (every UV in 0..1: the lightmaps) is clamped.
                 atlas = bool(((uv >= -1e-3) & (uv <= 1 + 1e-3)).all())
                 tri_e = tris_in[uvt[sel]]
+                sound = _sound(pos_in, tri_e)
                 r0, r1, r2 = pos_in[tri_e[:, 0]], pos_in[tri_e[:, 1]], pos_in[tri_e[:, 2]]
                 f1, f2 = r1 - r0, r2 - r0
                 h11, h12, h22 = (f1 * f1).sum(1), (f1 * f2).sum(1), (f2 * f2).sum(1)
@@ -1684,18 +1770,23 @@ def _bevel_write(m, newp, nrm, tris, src, uvt, mix, parent, host, own, fixed=Non
                 gb = (h11 * t2 - h12 * t1) * hinv
                 u0 = uv[tri_e[:, 0]]
                 plane = u0 + ga[:, None] * (uv[tri_e[:, 1]] - u0) + gb[:, None] * (uv[tri_e[:, 2]] - u0)
-                fallback = at_own if atlas else np.where((hdet > 1e-12)[:, None], plane, at_own)
-                got = np.where(runs_on[:, None], at_host, fallback)
+                if atlas:
+                    got = np.where(runs_on[:, None], at_host, at_own)
+                else:
+                    # bevel gave every moved corner a uv_tri of its own triangle's mapping (one vertex per mapping): that
+                    # triangle's plane mapping keeps its texture exactly in place, where the triangle at the new place
+                    # may be a neighbour mapped otherwise (M05 CATH-INT012, 5_VILL_K016). A sliver's is not extended.
+                    got = np.where(sound[:, None], plane, np.where(runs_on[:, None], at_host, at_own))
                 if fixed is not None:
                     # A hole fill's corner whose UVs disagree with the fill's parent (uv_tri): the parent's mapping, in
-                    # an atlas at the point of the parent nearest the corner, so the fill does not span two charts.
+                    # an atlas (or for a sliver parent) at the point of the parent nearest the corner, so the fill does
+                    # not span two charts.
                     far = fixed[sel] & (hdet > 1e-12) & (np.abs(got - plane).max(1) > 1e-3)
                     if far.any():
-                        if atlas:
-                            cb, _ = _closest_bary(newp[sel][far], r0[far], r1[far], r2[far])
-                            got[far] = (uv[tri_e[far]] * cb[:, :, None]).sum(1)
-                        else:
-                            got[far] = plane[far]
+                        cb, _ = _closest_bary(newp[sel][far], r0[far], r1[far], r2[far])
+                        near = (uv[tri_e[far]] * cb[:, :, None]).sum(1)
+                        clamp = atlas | ~sound[far]
+                        got[far] = np.where(clamp[:, None], near, plane[far])
                 out[sel] = got
             node.data = out.astype('<f4').tobytes()
         else:
@@ -1756,7 +1847,10 @@ def bevel_meshes(raws, width, min_deg=BEVEL_DEG, max_width=None):
     nrm = np.vstack([m["nrm"] for m in meshes])
     tris = np.vstack([m["tris"] + offs[k] for k, m in enumerate(meshes)])
     part = np.repeat(np.arange(len(meshes)), np.diff(offs))
-    res = bevel(pos, nrm, tris, width, min_deg, part=part, max_width=max_width)
+    grads = [_uv_gradients(m["pos"], m["tris"], _texcoords(m)) for m in meshes]
+    width_g = max(g.shape[1] for g in grads)
+    uv_grad = np.concatenate([np.concatenate([g, np.zeros((len(g), width_g - g.shape[1], 3))], 1) for g in grads])
+    res = bevel(pos, nrm, tris, width, min_deg, part=part, max_width=max_width, uv_grad=uv_grad)
     for k, (m, i) in enumerate(zip(meshes, live)):
         info = results[i][1]
         if res is None:

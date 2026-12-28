@@ -225,7 +225,8 @@ class CompressionChoice(unittest.TestCase):
         # version 17 changed only the meshes (terrain files as overlays): textures and maps of version 15 stay current
         # version 18 changed only the meshes (hole fills of the bevel take one mapping): textures and maps of 15 stay current
         # version 19 changed only the material maps (unknown names by neighbouring usage): they are made again
-        self.assertEqual(self.m.VERSION, 19)
+        # version 20 changed only the meshes (a vertex per mapping at moved bevel corners): textures and maps stay current
+        self.assertEqual(self.m.VERSION, 20)
         self.assertEqual(self.m.TEXTURES_SAME_FROM, 9)
         self.assertEqual(self.m.MATERIALS_SAME_FROM, 19)
         self.assertEqual(self.m.REPAIR_FROM, 9)

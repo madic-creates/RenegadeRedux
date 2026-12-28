@@ -66,6 +66,10 @@ Version 19 changed only the material maps: unknown names (and names whose words 
 the category of the other textures on the same W3D meshes where most of them agree (material_hints,
 hd_materials.neighbour_hints; 45 of the 293 unknown names); version 9 textures stay current, the maps are made again
 (MATERIALS_SAME_FROM).
+Version 20 changed only --meshes: a moved bevel corner shared by coplanar triangles mapped with different gradients gets
+a vertex per mapping, each mapped by its own triangle, so no face's texture slides (M05 CATH-INT012, 5_VILL_K016), and a
+sliver's mapping is never extended across its width (M05 5_VILL_C011: a UV 727 tiles away); textures of version 9 and
+material maps of version 19 stay current.
 
 Prints "PROGRESS <done> <total> <stage>" lines (also written to --progress <file>, last line only).
 Exit code 0: done. 2: no usable Vulkan GPU for the upscaler: the monitor repair is written, no HD

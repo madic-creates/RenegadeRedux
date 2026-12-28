@@ -1266,6 +1266,65 @@ class BevelTests(unittest.TestCase):
         self.assertLess(span.max(), 2.0, f"a triangle stretches {span.max():.1f} tiles per metre")
         self.assertLess(ratio.max(), 2.0)
 
+    def in_place_error(self, pos, tris, uv, m):
+        """Largest UV difference (tiles) of a bevelled mesh m from the input mapping: per output triangle that lies in an
+        input face's plane, its corners against the plane mapping of the input triangle under its centre."""
+        p, u, t = m["pos"].astype(np.float64), m["uv"][0].astype(np.float64), m["tris"]
+        q0, q1, q2 = pos[tris[:, 0]], pos[tris[:, 1]], pos[tris[:, 2]]
+        fn = np.cross(q1 - q0, q2 - q0)
+        fn /= np.linalg.norm(fn, axis=1, keepdims=True)
+        worst = 0.0
+        for k in range(len(t)):
+            c = p[t[k]]
+            cen = c.mean(0)
+            for j in range(len(tris)):
+                if np.abs((c - q0[j]) @ fn[j]).max() > 1e-5:
+                    continue
+                e1, e2, d = q1[j] - q0[j], q2[j] - q0[j], cen - q0[j]
+                g = np.linalg.solve([[e1 @ e1, e1 @ e2], [e1 @ e2, e2 @ e2]], [d @ e1, d @ e2])
+                if g.min() < -1e-6 or g.sum() > 1 + 1e-6:
+                    continue
+                uj = uv[tris[j]]
+                for i in range(3):
+                    d = c[i] - q0[j]
+                    a, b = np.linalg.solve([[e1 @ e1, e1 @ e2], [e1 @ e2, e2 @ e2]], [d @ e1, d @ e2])
+                    want = uj[0] + a * (uj[1] - uj[0]) + b * (uj[2] - uj[0])
+                    worst = max(worst, float(np.abs(want - u[t[k][i]]).max()))
+                break
+        return worst
+
+    def test_coplanar_mappings_keep_their_own_corners(self):
+        # Every face of a box split into two triangles that agree at their shared corners but are mapped with different
+        # gradients (M05 5_VILL_K016, CATH-INT012: one face's tiles stretched across its neighbour's). A moved corner
+        # shared by both took the first triangle's mapping, and the other triangle's texture slid by tiles.
+        pos, nrm, tris = cube(shared_normals=False)
+        pos = pos * [1.0, 2.0, 3.0]                              # the moved corners leave the faces' diagonals
+        uv = np.zeros((len(pos), 2))
+        for q in range(6):
+            uv[4 * q:4 * q + 4] = np.array([[0, 0], [1, 0], [1, 1], [0, 4.0]]) + 2.0 * q
+        m, info = self.bevelled(pos, nrm, tris, width=0.1, uv=uv)
+        self.assertIsNone(info["skipped"])
+        err = self.in_place_error(pos, tris, uv, m)
+        self.assertLess(err, 1e-3, f"a face's texture slides by {err:.3f} tiles")
+
+    def test_sliver_mapping_not_extended(self):
+        # A hole fill's corner whose parent is a sliver micrometres wide (M05 5_VILL_C011, a T-junction closer 2 m long):
+        # the sliver's mapping across its width is rounding noise, and extended 16 cm to the corner it gave a UV 727
+        # tiles away. The corner takes the sliver's UVs at its nearest point instead.
+        pos = np.array([[0, 0, 0], [2, 0, 0], [1, 1e-5, 0]], float)
+        uv = np.array([[0, 0], [2, 0], [1, 0.05]], float)      # the middle corner a twentieth of a tile off the line
+        raw = mesh_bytes("B", pos, np.tile([0, 0, 1.0], (3, 1)), np.array([[0, 1, 2]]), uv=uv)
+        m = self.hm.read_mesh(raw)
+        newp = np.vstack([pos, [[1.5, 0.16, 0]]])
+        tris = np.array([[0, 1, 3]])
+        src = np.array([0, 1, 2, 1])
+        uvt = np.array([-1, -1, -1, 0])
+        tri0 = (np.zeros(4, np.int64), np.tile([0.25, 0.75, 0.0], (4, 1)))
+        out = self.hm._bevel_write(m, newp, np.tile([0, 0, 1.0], (4, 1)), tris, src, uvt, np.repeat(src[:, None], 4, 1),
+                                   np.array([0]), tri0, tri0, np.array([False, False, False, True]))
+        u = read_mesh(self.hm, out)["uv"][0]
+        self.assertLess(np.abs(u[3] - [1.5, 0.0]).max(), 0.1, f"the corner's UV is {u[3]}")
+
     def test_soft_and_open_meshes_unchanged(self):
         # A flat plate (open edges, nothing bent) and a 16-sided tube (22.5 degree facets) have nothing to bevel.
         plate = np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]], float)
