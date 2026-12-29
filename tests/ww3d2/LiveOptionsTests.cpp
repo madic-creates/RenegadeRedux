@@ -187,7 +187,7 @@ int main()
 		RhiOptionState fog_on_q3 = fog_on;
 		fog_on_q3.fog_quality = 3;
 		CHECK(Live_Rebuild_Set(fog_on, fog_on_q3, true) == (REBUILD_FLAGS | REBUILD_VOLUMETRIC));
-		CHECK(Live_Rebuild_Set(fog_on, fog_on_q3, false) == 0);	// fog needs ray queries
+		CHECK(Live_Rebuild_Set(fog_on, fog_on_q3, false) == (REBUILD_FLAGS | REBUILD_VOLUMETRIC));	// the shadow-map fog without ray queries
 	}
 
 	// RT options: nothing without ray queries.

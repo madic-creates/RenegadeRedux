@@ -97,7 +97,7 @@ inline constexpr RhiEnhancementInfo RhiEnhancementTable[] = {
 	{ RhiEnhancement::BUMP_MAPS,           "BumpMaps",          "--bump-maps",          "OPENW3D_BUMP",            false, false, false },
 	{ RhiEnhancement::SMOOTH_SILHOUETTES,  "SmoothSilhouettes", "--smooth-silhouettes", "OPENW3D_PN",              false, false, false },
 	{ RhiEnhancement::SOFT_PARTICLES,      "SoftParticles",     "--soft-particles",     "OPENW3D_SOFT_PARTICLES",  true,  false, false },
-	{ RhiEnhancement::VOLUMETRIC_FOG,      "VolumetricFog",     "--volumetric-fog",     "OPENW3D_VOLUMETRIC",      true,  true,  false },
+	{ RhiEnhancement::VOLUMETRIC_FOG,      "VolumetricFog",     "--volumetric-fog",     "OPENW3D_VOLUMETRIC",      true,  false, false },
 	{ RhiEnhancement::DYNAMIC_LIGHTS,      "DynamicLights",     "--dynamic-lights",     "OPENW3D_DYNAMIC_LIGHTS",  true,  false, false },
 	{ RhiEnhancement::HDR,                 "HDR",               "--hdr",                "OPENW3D_HDR",             true,  false, false },
 	{ RhiEnhancement::EMISSIVE_LIGHTS,     "EmissiveLights",    "--emissive-lights",    "OPENW3D_EMISSIVE_LIGHTS", false, true,  false },

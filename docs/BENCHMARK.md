@@ -2053,3 +2053,32 @@ Readability rule (unit-to-background contrast at 40-60 m within 10 % of fog off;
 | near views (rd_day_*_shade, rd_nfar_*_near) | 0.95-1.01 | 0.95-1.01 | 0.95-1.00 |
 
 Image check: `capture-set` islands, field, snow, readability_day, readability_night, readability_night_far with `--visual-defaults --volumetric-fog off` against `--visual-defaults` (the new code default, quality 3 in `vulkan.log`), `diff-set` report and side by sides in `~/renegade-captures/td-e220c2/` (runs `td-e220c2_*` under `build/rrtest/`). Largest changes: `snow_overhang_light` (shafts from the cave roof, mean error 64), `snow_obelisk`, the Field night views (lamp halos, mean error 11-20), distance views (haze).
+
+## Volumetric fog without ray tracing (2026-12-29)
+
+`docs/RHI_DESIGN.md` "Volumetric fog without ray tracing". Cross build, `rrtest.py bench --seconds 30`, own INI (DLSS 67 % of 3440x1440, render 2293x960), spawn of each map, `OPENW3D_RT=0` (the shadow-map fog path), fog pinned with `--volumetric-fog on|off` and `OPENW3D_VOLUMETRIC_QUALITY` (scripts and summaries: `~/renegade-captures/td-317fb1/run_bench.sh`, `build/rrtest/td-317fb1_b_*`):
+
+| map | fog | frame avg ms | p99 | frame cost vs off |
+|---|---|---:|---:|---:|
+| Field | off (2 runs) | 5.43 / 5.40 | 5.9 / 5.7 | |
+| Field | quality 1 (12 steps) | 5.94 | 6.4 | +0.52 |
+| Field | quality 2 (16 steps) | 6.05 | 6.4 | +0.64 |
+| Field | quality 3 (24 steps, default) | 6.26 | 6.7 | +0.84 |
+| Islands | off (2 runs) | 5.54 / 5.49 | 9.0 / 5.9 | |
+| Islands | quality 1 | 5.91 | 7.6 | +0.39 |
+| Islands | quality 2 | 6.03 | 6.4 | +0.52 |
+| Islands | quality 3 (default) | 6.26 | 6.6 | +0.75 |
+
+Net of the aerial haze and the screen-space shafts it replaces. About 0.4 ms less than the RT fog at quality 3 on the same maps (+1.27 / +0.88 ms), with a shadow-map tap per sample in place of shared shadow rays.
+
+Readability rule with RT off (td-e220c2 metric, `~/renegade-captures/td-317fb1/contrast_table.md`, ratio of unit-to-background contrast to fog off):
+
+| view | q1 | q2 | q3 |
+|---|---:|---:|---:|
+| rd_day_soldier_far | 1.02 | 1.02 | 1.02 |
+| rd_day_tank_far | 1.03 | 1.03 | 1.03 |
+| rd_nfar_soldier_far | 1.04 | 1.03 | 1.03 |
+| rd_nfar_tank_far | 1.03 | 1.02 | 1.02 |
+| rd_nfar_tank_farther | 1.04 | 1.03 | 1.03 |
+| rd_nfar_tank_near | 0.99 | 0.99 | 0.99 |
+

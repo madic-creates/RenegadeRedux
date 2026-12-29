@@ -1008,6 +1008,31 @@ private:
 	void Destroy_Volumetric_Pipeline(void);
 	void Rt_Volumetric_Pass(VkCommandBuffer cmd);
 	void Update_Volumetric_Medium(void);
+	// Volumetric fog without ray queries (vk_shadow_fog.cpp): the sun shadowed by the shadow-map cascades, where the RT fog
+	// does not run.
+	bool ShadowFogOn = false;			// the option (Create_Shadow_Fog_Resources)
+	bool ShadowFogTemporal = true;		// OPENW3D_VOLUMETRIC_TEMPORAL
+	float ShadowFogStrength = 2.0f;		// OPENW3D_VOLUMETRIC_STRENGTH
+	VkDescriptorSetLayout ShadowFogSetLayout = VK_NULL_HANDLE;
+	VkPipelineLayout ShadowFogLayout = VK_NULL_HANDLE;
+	VkPipeline ShadowFogPipeline = VK_NULL_HANDLE;
+	GpuImage ShadowFogHalf;				// the march, one texel per 2 x 2 pixels
+	GpuImage ShadowFogHistory[2];		// as RtFogHistory
+	unsigned ShadowFogHistoryIndex = 0;
+	bool ShadowFogHistoryValid = false;
+	uint64_t ShadowFogHistoryFrame = 0;	// FrameNumber of the frame that wrote it
+	D3DMATRIX ShadowFogPreviousVp = {};
+	float ShadowFogCutEye[3] = {}, ShadowFogCutForward[3] = {};	// last frame's camera (Camera_Cut)
+	bool ShadowFogCutValid = false;
+	unsigned ShadowFogFrame = 0;		// noise seed
+	bool ShadowFogValid = false;		// this frame's world fog (Shadow_Fog_Record_Fog)
+	DWORD ShadowFogColor = 0;
+	float ShadowFogStart = 0.0f, ShadowFogEnd = 0.0f;
+	bool Create_Shadow_Fog_Resources(void);
+	void Destroy_Shadow_Fog_Resources(void);
+	void Shadow_Fog_Record_Fog(void);
+	bool Shadow_Fog_Ensure(GpuImage &image, unsigned width, unsigned height);
+	void Shadow_Fog_Pass(VkCommandBuffer cmd);
 	// Volumetric smoke (vk_smoke.cpp, --volumetric-smoke / OPENW3D_SMOKE): smoke / dust particles as volumes.
 	VkPipeline RtSmokePipeline = VK_NULL_HANDLE;
 	bool SmokeOn = false;

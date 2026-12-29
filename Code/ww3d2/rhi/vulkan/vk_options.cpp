@@ -133,6 +133,11 @@ bool Device::Rebuild_Volumetric(RhiApplyResult &result)
 		VolumetricOn = false;
 		failed |= Enhancement_Bit(RhiEnhancement::VOLUMETRIC_FOG);
 	}
+	// The shadow-map fog (vk_shadow_fog.cpp) at the new option and quality, where HDR runs.
+	Destroy_Shadow_Fog_Resources();
+	if (HdrOn && !Create_Shadow_Fog_Resources()) {
+		failed |= Enhancement_Bit(RhiEnhancement::VOLUMETRIC_FOG);
+	}
 	return Fail_Enhancements(result, failed);
 }
 

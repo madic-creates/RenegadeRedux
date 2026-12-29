@@ -220,23 +220,16 @@ void Device::Rt_Volumetric_Pass(VkCommandBuffer cmd)
 }
 
 /*
-** The medium from this frame's world fog (Renegade uses linear fog: start / end in metres). Thin: about
-** 26% extinction at the fog's end, so the FFP fog still does most of the fading and the pass mostly adds
-** light (shafts, lamp halos). Without fog: a faint untinted haze.
+** The medium from this frame's world fog (vk_volumetric_quality.h Volumetric_Medium, shared with the shadow-map fog).
 */
 void Device::Update_Volumetric_Medium(void)
 {
 	static const float haze = getenv("OPENW3D_VOLUMETRIC_DENSITY") ? float(atof(getenv("OPENW3D_VOLUMETRIC_DENSITY"))) : 0.003f;
 	static const float scale = getenv("OPENW3D_VOLUMETRIC_SCALE") ? std::max(float(atof(getenv("OPENW3D_VOLUMETRIC_SCALE"))), 0.0f) : 2.0f;
-	if (RtFogValid && RtFogEnd > RtFogStart && RtFogEnd > 1.0f) {
-		VolumetricDensity = std::min(std::max(0.3f * scale / RtFogEnd, 0.0005f), 0.2f);
-		VolumetricMaxDistance = std::min(RtFogEnd, 500.0f);
-		VolumetricFogColor = RtFogColor;
-	} else {
-		VolumetricDensity = haze * scale;
-		VolumetricMaxDistance = 250.0f;
-		VolumetricFogColor = 0;
-	}
+	const VolumetricMedium medium = Volumetric_Medium(RtFogValid, RtFogStart, RtFogEnd, haze, scale);
+	VolumetricDensity = medium.Density;
+	VolumetricMaxDistance = medium.MaxDistance;
+	VolumetricFogColor = medium.UseFogColor ? RtFogColor : 0;
 	// OPENW3D_RT_LIGHTS_DUMP (vk_raytrace.cpp): the medium and the sun each time they change, a few times.
 	static const bool dump = getenv("OPENW3D_RT_LIGHTS_DUMP") != nullptr;
 	static float last[3] = { -1.0f, -1.0f, -1.0f };

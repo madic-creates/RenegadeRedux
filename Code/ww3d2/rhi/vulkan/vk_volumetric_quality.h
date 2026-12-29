@@ -48,6 +48,33 @@ inline VolumetricQuality Volumetric_Quality(int quality)
 	return { 12, 6 };
 }
 
+// The medium from the frame's world fog (Renegade uses linear fog: start / end in metres), the same for the RT fog
+// (vk_volumetric.cpp) and the shadow-map fog (vk_shadow_fog.cpp). Thin: about 26 % extinction at the fog's end with the
+// default scale 2, so the FFP fog still does most of the fading and the pass mostly adds light (shafts, lamp halos).
+// Without fog: a faint untinted haze of haze x scale per metre to 250 m. use_fog_color: tint with the level's fog colour.
+struct VolumetricMedium
+{
+	float Density;		// extinction per metre
+	float MaxDistance;	// sky pixels march this far; surfaces beyond it are clamped
+	bool UseFogColor;
+};
+
+inline VolumetricMedium Volumetric_Medium(bool fog_valid, float fog_start, float fog_end, float haze, float scale)
+{
+	VolumetricMedium medium;
+	if (fog_valid && fog_end > fog_start && fog_end > 1.0f) {
+		const float density = 0.3f * scale / fog_end;
+		medium.Density = density < 0.0005f ? 0.0005f : (density > 0.2f ? 0.2f : density);
+		medium.MaxDistance = fog_end < 500.0f ? fog_end : 500.0f;
+		medium.UseFogColor = true;
+	} else {
+		medium.Density = haze * scale;
+		medium.MaxDistance = 250.0f;
+		medium.UseFogColor = false;
+	}
+	return medium;
+}
+
 // The medium is thinned near the player: density x 0 at the eye rising smoothly to x 1 at FOG_NEAR_RAMP_M, so the fog
 // never veils a unit next to the player (readability, VU-04). rt_volumetric.comp does the same with smoothstep.
 constexpr float FOG_NEAR_RAMP_M = 40.0f;
