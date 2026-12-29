@@ -239,6 +239,98 @@
      "rect": "260x120+1100+560"
     }
    ]
+  },
+  "int_wf_mct": {
+   "note": "wall beside the MCT vs the far wall; floor of the green-lit room vs the near floor",
+   "regions": [
+    {
+     "name": "wall_by_mct",
+     "kind": "light",
+     "rect": "60x140+1440+660",
+     "group": "wall"
+    },
+    {
+     "name": "wall_far",
+     "kind": "wall",
+     "rect": "200x360+400+400",
+     "group": "wall"
+    },
+    {
+     "name": "floor_green_room",
+     "kind": "light",
+     "rect": "300x120+2100+760",
+     "group": "floor"
+    },
+    {
+     "name": "floor_near",
+     "kind": "floor",
+     "rect": "400x120+800+1240",
+     "group": "floor"
+    }
+   ]
+  },
+  "int_npwr_mct": {
+   "note": "wall between the two screens vs the far wall; floor under the screens vs the far floor",
+   "regions": [
+    {
+     "name": "wall_by_screens",
+     "kind": "light",
+     "rect": "140x120+1280+440",
+     "group": "wall"
+    },
+    {
+     "name": "wall_far",
+     "kind": "wall",
+     "rect": "300x320+2200+440",
+     "group": "wall"
+    },
+    {
+     "name": "floor_under_screens",
+     "kind": "light",
+     "rect": "1200x100+600+940",
+     "group": "floor"
+    },
+    {
+     "name": "floor_far",
+     "kind": "floor",
+     "rect": "600x160+2200+1200",
+     "group": "floor"
+    }
+   ]
+  },
+  "rd_nfar_soldier_near": {
+   "note": "soldier vs the bunker wall behind him",
+   "regions": [
+    {
+     "name": "soldier",
+     "kind": "unit",
+     "rect": "50x160+1696+660"
+    },
+    {
+     "name": "wall",
+     "kind": "unit_surround",
+     "rect": "60x100+1600+600"
+    }
+   ]
+  },
+  "rd_nfar_tank_near": {
+   "note": "tank hull vs the pyramid wall above it",
+   "regions": [
+    {
+     "name": "tank",
+     "kind": "unit",
+     "rect": "560x60+1420+770"
+    },
+    {
+     "name": "wall",
+     "kind": "unit_surround",
+     "rect": "160x120+1240+560"
+    }
+   ]
+  },
+  "int_barracks_far": {
+   "note": "frame mean only (interior floor check)",
+   "regions": []
   }
  }
 }
