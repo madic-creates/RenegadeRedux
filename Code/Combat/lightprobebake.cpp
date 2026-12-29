@@ -59,7 +59,14 @@ struct GlowSource
 	TextureClass *Texture = nullptr;	// referenced while waiting
 	float Tint[3] = { 1.0f, 1.0f, 1.0f };
 	RhiProbeBakeGlow Shape = {};
+	int Kind = 0;					// 0 static, 1 static anim (screens, doors: a light only), 2 dynamic (OPENW3D_PROBE_GLOW_LOG only)
 };
+
+bool Glow_Log(void)
+{
+	static const bool on = Env_Switch_On(getenv("OPENW3D_PROBE_GLOW_LOG"), false);
+	return on;
+}
 
 constexpr int TEXTURE_WAIT_FRAMES = 240;
 
@@ -139,6 +146,7 @@ bool Colour_Mean(const unsigned *colours, int count, float rgb[3])
 struct CopyStats
 {
 	std::unordered_map<TextureClass *, bool> GlowNames;	// texture -> its name is a light source's (Rhi_Is_Glow_Name)
+	int GlowKind = 0;			// not 0: only the glowing surfaces are taken (GlowSource::Kind), no geometry
 	int Meshes = 0;
 	int Hidden = 0, Translucent = 0, Empty = 0;	// skipped meshes (hidden: mostly the inactive LODs of an HLOD)
 	int NotInitialized = 0;						// textures asked to load
@@ -221,6 +229,7 @@ void Copy_Glows(MeshClass *mesh, MeshModelClass *model, const TriIndex *poly, in
 	for (const Group &g : groups) {
 		GlowSource source;
 		source.Texture = g.Texture;
+		source.Kind = stats.GlowKind;
 		for (int a = 0; a < 3; ++a) source.Tint[a] = g.Tint[a];
 		RhiProbeBakeGlow &shape = source.Shape;
 		const Vector3 centre = tm * Vector3((g.Lo[0] + g.Hi[0]) * 0.5f, (g.Lo[1] + g.Hi[1]) * 0.5f, (g.Lo[2] + g.Hi[2]) * 0.5f);
@@ -257,6 +266,10 @@ void Copy_Mesh(MeshClass *mesh, RhiProbeBakeScene &scene, std::vector<MaterialSo
 	const Vector3 *vertex = model->Get_Vertex_Array();
 	const TriIndex *poly = static_cast<MeshGeometryClass *>(model)->Get_Polygon_Array();
 	if (vertex == nullptr || poly == nullptr) return;
+	if (stats.GlowKind != 0) {
+		Copy_Glows(mesh, model, poly, polys, verts, LIGHT_PROBE_BAKE_NO_MATERIAL, glows, stats);
+		return;
+	}
 
 	// What the prelit draw shows, on average: texture x bake (vertex colours, or the lightmap of the multi-texture or
 	// multi-pass modes). Unknown parts count as mid grey (albedo) and white (bake). Filled in by Fill_Colors.
@@ -351,9 +364,9 @@ void Copy_Light(LightClass *light, RhiProbeBakeScene &scene)
 	scene.Lights.push_back(out);
 }
 
-// The level's identity for the cache: its geometry, lights and ambient (not the colours: textures may still be streaming in
-// on the first frame, and a colour change alone is no reason to bake again).
-uint64_t Scene_Hash(const RhiProbeBakeScene &scene, const std::string &level)
+// The level's identity for the cache: its geometry, lights, glowing surfaces (their place and shape) and ambient (not the
+// colours: textures may still be streaming in on the first frame, and a colour change alone is no reason to bake again).
+uint64_t Scene_Hash(const RhiProbeBakeScene &scene, const std::vector<GlowSource> &glows, const std::string &level)
 {
 	uint64_t h = Light_Probe_Hash(level.data(), level.size());
 	for (const RhiProbeBakeTriangle &t : scene.Triangles) {
@@ -364,6 +377,15 @@ uint64_t Scene_Hash(const RhiProbeBakeScene &scene, const std::string &level)
 		h = Light_Probe_Hash(l.Position, sizeof(l.Position), h);
 		h = Light_Probe_Hash(l.Rgb, sizeof(l.Rgb), h);
 		h = Light_Probe_Hash(&l.FarStart, sizeof(float) * 2, h);
+	}
+	for (const GlowSource &g : glows) {
+		if (g.Kind == 2) continue;	// only logged
+		h = Light_Probe_Hash(g.Shape.Center, sizeof(g.Shape.Center), h);
+		h = Light_Probe_Hash(g.Shape.Half, sizeof(g.Shape.Half), h);
+		h = Light_Probe_Hash(g.Shape.Normal, sizeof(g.Shape.Normal), h);
+		h = Light_Probe_Hash(g.Tint, sizeof(g.Tint), h);
+		const uint8_t down = g.Shape.FacesDown ? 1 : 0;
+		h = Light_Probe_Hash(&down, 1, h);
 	}
 	h = Light_Probe_Hash(scene.Sky, sizeof(scene.Sky), h);
 	return h;
@@ -440,6 +462,23 @@ void Start(const std::string &level)
 		Copy_Render_Object(obj->Peek_Model(), job->Scene, job->Sources, job->Glows, stats, 0);
 		++objects;
 	}
+	// Static anim objects (animated screens and consoles, doors, elevators): their glowing surfaces light the room, at the
+	// place they have at level load, but their geometry blocks nothing (it moves).
+	const CopyStats geometry_stats = stats;
+	stats.GlowKind = 1;
+	for (RefPhysListIterator anim = scene->Get_Static_Anim_Object_Iterator(); !anim.Is_Done(); anim.Next()) {
+		if (PhysClass *obj = anim.Peek_Obj()) Copy_Render_Object(obj->Peek_Model(), job->Scene, job->Sources, job->Glows, stats, 0);
+	}
+	if (Glow_Log()) {
+		stats.GlowKind = 2;
+		for (RefPhysListIterator dyn = scene->Get_Dynamic_Object_Iterator(); !dyn.Is_Done(); dyn.Next()) {
+			if (PhysClass *obj = dyn.Peek_Obj()) Copy_Render_Object(obj->Peek_Model(), job->Scene, job->Sources, job->Glows, stats, 0);
+		}
+	}
+	stats.Meshes = geometry_stats.Meshes;
+	stats.Hidden = geometry_stats.Hidden;
+	stats.Translucent = geometry_stats.Translucent;
+	stats.Empty = geometry_stats.Empty;
 	RefPhysListIterator lights = scene->Get_Static_Light_Iterator();
 	for (; !lights.Is_Done(); lights.Next()) {
 		PhysClass *obj = lights.Peek_Obj();
@@ -452,7 +491,7 @@ void Start(const std::string &level)
 	job->Scene.Sky[0] = ambient.X;
 	job->Scene.Sky[1] = ambient.Y;
 	job->Scene.Sky[2] = ambient.Z;
-	job->Hash = Scene_Hash(job->Scene, level);
+	job->Hash = Scene_Hash(job->Scene, job->Glows, level);
 	job->Path = std::string("Data/Cache/relit/") + Light_Probe_Cache_Name(level.c_str(), job->Hash);
 	const double copy_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
 	Log("Relit probes: %s: copied %d static objects, %d meshes (skipped: %d hidden, %d translucent, %d empty), %zu triangles, %zu lights, ambient %.3f %.3f %.3f in %.1f ms (game thread), %d textures asked to load",
@@ -492,24 +531,35 @@ void Wait_For_Textures(void)
 	}
 	Log("Relit probes: %s: colours of %zu meshes after %d frames: %d texture means, %d vertex-colour bakes, %d lightmap bakes",
 		Job->Level.c_str(), Job->Sources.size(), Job->WaitFrames, albedo_means, vertex_bakes, light_means);
-	// Glowing surfaces become lights (after the cache hash: like the colours, they wait for their textures; the bake version
-	// keys their rule).
-	int glow_lights = 0, ceiling_lamps = 0, no_colour = 0;
+	// Glowing surfaces become lights (their colours wait for their textures like the meshes'; the cache hash has their place
+	// and shape, the bake version their rule).
+	int glow_lights = 0, ceiling_lamps = 0, no_colour = 0, anim_lights = 0;
 	for (GlowSource &g : Job->Glows) {
 		float colour[3];
-		if (!Texture_Glow(g.Texture, colour)) {
-			++no_colour;
-			continue;
-		}
-		for (int c = 0; c < 3; ++c) g.Shape.Glow[c] = colour[c] * std::min(g.Tint[c], 1.0f);
+		const bool known = Texture_Glow(g.Texture, colour);
 		RhiProbeBakeLight light;
-		if (!Light_Probe_Bake_Glow_Light(g.Shape, light)) continue;
+		bool used = false;
+		if (known) {
+			for (int c = 0; c < 3; ++c) g.Shape.Glow[c] = colour[c] * std::min(g.Tint[c], 1.0f);
+			used = g.Kind != 2 && Light_Probe_Bake_Glow_Light(g.Shape, light);
+		} else {
+			++no_colour;
+		}
+		if (Glow_Log()) {
+			Log("  glow %s %s at %.1f %.1f %.1f half %.2f %.2f %.2f n %.2f %.2f %.2f %s colour %.2f %.2f %.2f: %s",
+				g.Kind == 0 ? "static" : (g.Kind == 1 ? "anim" : "dynamic"), g.Texture->Get_Texture_Name().Peek_Buffer(),
+				g.Shape.Center[0], g.Shape.Center[1], g.Shape.Center[2], g.Shape.Half[0], g.Shape.Half[1], g.Shape.Half[2],
+				g.Shape.Normal[0], g.Shape.Normal[1], g.Shape.Normal[2], g.Shape.FacesDown ? "down" : "up", g.Shape.Glow[0], g.Shape.Glow[1],
+				g.Shape.Glow[2], !known ? "no glow colour" : (used ? (light.DownLobe ? "ceiling lamp" : "light") : (g.Kind == 2 ? "dynamic, not used" : "rejected")));
+		}
+		if (!used) continue;
 		Job->Scene.Lights.push_back(light);
 		++glow_lights;
 		ceiling_lamps += light.DownLobe ? 1 : 0;
+		anim_lights += g.Kind == 1 ? 1 : 0;
 	}
-	Log("Relit probes: %s: %zu glowing surfaces, %d lights (%d ceiling lamps), %d without a glow colour",
-		Job->Level.c_str(), Job->Glows.size(), glow_lights, ceiling_lamps, no_colour);
+	Log("Relit probes: %s: %zu glowing surfaces, %d lights (%d ceiling lamps, %d on static anim objects), %d without a glow colour",
+		Job->Level.c_str(), Job->Glows.size(), glow_lights, ceiling_lamps, anim_lights, no_colour);
 	Release_Sources(*Job);
 	Worker = std::thread(Run_Job, Job.get());
 	Current = State::BAKING;
