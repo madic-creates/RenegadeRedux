@@ -49,6 +49,9 @@ layout(constant_id = 8) const int RELIT_WORLD = 0;
 // pixel's own bake (RELIT_NIGHT_SKY_BAKE, 0 = no bound) and the moon's strength (RELIT_NIGHT_MOON).
 layout(constant_id = 9) const float NIGHT_SKY_BAKE = 0.0;
 layout(constant_id = 12) const float NIGHT_MOON = 1.0;	// (10 and 11 are rt_tiles.glsl's)
+// Relit world by day: the share of indirect light a sun-facing pixel under the sky keeps where its sun ray is blocked (vk_relit_world.h
+// "Cast shadows by day", RELIT_CAST_SHADE; 1 = off). Not applied where the night tint applies.
+layout(constant_id = 13) const float CAST_SHADE = 1.0;
 
 layout(set = 0, binding = 0) uniform sampler2D scene_depth;
 layout(set = 0, binding = 1) uniform accelerationStructureEXT scene;
@@ -241,6 +244,16 @@ vec3 bumped_normal(RtMaterial m, uvec3 tri, vec3 w, vec3 e1, vec3 e2, vec3 n, ve
 
 // Sun-averted contrast: how much indirect light a face keeps. facing = dot(normal, towards the sun), open = share of bounce
 // rays that reached the sky. The same formula as vk_rt_defaults.h Rt_Averted_Scale (tested there).
+// vk_relit_world.h Relit_Cast_Shade_Scale (mirrored; tested there): the indirect light of a cast-shadowed pixel facing the sun.
+float cast_shade_scale(float facing, float open, float sun_visible, float keep)
+{
+	float toward = smoothstep(0.0, 1.0, clamp(facing / 0.2, 0.0, 1.0));
+	float sky = smoothstep(0.5, 0.9, open);		// RELIT_CAST_OPEN_LOW, _HIGH
+	float shadowed = 1.0 - clamp(sun_visible, 0.0, 1.0);
+	float f = 1.0 - (1.0 - clamp(keep, 0.0, 1.0)) * toward * sky * shadowed;
+	return isnan(f) ? 1.0 : f;
+}
+
 float averted_scale(float facing, float open)
 {
 	float averted = smoothstep(0.0, 1.0, clamp(-facing / 0.2, 0.0, 1.0));
@@ -519,7 +532,10 @@ void main()
 	if (tinted && NIGHT_SKY_BAKE > 0.0) {
 		sky_term *= min(NIGHT_SKY_BAKE * luma(baked) / max(luma(sky) * open_share * sky_weight, 1e-4), 1.0);
 	}
-	light += (sky_term * float(open) * sky_weight + radiance * scale) / float(SAMPLES);
+	// Relit world by day: a cast shadow on sun-facing ground under the sky keeps CAST_SHADE of its indirect light, so the low sun's
+	// shadows are not filled by the whole sky (vk_relit_world.h "Cast shadows by day").
+	float cast_keep = RELIT_WORLD != 0 && !tinted && CAST_SHADE < 1.0 && pc.sun.w > 0.5 ? cast_shade_scale(facing, open_share, sun_here, CAST_SHADE) : 1.0;
+	light += (sky_term * float(open) * sky_weight + radiance * scale) / float(SAMPLES) * cast_keep;	// (1: exact, off unchanged)
 	if (is_rock) {
 		detail = rock_detail(rock, normal, sun_here, sky_luma * 0.6 + 0.05, lights);
 	}

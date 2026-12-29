@@ -435,6 +435,57 @@ inline float Relit_Night_Sky_Factor(float bake_luma, float sky_luma, float bound
 	return std::min(bound * std::max(bake_luma, 0.0f) / std::max(sky_luma, 1e-4f), 1.0f);
 }
 
+// Cast shadows by day (RT relight only; docs/RHI_DESIGN.md "Relit world: cast shadows by day"). In Relit world the sky is the
+// only ambient term and it is used in absolute units: on C&C_Islands at sunset the low sun puts little light on flat ground
+// (sun x N.L with N.L ~ the sun's elevation) while the open ground under a building's shadow still sees the whole sky, so the
+// Nod refinery's shadow on the grass read weaker than with the bake (islands_nod_ref shade/sun 0.62 -> 0.73). The averted
+// rule (Rt_Averted_Scale) darkens faces turned away from the sun, not ground that faces the sun and is shadowed by a caster.
+// In Relit world by day such a pixel keeps RELIT_CAST_SHADE of its indirect light (sky and bounce): scaled in by how far it
+// faces the sun (smoothstep over N.L 0..0.2, the averted rule's ramp mirrored, so no step at the terminator) and by how open
+// its sky is (smoothstep over the share of bounce rays reaching the sky, RELIT_CAST_OPEN_LOW..HIGH): open ground sees nearly
+// all of it, a wall at most half (the ground takes the rest), ground hard by a cliff or in a corner less, interiors none.
+// So walls (the shaded wall behind rd_day_soldier_shade, which faces the sun and lies in the refinery's shadow) are untouched, which is why a level gain was not the fix (Islands 0.7 cut that soldier's contrast
+// 0.31 -> 0.09, td-12f591). Night (where the night tint applies) and Relit world off are untouched.
+// OPENW3D_RELIT_CAST_SHADE (0..1, 1 = off) overrides it, read when the relight pipelines are made (specialization constant).
+// Sweep on Islands (captures ~/renegade-captures/td-68a1c3/, shade/sun through the tone map; today = Relit world off):
+// islands_nod_ref keep 1 0.72, 0.75 0.56, 0.6 0.44 (today 0.61); islands_wf_exterior 0.63 / 0.49 / 0.41 (today 0.64);
+// rd_day_soldier_shade and rd_day_tank_shade unchanged at every value (their wall sees at most half the sky). 0.8 brings
+// nod_ref's shadow back to today's strength; wf_exterior's cliff shadow comes out a little deeper than today.
+constexpr float RELIT_CAST_SHADE = 0.8f;
+constexpr float RELIT_CAST_OPEN_LOW = 0.5f;
+constexpr float RELIT_CAST_OPEN_HIGH = 0.9f;
+
+// The share of indirect light a cast-shadowed, sun-facing pixel keeps: 1 unless Relit world is on by day; then RELIT_CAST_SHADE
+// or env (nullptr = not set; garbage ignored), clamped to 0..1.
+inline float Relit_Cast_Shade(bool relit_world, bool night, const char *env)
+{
+	if (!relit_world || night) {
+		return 1.0f;
+	}
+	float value = RELIT_CAST_SHADE;
+	if (relit_detail::Env_Number(env, value)) {
+		value = std::min(std::max(value, 0.0f), 1.0f);
+	}
+	return value;
+}
+
+// The factor on a pixel's indirect light (rt_relight.comp mirrors it): facing = N.L towards the sun, open = share of its
+// block's bounce rays that reached the sky, sun_visible = 1 if its sun ray got through (0 in a cast shadow), keep =
+// Relit_Cast_Shade. 1 - (1 - keep) x smoothstep(N.L / 0.2) x smoothstep(open over RELIT_CAST_OPEN_LOW..HIGH) x (1 - sun_visible);
+// 1 for non-finite inputs.
+inline float Relit_Cast_Shade_Scale(float facing, float open, float sun_visible, float keep)
+{
+	if (!std::isfinite(facing) || !std::isfinite(open) || !std::isfinite(sun_visible) || !std::isfinite(keep)) {
+		return 1.0f;
+	}
+	const float t = std::min(std::max(facing / 0.2f, 0.0f), 1.0f);
+	const float toward = t * t * (3.0f - 2.0f * t);
+	const float u = std::min(std::max((open - RELIT_CAST_OPEN_LOW) / (RELIT_CAST_OPEN_HIGH - RELIT_CAST_OPEN_LOW), 0.0f), 1.0f);
+	const float sky = u * u * (3.0f - 2.0f * u);
+	const float shadowed = 1.0f - std::min(std::max(sun_visible, 0.0f), 1.0f);
+	return 1.0f - (1.0f - std::min(std::max(keep, 0.0f), 1.0f)) * toward * sky * shadowed;
+}
+
 // In Relit world the baked light image's alpha carries the surface detail factor (0..2 in steps of 1/127, so 1 is exact) and the texture's
 // saturation (0..1, 7 steps of its square root, finer near grey where the limit is tight) as one integer up to 2047, exact in a half float (rt_relight.comp writes it,
 // rt_relight_apply.comp reads it). NaN detail packs as 1, NaN saturation as 1 (unknown: no chroma limit).

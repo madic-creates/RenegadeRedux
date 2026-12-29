@@ -374,6 +374,36 @@ int main()
 		Check(Near(Relit_Night_Sky_Factor(NAN, 0.4f, 1.0f), 1.0f) && Near(Relit_Night_Sky_Factor(0.1f, 0.4f, NAN), 1.0f), "NaN: 1");
 	}
 
+	// Cast shadows by day (RT relight, Relit world by day): sun-facing ground under the sky whose sun ray is blocked keeps
+	// RELIT_CAST_SHADE of its indirect light (islands_nod_ref: the silo's shadow on the grass).
+	{
+		Check(RELIT_CAST_SHADE > 0.0f && RELIT_CAST_SHADE < 1.0f, "cast shade on by default");
+		// Measured (td-68a1c3): islands_nod_ref shade/sun 0.56 at 0.75, 0.72 at 1 against today's 0.61.
+		Check(RELIT_CAST_SHADE >= 0.77f && RELIT_CAST_SHADE <= 0.85f, "cast shade inside the window that restores nod_ref's shadow");
+		Check(Relit_Cast_Shade(false, false, nullptr) == 1.0f, "Relit world off: untouched (off renders as the parent)");
+		Check(Relit_Cast_Shade(true, true, nullptr) == 1.0f, "night: untouched (the moon is not the key light)");
+		Check(Near(Relit_Cast_Shade(true, false, nullptr), RELIT_CAST_SHADE), "day: the constant");
+		Check(Near(Relit_Cast_Shade(true, false, "0.5"), 0.5f), "env override");
+		Check(Relit_Cast_Shade(true, true, "0.5") == 1.0f && Relit_Cast_Shade(false, false, "0.5") == 1.0f, "env only by day in Relit world");
+		Check(Near(Relit_Cast_Shade(true, false, "7"), 1.0f) && Near(Relit_Cast_Shade(true, false, "-1"), 0.0f), "env clamped to 0..1");
+		for (const char *bad : { "abc", "", "nan", "0.5x" }) {
+			Check(Near(Relit_Cast_Shade(true, false, bad), RELIT_CAST_SHADE), "cast shade garbage ignored");
+		}
+		// Relit_Cast_Shade_Scale(facing, open, sun visible, keep)
+		Check(Near(Relit_Cast_Shade_Scale(0.5f, 1.0f, 0.0f, 0.6f), 0.6f), "facing the sun, open sky, shadowed: keep");
+		Check(Near(Relit_Cast_Shade_Scale(0.5f, 1.0f, 1.0f, 0.6f), 1.0f), "in the sun: untouched");
+		Check(Near(Relit_Cast_Shade_Scale(-0.5f, 1.0f, 0.0f, 0.6f), 1.0f), "turned away (the averted rule's case): untouched");
+		Check(Near(Relit_Cast_Shade_Scale(0.5f, 0.0f, 0.0f, 0.6f), 1.0f), "no sky (interiors): untouched");
+		Check(Near(Relit_Cast_Shade_Scale(0.5f, 0.5f, 0.0f, 0.6f), 1.0f), "half the sky (a wall, ground by a cliff): untouched");
+		Check(Near(Relit_Cast_Shade_Scale(0.5f, 0.7f, 0.0f, 0.6f), 0.8f), "middle of the open-sky ramp: half the effect");
+		Check(Near(Relit_Cast_Shade_Scale(0.5f, 0.9f, 0.0f, 0.6f), 0.6f), "open ground: full effect");
+		Check(Near(Relit_Cast_Shade_Scale(0.0f, 1.0f, 0.0f, 0.6f), 1.0f), "grazing sun: untouched (no step at the terminator)");
+		Check(Near(Relit_Cast_Shade_Scale(0.1f, 1.0f, 0.0f, 0.6f), 0.8f), "ramp in like the averted rule (smoothstep over 0..0.2)");
+		Check(Near(Relit_Cast_Shade_Scale(0.5f, 1.0f, 0.0f, 1.0f), 1.0f), "keep 1: off");
+		Check(Near(Relit_Cast_Shade_Scale(NAN, 1.0f, 0.0f, 0.6f), 1.0f) && Near(Relit_Cast_Shade_Scale(0.5f, NAN, 0.0f, 0.6f), 1.0f),
+			"NaN: 1");
+	}
+
 	// Non-RT probe shading of a prelit pixel (plan Task 9, ffp.frag mirrors Relit_Probe_Shade): light = (sun x N.L x the
 	// shadow map's visibility + probe irradiance) x tint x gain, the albedo recovered as in the RT path, mixed with today's
 	// colour (scene x the prelit shadow factor) by the blend.
