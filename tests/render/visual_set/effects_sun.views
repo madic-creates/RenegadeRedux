@@ -1,0 +1,7 @@
+# Visual test set views: name eye_x eye_y eye_z target_x target_y target_z (rendercapture.cpp --capture-views).
+# C&C_Hourglass (daylight 1.44): the effects fight in direct sun. The effects_day spot (-15 -115) lies in the shadow of
+# the base's cliffs (its blast cloud gets no sun at all, OPENW3D_SMOKE_DEBUG=1 black); 30 m north, at -15 -85 (the
+# open dirt by the helipads), the ground has hard sun shadows. The sun stands south-west (towards it -0.61 -0.46 0.64),
+# so from the south the cloud's left / near side faces the sun and its right / far side is in its own shadow. Only the
+# first view is used, as the fixed camera of the sequence; the blasts go off at OPENW3D_CAPTURE_EFFECTS_AT.
+effects_sun_fight -9 -110 2 -15 -85 0

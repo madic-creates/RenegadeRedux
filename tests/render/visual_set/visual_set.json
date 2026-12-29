@@ -145,6 +145,13 @@
        "OPENW3D_CAPTURE_EFFECTS_AT": "-15 -115"
      },
      "note": "the effects fight in daylight (Hourglass GDI base): the same blasts and the same sequence spacing as effects, so smoke and fire against day light sit side by side with the night set"},
+    {"key": "effects_sun", "map": "C&C_Hourglass.mix", "views": "effects_sun.views",
+     "env": {
+       "OPENW3D_CAPTURE_BLASTS": "30 5 Explosion_Tank_01,Explosion_Shell_Heavy,Explosion_Rocket_Light,Explosion_Grenade_01,Explosion_Barrel_Fuel,Ground Explosion 01,Explosion_Shell_Artillery,Explosion_Rocket_SAM",
+       "OPENW3D_CAPTURE_SEQUENCE": "35 8 8",
+       "OPENW3D_CAPTURE_EFFECTS_AT": "-15 -85"
+     },
+     "note": "the effects_day fight in direct sun, 30 m north of effects_day (whose spot lies in the shadow of the base's cliffs: no sun on its cloud): the same blasts and sequence, seen from the south, so the cloud shows a sunlit side and its own shaded side"},
     {"key": "rain_overcast", "map": "C&C_Islands.mix", "views": "rain_overcast.views",
      "env": {
        "OPENW3D_CAPTURE_RAIN": "2",
