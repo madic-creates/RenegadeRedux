@@ -1,0 +1,18 @@
+# Visual test set views: name eye_x eye_y eye_z target_x target_y target_z (rendercapture.cpp --capture-views).
+# C&C_Islands surface close-ups at 1 to 3 m (docs/specs/surface-detail.md, docs/plans/2026-12-29-surface-detail.md Task 1):
+# walls, bevelled corners, an interior, sand and a rock face. Field and Glacier views are in surface_close_field.views and
+# surface_close_snow.views (one map per entry). Distances are estimates from the frame (the harness has no ray hit).
+# GDI refinery: the sloped buttress with its bevelled edges (SmoothBuildings) and the wall behind, about 2 m.
+sd_isl_gdi_corner -82 65 1.7 -88 68 2
+# GDI refinery: the concrete wall with painted panel lines between two sloped buttresses, about 3 m.
+sd_isl_gdi_wall -85.4 63.1 1.6 -89.6 67 1.5
+# Nod refinery: the dark panelled corner of the tower, bevelled edge, painted grooves, about 2 m.
+sd_isl_nod_corner -91 -183 1.7 -100 -191 2
+# GDI weapons factory: the hazard-striped side panel, the brass rails above and a door panel, about 2 m.
+sd_isl_wf_panel -63 12 1.7 -60.8 16.5 1.7
+# Inside the Hand of Nod: tiled floor at 1 to 3 m, panelled walls and the MCT room ahead.
+sd_isl_hon_interior -74 -121.7 1.7 -80.4 -121.7 1.5
+# A rock face from 2 to 3 m (same eye as geo_isl_rock_close), for comparison with the rock relief (rock.glsl).
+sd_isl_rock -35 -105 8 -35 -56 8
+# Beach sand with its pebbles from 1.6 m eye height, looking down at 1 to 3 m; grass edge and sea rock behind.
+sd_isl_sand 28 -163 1.6 29 -160 0

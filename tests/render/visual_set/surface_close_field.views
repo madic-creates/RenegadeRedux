@@ -1,0 +1,23 @@
+# Visual test set views: name eye_x eye_y eye_z target_x target_y target_z (rendercapture.cpp --capture-views).
+# C&C_Field surface close-ups at 1 to 3 m (docs/specs/surface-detail.md): barracks, refinery and Hand of Nod walls, a
+# concrete floor, gravel, and three interior shots. Field renders as night (daylight 0.98).
+# GDI barracks: the corrugated outer wall around its side door, about 2.5 m (the wall runs along x at y about -31.5).
+sd_fld_bar_wall 94 -34 1.7 94 -28 1.5
+# GDI barracks: the bevelled outer corner at the doorway, corrugated wall and the barbed wire beside it, about 1.5 m.
+sd_fld_bar_corner 86 -33 1.7 82 -28 1.5
+# GDI refinery: corrugated metal wall and a concrete block edge at the right, about 2 m.
+sd_fld_ref_wall 38 -25 1.6 34 -20 1.5
+# Hand of Nod: the sloped front wall close (about 1 m), its bevelled edge, and the panel lines of the tower behind.
+sd_fld_hon_wall -94 35 1.7 -89 41 2
+# Hand of Nod: the panelled side wall where it meets the gravel, about 4 m (the whole relief band in view).
+sd_fld_hon_side -72 40 1.7 -78 45 1.8
+# The concrete apron by the AGT wall: stained concrete floor at 1 to 3 m, gravel in front, a wall foot behind.
+sd_fld_concrete 27 -72 1.6 26 -69 0
+# Gravel and dirt ground at 1 to 3 m, the refinery behind.
+sd_fld_gravel 60 -40 1.6 62 -37 0
+# Inside the GDI barracks: the hexagon floor plates with the GDI emblem, 1 to 3 m.
+sd_fld_int_floor 88 -20 1.7 86 -22 0
+# Inside the GDI barracks: the green panelled wall with screens and the side door, about 2 m.
+sd_fld_int_bar_wall 92 -29 1.7 87 -29 1.6
+# Inside the GDI refinery: green panelled wall with screens, the floor in front, about 2 m.
+sd_fld_int_ref_wall 29 -15 1.7 25.1 -11.8 1.5

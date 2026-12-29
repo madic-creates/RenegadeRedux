@@ -164,6 +164,19 @@
     {"key": "interior_more", "map": "C&C_Field.mix", "views": "interior_more.views",
      "note": "inside the Hand of Nod and the airstrip tower on Field: from the door and towards the MCT"},
     {"key": "interior_power", "map": "C&C_Hourglass.mix", "views": "interior_power.views",
-     "note": "inside the GDI and Nod power plants on Hourglass (Field and Islands have none): from the door side and towards the MCT"}
+     "note": "inside the GDI and Nod power plants on Hourglass (Field and Islands have none): from the door side and towards the MCT"},
+    {"key": "surface_close", "map": "C&C_Islands.mix", "views": "surface_close.views",
+     "note": "surface close-ups at 1 to 3 m (docs/specs/surface-detail.md), Islands part: GDI refinery bevelled buttress and the panelled wall between buttresses, Nod refinery corner, weapons factory panel, Hand of Nod interior, beach sand, a rock face; with surface_close_field, surface_close_snow and surface_dolly the surface detail set"},
+    {"key": "surface_close_field", "map": "C&C_Field.mix", "views": "surface_close_field.views",
+     "note": "surface close-ups at 1 to 3 m, Field part (night): barracks wall and bevelled corner, refinery wall, Hand of Nod front and side walls, concrete apron, gravel, barracks floor and walls inside, refinery wall inside"},
+    {"key": "surface_close_snow", "map": "C&C_Glacier_Flying.mix", "views": "surface_close_snow.views",
+     "note": "surface close-ups at 1 to 3 m, Glacier part: snow and ice ground, the AGT's concrete wall in the snow map"},
+    {"key": "surface_dolly", "map": "C&C_Field.mix", "views": "surface_dolly.views",
+     "env": {
+       "OPENW3D_CAPTURE_SEQUENCE_VIEW": "1",
+       "OPENW3D_CAPTURE_SEQUENCE": "40 20 2",
+       "OPENW3D_CAPTURE_DOLLY": "-0.05 0 0"
+     },
+     "note": "parallax swimming in motion: the camera moves 2 m along the barracks' corrugated wall at 1.5 m (0.05 m per frame, walking speed), every second frame for 40 frames (seq_000..seq_019), HUD and weapon off"}
   ]
 }

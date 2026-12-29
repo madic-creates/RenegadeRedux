@@ -1,0 +1,5 @@
+# Visual test set views: name eye_x eye_y eye_z target_x target_y target_z (rendercapture.cpp --capture-views).
+# C&C_Field: the corrugated outer wall of the GDI barracks (at y about -31.5) from about 1.5 m. Only the first view is used,
+# held (OPENW3D_CAPTURE_SEQUENCE_VIEW) and moved 0.05 m per frame along the wall (OPENW3D_CAPTURE_DOLLY) for 40 frames:
+# 2 m at walking speed, past the side door, to judge parallax swimming in motion.
+sd_dolly_wall 94 -33 1.6 94 -26 1.5

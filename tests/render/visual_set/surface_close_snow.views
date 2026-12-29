@@ -1,0 +1,6 @@
+# Visual test set views: name eye_x eye_y eye_z target_x target_y target_z (rendercapture.cpp --capture-views).
+# C&C_Glacier_Flying surface close-ups at 1 to 3 m (docs/specs/surface-detail.md): snow ground and a building wall in snow.
+# Snow and ice ground with its footprint dents at 1 to 3 m, the cave and the GDI base behind.
+sd_snow_ground 50 -110 1.6 52 -107 0
+# GDI Advanced Guard Tower: the sloped concrete wall with a bevelled band, stains and bolts, about 1.5 m.
+sd_snow_agt_wall 69.7 -74.7 1.7 76 -81 2
