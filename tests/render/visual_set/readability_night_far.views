@@ -1,0 +1,9 @@
+# Visual test set views: name eye_x eye_y eye_z target_x target_y target_z (rendercapture.cpp --capture-views).
+# C&C_Field at night, the open GDI base: an enemy Nod soldier and an enemy Nod light tank on the gravel in front of the GDI
+# refinery, each targeted (target outline and health bar, HUD kept), near and then from 41-48 m across the base from its
+# east side in the night haze. OPENW3D_CAPTURE_UNSEEN keeps the guard tower from shooting them before the views.
+rd_nfar_soldier_near 49 -38 1.7 45 -33.5 1.0
+rd_nfar_tank_near 57 -33 1.8 52 -28 1.2
+rd_nfar_soldier_far 84 -46 3 45 -33.5 1.0
+rd_nfar_tank_far 88 -49 3 52 -28 1.2
+rd_nfar_tank_farther 93 -52 3 52 -28 1.2

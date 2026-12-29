@@ -186,6 +186,10 @@ public:
 
 	void	Set_Enemy_Seen_Enabled( bool enabled )	{ IsEnemySeenEnabled = enabled; }
    bool	Is_Enemy_Seen_Enabled( void )				{ return IsEnemySeenEnabled; }
+	// Capture harness only (OPENW3D_CAPTURE_UNSEEN): no enemy AI sees this object (Think's enemy seen pass skips it), so a
+	// placed target is not shot by base defences before the views. Not saved, not sent; rendering and targeting unchanged.
+	void	Set_Unseen_By_Enemies( bool unseen )	{ IsUnseenByEnemies = unseen; }
+	bool	Is_Unseen_By_Enemies( void ) const		{ return IsUnseenByEnemies; }
 	virtual Matrix3D Get_Look_Transform(void) { return Get_Transform(); }
 
 	virtual void Get_Velocity(Vector3 & vel) {vel.Set(0, 0, 0);}
@@ -240,6 +244,7 @@ private:
 	PlayerDataClass *		PlayerData;
 
 	bool						IsEnemySeenEnabled;
+	bool						IsUnseenByEnemies;
 	float						MovingSoundTimer;
 
 	LogicalListenerClass* Listener;

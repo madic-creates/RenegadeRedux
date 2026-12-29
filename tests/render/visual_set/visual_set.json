@@ -91,6 +91,17 @@
        "OPENW3D_CAPTURE_VEHICLE_TEAM": "0"
      },
      "note": "readability at night: the readability_day targets in the shade of the Nod base corner on Field, near only, each targeted (no clear 35-50 m line to that corner; an enemy soldier in the GDI base is shot by the guard tower before the views)"},
+    {"key": "readability_night_far", "map": "C&C_Field.mix", "views": "readability_night_far.views",
+     "env": {
+       "OPENW3D_CAPTURE_TARGET": "1",
+       "OPENW3D_CAPTURE_HUD": "1",
+       "OPENW3D_CAPTURE_UNSEEN": "1",
+       "OPENW3D_CAPTURE_SOLDIERS": "1 CnC_Nod_Minigunner_0 0",
+       "OPENW3D_CAPTURE_SOLDIERS_AT": "45 -33.5 165",
+       "OPENW3D_CAPTURE_VEHICLES": "Nod_Light_Tank_Player 52 -28 -90",
+       "OPENW3D_CAPTURE_VEHICLE_TEAM": "0"
+     },
+     "note": "readability at night from 40-50 m in the haze: an enemy soldier and an enemy light tank in the open GDI base on Field (shade of the GDI refinery wall), near and far, each targeted; OPENW3D_CAPTURE_UNSEEN hides them from enemy AI so the guard tower does not kill them before the views"},
     {"key": "readability_smoke", "map": "C&C_Islands.mix", "views": "readability_smoke.views",
      "env": {
        "OPENW3D_CAPTURE_TARGET": "1",

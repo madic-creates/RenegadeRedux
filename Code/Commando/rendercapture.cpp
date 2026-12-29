@@ -839,6 +839,11 @@ static void Spawn_Test_Models(void)
 				break;
 			}
 			obj->Start_Observers();
+			// OPENW3D_CAPTURE_UNSEEN=1: no enemy AI sees the test soldiers (SmartGameObj::Set_Unseen_By_Enemies), so an
+			// enemy soldier placed in a base is not shot by its guard tower or Obelisk before the views (readability_night_far).
+			if (getenv("OPENW3D_CAPTURE_UNSEEN") != nullptr && atoi(getenv("OPENW3D_CAPTURE_UNSEEN")) != 0 && obj->As_SmartGameObj() != nullptr) {
+				obj->As_SmartGameObj()->Set_Unseen_By_Enemies(true);
+			}
 			const int row = i / 8, column = i % 8;
 			Vector3 at = origin + rows * (float(row) * soldier_spacing) + columns * ((float(column) - 3.5f) * soldier_spacing);
 			CastResultStruct result;
@@ -867,7 +872,8 @@ static void Spawn_Test_Models(void)
 			++spawned;
 		}
 		char line[160];
-		snprintf(line, sizeof(line), "soldiers %d of %s", spawned, preset);
+		snprintf(line, sizeof(line), "soldiers %d of %s%s", spawned, preset,
+			getenv("OPENW3D_CAPTURE_UNSEEN") != nullptr && atoi(getenv("OPENW3D_CAPTURE_UNSEEN")) != 0 ? " unseen by enemies" : "");
 		Manifest.push_back(line);
 	}
 	// OPENW3D_CAPTURE_VEHICLES="<preset> x y facing_degrees [ground_z]; ...": real vehicle game objects at those places (on the ground,
@@ -911,6 +917,10 @@ static void Spawn_Test_Models(void)
 			tm.Set_Translation(ground + Vector3(0.0f, 0.0f, 1.0f));	// above its collision box, so it drops and settles
 			obj->Set_Transform(tm);
 			obj->As_VehicleGameObj()->Enable_Engine(true);		// headlights shine with the engine on (a stand-in driver sits in)
+			// OPENW3D_CAPTURE_UNSEEN=1 hides these from enemy AI as well (see the soldiers).
+			if (getenv("OPENW3D_CAPTURE_UNSEEN") != nullptr && atoi(getenv("OPENW3D_CAPTURE_UNSEEN")) != 0) {
+				obj->As_VehicleGameObj()->Set_Unseen_By_Enemies(true);
+			}
 			PlacedVehicles[PlacedVehicleCount++] = obj;
 			char line[200];
 			snprintf(line, sizeof(line), "placed vehicle %s at %.1f %.1f %.1f facing %.0f", preset, ground.X, ground.Y, ground.Z, deg);

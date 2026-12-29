@@ -168,6 +168,7 @@ SmartGameObj::SmartGameObj( void ) :
    ControlOwner( SERVER_CONTROL_OWNER ),
    ControlEnabled( true ),
 	IsEnemySeenEnabled( false ),
+	IsUnseenByEnemies( false ),
 	MovingSoundTimer( 0 ),
 	PlayerData( nullptr ),
 	StealthEnabled( false ),
@@ -732,6 +733,7 @@ void SmartGameObj::Think()
 						if ( obj == this )	continue;
 						if ( !Is_Enemy( obj ) ) continue;
 						if ( !obj->Is_Visible() ) continue;
+						if ( obj->Is_Unseen_By_Enemies() ) continue;
 						// Don't see hidden models
 						if ( obj != COMBAT_STAR && obj->Peek_Model() && obj->Peek_Model()->Is_Hidden() ) {
 							continue;
