@@ -137,6 +137,7 @@ public:
 	bool				Has_Capture_Override( void ) const				{ return HasCaptureOverride; }
 	// With the override on, still find what the crosshair points at (HUD target outline and health bar in captures).
 	void				Set_Capture_Targeting( bool on )					{ CaptureTargeting = on; }
+	bool				Is_Capture_Targeting( void ) const				{ return HasCaptureOverride && CaptureTargeting; }
 
 	static	float	FieldOfViewDegrees;
 

@@ -1372,6 +1372,13 @@ void CombatManager::Update_Star_Targeting( void )
 	WWPROFILENAMED( "Targeting", top );
 	SmartGameObj * star = nullptr;
 
+	// A capture camera that targets (OPENW3D_CAPTURE_TARGET) already set the target from its crosshair this frame. The
+	// star's own weapon points somewhere else entirely (the star stands at its spawn, often by a purchase terminal), and its
+	// cast would replace that target, so no outline or health bar would show once game time runs (held sequence views).
+	if ( MainCamera != nullptr && MainCamera->Is_Capture_Targeting() ) {
+		return;
+	}
+
 	if ( COMBAT_STAR != nullptr ) {
 		SoldierGameObj * soldier = COMBAT_STAR;
 
