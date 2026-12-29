@@ -318,6 +318,7 @@ void Device::Hdr_Resolve(VkCommandBuffer cmd)
 bool Device::Create_Eye_Resources(void)
 {
 	EyeMaxFactor = Env_Float("OPENW3D_EYE_ADAPTATION_RANGE", EYE_MAX_FACTOR, 1.0f, 4.0f);
+	EyeNightMaxFactor = Env_Float("OPENW3D_EYE_ADAPTATION_NIGHT_RANGE", EYE_NIGHT_MAX_FACTOR, 1.0f, 4.0f);
 	EyeSpeed = Env_Float("OPENW3D_EYE_ADAPTATION_SPEED", 1.0f, 0.1f, 10.0f);
 	EyeHaveTime = false;
 	EyeCameraValid = false;
@@ -346,8 +347,8 @@ bool Device::Create_Eye_Resources(void)
 			EyeLogMapped = result.pMappedData;
 		}
 	}
-	Log("Eye adaptation: %s (range %.2fx..%.2fx, key 2^%.2f, brighten %.2f s, darken %.2f s, speed x %.2f, window %.0f..%.0f %%)%c",
-		Enhancement_Wanted(RhiEnhancement::EYE_ADAPTATION) ? "on" : "off", EYE_MIN_FACTOR, EyeMaxFactor, EYE_KEY_LOG,
+	Log("Eye adaptation: %s (range %.2fx..%.2fx, night up to %.2fx, key 2^%.2f, brighten %.2f s, darken %.2f s, speed x %.2f, window %.0f..%.0f %%)%c",
+		Enhancement_Wanted(RhiEnhancement::EYE_ADAPTATION) ? "on" : "off", EYE_MIN_FACTOR, EyeMaxFactor, Eye_Max_Factor(EyeMaxFactor, true, EyeNightMaxFactor), EYE_KEY_LOG,
 		EYE_BRIGHTEN_SECONDS, EYE_DARKEN_SECONDS, EyeSpeed, EYE_LOW_PERCENTILE * 100.0f, EYE_HIGH_PERCENTILE * 100.0f, 10);
 	return true;
 }
@@ -436,7 +437,7 @@ bool Device::Eye_Pass(VkCommandBuffer cmd, GpuImage &scene, float exposure)
 		const HdrConstants constants = {
 			{ EYE_LOG_MIN, EYE_LOG_MAX, 0.0f, 0.0f },
 			{ dt, cut ? 1.0f : 0.0f, EyeSpeed, EYE_KEY_LOG },
-			{ Eye_Factor_EV(EYE_MIN_FACTOR), Eye_Factor_EV(EyeMaxFactor), EYE_BRIGHTEN_SECONDS, EYE_DARKEN_SECONDS },
+			{ Eye_Factor_EV(EYE_MIN_FACTOR), Eye_Factor_EV(Eye_Max_Factor(EyeMaxFactor, WeatherValid && Weather.night, EyeNightMaxFactor)), EYE_BRIGHTEN_SECONDS, EYE_DARKEN_SECONDS },
 			{ EYE_LOW_PERCENTILE, EYE_HIGH_PERCENTILE, 0.0f, 0.0f },
 		};
 		vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, EyeAdaptPipeline);

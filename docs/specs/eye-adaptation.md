@@ -25,12 +25,14 @@ The camera adapts like an eye. Stepping from a sunlit exterior into a barracks o
 
 - Lower factor 0.95 (fixed): bright views are darkened by at most 5 %, so sunlit exteriors stay as graded and a blast cannot pull the exposure down by more (0.9 took 10 % off every Islands view).
 - Upper factor 1.8 (`OPENW3D_EYE_ADAPTATION_RANGE`, 1..4): interiors lift by up to +0.85 EV.
+- Night levels (the level's light is the moon's, `RhiWeather::night`, e.g. C&C_Field): upper factor at most 1.2 (+0.26 EV, `OPENW3D_EYE_ADAPTATION_NIGHT_RANGE`, 1..4, capped by the day range), so the night keeps its darkness and only interiors open up a little (user decision 2026-12-29: smaller range at night, not a lower key). `Eye_Max_Factor` in `vk_eye_adapt.h`.
 - Key 2^-1.9 (0.27): the luminance (after the grade's exposure) that is left alone. Measured on the capture set with `OPENW3D_EYE_ADAPTATION_LOG=1`; numbers in `docs/BENCHMARK.md` (Eye adaptation).
 
 ## Switches
 
 - Option row `EyeAdaptation` / `--eye-adaptation on|off` / `OPENW3D_EYE_ADAPTATION`, default on, RT and non-RT, applies live (read every frame), checkbox "Eye adaptation" on the Visual upgrade tab. Needs HDR.
 - `OPENW3D_EYE_ADAPTATION_RANGE`: upper factor (strength), default 1.8; 1 keeps only the slight darkening of bright views.
+- `OPENW3D_EYE_ADAPTATION_NIGHT_RANGE`: upper factor on night levels, default 1.2; never above the day range.
 - `OPENW3D_EYE_ADAPTATION_SPEED`: multiplies both easing speeds, default 1.
 - `OPENW3D_EYE_ADAPTATION_LOG=1`: logs gain, target and measured mean every 30 frames to `_vulkan.log`.
 

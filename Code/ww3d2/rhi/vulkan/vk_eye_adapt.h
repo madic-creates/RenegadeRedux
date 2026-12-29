@@ -32,6 +32,10 @@ constexpr float EYE_KEY_LOG = -1.9f;
 // factor (the lower one stays); 1 turns the lift off.
 constexpr float EYE_MIN_FACTOR = 0.95f;
 constexpr float EYE_MAX_FACTOR = 1.8f;
+// Night levels (the level's light is the moon's, RhiWeather::night: Field, City) keep more of their darkness: the upper factor is
+// at most 1.2 (+0.26 EV) there (user decision 2026-12-29). Interiors still open up a little; the moonlit exterior stays dark.
+// OPENW3D_EYE_ADAPTATION_NIGHT_RANGE overrides it (1..4); the day range still caps it, so range 1 keeps the lift off at night too.
+constexpr float EYE_NIGHT_MAX_FACTOR = 1.2f;
 // Time constants (s): into the dark (exposure rising) slowly, into the light faster. OPENW3D_EYE_ADAPTATION_SPEED multiplies.
 constexpr float EYE_BRIGHTEN_SECONDS = 1.5f;
 constexpr float EYE_DARKEN_SECONDS = 0.7f;
@@ -100,6 +104,12 @@ inline float Eye_Window_Log_Mean(const uint32_t hist[EYE_BINS], float low, float
 inline float Eye_Factor_EV(float factor)
 {
 	return std::log2(std::max(factor, 1e-3f));
+}
+
+// The upper factor of this frame: the day range, at night no more than the night range.
+inline float Eye_Max_Factor(float day_factor, bool night, float night_factor = EYE_NIGHT_MAX_FACTOR)
+{
+	return night ? std::min(day_factor, night_factor) : day_factor;
 }
 
 // Target exposure (EV around the grade's) for a measured mean; no measurement keeps the grade's exposure.

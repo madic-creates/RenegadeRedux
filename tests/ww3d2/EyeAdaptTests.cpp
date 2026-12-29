@@ -89,6 +89,13 @@ int main()
 	// The range from the factors: 0.95x .. 1.8x.
 	Check(Near(Eye_Factor_EV(1.8f), std::log2(1.8f)), "factor as EV");
 	Check(Eye_Factor_EV(EYE_MIN_FACTOR) < 0.0f && Eye_Factor_EV(EYE_MAX_FACTOR) > 0.0f, "range around the grade");
+	// Night levels (the level's light is the moon's) keep more of their darkness: a smaller upper factor.
+	Check(Near(Eye_Max_Factor(EYE_MAX_FACTOR, false), EYE_MAX_FACTOR), "day: the full range");
+	Check(Near(Eye_Max_Factor(EYE_MAX_FACTOR, true), EYE_NIGHT_MAX_FACTOR), "night: the night range");
+	Check(EYE_NIGHT_MAX_FACTOR > 1.0f && EYE_NIGHT_MAX_FACTOR < EYE_MAX_FACTOR, "night lifts, but less");
+	Check(Near(Eye_Max_Factor(1.0f, true), 1.0f), "lift off stays off at night");
+	Check(Near(Eye_Max_Factor(1.1f, true), 1.1f), "night never lifts more than the day range");
+	Check(Near(Eye_Max_Factor(EYE_MAX_FACTOR, true, 1.4f), 1.4f), "night range override");
 
 	// Easing: into the dark (exposure rising) slower than into the light.
 	{

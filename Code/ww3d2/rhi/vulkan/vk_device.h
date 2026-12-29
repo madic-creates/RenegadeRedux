@@ -605,6 +605,7 @@ private:
 	GpuImage EyeHistogram;				// EYE_BINS x 1 R32UI, cleared by the adapt pass after reading
 	GpuImage EyeState;					// 1x1 RGBA32F: EV, valid, target EV, measured log2 mean (the tone map reads x)
 	float EyeMaxFactor = EYE_MAX_FACTOR;	// OPENW3D_EYE_ADAPTATION_RANGE: highest gain over the grade's exposure
+	float EyeNightMaxFactor = EYE_NIGHT_MAX_FACTOR;	// OPENW3D_EYE_ADAPTATION_NIGHT_RANGE: the same on night levels (Eye_Max_Factor)
 	float EyeSpeed = 1.0f;				// OPENW3D_EYE_ADAPTATION_SPEED: multiplies the easing speed
 	float EyeLastTime = 0.0f;			// FireTime (game time) of the last adapted frame
 	bool EyeHaveTime = false;			// EyeLastTime is valid: the next frame eases (otherwise it takes the target at once)
