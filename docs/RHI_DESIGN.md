@@ -3097,7 +3097,7 @@ At `RELIT_EMISSIVE_GAIN` 4 the C&C_Field refinery rooms washed out (Relit world 
 | `int_gpwr_door` | 1.24 | 1.23 | 1.17 | 1.08 | 1.01 | |
 | `int_gpwr_mct` | 0.56 | 0.56 | 0.56 | 0.61 | 0.61 | |
 
-  Run-to-run grain is about 0.05 on these views. At 0.25 the refinery keeps its green screen glow and strip-light pools but loses the white flood; what is left over 1 is the rest of the relight (gain 1 still gives 1.41 on the wall). The spec's 80 % interior floor holds everywhere it held before; `int_gpwr_mct` stays the known exception (0.56 on main, no light reaches its wall).
+  Sweep on main `3b99d7f0`; rebased on `45ff6732` (relight changes) the same exe without and with the roll-off gives `sd_fld_int_ref_wall` 2.21 -> 1.57, `int_ref_corridor` 1.53 -> 1.32, `int_ref_mct` 1.45 -> 1.27, `int_nodref_mct` 1.34 -> 1.29, `int_npwr_door` 1.49 -> 1.34, `int_npwr_mct` 1.11 -> 0.97, `int_gpwr_door` 1.26 -> 1.08, `int_gpwr_mct` 0.61 both. Run-to-run grain is about 0.05 on these views. At 0.25 the refinery keeps its green screen glow and strip-light pools but loses the white flood; what is left over 1 is the rest of the relight (gain 1 still gives 1.41 on the wall). The spec's 80 % interior floor holds everywhere it held before; `int_gpwr_mct` stays the known exception (0.56 on main, no light reaches its wall).
 - **Not the glowing surfaces:** `int_wf_mct` 1.61 at gain 4 and 1.59 at gain 1: the weapons factory's brightening comes from elsewhere (td-770ed1).
 
 ## Relit world: RT verification of the whole set (2026-12-29)
