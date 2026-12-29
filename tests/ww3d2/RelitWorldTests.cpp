@@ -112,6 +112,75 @@ int main()
 		Check(Near(bad.gain, 1.0f) && Near(bad.blend, 1.0f), "on: NaN gain and blend fall back to 1");
 	}
 
+	// Relit_Ratio: per channel new / max(bake, floor), limited to 0..RELIT_RATIO_MAX; NaN gives 1.
+	{
+		const RelitRgb black = Relit_Ratio({ 0.1f, 0.1f, 0.1f }, { 0.0f, 0.0f, 0.0f });
+		Check(std::isfinite(black.r) && Near(black.r, 0.1f / RELIT_BAKE_FLOOR), "black bake: finite ratio at the floor");
+		const RelitRgb high = Relit_Ratio({ 2.0f, 2.0f, 2.0f }, { 0.05f, 0.05f, 0.05f });
+		Check(Near(high.r, RELIT_RATIO_MAX) && Near(high.g, RELIT_RATIO_MAX), "ratio above 8 clamps");
+		const RelitRgb negative = Relit_Ratio({ -1.0f, 0.5f, 0.5f }, { 0.5f, 0.5f, 0.5f });
+		Check(Near(negative.r, 0.0f) && Near(negative.g, 1.0f), "negative light clamps to 0");
+		const RelitRgb nan = Relit_Ratio({ NAN, 0.5f, 0.5f }, { 0.5f, NAN, 0.5f });
+		Check(Near(nan.r, 1.0f) && Near(nan.g, 1.0f) && Near(nan.b, 1.0f), "NaN inputs give 1");
+		// A green bake under white new light: the scene colour (grey texture x bake) times the ratio is grey again.
+		const RelitRgb bake = { 0.2f, 0.5f, 0.2f };
+		const RelitRgb ratio = Relit_Ratio({ 1.0f, 1.0f, 1.0f }, bake);
+		const float texture = 0.5f;
+		const float r = texture * bake.r * ratio.r, g = texture * bake.g * ratio.g, b = texture * bake.b * ratio.b;
+		Check(Near(r, g) && Near(g, b) && Near(r, 0.5f), "green bake: green bias removed");
+	}
+
+	// Relit_Saturation: (max - min) / max; 0 for grey and black.
+	Check(Near(Relit_Saturation({ 0.5f, 0.5f, 0.5f }), 0.0f), "grey has no saturation");
+	Check(Near(Relit_Saturation({ 0.0f, 0.0f, 0.0f }), 0.0f), "black has no saturation");
+	Check(Near(Relit_Saturation({ 1.0f, 0.5f, 0.5f }), 0.5f), "saturation of a pink");
+
+	// Relit_Chroma_Clamp: the albedo's saturation at most RELIT_CHROMA_MAX x the texture's, by moving it towards its own
+	// luminance (which it keeps).
+	{
+		const RelitRgb tinted = { 0.2f, 0.6f, 0.2f };	// saturation 0.667
+		const RelitRgb clamped = Relit_Chroma_Clamp(tinted, 0.05f);
+		Check(Near(Relit_Saturation(clamped), 0.1f), "near-grey texture: albedo saturation limited to 2x");
+		Check(Near(Relit_Luma(clamped), Relit_Luma(tinted)), "chroma clamp keeps the luminance");
+		Check(clamped.g > clamped.r && Near(clamped.r, clamped.b), "chroma clamp keeps the hue");
+		const RelitRgb grey = Relit_Chroma_Clamp(tinted, 0.0f);
+		Check(Near(grey.r, grey.g) && Near(grey.g, grey.b), "grey texture: grey albedo");
+		const RelitRgb kept = Relit_Chroma_Clamp(tinted, 0.5f);
+		Check(Near(kept.r, tinted.r) && Near(kept.g, tinted.g) && Near(kept.b, tinted.b), "within the limit: unchanged");
+		const RelitRgb nan = Relit_Chroma_Clamp({ NAN, 0.5f, 0.5f }, 0.1f);
+		Check(std::isfinite(nan.r) && std::isfinite(nan.g) && std::isfinite(nan.b), "chroma clamp of NaN stays finite");
+	}
+
+	// Relit_World_Light: the relit colour of a pixel, scene colour / bake (chroma-clamped albedo) x new light, at most
+	// RELIT_RATIO_MAX x the scene colour.
+	{
+		const RelitRgb scene = { 0.1f, 0.25f, 0.1f };	// grey 0.5 texture x green bake
+		const RelitRgb lit = Relit_World_Light(scene, { 0.2f, 0.5f, 0.2f }, { 0.8f, 0.8f, 0.8f }, 0.0f);
+		Check(Near(lit.r, 0.4f) && Near(lit.g, 0.4f) && Near(lit.b, 0.4f), "relit: texture x new light");
+		const RelitRgb dark = Relit_World_Light({ 0.01f, 0.01f, 0.01f }, { 0.0f, 0.0f, 0.0f }, { 4.0f, 4.0f, 4.0f }, 1.0f);
+		Check(Near(dark.r, 0.08f), "relit: black bake limited to 8x the scene colour");
+		const RelitRgb nan = Relit_World_Light(scene, { NAN, 0.5f, 0.2f }, { 0.8f, NAN, 0.8f }, 0.0f);
+		Check(std::isfinite(nan.r) && std::isfinite(nan.g) && std::isfinite(nan.b), "relit: NaN stays finite");
+	}
+
+	// Detail and texture saturation share the baked image's alpha in Relit world: exact integers in a half float.
+	{
+		for (float detail : { 0.35f, 0.5f, 1.0f, 1.4f, 1.5f }) {
+			for (float saturation : { 0.0f, 0.3f, 1.0f }) {
+				const float packed = Relit_Pack_Detail(detail, saturation);
+				Check(packed >= 0.0f && packed <= 2047.0f && packed == std::floor(packed), "packed is an integer for a half float");
+				float d = 0.0f, s = 0.0f;
+				Relit_Unpack_Detail(packed, d, s);
+				Check(std::fabs(d - detail) <= 0.5f / 127.0f + 1e-6f, "detail survives the packing");
+				Check(std::fabs(s - saturation) <= 0.5f / 7.0f, "saturation survives the packing");
+			}
+		}
+		float d = 0.0f, s = 0.0f;
+		Relit_Unpack_Detail(Relit_Pack_Detail(NAN, NAN), d, s);
+		Check(Near(d, 1.0f), "NaN detail packs as 1");
+		Check(Near(s, 1.0f), "NaN saturation packs as unknown (1, no limit)");
+	}
+
 	if (Failures == 0) {
 		std::cout << "RelitWorldTests: all passed\n";
 	}

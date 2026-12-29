@@ -182,4 +182,97 @@ inline RelitRelightConstants Relit_Relight_Constants(bool relit_world, float gai
 	return constants;
 }
 
+// The full-colour relight of Relit world (plan Task 3). rt_relight_apply.comp and rt_relight.comp mirror these functions
+// line by line (their comments point here); a change here goes there too.
+struct RelitRgb
+{
+	float r, g, b;
+};
+
+inline float Relit_Luma(RelitRgb c)
+{
+	return c.r * 0.299f + c.g * 0.587f + c.b * 0.114f;
+}
+
+// (max - min) / max of a colour; 0 for grey and black.
+inline float Relit_Saturation(RelitRgb c)
+{
+	const float high = std::max(std::max(c.r, c.g), c.b), low = std::min(std::min(c.r, c.g), c.b);
+	return high > 1e-6f ? (high - low) / high : 0.0f;
+}
+
+namespace relit_detail {
+
+inline float Finite_Or(float value, float fallback)
+{
+	return std::isfinite(value) ? value : fallback;
+}
+
+inline float Channel_Ratio(float light, float bake)
+{
+	if (!std::isfinite(light) || !std::isfinite(bake)) {
+		return 1.0f;
+	}
+	return std::min(std::max(light / std::max(bake, RELIT_BAKE_FLOOR), 0.0f), RELIT_RATIO_MAX);
+}
+
+} // namespace relit_detail
+
+// Per channel: new light / bake, the bake floored at RELIT_BAKE_FLOOR, limited to 0..RELIT_RATIO_MAX. A channel with a NaN
+// or infinite input gets 1 (unchanged).
+inline RelitRgb Relit_Ratio(RelitRgb light, RelitRgb bake)
+{
+	return { relit_detail::Channel_Ratio(light.r, bake.r), relit_detail::Channel_Ratio(light.g, bake.g),
+		relit_detail::Channel_Ratio(light.b, bake.b) };
+}
+
+// The recovered albedo's saturation limited to RELIT_CHROMA_MAX x the texture's own (texture_saturation, 0..1; 1 when
+// unknown: no limit), by moving it towards its own luminance, which it keeps (and its hue). A strongly tinted bake, or
+// something in the scene colour that was not texture x bake (fog, a decal), then does not turn the albedo into the bake's
+// complementary colour. Non-finite or negative channels count as 0.
+inline RelitRgb Relit_Chroma_Clamp(RelitRgb albedo, float texture_saturation)
+{
+	albedo = { std::max(relit_detail::Finite_Or(albedo.r, 0.0f), 0.0f), std::max(relit_detail::Finite_Or(albedo.g, 0.0f), 0.0f),
+		std::max(relit_detail::Finite_Or(albedo.b, 0.0f), 0.0f) };
+	const float limit = std::min(std::max(RELIT_CHROMA_MAX * relit_detail::Finite_Or(texture_saturation, 1.0f), 0.0f), 1.0f);
+	const float high = std::max(std::max(albedo.r, albedo.g), albedo.b), low = std::min(std::min(albedo.r, albedo.g), albedo.b);
+	if (high <= 1e-6f || high - low <= limit * high) {
+		return albedo;
+	}
+	// l + (c - l) k has saturation 'limit' for this k (the denominator is positive whenever the saturation is above it).
+	const float luma = Relit_Luma(albedo);
+	const float k = limit * luma / ((high - low) - limit * (high - luma));
+	return { luma + (albedo.r - luma) * k, luma + (albedo.g - luma) * k, luma + (albedo.b - luma) * k };
+}
+
+// The Relit world colour of a relit pixel: albedo = scene / bake (bake floored, chroma-clamped against the texture's
+// saturation) times the new light (already times the level's gain), at most RELIT_RATIO_MAX x the scene colour's share
+// of each channel (lit = albedo x floored bake x Relit_Ratio).
+inline RelitRgb Relit_World_Light(RelitRgb scene, RelitRgb bake, RelitRgb light, float texture_saturation)
+{
+	const RelitRgb ratio = Relit_Ratio(light, bake);
+	const RelitRgb floored = { std::max(relit_detail::Finite_Or(bake.r, 0.0f), RELIT_BAKE_FLOOR),
+		std::max(relit_detail::Finite_Or(bake.g, 0.0f), RELIT_BAKE_FLOOR), std::max(relit_detail::Finite_Or(bake.b, 0.0f), RELIT_BAKE_FLOOR) };
+	const RelitRgb albedo = Relit_Chroma_Clamp({ relit_detail::Finite_Or(scene.r, 0.0f) / floored.r,
+		relit_detail::Finite_Or(scene.g, 0.0f) / floored.g, relit_detail::Finite_Or(scene.b, 0.0f) / floored.b }, texture_saturation);
+	return { albedo.r * floored.r * ratio.r, albedo.g * floored.g * ratio.g, albedo.b * floored.b * ratio.b };
+}
+
+// In Relit world the baked light image's alpha carries the surface detail factor (0..2 in steps of 1/127, so 1 is exact) and the texture's
+// saturation (0..1, 7 steps) as one integer up to 2047, exact in a half float (rt_relight.comp writes it,
+// rt_relight_apply.comp reads it). NaN detail packs as 1, NaN saturation as 1 (unknown: no chroma limit).
+inline float Relit_Pack_Detail(float detail, float saturation)
+{
+	const float d = std::min(std::max(relit_detail::Finite_Or(detail, 1.0f), 0.0f), 2.0f);
+	const float s = std::min(std::max(relit_detail::Finite_Or(saturation, 1.0f), 0.0f), 1.0f);
+	return std::round(d * 127.0f) * 8.0f + std::round(s * 7.0f);
+}
+
+inline void Relit_Unpack_Detail(float packed, float &detail, float &saturation)
+{
+	const float q = std::floor(packed / 8.0f);
+	detail = q / 127.0f;
+	saturation = (packed - q * 8.0f) / 7.0f;
+}
+
 } // namespace vkrhi
