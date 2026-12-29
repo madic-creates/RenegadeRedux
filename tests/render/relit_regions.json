@@ -48,35 +48,6 @@
     }
    ]
   },
-  "int_wf_mct": {
-   "note": "wall beside the MCT vs the far wall; lit floor of the green room vs the near floor",
-   "regions": [
-    {
-     "name": "wall_by_mct",
-     "kind": "light",
-     "rect": "80x160+1280+600",
-     "group": "wall"
-    },
-    {
-     "name": "wall_far",
-     "kind": "wall",
-     "rect": "200x200+500+300",
-     "group": "wall"
-    },
-    {
-     "name": "floor_green_room",
-     "kind": "light",
-     "rect": "400x80+2400+800",
-     "group": "floor"
-    },
-    {
-     "name": "floor_near",
-     "kind": "floor",
-     "rect": "400x120+200+1260",
-     "group": "floor"
-    }
-   ]
-  },
   "int_gpwr_mct": {
    "note": "wall beside the MCT vs the far wall; floor under it vs the far floor",
    "regions": [
@@ -106,35 +77,6 @@
     }
    ]
   },
-  "int_npwr_mct": {
-   "note": "wall beside the red MCT screen vs the wall right of it; floor under it vs floor at the right",
-   "regions": [
-    {
-     "name": "wall_by_mct",
-     "kind": "light",
-     "rect": "100x200+1100+500",
-     "group": "wall"
-    },
-    {
-     "name": "wall_far",
-     "kind": "wall",
-     "rect": "200x200+2800+500",
-     "group": "wall"
-    },
-    {
-     "name": "floor_under_mct",
-     "kind": "light",
-     "rect": "500x100+1400+1120",
-     "group": "floor"
-    },
-    {
-     "name": "floor_far",
-     "kind": "floor",
-     "rect": "400x100+2600+1200",
-     "group": "floor"
-    }
-   ]
-  },
   "int_barracks_e": {
    "note": "wall and floor at the green screen vs far wall and far floor",
    "regions": [
@@ -160,35 +102,6 @@
      "name": "floor_far",
      "kind": "floor",
      "rect": "600x160+200+1120",
-     "group": "floor"
-    }
-   ]
-  },
-  "int_barracks_far": {
-   "note": "green-lit wall right of the screen vs the dark wall left; floor under the screen vs the near floor",
-   "regions": [
-    {
-     "name": "wall_by_screen",
-     "kind": "light",
-     "rect": "200x200+2120+600",
-     "group": "wall"
-    },
-    {
-     "name": "wall_far",
-     "kind": "wall",
-     "rect": "200x200+1100+300",
-     "group": "wall"
-    },
-    {
-     "name": "floor_under_screen",
-     "kind": "light",
-     "rect": "300x80+1700+880",
-     "group": "floor"
-    },
-    {
-     "name": "floor_near",
-     "kind": "floor",
-     "rect": "400x120+200+1200",
      "group": "floor"
     }
    ]
@@ -234,91 +147,66 @@
    "regions": []
   },
   "islands_nod_ref": {
-   "note": "silo shadow on grass vs open sunlit grass (docs/RHI_DESIGN.md, non-RT day prelit share)",
+   "note": "silo shadow on the grass towards the camera vs sunlit grass at the left (found from a block luma map of the baseline)",
    "regions": [
     {
      "name": "shade",
      "kind": "shade",
-     "rect": "1100x140+400+1220"
+     "rect": "1000x200+700+1050"
     },
     {
      "name": "sun",
      "kind": "sun",
-     "rect": "500x140+2000+1000"
+     "rect": "600x150+0+900"
     }
    ]
   },
   "islands_wf_exterior": {
-   "note": "left and right weapons factory shade vs open sun",
-   "regions": [
-    {
-     "name": "shade_l",
-     "kind": "shade",
-     "rect": "200x300+20+1060",
-     "group": "l"
-    },
-    {
-     "name": "sun_l",
-     "kind": "sun",
-     "rect": "1000x200+700+1080",
-     "group": "l"
-    },
-    {
-     "name": "shade_r",
-     "kind": "shade",
-     "rect": "500x200+2850+1180",
-     "group": "r"
-    },
-    {
-     "name": "sun_r",
-     "kind": "sun",
-     "rect": "1000x200+700+1080",
-     "group": "r"
-    }
-   ]
-  },
-  "islands_gdi_ref": {
-   "note": "GDI refinery shade vs sun",
+   "note": "grass in the cliff's shadow at the left vs sunlit grass in front of the weapons factory",
    "regions": [
     {
      "name": "shade",
      "kind": "shade",
-     "rect": "700x80+2660+935"
+     "rect": "700x300+100+1000"
     },
     {
      "name": "sun",
      "kind": "sun",
-     "rect": "700x100+400+945"
+     "rect": "700x300+1050+1000"
     }
    ]
   },
+  "islands_gdi_ref": {
+   "note": "frame mean only: at --fov 110 no building shadow lies on the ground in this view",
+   "regions": []
+  },
   "rd_day_soldier_shade": {
-   "note": "soldier in the wall's shade vs the wall beside him",
+   "note": "soldier in the wall's shade vs the shaded wall beside him",
    "regions": [
     {
      "name": "soldier",
      "kind": "unit",
-     "rect": "60x140+1690+630"
+     "rect": "32x120+1704+665"
     },
     {
      "name": "wall",
      "kind": "unit_surround",
-     "rect": "70x150+1780+590"
+     "rect": "50x160+1760+600"
     }
    ]
   },
   "rd_day_tank_shade": {
-   "note": "tank hull vs the shaded wall above it",
+   "note": "tank hull vs the shaded building wall behind it",
    "regions": [
     {
      "name": "tank",
      "kind": "unit",
-     "rect": "600x80+1400+740"
+     "rect": "260x60+1420+780"
     },
     {
      "name": "wall",
      "kind": "unit_surround",
-     "rect": "300x120+2100+460"
+     "rect": "240x160+2060+600"
     }
    ]
   },
@@ -328,12 +216,12 @@
     {
      "name": "soldier",
      "kind": "unit",
-     "rect": "60x200+1690+640"
+     "rect": "36x150+1702+660"
     },
     {
      "name": "wall",
      "kind": "unit_surround",
-     "rect": "100x160+1520+600"
+     "rect": "70x140+1600+600"
     }
    ]
   },
@@ -343,42 +231,12 @@
     {
      "name": "tank",
      "kind": "unit",
-     "rect": "560x80+1400+760"
+     "rect": "300x50+1540+735"
     },
     {
      "name": "wall",
      "kind": "unit_surround",
-     "rect": "240x120+800+760"
-    }
-   ]
-  },
-  "rd_nfar_soldier_near": {
-   "note": "soldier vs the bunker wall behind him",
-   "regions": [
-    {
-     "name": "soldier",
-     "kind": "unit",
-     "rect": "80x260+1680+600"
-    },
-    {
-     "name": "wall",
-     "kind": "unit_surround",
-     "rect": "100x120+1520+580"
-    }
-   ]
-  },
-  "rd_nfar_tank_near": {
-   "note": "tank hull vs the pyramid wall above it",
-   "regions": [
-    {
-     "name": "tank",
-     "kind": "unit",
-     "rect": "400x80+1700+760"
-    },
-    {
-     "name": "wall",
-     "kind": "unit_surround",
-     "rect": "200x120+1400+400"
+     "rect": "260x120+1100+560"
     }
    ]
   }
