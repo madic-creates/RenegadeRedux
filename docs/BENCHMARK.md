@@ -2093,3 +2093,15 @@ Readability rule with RT off (td-e220c2 metric, `~/renegade-captures/td-317fb1/c
 | rd_nfar_tank_farther | 1.04 | 1.03 | 1.03 |
 | rd_nfar_tank_near | 0.99 | 0.99 | 0.99 |
 
+## Vehicle dirt (VehicleDirt) (2026-12-29)
+
+`docs/RHI_DESIGN.md` "Vehicle dirt". C&C_Hourglass, camera held at `geo_vday_row` (the five bare vehicle models of `geo_vehicles_day` from 16 m, about a third of the view vehicles), `rrtest.py bench --seconds 30 --views tests/render/visual_set/geo_vehicles_day.views` with that entry's `OPENW3D_CAPTURE_MODELS*` environment and `--smooth-vehicles on`, own INI (DLSS 67 % of 3440x1440, render 2293x960). One build, `OPENW3D_VEHICLE_DIRT=0` and the default, two runs each, alternating:
+
+| path | dirt | frame avg ms | p50 | p99 | world raster ms |
+|---|---|---:|---:|---:|---:|
+| RT | off | 9.04 / 9.07 | 8.9 / 8.8 | 9.6 / 11.8 | 2.15 / 2.14 |
+| RT | on | 9.15 / 9.17 | 9.3 / 9.0 | 10.5 / 10.4 | 2.23 / 2.24 |
+| non-RT (`OPENW3D_RT=0`) | off | 6.72 / 6.72 | 6.7 / 6.7 | 7.0 / 7.0 | |
+| non-RT (`OPENW3D_RT=0`) | on | 6.85 / 6.86 | 6.8 / 6.8 | 7.2 / 7.2 | |
+
+About +0.09 ms of world raster and +0.1 ms per frame (RT), +0.13 ms per frame (non-RT) on this view, more than the 0.05 ms estimated: vehicle draws leave the lean fragment shader (more registers on all their pixels, not only the dirty ones) and pay two noise lookups and the gradient. Views with fewer vehicle pixels pay in proportion, views without vehicles nothing (the ground colour is a few map lookups per new level draw on the CPU). Runs `td-cb72e4_bench_rt{1,0}_d{0,1}_{1,2}` under `build/rrtest/`.

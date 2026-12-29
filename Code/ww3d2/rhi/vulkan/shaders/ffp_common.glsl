@@ -90,6 +90,15 @@ layout(set = 0, binding = 0, std140) uniform DrawState
 	vec4 shore_sun;
 	vec4 shore_sun_color;
 	vec4 shore_map;			// the shore's distance map (particle_depth, vk_shore.h): origin x, y, 1 / its size in x, y (m); z 0: none
+
+	// Vehicle dirt (rhi_vehicle_dirt.h, ffp.frag Vehicle_Dirt): x strength at the ground (0: off), y full below (m), z fade end (m), w roughness of the
+	// dirt | world place of the vehicle's ground contact | its world up axis | rgb dirt colour, w 1 = debug view (share in red) | camera space -> the mesh's own space (rigid);
+	// inverse_view is valid when dirt.x > 0
+	vec4 dirt;
+	vec4 dirt_ground;
+	vec4 dirt_up;
+	vec4 dirt_color;
+	mat4 dirt_object;
 };
 
 // vs_flags.x bits

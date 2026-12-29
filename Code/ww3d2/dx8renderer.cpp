@@ -63,6 +63,7 @@
 #include "meshgeometry.h"
 #include "hashtemplate.h"
 #include "ww3d.h"
+#include "vehicledirt.h"
 #include <unordered_map>
 #include <vector>
 
@@ -1852,6 +1853,12 @@ void DX8TextureCategoryClass::Render(void)
 					level = obj->Is_Level_Geometry() != 0;
 				}
 				DX8Wrapper::Set_Draw_Level(level);
+				// A vehicle's meshes (turret, wheels and tracks are sub-objects of its model): its ground contact for the dirt.
+				const RhiVehicleDirt *dirt = nullptr;
+				for (const RenderObjClass *obj = mesh; obj != nullptr && dirt == nullptr && !level; obj = obj->Get_Container()) {
+					dirt = VehicleDirtClass::Find(obj);
+				}
+				DX8Wrapper::Set_Draw_Dirt(dirt);
 				// The weapon held in first person (and its hands) casts no shadow of its own.
 				const RenderObjClass *view_model = DX8MeshRendererClass::ViewModel;
 				const RenderObjClass *root = view_model != nullptr ? mesh : nullptr;
@@ -1873,6 +1880,7 @@ void DX8TextureCategoryClass::Render(void)
 				}
 				DX8Wrapper::Set_Draw_Lighting(RhiDrawLighting::UNKNOWN);
 				DX8Wrapper::Set_Draw_Level(false);
+				DX8Wrapper::Set_Draw_Dirt(nullptr);
 				DX8Wrapper::Set_Motion_Object(nullptr, nullptr);
 			}
 		}

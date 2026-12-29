@@ -1703,7 +1703,7 @@ static const DialogResource dialog_IDD_CONFIG_ENHANCEMENTS = {
 // and its note under it (row 112): "Needs Bump maps" while Bump maps is off. Terrain mapping (row 124), Contact shadows
 // beside it (middle column), HD movies (right column). Skin shading (row 136), Impact craters beside it (middle column),
 // Vehicle headlights (right column). HD HUD (row 148), Ambient life beside it (middle column), Metal glint (right column).
-// Sun-averted contrast of RT level lighting (row 160), Weapon sun fade beside it (middle column), Sun shafts (right column). Weapon shadows (row 172), Eye adaptation beside it (middle column), Level colour looks (right column). Last row bottom 172 + 10 = 182, forced note 184..194, i.e. dialog
+// Sun-averted contrast of RT level lighting (row 160), Weapon sun fade beside it (middle column), Sun shafts (right column). Weapon shadows (row 172), Eye adaptation beside it (middle column), Level colour looks (right column). Impact effects (row 184), Vehicle dirt beside it (middle column), the forced note in the right column (184..194), i.e. dialog
 // y 59 + 194 = 253, inside the 400x300 options screen and the tab control (59..255).
 static const DialogResourceControl controls_IDD_CONFIG_VISUAL_UPGRADE[] = {
 	{ CONTROL_BUTTON,     4,   0,  84,  10, IDC_FILMIC_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Filmic look") },
@@ -1772,13 +1772,15 @@ static const DialogResourceControl controls_IDD_CONFIG_VISUAL_UPGRADE[] = {
 	// Per-map colour looks (LevelGrades, vk_level_look.h): each map family's own grade after the filmic look.
 	{ CONTROL_BUTTON,   180, 172,  84,  10, IDC_LEVEL_GRADES_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Level colour looks") },
 	// Impact effects (ImpactEffects, rhi_impact_effects.h): dust and chips, a kick of earth, spray and a ring on water at bullet hits.
-	// Beside it the forced note, shortened to one line to keep the tab inside the tab control (row 184, bottom 194).
 	{ CONTROL_BUTTON,     4, 184,  84,  10, IDC_IMPACT_EFFECTS_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Impact effects") },
-	{ CONTROL_STATIC,    92, 184, 173,  10, IDC_FORCED_NOTE, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("Greyed out: set by a flag or environment variable.") },
+	// Vehicle dirt (VehicleDirt, rhi_vehicle_dirt.h): dust and mud in the map's ground colour on lower hulls, wheels and tracks.
+	{ CONTROL_BUTTON,    92, 184,  84,  10, IDC_VEHICLE_DIRT_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Vehicle dirt") },
+	// The forced note in the right column, shortened to fit and keep the tab inside the tab control (row 184, bottom 194).
+	{ CONTROL_STATIC,   180, 184,  85,  10, IDC_FORCED_NOTE, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("Grey = set by flag/env") },
 };
 static const DialogResource dialog_IDD_CONFIG_VISUAL_UPGRADE = {
 	(int)RenegadeDialogID::IDD_CONFIG_VISUAL_UPGRADE,
-	  0,   0, 265, 195,
+	  0,   0, 265, 205,
 	U_CHAR("Visual upgrade"),
 	controls_IDD_CONFIG_VISUAL_UPGRADE, ARRAYSIZE(controls_IDD_CONFIG_VISUAL_UPGRADE)
 };

@@ -61,6 +61,7 @@
 #include "wheelvehicle.h"
 #include "wheel.h"
 #include "ambientlife.h"
+#include "vehicledirt.h"
 #include "phys3.h"
 #include "humanphys.h"
 #include "persistfactory.h"
@@ -454,6 +455,8 @@ VehicleGameObj::VehicleGameObj()	:
 
 VehicleGameObj::~VehicleGameObj()
 {
+	VehicleDirtClass::Remove( DirtModel );
+	DirtModel = nullptr;
 	if ( Peek_Physical_Object() != nullptr && COMBAT_SCENE != nullptr) {
 
 		// Make sure the exiters don't hit me
@@ -1530,6 +1533,30 @@ void	VehicleGameObj::Update_Headlight_Beam( RenderObjClass * model )
 	TransientLights::Add_Headlight( this, lamp + forward * 0.15f, direction, Vector3( 1.0f, 0.93f, 0.78f ) * strength, 38.0f );
 }
 
+/*
+** OpenW3D: vehicle dirt (rhi_vehicle_dirt.h). The renderer puts dust and mud on the vehicle's lower part by the height above
+** the lowest point of its visible meshes (wheels and tracks), along the vehicle's own up axis. Aircraft, gun turrets and harvesters
+** stay clean. The renderer reads the option (RhiEnhancement::VEHICLE_DIRT) itself.
+*/
+void	VehicleGameObj::Update_Dirt( RenderObjClass * model )
+{
+	if ( model != DirtModel ) {
+		VehicleDirtClass::Remove( DirtModel );
+		DirtModel = nullptr;
+	}
+	if ( Is_Aircraft() || Is_Turret() || Vehicle_Dirt_Excluded( model->Get_Name() ) ) {
+		VehicleDirtClass::Remove( model );
+		return;
+	}
+	DirtModel = model;
+	RhiVehicleDirt dirt;
+	if ( !VehicleDirtClass::Measure( model, dirt ) ) {
+		VehicleDirtClass::Remove( model );
+		return;
+	}
+	VehicleDirtClass::Set( model, dirt );
+}
+
 void	VehicleGameObj::Post_Think( void )
 {
 {	WWPROFILE( _post_profile_name );
@@ -1537,6 +1564,7 @@ void	VehicleGameObj::Post_Think( void )
 	WWASSERT( model );
 	if ( model != nullptr ) {
 		Update_Headlight_Beam( model );
+		Update_Dirt( model );
 	}
 
 	for ( int i = 0; i < SeatOccupants.Length(); i++ ) {

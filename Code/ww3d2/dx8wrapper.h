@@ -465,6 +465,8 @@ public:
 	static void Set_Trace_Mode(RhiTraceMode mode) { if (D3DDevice) D3DDevice->SetTraceMode(mode); }
 	// The following draws are static level geometry (see RhiDevice::SetDrawLevel).
 	static void Set_Draw_Level(bool level) { if (D3DDevice) D3DDevice->SetDrawLevel(level); }
+	// The following draws belong to a vehicle with this ground contact, nullptr none (see RhiDevice::SetDrawDirt).
+	static void Set_Draw_Dirt(const RhiVehicleDirt *dirt) { if (D3DDevice) D3DDevice->SetDrawDirt(dirt); }
 	static bool Has_Ray_Traced_Shadows(void) { return D3DDevice != nullptr && D3DDevice->HasRayTracedShadows(); }
 	static RhiInterface* _Get_D3D8() { return D3DInterface; }
 

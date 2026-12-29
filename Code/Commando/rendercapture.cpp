@@ -44,6 +44,7 @@
 #include "input.h"
 #include "mainloop.h"
 #include "pscene.h"
+#include "vehicledirt.h"
 #include "physcoltest.h"
 #include "soldier.h"
 #include "damage.h"
@@ -745,6 +746,11 @@ static void Spawn_Test_Models(void)
 				sub->Set_Hidden(true);
 			}
 			sub->Release_Ref();
+		}
+		// Vehicle models get their dirt as a vehicle game object would (vehicledirt.h; harvesters stay clean).
+		RhiVehicleDirt dirt;
+		if (strnicmp(names[i].c_str(), "v_", 2) == 0 && !Vehicle_Dirt_Excluded(names[i].c_str()) && VehicleDirtClass::Measure(model, dirt)) {
+			VehicleDirtClass::Set(model, dirt, true);
 		}
 		COMBAT_SCENE->Add_Render_Object(model);
 		model->Release_Ref();

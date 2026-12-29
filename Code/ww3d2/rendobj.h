@@ -398,6 +398,9 @@ public:
 
 	int								Is_Level_Geometry(void) const												{ return Bits & IS_LEVEL_GEOMETRY; }
 	void								Set_Level_Geometry(bool onoff)											{ if (onoff) { Bits |= IS_LEVEL_GEOMETRY; } else { Bits &= ~IS_LEVEL_GEOMETRY; } }
+	// OpenW3D: a vehicle that reports its ground contact to VehicleDirtClass (vehicledirt.h): its draws get dirt.
+	int								Is_Dirt_Vehicle(void) const												{ return Bits & IS_DIRT_VEHICLE; }
+	void								Set_Dirt_Vehicle(bool onoff)												{ if (onoff) { Bits |= IS_DIRT_VEHICLE; } else { Bits &= ~IS_DIRT_VEHICLE; } }
 	virtual int						Is_Translucent(void) const													{ return Bits & IS_TRANSLUCENT; }
 	virtual void					Set_Translucent(int onoff)													{ if (onoff) { Bits |= IS_TRANSLUCENT; } else { Bits &= ~IS_TRANSLUCENT; } }
 	virtual int						Get_Collision_Type(void) const											{ return (Bits & COLLISION_TYPE_MASK); }
@@ -453,6 +456,7 @@ protected:
 		SUBOBJ_TRANSFORMS_DIRTY =	0x00020000,			// my sub-objects need me to update their transform
 		HAS_USER_LIGHTING =			0x00040000,			// the user has installed a static lighting solve.
 		IS_LEVEL_GEOMETRY =			0x00080000,			// static level geometry (StaticPhysClass, not animated): a static ray tracing occluder
+		IS_DIRT_VEHICLE =				0x00100000,			// a vehicle whose ground contact VehicleDirtClass knows (vehicledirt.h)
 
 		IS_REALLY_VISIBLE =			IS_VISIBLE | IS_NOT_HIDDEN | IS_NOT_ANIMATION_HIDDEN,
       IS_NOT_HIDDEN_AT_ALL =     IS_NOT_HIDDEN | IS_NOT_ANIMATION_HIDDEN,

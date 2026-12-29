@@ -118,7 +118,8 @@ int main()
 	CHECK(int(RhiEnhancement::EYE_ADAPTATION) == int(RhiEnhancement::VIEWMODEL_SHADOWS) + 1);
 	CHECK(int(RhiEnhancement::LEVEL_GRADES) == int(RhiEnhancement::EYE_ADAPTATION) + 1);
 	CHECK(int(RhiEnhancement::IMPACT_EFFECTS) == int(RhiEnhancement::LEVEL_GRADES) + 1);
-	CHECK(int(RhiEnhancement::IMPACT_EFFECTS) + 1 == int(RhiEnhancement::COUNT));
+	CHECK(int(RhiEnhancement::VEHICLE_DIRT) == int(RhiEnhancement::IMPACT_EFFECTS) + 1);
+	CHECK(int(RhiEnhancement::VEHICLE_DIRT) + 1 == int(RhiEnhancement::COUNT));
 	Check_Row(RhiEnhancement::FILMIC, "Filmic", "--filmic", true);
 	Check_Row(RhiEnhancement::CLOUDS, "Clouds", "--clouds", true);
 	Check_Row(RhiEnhancement::AERIAL_HAZE, "AerialHaze", "--aerial-haze", true);
@@ -248,6 +249,9 @@ int main()
 		std::strcmp(Rhi_Enhancement_Info(RhiEnhancement::LEVEL_GRADES).env, "OPENW3D_LEVEL_GRADES") == 0);
 	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::LEVEL_GRADES).needs_ray_query);
 	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::LEVEL_GRADES).restart);
+	Check_Row(RhiEnhancement::VEHICLE_DIRT, "VehicleDirt", "--vehicle-dirt", true);
+	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::VEHICLE_DIRT).needs_ray_query);
+	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::VEHICLE_DIRT).restart);
 
 	// Flag lookup.
 	CHECK(Rhi_Enhancement_By_Flag("--ssao") != nullptr && Rhi_Enhancement_By_Flag("--ssao")->which == RhiEnhancement::SCREEN_SPACE_AO);

@@ -175,6 +175,9 @@ public:
 	// Generated normal map (surface detail, OPENW3D_BUMP): the texture's luminance as a height map, made
 	// once on first use. Null if the texture has none (render targets, glass, tiny, no CPU copy).
 	GpuImage *Get_Normal_Map(float strength);
+	// Mean colour of the texels (vehicle dirt: the map's ground colour, rhi_vehicle_dirt.h), from a small mip level, made
+	// once; false if unknown.
+	bool Get_Mean_Color(float rgb[3]);
 	// Average colour of the brightest quarter of the texels (emissive light colour); false if unknown.
 	bool Get_Glow_Color(float rgb[3]);
 	// Share of texels brighter than 3/4 white and their average colour (a lamp's lit part on a larger picture);
@@ -220,6 +223,8 @@ private:
 	int MaterialState = 0;	// 0 not tried, 1 made, -1 none
 	int GlowState = 0;		// 0 not tried, 1 known, -1 none
 	float GlowColor[3] = {};
+	int MeanState = 0;		// 0 not tried, 1 known, -1 none (Get_Mean_Color)
+	float MeanColor[3] = {};
 	float BrightShare = 0.0f;
 	float BrightColor[3] = {};
 	std::atomic<bool> Dirty{true};
@@ -386,6 +391,7 @@ public:
 	void OpaqueWorldDone(void) override;
 	void SetTraceMode(RhiTraceMode mode) override { TraceMode = mode; }
 	void SetDrawLevel(bool level) override { DrawLevel = level; }
+	void SetDrawDirt(const RhiVehicleDirt *dirt) override { DirtDraw = dirt != nullptr; if (dirt != nullptr) { DrawDirt = *dirt; } }
 	void LevelChanged(void) override;
 	bool WantsVolumeParticles(const D3DMATRIX &view) const override;
 	void AddVolumeParticles(RhiBaseTexture *texture, UINT count, const RhiVolumeParticle *particles) override;
@@ -1615,6 +1621,14 @@ private:
 	RhiDrawLighting DrawLighting = RhiDrawLighting::UNKNOWN;
 	RhiTraceMode TraceMode = RhiTraceMode::NORMAL;
 	bool DrawLevel = false;		// SetDrawLevel: static level geometry
+	// Vehicle dirt (rhi_vehicle_dirt.h, vk_draw.cpp): the ground contact of the vehicle drawn (SetDrawDirt), the map's ground
+	// colour from the level's ground pictures, each draw (SurfaceShape) counted once; both reset per level.
+	bool DirtDraw = false;
+	RhiVehicleDirt DrawDirt = {};
+	VehicleDirtGround DirtGround;
+	std::unordered_set<uint64_t> DirtGroundShapes;
+	bool DirtOn = false;				// the option this frame (Enhancement_Wanted, read once per frame)
+	uint64_t DirtCheckFrame = ~0ull;
 	bool SunValid = false;
 	float SunDirection[3] = { 0.0f, 0.0f, 1.0f };
 	VkDeviceAddress Rt_Address(VkBuffer buffer) const;

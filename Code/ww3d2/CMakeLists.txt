@@ -31,6 +31,7 @@ set(WW3D2_SRC
     dx8texman.cpp
     dx8vertexbuffer.cpp
     dx8wrapper.cpp
+    vehicledirt.cpp
     rhi/rhi.cpp
     dynamesh.cpp
     font3d.cpp

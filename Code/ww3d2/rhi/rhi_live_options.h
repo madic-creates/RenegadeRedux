@@ -134,6 +134,7 @@ constexpr uint32_t Live_Enhancement_Rebuild(RhiEnhancement which)
 		case RhiEnhancement::LEVEL_GRADES:       return 0;
 		// The game reads it at each bullet hit (Combat/ambientlife.cpp) and drops its impact emitters when it is off.
 		case RhiEnhancement::IMPACT_EFFECTS:     return 0;
+		case RhiEnhancement::VEHICLE_DIRT:       return 0;
 		default:                                 return 0;
 	}
 }

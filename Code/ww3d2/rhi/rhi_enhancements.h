@@ -84,6 +84,10 @@ enum class RhiEnhancement {
 	// game's own emitter (dust and chips on stone, a kick of earth, splinters, powder, a spray column and a ring on water).
 	// Game-side particle emitters made at each hit; nothing for the device.
 	IMPACT_EFFECTS,
+	// Vehicle dirt (rhi_vehicle_dirt.h, ffp.frag Vehicle_Dirt): dust and mud in the map's ground colour on the lower hull, wheels
+	// and tracks, by the height above the vehicle's ground contact. RT and raster alike (the same raster draw); read by the
+	// device per draw, nothing to rebuild. Strength OPENW3D_VEHICLE_DIRT_STRENGTH (0..1).
+	VEHICLE_DIRT,
 	COUNT
 };
 
@@ -140,6 +144,7 @@ inline constexpr RhiEnhancementInfo RhiEnhancementTable[] = {
 	{ RhiEnhancement::EYE_ADAPTATION,      "EyeAdaptation",     "--eye-adaptation",     "OPENW3D_EYE_ADAPTATION",  true,  false, false },
 	{ RhiEnhancement::LEVEL_GRADES,        "LevelGrades",       "--level-grades",       "OPENW3D_LEVEL_GRADES",    true,  false, false },
 	{ RhiEnhancement::IMPACT_EFFECTS,      "ImpactEffects",     "--impact-effects",     "OPENW3D_IMPACT_EFFECTS",  true,  false, false },
+	{ RhiEnhancement::VEHICLE_DIRT,        "VehicleDirt",       "--vehicle-dirt",       "OPENW3D_VEHICLE_DIRT",    true,  false, false },
 };
 
 static_assert(sizeof(RhiEnhancementTable) / sizeof(RhiEnhancementTable[0]) == size_t(RhiEnhancement::COUNT),

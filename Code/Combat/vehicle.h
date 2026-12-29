@@ -300,6 +300,9 @@ protected:
 	bool						VehicleDelivered;
 
 	void						Update_Headlight_Beam( RenderObjClass * model );	// OpenW3D
+	// OpenW3D: the ground contact for the vehicle dirt (vehicledirt.h), every frame; the model it was reported for.
+	void						Update_Dirt( RenderObjClass * model );
+	RenderObjClass *		DirtModel = nullptr;
 	bool						DriverIsGunner;
 
 	static bool				DefaultDriverIsGunner;

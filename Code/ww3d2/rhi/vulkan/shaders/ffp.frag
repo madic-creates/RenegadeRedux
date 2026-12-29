@@ -147,6 +147,55 @@ float Luma(vec3 c)
 	return dot(c, vec3(0.299, 0.587, 0.114));
 }
 
+#ifndef LEAN
+// Vehicle dirt (rhi_vehicle_dirt.h, vk_draw.cpp dirt*): value noise in the mesh's own space, so the dirt sticks to the hull
+// and turns with a wheel.
+float Dirt_Hash(vec3 p)
+{
+	p = fract(p * 0.3183099 + vec3(0.71, 0.113, 0.419));
+	p *= 17.0;
+	return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+}
+
+float Dirt_Noise(vec3 x)
+{
+	vec3 i = floor(x);
+	vec3 f = fract(x);
+	f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(mix(Dirt_Hash(i), Dirt_Hash(i + vec3(1, 0, 0)), f.x), mix(Dirt_Hash(i + vec3(0, 1, 0)), Dirt_Hash(i + vec3(1, 1, 0)), f.x), f.y),
+			   mix(mix(Dirt_Hash(i + vec3(0, 0, 1)), Dirt_Hash(i + vec3(1, 0, 1)), f.x), mix(Dirt_Hash(i + vec3(0, 1, 1)), Dirt_Hash(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+}
+
+// The dirt's share of the picture at this pixel and its colour: the height gradient (Vehicle_Dirt_Gradient: full below dirt.y,
+// gone at dirt.z metres above the ground contact, along the vehicle's up axis) frayed by blotches and speckles, darker wet
+// mud in the lowest band (tyres, track links, the skirts' lower edge). On material draws less on smooth paint than on rough
+// rubber and none on the glass texels of the map.
+float Vehicle_Dirt(vec2 uv, out vec3 rgb)
+{
+	vec3 world = (inverse_view * vec4(in_view_position, 1.0)).xyz;
+	vec3 local = (dirt_object * vec4(in_view_position, 1.0)).xyz;
+	float h = dot(world - dirt_ground.xyz, dirt_up.xyz);
+	float g = 1.0 - smoothstep(dirt.y, dirt.z, h);
+	float blotch = Dirt_Noise(local * 2.6);
+	float speck = Dirt_Noise(local * 11.0 + 31.0);
+	float n = blotch * 0.65 + speck * 0.35;
+	float share = smoothstep(0.15, 0.75, g + (n - 0.5) * 0.8) * dirt.x;
+	if (MATERIALS && (material.z > 0.0 || material.y < 0.0)) {
+		vec4 map = texture(material_map, uv);
+		share *= mix(0.7, 1.1, map.r);
+		if (material.y < 0.0) {
+			share *= 1.0 - map.a;
+		}
+	}
+	float wet = 1.0 - smoothstep(0.05, 0.45, h + (speck - 0.5) * 0.3);
+	rgb = dirt_color.w > 0.5 ? vec3(1.0, 0.0, 0.0) : dirt_color.rgb * mix(1.0, 0.55, wet) * mix(0.9, 1.1, blotch);
+	if (dirt_color.w > 0.5) {
+		share = max(share, 0.25);		// (debug: every dirt draw shows)
+	}
+	return (isnan(share) || isinf(share)) ? 0.0 : clamp(share, 0.0, 1.0);
+}
+#endif
+
 // Generated normal maps: the vertex lighting's diffuse share recomputed per pixel with the smooth and the
 // bumped normal (the draw's lights, as ffp.vert); the colour is scaled by their ratio. Tangents come from
 // screen derivatives of position and UV (cotangent frame), so no tangent data is needed.
@@ -928,6 +977,14 @@ void main()
 	vec3 detail_factor = DETAIL && detail.x > 0.0 ? Detail_Factor() : vec3(1.0);
 	g_current = in_diffuse;
 	g_temp = vec4(0.0);
+	// Vehicle dirt (uniform per draw: the derivatives are valid). Its share and colour; the picture of stage 0 takes it.
+	float dirt_share = 0.0;
+	vec3 dirt_rgb = vec3(0.0);
+#ifndef LEAN
+	if (dirt.x > 0.0) {
+		dirt_share = Vehicle_Dirt(Projected(in_tex0, tex_gen[0].z), dirt_rgb);
+	}
+#endif
 	vec3 albedo = vec3(1.0);		// stage 0's picture (generated materials)
 	vec2 albedo_uv = vec2(0.0);		// where it was read (the material map is read there too)
 	vec2 bump_offset = vec2(0.0);
@@ -963,6 +1020,7 @@ void main()
 		if (stage_misc[stage].y != 0) {
 			g_texture = stage == 0 ? texture(tex0, uv) : texture(tex1, uv);
 			if (stage == 0) {
+				g_texture.rgb = mix(g_texture.rgb, dirt_rgb, dirt_share);
 				albedo = g_texture.rgb;
 				albedo_uv = uv;
 			}
@@ -1058,8 +1116,8 @@ void main()
 		vec3 texel_material = texel_map.rgb;
 		// glass texels (material.y < 0, the map's alpha): the glass block below gives their glint and sky instead
 		float not_glass = material.y < 0.0 ? 1.0 - texel_map.a : 1.0;
-		float roughness = texel_material.r * material.x;
-		float metalness = texel_material.g;
+		float roughness = mix(texel_material.r * material.x, dirt.w, dirt_share);		// (the dirt is matte)
+		float metalness = texel_material.g * (1.0 - dirt_share);
 		vec3 v = normalize(-in_view_position);
 		vec3 n = dot(bumped_normal, bumped_normal) > 0.5 ? bumped_normal :
 			dot(in_view_normal, in_view_normal) > 1e-8 ? normalize(in_view_normal) : normalize(material_face);

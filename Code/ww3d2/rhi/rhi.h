@@ -42,6 +42,7 @@ static constexpr D3DFORMAT D3DFMT_RHI_BC7 = D3DFORMAT(unsigned('B') | unsigned('
 #include "rhi_enhancements.h"
 #include "rhi_live_options.h"
 #include "rhi_view_mode.h"
+#include "rhi_vehicle_dirt.h"
 
 // Image file formats for RhiDevice::SaveSurfaceToFile (values match D3DXIMAGE_FILEFORMAT).
 // Filters for LoadSurfaceFromSurface/FilterTexture (values match D3DX_FILTER_*).
@@ -334,6 +335,9 @@ public:
 	// units, not animated level objects). Ray tracing counts them as static occluders even when they are lit at
 	// run time, like Glacier's mountain and ice cave.
 	virtual void SetDrawLevel(bool) {}
+	// The following draws (until called with nullptr) belong to a vehicle with this ground contact (rhi_vehicle_dirt.h): the
+	// backend puts dust and mud on its lower part (RhiEnhancement::VEHICLE_DIRT). The data is copied.
+	virtual void SetDrawDirt(const RhiVehicleDirt * /*dirt*/) {}
 	// Sources of light slots 0..count-1 just set with SetLight (directional stand-ins for point and spot
 	// lights); slots from count on have none. Used by ray traced local light shadows.
 	virtual void SetLightSources(UINT /*count*/, const RhiLightSource * /*sources*/) {}

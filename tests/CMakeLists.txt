@@ -385,6 +385,11 @@ w3d_add_test(ww3d2_eye_adapt_tests
     SOURCES ww3d2/EyeAdaptTests.cpp)
 target_include_directories(ww3d2_eye_adapt_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan" "${code_dir}/ww3d2/rhi")
 
+# Vehicle dirt: height gradient, fade end, ground colour, strength, exclusions (portable, header only).
+w3d_add_test(ww3d2_vehicle_dirt_tests
+    SOURCES ww3d2/VehicleDirtTests.cpp)
+target_include_directories(ww3d2_vehicle_dirt_tests PRIVATE "${code_dir}/ww3d2/rhi")
+
 # Depth of field (scope, cutscene) and per-object motion blur decisions and weights (portable, header only).
 w3d_add_test(ww3d2_post_effects_tests
     SOURCES ww3d2/PostEffectsTests.cpp)

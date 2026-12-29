@@ -520,6 +520,43 @@ void Texture::Prepare_For_Sampling(void)
 ** The slope scales with the texture's width (per 256 texels), so HD replacements get the same relief.
 ** Stored as A8R8G8B8 with x, y, z in 0..1 (B8G8R8A8 on the GPU), height in alpha.
 */
+bool Texture::Get_Mean_Color(float rgb[3])
+{
+	if (MeanState == 0) {
+		MeanState = -1;
+		if (!Is_Render_Target() && !CpuLevels.empty()) {
+			// A small level (about 32 texels across) is enough for an average.
+			UINT level = 0;
+			while (level + 1 < Levels && LevelSurfaces[level]->Desc.Width > 32 && LevelSurfaces[level]->Desc.Height > 32) {
+				++level;
+			}
+			CpuImage src;
+			if (Get_Level_Image(level, src)) {
+				const unsigned w = src.Width, h = src.Height;
+				std::vector<uint32_t> argb(size_t(w) * h);
+				const CpuImage dst = { D3DFMT_A8R8G8B8, w, h, w * 4, reinterpret_cast<uint8_t *>(argb.data()) };
+				if (SUCCEEDED(Load_Image_From_Image(dst, nullptr, src, nullptr, RHI_FILTER_NONE, 0)) && !argb.empty()) {
+					double sum[3] = {};
+					for (const uint32_t c : argb) {
+						sum[0] += (c >> 16) & 0xFF;
+						sum[1] += (c >> 8) & 0xFF;
+						sum[2] += c & 0xFF;
+					}
+					for (int k = 0; k < 3; ++k) {
+						MeanColor[k] = float(sum[k] / (255.0 * double(argb.size())));
+					}
+					MeanState = 1;
+				}
+			}
+		}
+	}
+	if (MeanState == 1) {
+		memcpy(rgb, MeanColor, sizeof(MeanColor));
+		return true;
+	}
+	return false;
+}
+
 bool Texture::Get_Glow_Color(float rgb[3])
 {
 	if (GlowState == 0) {

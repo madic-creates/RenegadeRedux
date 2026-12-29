@@ -138,8 +138,17 @@ struct DrawConstants
 	Vec4 shore_sun;
 	Vec4 shore_sun_color;
 	Vec4 shore_map;				// the distance map (particle_depth): origin x, y, 1 / its size in x, y (metres); 0: none
+
+	// Vehicle dirt (rhi_vehicle_dirt.h, ffp.frag Vehicle_Dirt): strength at the ground (0 off), full below (m), fade end (m),
+	// roughness of the dirt | world place of the ground contact | the vehicle's world up axis | rgb dirt colour | camera space
+	// -> the mesh's space; inverse_view is valid when dirt.x > 0
+	Vec4 dirt;
+	Vec4 dirt_ground;
+	Vec4 dirt_up;
+	Vec4 dirt_color;
+	D3DMATRIX dirt_object;		// camera space -> the mesh's own space (its noise moves with the mesh, a wheel's turns with it)
 };
-static_assert(sizeof(DrawConstants) == 64 * 5 + 16 * 13 + 16 * 11 + 112 * 4 + 64 + 16 + 64 + 48 + 48 + 48 + 16 + 16 + 16 * 10, "DrawConstants must match the std140 layout");
+static_assert(sizeof(DrawConstants) == 64 * 5 + 16 * 13 + 16 * 11 + 112 * 4 + 64 + 16 + 64 + 48 + 48 + 48 + 16 + 16 + 16 * 10 + 16 * 4 + 64, "DrawConstants must match the std140 layout");
 
 // Inverse of a rigid (rotation + translation) D3D row-vector matrix.
 D3DMATRIX Rigid_Inverse(const D3DMATRIX &m)
@@ -1689,6 +1698,23 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 		}
 	}
 
+	// Vehicle dirt (rhi_vehicle_dirt.h): the map's ground colour from the ground pictures of the level's draws (the layers
+	// blended over the ground too: gravel, sand and grass strips are where the vehicles drive), each draw and picture once.
+	if (World_Redirect() && DrawLevel && DrawLighting == RhiDrawLighting::BAKED &&
+		Textures[0] != nullptr && Textures[0]->GetType() == D3DRTYPE_TEXTURE) {
+		Texture *ground = static_cast<Texture *>(Textures[0]);
+		if (ground->Terrain && SurfaceShape != 0 && DirtGroundShapes.size() < 200000 && DirtGroundShapes.insert(Hash(SurfaceShape, uint32_t(uintptr_t(ground) >> 4))).second) {
+			float mean[3];
+			if (ground->Get_Mean_Color(mean)) {
+				const size_t known = DirtGround.Count();
+				DirtGround.Add(ground->Name, mean, float(prim_count));
+				if (DirtGround.Count() != known && DirtGround.Count() <= 16) {
+					Log("Vehicle dirt: ground picture %s (mean %.2f %.2f %.2f)%c", ground->Name.c_str(), mean[0], mean[1], mean[2], 10);
+				}
+			}
+		}
+	}
+
 	RockDrawData rock_data;
 	const bool rock = !Debug_Draw() && Rock_Draw(type, rock_data);
 	// Terrain mapping (vk_terrain.cpp): ground that is not the rock shader's takes the same shader in its terrain mode.
@@ -2181,6 +2207,39 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 			c.inverse_view = Rigid_Inverse(view);		// camera -> world: the tiles are mapped in world space
 		}
 	}
+	// Vehicle dirt (rhi_vehicle_dirt.h): the opaque, lit draws of a vehicle whose ground contact the game reported, with a
+	// picture in stage 0; not its blended glass, not the first-person player's own body (SHADOW_ONLY is not drawn anyway).
+	if (DirtCheckFrame != FrameNumber) {
+		DirtCheckFrame = FrameNumber;
+		DirtOn = Enhancement_Wanted(RhiEnhancement::VEHICLE_DIRT);
+	}
+	if (DirtDraw && DirtOn && World_Redirect() && c.fall[0].x == 0.0f && particle_kind == 0 && !particle_raster_lit && !rock &&
+		RenderStates[D3DRS_ALPHABLENDENABLE] == 0 && c.stage_color[0].x > 1 && Textures[0] != nullptr && Textures[0]->GetType() == D3DRTYPE_TEXTURE &&
+		(StageStates[0][D3DTSS_TEXCOORDINDEX] >> 16) == 0) {
+		static const float dirt_strength = Vehicle_Dirt_Strength(getenv("OPENW3D_VEHICLE_DIRT_STRENGTH"));
+		if (dirt_strength > 0.0f) {
+			float ground[3], color[3];
+			DirtGround.Mean(ground);
+			Vehicle_Dirt_Color(ground, color);
+			static bool dirt_logged = false;
+			if (!dirt_logged) {
+				dirt_logged = true;
+				Log("Vehicle dirt: first vehicle draw (%s, height %.2f m, fade end %.2f m, contact %.2f %.2f %.2f, up %.2f %.2f %.2f, mesh at %.2f %.2f %.2f), "
+					"strength %.2f, colour %.2f %.2f %.2f from %u ground pictures%c",
+					static_cast<Texture *>(Textures[0])->Name.c_str(), DrawDirt.Height, Vehicle_Dirt_Fade_End(DrawDirt.Height), DrawDirt.Ground[0],
+					DrawDirt.Ground[1], DrawDirt.Ground[2], DrawDirt.Up[0], DrawDirt.Up[1], DrawDirt.Up[2], world.m[3][0], world.m[3][1], world.m[3][2],
+					dirt_strength, color[0], color[1], color[2], unsigned(DirtGround.Count()), 10);
+			}
+			c.dirt = { dirt_strength, VEHICLE_DIRT_FULL, Vehicle_Dirt_Fade_End(DrawDirt.Height), VEHICLE_DIRT_ROUGHNESS };
+			c.dirt_ground = { DrawDirt.Ground[0], DrawDirt.Ground[1], DrawDirt.Ground[2], 0.0f };
+			c.dirt_up = { DrawDirt.Up[0], DrawDirt.Up[1], DrawDirt.Up[2], 0.0f };
+			// OPENW3D_VEHICLE_DIRT_DEBUG=1: the dirt's share painted red (ffp.frag Vehicle_Dirt).
+			static const bool dirt_debug = getenv("OPENW3D_VEHICLE_DIRT_DEBUG") != nullptr && atoi(getenv("OPENW3D_VEHICLE_DIRT_DEBUG")) != 0;
+			c.dirt_color = { color[0], color[1], color[2], dirt_debug ? 1.0f : 0.0f };
+			c.inverse_view = Rigid_Inverse(view);
+			c.dirt_object = Rigid_Inverse(c.world_view);
+		}
+	}
 	if (!Debug_Draw()) {
 		const bool other_camera = HaveWorldCamera && memcmp(&view, &WorldView, sizeof(D3DMATRIX)) != 0;
 		c.ps_flags.w |= Shadow_Receiver_Flags(other_camera, particle_kind != 0 || sky_draw != 0 || fall != nullptr);
@@ -2392,7 +2451,7 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 	ParticleLitDraw = particle_lit;
 	RockDrawOn = rock || terrain;
 	DisplaceDraw = displaced;
-	LeanDraw = c.fall[0].x == 0.0f && c.particle_params.x <= 0.0f && c.particle_params.z <= 0.0f;		// none of ffp.frag's special paths (LEAN)
+	LeanDraw = c.fall[0].x == 0.0f && c.particle_params.x <= 0.0f && c.particle_params.z <= 0.0f && c.dirt.x <= 0.0f;		// none of ffp.frag's special paths (LEAN)
 	VkPipeline pipeline = Get_Pipeline(type);
 	LeanDraw = false;
 	VertexMotionDraw = false;
