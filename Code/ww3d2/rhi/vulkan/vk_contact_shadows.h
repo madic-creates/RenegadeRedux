@@ -151,6 +151,17 @@ constexpr float CONTACT_LIGHT_DIM = 0.1f;
 constexpr float CONTACT_LIGHT_BRIGHT = 0.5f;
 // The march stops this far short of the lamp (metres): its fixture and the wall it hangs on are no occluders.
 constexpr float CONTACT_LIGHT_CLEARANCE = 0.25f;
+// Share of the way to a lamp that is marched: only occluders nearer the receiver than the lamp cast. One nearer the lamp
+// throws a magnified shadow, not a contact one, and the screen-space march cannot tell a fixture from an occluder: the
+// glow lamp a level puts 0.2 m in front of its MCT panel drew a 1.5 m dark patch of the panel on the wall around it
+// (docs/RHI_DESIGN.md "Contact shadows: the receiver's half of the way"). Lamps from CONTACT_LENGTH / this on keep the
+// full contact length.
+constexpr float CONTACT_LIGHT_REACH = 0.5f;
+// A hit on a surface this close to the lamp (metres) is its fixture and does not count: none up to
+// CONTACT_LIGHT_FIXTURE_INNER, full from CONTACT_LIGHT_FIXTURE. A wide fixture (the MCT panel reaches ~1.5 m from its glow
+// lamp) still throws a ring along its rim through the receiver's half of the way alone.
+constexpr float CONTACT_LIGHT_FIXTURE_INNER = 1.0f;
+constexpr float CONTACT_LIGHT_FIXTURE = 1.5f;
 // Below this length (metres) a light's march is skipped.
 constexpr float CONTACT_LIGHT_MIN_LENGTH = 0.05f;
 // Spot cone rim: the share of (1 - spot_cos) over which the cone fades in.
@@ -189,12 +200,18 @@ inline float Contact_Light_Spot(float cos_angle, float spot_cos)
 	return Contact_Smoothstep(spot_cos, spot_cos + CONTACT_SPOT_SOFT * (1.0f - spot_cos), cos_angle);
 }
 
-// How far to march toward a light distance_m away: the contact length, stopping CONTACT_LIGHT_CLEARANCE short of the lamp;
-// 0 (no march) below CONTACT_LIGHT_MIN_LENGTH.
+// How far to march toward a light distance_m away: the contact length, at most CONTACT_LIGHT_REACH of the way and stopping
+// CONTACT_LIGHT_CLEARANCE short of the lamp; 0 (no march) below CONTACT_LIGHT_MIN_LENGTH.
 inline float Contact_Light_Length(float distance_m, float length)
 {
-	const float l = std::min(length, distance_m - CONTACT_LIGHT_CLEARANCE);
+	const float l = std::min(std::min(length, CONTACT_LIGHT_REACH * distance_m), distance_m - CONTACT_LIGHT_CLEARANCE);
 	return l >= CONTACT_LIGHT_MIN_LENGTH ? l : 0.0f;
+}
+
+// Weight of a local light's hit by the hit surface's distance to the lamp (contact_shadows.comp contact_march).
+inline float Contact_Light_Fixture(float surface_to_lamp_m)
+{
+	return Contact_Smoothstep(CONTACT_LIGHT_FIXTURE_INNER, CONTACT_LIGHT_FIXTURE, surface_to_lamp_m);
 }
 
 // How much daylight there is (0..1): the sun's height weight times its colour's brightness (the moon is dim).

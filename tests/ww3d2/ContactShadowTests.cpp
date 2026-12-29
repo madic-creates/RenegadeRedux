@@ -140,8 +140,25 @@ int main()
 	Check(rim > 0.0f && rim < 1.0f, "a soft rim at the cone's edge");
 	// March length: the contact length, but it stops short of the lamp (its fixture is no occluder).
 	Check(Near(Contact_Light_Length(5.0f, CONTACT_LENGTH), CONTACT_LENGTH), "far lamp: the full contact length");
-	Check(Near(Contact_Light_Length(0.75f, CONTACT_LENGTH), 0.75f - CONTACT_LIGHT_CLEARANCE), "near lamp: up to the clearance before it");
+	Check(Near(Contact_Light_Length(0.75f, CONTACT_LENGTH), CONTACT_LIGHT_REACH * 0.75f), "near lamp: only the receiver's share of the way");
 	Check(Contact_Light_Length(0.1f, CONTACT_LENGTH) == 0.0f, "at the lamp: no march");
+	// An occluder nearer the lamp than the receiver throws a magnified shadow, not a contact one: the MCT's own glow lamp
+	// 0.2 m in front of the panel (0.6 m off the wall, panel face 0.4 m) shades a wall pixel 1.5 m to the side only where
+	// its ray crosses the face, at 2/3 of the way. The march must end before that, and leave a far lamp the full length.
+	const float mct_way = std::sqrt(1.5f * 1.5f + 0.6f * 0.6f);
+	Check(Contact_Light_Length(mct_way, CONTACT_LENGTH) < (2.0f / 3.0f) * mct_way, "own-lamp fixture: the march stops before the panel face");
+	Check(Contact_Light_Length(mct_way, CONTACT_LENGTH) > 0.0f, "own-lamp fixture: the receiver's half is still marched");
+	Check(CONTACT_LIGHT_REACH > 0.0f && CONTACT_LIGHT_REACH <= 0.5f, "only occluders in the receiver's half of the way count");
+	Check(Near(Contact_Light_Length(CONTACT_LENGTH / CONTACT_LIGHT_REACH, CONTACT_LENGTH), CONTACT_LENGTH), "a lamp from CONTACT_LENGTH / CONTACT_LIGHT_REACH (2 m) on keeps the full length");
+	Check(Contact_Light_Length(1.0f, CONTACT_LENGTH) <= 1.0f - CONTACT_LIGHT_CLEARANCE, "the clearance still holds");
+	// A hit on a surface by the lamp is its fixture (the MCT panel around its glow lamp reaches ~1.5 m): no shadow from it.
+	Check(Contact_Light_Fixture(0.3f) == 0.0f, "the lamp's own housing: no hit");
+	Check(Contact_Light_Fixture(CONTACT_LIGHT_FIXTURE_INNER) == 0.0f, "inside the fixture radius: no hit");
+	Check(Contact_Light_Fixture(CONTACT_LIGHT_FIXTURE) == 1.0f && Contact_Light_Fixture(3.0f) == 1.0f, "away from the lamp: a full hit");
+	const float fixture_rim = Contact_Light_Fixture(0.5f * (CONTACT_LIGHT_FIXTURE_INNER + CONTACT_LIGHT_FIXTURE));
+	Check(fixture_rim > 0.0f && fixture_rim < 1.0f, "a soft rim, no edge in the shadow");
+	Check(CONTACT_LIGHT_FIXTURE >= 1.5f, "the MCT panel (1.5 m around its lamp) is all fixture");
+	Check(CONTACT_LIGHT_FIXTURE < CONTACT_LENGTH / CONTACT_LIGHT_REACH, "an occluder 2 m from the lamp (a soldier's legs under a ceiling lamp) still casts");
 	// By day, outdoors, the sun outshines the lamps: their contact shadows give way (none indoors, none at night).
 	Check(Contact_Light_Daylight(1.0f, 1.0f, 1.0f) == 1.0f - CONTACT_LIGHT_DAY_DAMP, "outdoors in full sun: damped");
 	Check(Contact_Light_Daylight(0.0f, 1.0f, 1.0f) == 1.0f, "indoors: full");

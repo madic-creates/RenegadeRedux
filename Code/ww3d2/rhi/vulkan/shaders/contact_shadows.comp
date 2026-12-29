@@ -6,7 +6,8 @@
 // (by more than the bias, up to the assumed thickness) is a hit; the strongest hit, weaker toward the ray's end, is the
 // occlusion. Weighted by the sun's height, the surface's facing (N.L of the depth normal) and the distance fades; times the
 // shadow map's lit fraction (no second shadow where the map already shades) and its roof layer (no sun indoors) when the
-// map is valid. Then one march toward each of up to four local lights near the camera (ContactLights, picked on the CPU),
+// map is valid. Then one march toward each of up to four local lights near the camera (ContactLights, picked on the CPU;
+// at most CONTACT_LIGHT_REACH of the way to the lamp, so a fixture by the lamp casts nothing),
 // weighted by the light's intensity, its fall-off at the pixel, its spot cone and the facing, not gated by the shadow map
 // or the roof; by day under open sky (roof layer) the lamps give way to the sun. The strongest weighted occlusion of the sun
 // and the lights wins. Out: r = that occlusion (0 open, 1 blocked), g = distance to the camera (the apply filter).
@@ -35,6 +36,9 @@ layout(set = 0, binding = 2, rgba16f) uniform writeonly image2D result;
 
 #define CONTACT_MAX_LIGHTS 4		// vk_contact_shadows.h CONTACT_MAX_LIGHTS
 const float LIGHT_CLEARANCE = 0.25;	// CONTACT_LIGHT_CLEARANCE (m)
+const float LIGHT_REACH = 0.5;		// CONTACT_LIGHT_REACH (share of the way to the lamp)
+const float LIGHT_FIXTURE_INNER = 1.0;	// CONTACT_LIGHT_FIXTURE_INNER (m)
+const float LIGHT_FIXTURE = 1.5;		// CONTACT_LIGHT_FIXTURE (m)
 const float LIGHT_MIN_LENGTH = 0.05;	// CONTACT_LIGHT_MIN_LENGTH (m)
 const float SPOT_SOFT = 0.25;		// CONTACT_SPOT_SOFT
 
@@ -91,7 +95,8 @@ float smooth01(float low, float high, float x)
 }
 
 // March from origin along the unit direction dir for len metres through the depth: the strongest hit, weaker toward the end.
-float contact_march(ivec2 p, vec3 origin, vec3 dir, float len, float thickness, float jitter)
+// lamp: xyz = a local light's position, w = 1 (0: the sun); a hit on a surface by the lamp (its fixture) counts less.
+float contact_march(ivec2 p, vec3 origin, vec3 dir, float len, float thickness, float jitter, vec4 lamp)
 {
 	float occlusion = 0.0;
 	for (int i = 0; i < STEPS; ++i) {
@@ -119,6 +124,9 @@ float contact_march(ivec2 p, vec3 origin, vec3 dir, float len, float thickness, 
 		float in_front = abs(Q.z) - abs(S.z);
 		if (in_front > BIAS + BIAS_PER_M * abs(S.z)) {
 			float hit = 1.0 - smooth01(thickness, thickness * 1.5, in_front);		// (Contact_Hit)
+			if (lamp.w > 0.0) {
+				hit *= smooth01(LIGHT_FIXTURE_INNER, LIGHT_FIXTURE, distance(S, lamp.xyz));		// (Contact_Light_Fixture)
+			}
 			occlusion = max(occlusion, hit * (1.0 - 0.6 * t * t));					// (Contact_Hit_Weight)
 			if (occlusion >= 0.999) {
 				break;
@@ -183,7 +191,7 @@ void main()
 	float jitter = pc.size.w > 0.0 ? ign(vec2(p) + pc.size.w * vec2(5.588238, 7.348932)) : bayer4(p);
 	float occlusion = 0.0;
 	if (weight > 0.0) {
-		occlusion = weight * contact_march(p, origin, L, LENGTH, thickness, jitter);
+		occlusion = weight * contact_march(p, origin, L, LENGTH, thickness, jitter, vec4(0.0));
 	}
 
 	// Local lights (Contact_Light_*): one march each, unless its weight cannot beat what is already there.
@@ -203,11 +211,11 @@ void main()
 			w *= smooth01(spot_cos, spot_cos + SPOT_SOFT * (1.0 - spot_cos), dot(-Ll, light_spot[i].xyz));		// (Contact_Light_Spot)
 		}
 		w *= smooth01(0.0, 0.2, dot(n, Ll));		// (Contact_Facing)
-		float len = min(LENGTH, dl - LIGHT_CLEARANCE);		// (Contact_Light_Length)
+		float len = min(min(LENGTH, LIGHT_REACH * dl), dl - LIGHT_CLEARANCE);		// (Contact_Light_Length)
 		if (w <= occlusion || len < LIGHT_MIN_LENGTH) {
 			continue;
 		}
-		occlusion = max(occlusion, w * contact_march(p, origin, Ll, len, thickness, jitter));
+		occlusion = max(occlusion, w * contact_march(p, origin, Ll, len, thickness, jitter, vec4(light_position[i].xyz, 1.0)));
 	}
 	imageStore(result, p, vec4(occlusion, dist, 0.0, 0.0));
 }
