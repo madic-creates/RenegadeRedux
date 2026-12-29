@@ -397,8 +397,8 @@ inline float Relit_Unpack_Night_Averted(uint32_t packed)
 //                         rt_sun_color is the units' light, this scales only the relight's copy, like the tint.
 // Measured on Field (captures ~/renegade-captures/td-adb613/, frame means against Relit world off): the bound at 0.5 brings
 // the canyon to 0.89..1.23 but leaves a rock close-up at 0.72, at 1.0 the rock at 1.03 but the canyon at 1.11..1.70; 0.7
-// with the moon at 0.5 gives the canyon 1.08..1.46 (was 2.13..2.56), the Obelisk 1.25 (1.64), open ground 0.83..1.08,
-// interiors unchanged, the night soldier's unit contrast 1.01 of off (was 0.89), the tank's 2.4x.
+// with the moon at 0.5 gives the canyon 1.08..1.46 (was 2.13..2.57), the Obelisk 1.26 (1.71), open ground 0.85..1.08,
+// interiors unchanged, the night units' contrast against off: soldier 1.27 (was 1.16), tank 2.19 (0.77).
 // OPENW3D_RELIT_NIGHT_SKY_BAKE (0 = no bound) and OPENW3D_RELIT_NIGHT_MOON override them (clamped), read when the relight
 // pipelines are made (specialization constants).
 constexpr float RELIT_NIGHT_SKY_BAKE = 0.7f;

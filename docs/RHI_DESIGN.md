@@ -3064,16 +3064,18 @@ Follow-up of "Screen-space contact shadows". Without RT every wall-mounted MCT p
 
 | Views (on / off frame mean) | Before | After |
 | --- | --- | --- |
-| waterfall `fall_*` | 2.13..2.56 | 1.08..1.46 |
-| `field_obelisk` | 1.64 | 1.25 |
-| `field_*` others | 0.98..1.20 | 0.83..1.08 |
-| `geo_fld_*` | 0.81..1.32 | 0.84..1.20 (`rock_close` 0.85) |
-| `sd_fld_*` outdoors | 1.03..1.34 | 0.84..1.13 |
-| interiors (`int_*`, `sd_fld_int_*`) | 0.84..2.20 | unchanged (interior `int_barracks_door_out` looks out: 0.87 -> 0.79) |
-| `rd_night_soldier_shade` unit contrast (of off) | 0.89 | 1.01 |
-| `rd_night_tank_shade` unit contrast (of off) | 0.93 | 2.43 |
+| waterfall `fall_*` | 2.13..2.57 | 1.08..1.46 |
+| `field_obelisk` | 1.71 | 1.26 |
+| `field_*` others | 1.01..1.23 | 0.85..1.08 |
+| `geo_fld_*` | 0.86..1.53 | 0.82..1.21 (`rock_close` 1.53 -> 0.87) |
+| `sd_fld_*` outdoors | 1.03..1.34 | 0.88..1.14 |
+| interiors (`int_*`, `sd_fld_int_*`) | 0.84..2.20 | unchanged (`int_barracks_door_out` looks out: 0.88 -> 0.80) |
+| `rd_night_soldier_shade` unit contrast (of off) | 1.16 | 1.27 |
+| `rd_night_tank_shade` unit contrast (of off) | 0.77 | 2.19 |
 
-- **Left:** `sd_fld_int_ref_wall` 2.20 and the other refinery rooms (1.43..1.60) are interiors lit by the glowing-surface lights (`RELIT_EMISSIVE_GAIN` 4), not by the moon or sky; separate issue. Only Field was measured; other night maps get the same constants (no other night map is in the visual set). The rock face in `geo_fld_rock_close` stays darker than today (0.85): its bake is dark and it sees little sky.
+Before = main with td-1e1122 (sun-averted contrast off at night); the same pair on the parent without it gave nearly the same frame means and soldier 0.89 -> 1.01, tank 0.93 -> 2.43 (`*_pre_td-1e1122/` in the captures folder).
+
+- **Left:** `sd_fld_int_ref_wall` 2.20 and the other refinery rooms (1.43..1.60) are interiors lit by the glowing-surface lights (`RELIT_EMISSIVE_GAIN` 4), not by the moon or sky; separate issue. Only Field was measured; other night maps get the same constants (no other night map is in the visual set). The rock face in `geo_fld_rock_close` ends darker than today (0.87): its bake is dark and it sees little sky.
 
 ## Relit world: RT verification of the whole set (2026-12-29)
 
