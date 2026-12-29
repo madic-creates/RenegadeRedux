@@ -1003,6 +1003,7 @@ private:
 	// (OPENW3D_RELIT_WORLD_GAIN) and blend (OPENW3D_RELIT_WORLD_BLEND), re-evaluated when the level changes
 	// (Update_Relit_World_Level). With the option off they are today's constants.
 	bool RelitWorldOn = false;
+	bool RelitRoomsLit = false;		// Relit world on and RT relighting running (Relit_Rooms_Lit): glowing-light gain and rays
 	RelitRelightConstants RelitRelight = Relit_Relight_Constants(false, 1.0f, 0.0f);
 	std::string RelitWorldLevel;	// the level RelitRelight was evaluated for; cleared to re-evaluate (and log)
 	bool RelitWorldLevelSet = false;

@@ -57,6 +57,14 @@ inline bool Rt_Glowing_Lights_Wanted(bool emissive_option, bool relit_world, boo
 	return emissive_option || (relit_world && relight);
 }
 
+// Whether Relit world actually lights the rooms: the option on and RT relighting running (relight_strength, the device's
+// RtRelightStrength with OPENW3D_RT_RELIGHT). Without relighting the world keeps the bake, so the glowing lights (on with
+// their own option) keep today's gain and ray mode. Keys Rt_Emissive_Gain and Select_Light_Ray_Mode (vk_light_rays.h).
+inline bool Relit_Rooms_Lit(bool relit_world, float relight_strength)
+{
+	return relit_world && relight_strength > 0.0f;
+}
+
 inline float Rt_Emissive_Gain(bool relit_world, float relit_gain)
 {
 	if (!relit_world || !std::isfinite(relit_gain)) {

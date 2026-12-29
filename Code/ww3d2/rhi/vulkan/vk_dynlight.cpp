@@ -73,10 +73,10 @@ void Device::Rt_Dynamic_Light_Pass(VkCommandBuffer cmd)
 	Init_Layout(cmd, RtOutput);
 	constants.params[0] = DynamicLightStrength;
 	// Shadow rays per glowing surface (vk_light_rays.h): one when a temporal upscaler averages the frames, adaptive
-	// otherwise and in Relit world; OPENW3D_RT_LIGHT_RAYS=1|2|4 forces a mode for comparison.
+	// otherwise and while Relit world lights the rooms (RelitRoomsLit); OPENW3D_RT_LIGHT_RAYS=1|2|4 forces a mode for comparison.
 	static const char *const forced_rays = getenv("OPENW3D_RT_LIGHT_RAYS");
 	const bool temporal = Temporal_Active();
-	constants.params[1] = float(int(Select_Light_Ray_Mode(forced_rays, temporal, RelitWorldOn)));
+	constants.params[1] = float(int(Select_Light_Ray_Mode(forced_rays, temporal, RelitRoomsLit)));
 	constants.eye[3] = temporal ? float(RtFrameCounter & 1023) : 0.0f;
 	// OPENW3D_RT_DYNLIGHT_SHADOWS=0: no shadow rays for the dynamic lights (is a light lost to an occluder?).
 	static const char *const shadows = getenv("OPENW3D_RT_DYNLIGHT_SHADOWS");

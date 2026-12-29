@@ -204,6 +204,7 @@ bool Device::Rebuild_Relight_Pipelines(RhiApplyResult &result)
 	Rhi_Set_Ray_Traced_GI(false);
 	Rhi_Set_Ray_Traced_Relight(false);
 	RtGiStrength = RtRelightStrength = RtRelightBump = 0.0f;
+	RelitRoomsLit = false;
 	Log("options: ray traced indirect light and relighting could not be made; switched off%c", 10);
 	Fail_Enhancements(result, BumpStrength > 0.0f ? Enhancement_Bit(RhiEnhancement::BUMP_MAPS) : 0);
 	return false;

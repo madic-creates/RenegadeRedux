@@ -63,6 +63,16 @@ int main()
 	Expect("option off, Relit world on with relighting", Rt_Glowing_Lights_Wanted(false, true, true), true);
 	Expect("option off, Relit world on without relighting", Rt_Glowing_Lights_Wanted(false, true, false), false);
 
+	// Relit world lights the rooms only while RT relighting runs (Relit_Rooms_Lit); without it the world keeps the bake, and
+	// glowing lights turned on with their own option keep today's gain instead of RELIT_EMISSIVE_GAIN over the bake.
+	using vkrhi::Relit_Rooms_Lit;
+	Expect("rooms lit: Relit world and relighting", Relit_Rooms_Lit(true, 0.8f), true);
+	Expect("rooms lit: Relit world without relighting", Relit_Rooms_Lit(true, 0.0f), false);
+	Expect("rooms lit: relighting without Relit world", Relit_Rooms_Lit(false, 0.8f), false);
+	Expect("rooms lit: NaN relight strength", Relit_Rooms_Lit(true, std::nanf("")), false);
+	Expect("option on, Relit world on, relighting off: gain 1", near(Rt_Emissive_Gain(Relit_Rooms_Lit(true, 0.0f), 4.0f), 1.0f), true);
+	Expect("option on, Relit world on, relighting on: Relit gain", near(Rt_Emissive_Gain(Relit_Rooms_Lit(true, 0.8f), 4.0f), 4.0f), true);
+
 	if (Failures != 0) {
 		std::cerr << Failures << " failure(s)\n";
 		return 1;

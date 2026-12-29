@@ -234,6 +234,16 @@ int main()
 		RhiOptionState h = g;
 		h.rt_sun_contrast = true;
 		CHECK(Live_Rebuild_Set(g, h, true) == (REBUILD_FLAGS | REBUILD_RELIGHT_PIPELINES));
+
+		// With Relit world on, RT relighting decides whether the glowing-surface lights run (Rt_Glowing_Lights_Wanted):
+		// flipping it rebuilds them too. Without Relit world it does not (d above).
+		RhiOptionState r = Flipped(RhiEnhancement::RELIT_WORLD);
+		CHECK(r.enhancement[int(RhiEnhancement::RELIT_WORLD)]);
+		RhiOptionState r_off = r;
+		r_off.rt_relight = false;
+		CHECK(Live_Rebuild_Set(r, r_off, true) == (REBUILD_FLAGS | REBUILD_HISTORY | REBUILD_DYNLIGHT));
+		CHECK(Live_Rebuild_Set(r_off, r, true) == (REBUILD_FLAGS | REBUILD_HISTORY | REBUILD_DYNLIGHT));
+		CHECK(Live_Rebuild_Set(r, r_off, false) == 0);
 	}
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::VOLUMETRIC_SMOKE), false) == 0);
 	// A row without ray queries still rebuilds on a device without them.

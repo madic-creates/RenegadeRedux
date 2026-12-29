@@ -186,6 +186,11 @@ inline uint32_t Live_Rebuild_Set(const RhiOptionState &old_state, const RhiOptio
 		if (old_state.rt_shadows != new_state.rt_shadows) {
 			set |= REBUILD_SHADOW_MAPS | REBUILD_HDR;
 		}
+		// With Relit world on, RT relighting decides whether the glowing-surface lights run (vk_ceiling_fixture.h
+		// Rt_Glowing_Lights_Wanted): its dynamic-light group is made again.
+		if (old_state.rt_relight != new_state.rt_relight && new_state.enhancement[int(RhiEnhancement::RELIT_WORLD)]) {
+			set |= REBUILD_DYNLIGHT;
+		}
 	}
 
 	// Sun-averted contrast is baked into the relight pipelines (vk_raytrace.cpp Create_Relight_Pipelines); they exist

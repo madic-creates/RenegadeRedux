@@ -677,7 +677,7 @@ uint64_t Device::Create_Dynamic_Lights(void)
 	}
 	// Relit world turns the glowing surfaces on too: they light its rooms (Rt_Glowing_Lights_Wanted).
 	EmissiveLightsOn = RtLayout != VK_NULL_HANDLE && Rt_Glowing_Lights_Wanted(Enhancement_Wanted(RhiEnhancement::EMISSIVE_LIGHTS),
-		Enhancement_Wanted(RhiEnhancement::RELIT_WORLD), Rhi_Get_Ray_Traced_Relight());
+		Enhancement_Wanted(RhiEnhancement::RELIT_WORLD), RtRelightStrength > 0.0f);	// Read_Rt_Option_Flags ran first
 	EmissiveStrength = Rt_Env_Float("OPENW3D_EMISSIVE_STRENGTH", EmissiveStrength, 0.0f, 8.0f);
 	CeilingFixtureGain = Rt_Env_Float("OPENW3D_EMISSIVE_CEILING", RT_CEILING_FIXTURE_GAIN, 0.0f, 50.0f);
 	CeilingFixtureDrop = Rt_Env_Float("OPENW3D_EMISSIVE_CEILING_DROP", RT_CEILING_FIXTURE_DROP, 0.0f, 2.0f);
@@ -732,6 +732,7 @@ void Device::Read_Rt_Option_Flags(void)
 		Log("Relit world: on, but RT relighting is off; the world keeps the bake%c", 10);
 	}
 	RelitWorldOn = relit_world;
+	RelitRoomsLit = Relit_Rooms_Lit(relit_world, RtRelightStrength);
 	RelitWorldLevelSet = false;		// the level's blend and gain again, with the new state
 	Update_Relit_World_Level();
 }
@@ -2841,8 +2842,8 @@ void Device::Rt_Write_Materials(std::vector<RtInstanceRecord> &records, std::vec
 		}
 		std::sort(order.begin(), order.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
 		const size_t first_emissive = extra.size();
-		// Relit world: the glowing surfaces stand in for the bake's light in rooms (Rt_Emissive_Gain; 1 off).
-		const float emissive_gain = Rt_Emissive_Gain(RelitWorldOn, RelitEmissiveGain);
+		// Relit world: the glowing surfaces stand in for the bake's light in rooms (Rt_Emissive_Gain; 1 off or without relighting).
+		const float emissive_gain = Rt_Emissive_Gain(RelitRoomsLit, RelitEmissiveGain);
 		for (const auto &entry : order) {
 			if (extra.size() - first_emissive >= RT_MAX_EMISSIVE_LIGHTS) {
 				break;

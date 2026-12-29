@@ -1,5 +1,6 @@
 // Shadow ray mode for glowing surfaces in rt_dynlight.comp (vk_light_rays.h): default and OPENW3D_RT_LIGHT_RAYS.
 
+#include "vk_ceiling_fixture.h"
 #include "vk_light_rays.h"
 
 #include <iostream>
@@ -56,6 +57,16 @@ int main()
 	}
 	if (vkrhi::Select_Light_Ray_Mode("1", true, true) != LightRayMode::One || vkrhi::Select_Light_Ray_Mode("4", true, true) != LightRayMode::Four) {
 		std::cerr << "Relit world: a forced mode should win\n";
+		++Failures;
+	}
+
+	// Relit world without RT relighting keeps the bake (Relit_Rooms_Lit false): the default modes, One with a temporal upscaler.
+	if (vkrhi::Select_Light_Ray_Mode(nullptr, true, vkrhi::Relit_Rooms_Lit(true, 0.0f)) != LightRayMode::One) {
+		std::cerr << "Relit world without relighting, temporal upscaler: expected one\n";
+		++Failures;
+	}
+	if (vkrhi::Select_Light_Ray_Mode(nullptr, true, vkrhi::Relit_Rooms_Lit(true, 0.8f)) != LightRayMode::Adaptive) {
+		std::cerr << "Relit world with relighting, temporal upscaler: expected adaptive\n";
 		++Failures;
 	}
 
