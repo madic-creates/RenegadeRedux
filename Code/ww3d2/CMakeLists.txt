@@ -344,6 +344,10 @@ add_custom_command(
     VERBATIM)
 list(APPEND WW3D2_SHADER_HEADERS "${header}")
 list(APPEND WW3D2_VULKAN_SRC ${WW3D2_SHADER_HEADERS} rhi/vulkan/shaders/ffp_common.glsl rhi/vulkan/shaders/shadow_map.glsl rhi/vulkan/shaders/light_probes.glsl rhi/vulkan/shaders/ssao_common.glsl rhi/vulkan/shaders/contact_common.glsl rhi/vulkan/shaders/volumetric_composite.glsl rhi/vulkan/shaders/rt_common.glsl rhi/vulkan/shaders/rt_relight_finish.glsl rhi/vulkan/shaders/post_common.glsl rhi/vulkan/shaders/rock_relief.glsl rhi/vulkan/shaders/parallax.glsl rhi/vulkan/vk_parallax.h)
+# All SPIR-V headers as a target of their own, so the test gate (w3d_tests) compiles every shader
+# and a GLSL error fails it without building the game.
+add_custom_target(ww3d2_shaders DEPENDS ${WW3D2_SHADER_HEADERS})
+add_dependencies(ww3d2 ww3d2_shaders)
 target_include_directories(ww3d2 PRIVATE "${WW3D2_SHADER_OUT}")
 target_sources(ww3d2 PRIVATE ${WW3D2_VULKAN_SRC})
 target_link_libraries(ww3d2 PRIVATE volk::volk_headers GPUOpen::VulkanMemoryAllocator)

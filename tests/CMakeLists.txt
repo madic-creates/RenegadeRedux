@@ -3,6 +3,11 @@ include(cmake/TestHelpers.cmake)
 # Build the registered test executables without building the game or tool apps.
 add_custom_target(w3d_tests)
 
+# Compile the Vulkan shaders too: a GLSL error otherwise only shows up when the game is built.
+if(TARGET ww3d2_shaders)
+    add_dependencies(w3d_tests ww3d2_shaders)
+endif()
+
 set(code_dir "${PROJECT_SOURCE_DIR}/Code")
 
 # WWAudio links ww3d2, whose sources still use Win32 APIs (process.h, mmsystem.h,
