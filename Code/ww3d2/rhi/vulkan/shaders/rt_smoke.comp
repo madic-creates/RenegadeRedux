@@ -11,7 +11,8 @@
 //
 //   prepass (params.x < 0): one thread per particle. The light reaching its centre, relative to an
 //     unshadowed sunlit spot (the look the effects were authored for, as the lit particles):
-//       sun   3 shadow rays against the scene (soft) x the transmittance of the other particles
+//       sun   3 shadow rays against the scene (soft, from the upper part of the sphere: not out of the ground it sits
+//             on) x the transmittance of the other particles
 //             towards the sun (self-shadowing of the plume),
 //       rest  sky (global ambient) dimmed by the particles above it + the level's lights (light grid)
 //             + dynamic lights (muzzle flashes, explosions), dimmed by the plume between (OPENW3D_SMOKE_FLASH_SHADOW).
@@ -40,6 +41,7 @@ const int MAX_HITS = 16;
 const int CHUNK = 64;
 const int MAX_PARTICLES = 1024;	// vk_smoke.cpp SMOKE_MAX_PARTICLES
 const float SHADOW_STEP = 1.5;		// metres towards the sun for the self-shadow sample
+const float SUN_LIFT = 0.25;		// prepass sun rays start this share of the radius above the particle (prepass)
 
 layout(set = 0, binding = 0) uniform sampler2D scene_depth;
 layout(set = 0, binding = 1) uniform accelerationStructureEXT scene;
@@ -265,7 +267,12 @@ void prepass(SmokeRef smoke, int count)
 		float visible = 0.0;
 		const vec2 offsets[3] = vec2[3](vec2(0.0, 0.0), vec2(0.45, 0.25), vec2(-0.4, -0.3));
 		for (int k = 0; k < 3; ++k) {
-			vec3 o = c + (t * offsets[k].x + b * offsets[k].y) * radius;
+			// From the upper part of the sphere: blast dust and low smoke sit on the ground, often with the centre in it, and
+			// an offset across the sun's direction (which points down when the sun is high) started under the terrain, so the
+			// ground beneath took a third to all of the sun (the blast cloud by day got almost none).
+			vec3 offset = (t * offsets[k].x + b * offsets[k].y) * radius;
+			offset.z = abs(offset.z) + SUN_LIFT * radius;
+			vec3 o = c + offset;
 			visible += blocked(o, pc.sun.xyz, 10000.0) ? 0.0 : 1.0;
 		}
 		visible /= 3.0;
