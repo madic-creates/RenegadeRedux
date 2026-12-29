@@ -138,6 +138,20 @@ class RelitMetricsTests(unittest.TestCase):
         for view in ("int_ref_mct", "int_hon_mct", "islands_nod_ref", "rd_day_soldier_shade"):
             self.assertIn(view, regions)
 
+    def test_night_tank_surround_is_the_wall_at_the_hull(self):
+        # The surround must be the wall the hull stands against (td-6760c0): a patch on the buttress far left of the
+        # hull followed the moon and sky there, not the tank's backdrop, and swung 0.77x..2.19x of off.
+        regs = relit_metrics.load_regions(HERE / "relit_regions.json")["rd_night_tank_shade"]
+        tx, ty, tw, th = next(r["rect"] for r in regs if r["kind"] == "unit")
+        walls = [r["rect"] for r in regs if r["kind"] == "unit_surround"]
+        self.assertGreaterEqual(len(walls), 2)  # both sides of the hull
+        for x, y, w, h in walls:
+            gap_x = max(tx - (x + w), x - (tx + tw), 0)
+            gap_y = max(ty - (y + h), y - (ty + th), 0)
+            self.assertLessEqual(max(gap_x, gap_y), 120, (x, y, w, h))
+        self.assertTrue(any(x + w <= tx for x, y, w, h in walls))
+        self.assertTrue(any(x >= tx + tw for x, y, w, h in walls))
+
 
 if __name__ == "__main__":
     unittest.main()

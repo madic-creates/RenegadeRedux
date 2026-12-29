@@ -226,7 +226,7 @@
    ]
   },
   "rd_night_tank_shade": {
-   "note": "tank hull vs the dark wall left of it",
+   "note": "tank hull vs the wall it stands against: left of the hull, behind the turret, right of the hull (td-6760c0; the old patch 260x120+1100+560 lay on the buttress far left and followed the moon and sky there)",
    "regions": [
     {
      "name": "tank",
@@ -234,9 +234,19 @@
      "rect": "300x50+1540+735"
     },
     {
-     "name": "wall",
+     "name": "wall_left",
      "kind": "unit_surround",
-     "rect": "260x120+1100+560"
+     "rect": "50x60+1470+640"
+    },
+    {
+     "name": "wall_turret",
+     "kind": "unit_surround",
+     "rect": "80x36+1775+642"
+    },
+    {
+     "name": "wall_right",
+     "kind": "unit_surround",
+     "rect": "40x60+1900+660"
     }
    ]
   },
