@@ -14,7 +14,8 @@
 //               clarity range, the bottom shows through (texture x baked light), absorbed with depth
 //               (blue-green tint), so shallows and shores are lighter and see-through; deep water keeps
 //               the game's own water colour;
-//   foam        where the bottom is close below the surface (shorelines), animated white foam;
+//   foam        where the bottom is close below the surface (shorelines), animated white foam reaching out and back with
+//               a slow swash (ffp.frag Shore_Swash), from the very waterline on;
 //   sun glint   a sharp specular highlight of the sun on the waves where the sun is not shadowed.
 
 layout(local_size_x = 8, local_size_y = 8) in;
@@ -92,6 +93,25 @@ float value_noise(vec2 p)
 	vec2 i = floor(p), f = fract(p);
 	vec2 u = f * f * (3.0 - 2.0 * f);
 	return mix(mix(hash12(i), hash12(i + vec2(1.0, 0.0)), u.x), mix(hash12(i + vec2(0.0, 1.0)), hash12(i + vec2(1.0, 1.0)), u.x), u.y);
+}
+
+// ffp.frag's Value_Noise (with its hash), so the foam's swash here and in ffp.frag (Shore_Swash) move together.
+float shore_noise(vec2 p)
+{
+	vec2 c = floor(p), f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	vec4 h;
+	for (int k = 0; k < 4; ++k) {
+		vec2 q = fract((c + vec2(k & 1, k >> 1)) * vec2(0.1031, 0.1030));
+		q += dot(q, q.yx + 33.33);
+		h[k] = fract((q.x + q.y) * q.x);
+	}
+	return mix(mix(h.x, h.y, f.x), mix(h.z, h.w, f.x), f.y);
+}
+
+float shore_swash(vec2 xy, float time)
+{
+	return 0.5 + 0.5 * cos(6.2831853 * time / 8.0 + shore_noise(xy * 0.08) * 6.2831853 + shore_noise(xy * 0.31 + 17.0) * 1.5);
 }
 
 // Slope (dh/dx, dh/dy) of the wave field at 'x'.
@@ -253,11 +273,30 @@ void main()
 		}
 	}
 
+	// The very edge: the refracted ray starts 3 cm below the surface, which along the waterline is already inside the ground
+	// (or within its 1 cm tmin above it); it then found no bottom and the edge took the deep colour, a dark seam along every
+	// shore. A short ray up from 6 cm below the surface finds that ground: the bottom is at the surface. The closest hit, not
+	// the first: further out the position from the depth buffer is millimetres off and the ray can reach the water surface
+	// itself, which does not count (striped foam over the whole sea from a high view otherwise); ground lies below it. Only
+	// where the refracted ray found nothing (deep water with a bottom in reach pays no ray).
+	if (bottom_depth >= 1e6 && clarity > 0.0) {
+		rayQueryEXT up;
+		rayQueryInitializeEXT(up, scene, gl_RayFlagsNoneEXT, RT_CASTS, world - geometric * 0.06, 0.0, geometric, 0.06);
+		RT_PROCEED(up)
+		if (rayQueryGetIntersectionTypeEXT(up, true) != gl_RayQueryCommittedIntersectionNoneEXT) {
+			int hit_material = rt_material_index(rayQueryGetIntersectionInstanceCustomIndexEXT(up, true));
+			if (hit_material < 0 || rt_materials[hit_material].reflect != RT_REFLECT_WATER) {
+				bottom_depth = 0.0;
+			}
+		}
+	}
+
 	vec3 water_color = mix(refraction, reflection, fresnel);
 
-	// Shore foam.
-	if (bottom_depth < 0.6) {
-		float edge = 1.0 - bottom_depth / 0.6;
+	// Shore foam, its reach following the swash (ffp.frag Shore_Swash).
+	float reach = 0.6 * mix(0.55, 1.15, shore_swash(world.xy, time));
+	if (bottom_depth < reach) {
+		float edge = 1.0 - bottom_depth / reach;
 		float n = value_noise(world.xy * 2.2 + vec2(time * 0.35, -time * 0.21)) * 0.6 + value_noise(world.xy * 6.1 - vec2(time * 0.5, time * 0.4)) * 0.4;
 		float foam = smoothstep(0.55, 0.75, n + edge * 0.6) * edge;
 		vec3 foam_light = pc.sun.w > 0.5 ? vec3(0.65) + rt_sun_color.rgb * 0.35 : vec3(0.7);

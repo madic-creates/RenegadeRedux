@@ -549,6 +549,14 @@ vec2 Water_Slope(vec2 x, float time, float distance)
 	return slope * fall[2].w / (1.0 + distance / 60.0);		// (far swells would band the reflected sky)
 }
 
+// The swash of the shore foam: its reach advances and recedes with a slow period, the phase drifting along the shore
+// (rt_water.comp shore_swash, keep in step).
+float Shore_Swash(vec2 xy, float time)
+{
+	float phase = Value_Noise(xy * 0.08) * 6.2831853 + Value_Noise(xy * 0.31 + 17.0) * 1.5;
+	return 0.5 + 0.5 * cos(6.2831853 * time / 8.0 + phase);		// period 8 s
+}
+
 vec4 Water_Raster(vec4 base, float sun_shadow)
 {
 	float time = fall[0].y;
@@ -596,9 +604,10 @@ vec4 Water_Raster(vec4 base, float sun_shadow)
 	}
 	vec3 water = mix(body, reflection, fresnel * 0.8);		// (the sky's colour stands in for a mirror: not all of it)
 
-	// Shore foam (Shore_Foam), broken up by drifting noise.
-	if (have_depth && depth < 1.5) {
-		float t = clamp(depth / 1.5, 0.0, 1.0);
+	// Shore foam (Shore_Foam), broken up by drifting noise; its reach follows the swash (Shore_Swash).
+	float reach = 1.5 * mix(0.55, 1.15, Shore_Swash(world.xy, time));
+	if (have_depth && depth < reach) {
+		float t = clamp(depth / reach, 0.0, 1.0);
 		float edge = 1.0 - t * t * (3.0 - 2.0 * t);
 		float n = Value_Noise(world.xy * 2.2 + vec2(time * 0.35, -time * 0.21)) * 0.6 + Value_Noise(world.xy * 6.1 - vec2(time * 0.5, time * 0.4)) * 0.4;
 		float foam = smoothstep(0.55, 0.75, n + edge * 0.6) * edge;
