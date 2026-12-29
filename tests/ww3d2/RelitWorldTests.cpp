@@ -286,7 +286,7 @@ int main()
 		RelitRgb tint = Relit_Night_Tint(true, true, nullptr);
 		Check(Near(Relit_Luma(tint), 1.0f), "night tint keeps luminance");
 		Check(tint.b > tint.g && tint.g > tint.r, "night tint is blue (moonlight)");
-		Check(tint.b / tint.r > 1.4f, "night tint clearly blue: blue over red above 1.4");
+		Check(tint.b / tint.r > 1.3f, "night tint clearly blue: blue over red above 1.3");
 		tint = Relit_Night_Tint(true, false, nullptr);
 		Check(tint.r == 1.0f && tint.g == 1.0f && tint.b == 1.0f, "day: no tint");
 		tint = Relit_Night_Tint(false, true, nullptr);

@@ -267,10 +267,13 @@ inline RelitRgb Relit_World_Light(RelitRgb scene, RelitRgb bake, RelitRgb light,
 // the new light are nearly neutral, so a night level came out warm and day-lit. In Relit world at night (Weather.night) the
 // relight multiplies its moon and sky terms (direct and as seen by bounce rays) by this colour; the level lights keep theirs
 // (warm lamps against blue moonlight) and dynamic objects keep the engine's moon colour (as with the bake, where the world was
-// blue and the units neutral). Measured on C&C_Field at night (td-12f591 captures, ground regions): bake over new light per
-// channel R 0.21, G 0.234, B 0.353 (linear), i.e. blue 1.68x red. Normalised to luminance 1 (Relit_Luma), so the tint moves
-// the colour and leaves the brightness to the level gain. OPENW3D_RELIT_NIGHT_TINT=r,g,b overrides it (normalised the same way).
-constexpr RelitRgb RELIT_NIGHT_TINT = { 0.21f, 0.234f, 0.353f };
+// blue and the units neutral). Measured on C&C_Field at night: bake over new light per channel (ground regions, through the
+// tone map) R 0.21, G 0.234, B 0.353, blue 1.68x red; that tint overshot the bake's blue by about 20 % (ground blue/red 1.4
+// against 1.15 with Relit world off), the bounce carrying the bake's blue as well. 1 : 1.07 : 1.4 lands within about 5 % of
+// the bake's blue/red on the Field and readability_night views (docs/RHI_DESIGN.md table). Normalised to luminance 1
+// (Relit_Luma), so the tint moves the colour and leaves the brightness to the level gain. OPENW3D_RELIT_NIGHT_TINT=r,g,b
+// overrides it (normalised the same way).
+constexpr RelitRgb RELIT_NIGHT_TINT = { 1.0f, 1.07f, 1.4f };
 
 namespace relit_detail {
 

@@ -62,7 +62,7 @@ layout(push_constant) uniform Constants
 	vec4 eye;			// camera position (world), w = noise seed
 	vec4 render;		// width, height, jitter x, jitter y (render pixels)
 	vec4 sun;			// towards the sun (world, unit), w = 1 if valid
-	vec4 params;		// x = strength, y = debug view, z = global ambient (D3DCOLOR bits)
+	vec4 params;		// x = strength, y = debug view, z = global ambient (D3DCOLOR bits), w = night tint (bits, 0 = none)
 } pc;
 
 vec3 world_at(vec2 p, float depth)
@@ -341,6 +341,18 @@ void main()
 		return;
 	}
 
+	// Relit world at night: the moon and the sky take the bake's moonlight blue (vk_relit_world.h Relit_Night_Tint,
+	// Relit_Pack_Night_Tint: rgb / 2 as bytes, a = 1 when it applies). The level lights keep their colour. The detail factor
+	// above stays on the untinted luminance.
+	float sky_luma = luma(sky);		// (the rock detail below, untinted)
+	uint tint_bits = floatBitsToUint(pc.params.w);
+	vec4 tint_packed = unpackUnorm4x8(tint_bits);
+	bool tinted = RELIT_WORLD != 0 && tint_bits != 0u && tint_packed.w > 0.5;
+	vec3 moon = tinted ? rt_sun_color.rgb * (tint_packed.rgb * 2.0) : rt_sun_color.rgb;
+	if (tinted) {
+		sky *= tint_packed.rgb * 2.0;
+	}
+
 	// Sun.
 	vec3 light = vec3(0.0);
 	float facing = dot(normal, pc.sun.xyz), sun_here = 0.0;
@@ -352,7 +364,7 @@ void main()
 		float angle = r.y * 6.2831853;
 		vec3 direction = normalize(pc.sun.xyz + (t * cos(angle) + b * sin(angle)) * radius);
 		if (!blocked(origin, direction, 10000.0)) {
-			light += rt_sun_color.rgb * facing;
+			light += moon * facing;
 			sun_here = 1.0;
 		}
 	}
@@ -428,7 +440,7 @@ void main()
 				hn = -hn;
 			}
 			vec3 sun = pc.sun.w > 0.5 ? Skin_Sun_Rt(dot(hn, pc.sun.xyz), Skin_Unpack(h.flags)) : vec3(0.0);		// (skin: the scattered band)
-			radiance += albedo * (sky + rt_sun_color.rgb * sun);
+			radiance += albedo * (sky + moon * sun);
 		}
 	}
 	// Sun-averted contrast: outdoors, faces turned away from the sun get only sky and bounce, and the bounce off sunlit
@@ -447,7 +459,7 @@ void main()
 	float scale = averted_scale(sun_side, open_share);
 	light += (sky * float(open) * (scale + (1.0 - scale) * AVERTED_SKY) + radiance * scale) / float(SAMPLES);
 	if (is_rock) {
-		detail = rock_detail(rock, normal, sun_here, luma(sky) * 0.6 + 0.05, lights);
+		detail = rock_detail(rock, normal, sun_here, sky_luma * 0.6 + 0.05, lights);
 	}
 	imageStore(result, p, vec4(light, distance));
 	imageStore(baked_out, p, vec4(baked, RELIT_WORLD != 0 ? relit_pack_detail(detail, saturation) : detail));

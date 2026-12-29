@@ -3526,7 +3526,13 @@ void Device::Rt_Relight_Passes(VkCommandBuffer cmd)
 	if (stats) {
 		vkCmdFillBuffer(cmd, frame.Stats.Buffer, 0, VK_WHOLE_SIZE, 0);		// (the barrier after the rays covers it)
 	}
-	Rt_Dispatch(cmd, RtRelightPipeline, &constants, RtRelight[0], SceneColor, relief, &RtRelightBaked);
+	// The rays' own copy: params.w (unused by rt_relight.comp) carries the night tint of the moon and sky in Relit world
+	// (vk_relit_world.h Relit_Night_Tint; 0 = none, also with the option off). The filter and apply keep the exposure there.
+	RtPassConstants rays = constants;
+	static const char *night_tint_env = getenv("OPENW3D_RELIT_NIGHT_TINT");
+	const uint32_t night_tint = Relit_Pack_Night_Tint(Relit_Night_Tint(RelitRelight.full_colour, WeatherValid && Weather.night, night_tint_env));
+	memcpy(&rays.params[3], &night_tint, 4);
+	Rt_Dispatch(cmd, RtRelightPipeline, &rays, RtRelight[0], SceneColor, relief, &RtRelightBaked);
 	Rt_Mark(cmd, "relight rays", true);
 	int current = RtRelightStrength > 0.0f && RtRelightDebug == 0 &&
 		Rt_Accumulate(cmd, RtAccumRelightPipeline, RtRelightHistory, constants, RtRelight[0], RtRelight[1], -1) ? 1 : 0;
