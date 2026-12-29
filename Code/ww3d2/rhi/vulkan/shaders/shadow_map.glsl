@@ -25,7 +25,7 @@ layout(set = 0, binding = SHADOW_STATE_BINDING, std140) uniform ShadowState
 	mat4 shadow_matrix[3];	// camera space -> light clip of each cascade
 	mat4 shadow_roof;		// camera space -> the top-down layer
 	vec4 shadow_splits;		// x, y, z: camera depth where each cascade ends; w: where the fade into the bake starts
-	vec4 shadow_params;		// x: strength on prelit surfaces, y: readability floor, z: 1 / map size, w: roof margin (depth units)
+	vec4 shadow_params;		// x: strength on prelit surfaces (less at night, Shadow_Prelit_Strength), y: readability floor, z: 1 / map size, w: roof margin (depth units)
 	vec4 shadow_offsets;	// x, y, z: normal offset per cascade (m, about 1.5 texels), w: 0
 };
 

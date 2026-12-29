@@ -7,6 +7,8 @@
 #include <cmath>
 #include <cstdint>
 
+#include "vk_rt_defaults.h"
+
 namespace vkrhi {
 
 // Three cascades over the first 150 m of the view: the first sharp around the player (under 25 m), the last reaching
@@ -147,6 +149,19 @@ inline float Shadow_Prelit_Blocked(float lit_static, float lit_dynamic, float ou
 inline float Shadow_Prelit_Factor(float blocked, float strength, float floor)
 {
 	return std::max(1.0f - strength * blocked, floor);
+}
+
+// The strength of the shadow on prelit receivers. By day the sun dominates the bake, so a sun shadow darkens nearly all of
+// it. At night (the level's light is the moon's, RhiWeather::night) the bake is mostly the level's lamps and ambient light,
+// which no moon shadow touches: at full strength a moon shadow put the foot of every street lamp on Field at 0.3 of its bake
+// (lamp foot 17 against moonlit ground 34). The moon then takes SHADOW_NIGHT_PRELIT_SHARE of the strength: a fully blocked
+// pixel keeps about 0.72 of its bake, so moon shadows stay visible and lamp pools stay lit. Lit (dynamically lit) receivers
+// are unchanged: their moon light is computed, not baked. share: OPENW3D_SHADOW_NIGHT_SHARE overrides it (0..1, 1 = the
+// old full strength at night).
+constexpr float SHADOW_NIGHT_PRELIT_SHARE = 0.4f;
+inline float Shadow_Prelit_Strength(bool night, float share = SHADOW_NIGHT_PRELIT_SHARE)
+{
+	return night ? RT_SHADOW_STRENGTH * std::min(std::max(share, 0.0f), 1.0f) : RT_SHADOW_STRENGTH;
 }
 
 // Grass and scatter rubble (vk_grass.cpp, grass.frag, scatter.frag) lie on the ground and carry its baked colour, so they

@@ -1929,3 +1929,7 @@ td-1feec3 (docs/RHI_DESIGN.md "Glass reflection"). C&C_Hourglass in daylight, th
 
 - The world raster gets about 0.04 ms dearer in both pairs (2.18 -> 2.23 ms), the frame about as much (8.92 -> 8.96 ms, within the run-to-run spread); the RT passes do not change (the reflection pass is untouched). The glass block runs only on draws whose picture has glass; the rest of the cost is the larger fragment module.
 - Image check (rendiff, before vs after, entries field, islands, interior, geo_vehicles, geo_vehicles_day; `~/renegade-captures/td-1feec3/rendiff/summary.md`): Field bit-identical except `field_obelisk` and `field_distance_haze` (0.016 % and 0.001 % of pixels); the others differ at most 8/255 in under 0.01 % of pixels, the known grain between two different binaries. The test set's vehicles (medium tank, mammoth, Humvee, buggy, APC) have no glass texels the raster path reaches, so nothing there changes.
+
+## Sun shadow maps at night (2026-12-29)
+
+`docs/RHI_DESIGN.md` "Sun shadow maps at night: the moon shades only its share of the bake". One float of the shadow state is chosen by the level's night flag (`Shadow_Prelit_Strength`); no pass, sample or draw was added, so no bench run was made. Image check: `capture-set` non-RT (islands, field, snow, interior, rain) and RT (islands, field, interior), parent vs this, `diff-set` reports and side by sides in `~/renegade-captures/td-563d38/`.

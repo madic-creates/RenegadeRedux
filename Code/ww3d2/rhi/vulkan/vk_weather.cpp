@@ -266,8 +266,8 @@ void Device::Destroy_Weather(void)
 int Device::WantsWeather(void) const
 {
 	// 4: the aerial haze and the raster water (its reflected sky, vk_water_raster.h) take the horizon and sky colours; the
-	// sun shafts take the night flag
-	return (CloudsOn ? 1 : 0) | (WetOn ? 2 : 0) | (HazeOn || ShaftsOn || Water_Raster_Active(WaterWanted, WaterOn) ? 4 : 0);
+	// sun shafts and the shadow maps (Shadow_Prelit_Strength) take the night flag
+	return (CloudsOn ? 1 : 0) | (WetOn ? 2 : 0) | (HazeOn || ShaftsOn || ShadowMapsActive || Water_Raster_Active(WaterWanted, WaterOn) ? 4 : 0);
 }
 
 void Device::SetWeather(const RhiWeather &weather)

@@ -28,9 +28,9 @@
 ** the matrices take this frame's camera space to last frame's map, so only the casters lag by a frame, not the view.
 **
 ** Receivers, as the RT sun shadows: prelit level geometry already has the static shadows in its bake, so it only gets
-** shadows of dynamic casters where no static caster blocks the sun (strength RT_SHADOW_STRENGTH); dynamically lit surfaces
+** shadows of dynamic casters where no static caster blocks the sun (strength RT_SHADOW_STRENGTH, less at night: Shadow_Prelit_Strength); dynamically lit surfaces
 ** with the sun among their lights lose the sun's share of their light. Both keep RT_SHADOW_FLOOR.
-** Overrides: OPENW3D_SHADOW_MAP_SIZE (texels per side), OPENW3D_SHADOW_DEBUG=1 (logs casters per frame once a second).
+** Overrides: OPENW3D_SHADOW_MAP_SIZE (texels per side), OPENW3D_SHADOW_NIGHT_SHARE (Shadow_Prelit_Strength), OPENW3D_SHADOW_DEBUG=1 (logs casters per frame once a second).
 */
 
 #include "vk_device.h"
@@ -97,6 +97,13 @@ D3DMATRIX Multiply4(const D3DMATRIX &a, const D3DMATRIX &b)
 float Luma(const D3DCOLORVALUE &c)
 {
 	return 0.299f * c.r + 0.587f * c.g + 0.114f * c.b;
+}
+
+// Shadow_Prelit_Strength of this frame: night from the level's weather, the share overridable by OPENW3D_SHADOW_NIGHT_SHARE.
+float Prelit_Strength(bool night)
+{
+	static const float share = getenv("OPENW3D_SHADOW_NIGHT_SHARE") != nullptr ? float(atof(getenv("OPENW3D_SHADOW_NIGHT_SHARE"))) : SHADOW_NIGHT_PRELIT_SHARE;
+	return Shadow_Prelit_Strength(night, share);
 }
 
 } // namespace
@@ -576,7 +583,7 @@ void Device::Shadow_Prepare_State(void)
 		data.offsets[c] = ShadowOffsets[c];
 	}
 	data.splits[3] = ShadowSplits[SHADOW_CASCADES - 1] * (1.0f - SHADOW_FADE);
-	data.params[0] = RT_SHADOW_STRENGTH;
+	data.params[0] = Prelit_Strength(WeatherValid && Weather.night);
 	data.params[1] = RT_SHADOW_FLOOR;
 	data.params[2] = 1.0f / float(std::max(ShadowMapSize, 1));
 	data.params[3] = SHADOW_ROOF_MARGIN / (2.0f * SHADOW_DISTANCE + SHADOW_ROOF_REACH);
@@ -634,7 +641,7 @@ bool Device::Shadow_Post_World_Descriptors(VkDescriptorImageInfo &map, VkDescrip
 		}
 		data.roof = Multiply4(inverse_view, ShadowRoof);
 		data.splits[3] = ShadowSplits[SHADOW_CASCADES - 1] * (1.0f - SHADOW_FADE);
-		data.params[0] = RT_SHADOW_STRENGTH;
+		data.params[0] = Prelit_Strength(WeatherValid && Weather.night);
 		data.params[1] = RT_SHADOW_FLOOR;
 		data.params[2] = 1.0f / float(std::max(ShadowMapSize, 1));
 		data.params[3] = SHADOW_ROOF_MARGIN / (2.0f * SHADOW_DISTANCE + SHADOW_ROOF_REACH);
