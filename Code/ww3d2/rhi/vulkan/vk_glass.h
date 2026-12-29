@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
 
 namespace vkrhi {
@@ -156,6 +157,76 @@ inline float Glass_Rt_Reflection(float n_dot_v, float roughness, float glass, fl
 	const float added = reflected * (sky ? GLASS_SKY_BRIGHTNESS : GLASS_HIT_BRIGHTNESS) * Glass_Fresnel(n_dot_v) * gloss *
 		std::min(std::max(glass, 0.0f), 1.0f) * std::max(strength, 0.0f);
 	return std::min(std::max(added, 0.0f), GLASS_MAX_ADDED);
+}
+
+// Blended glass. Two blends carry glass pictures over what is behind the pane:
+// - GLASS_BLEND_ALPHA, SRCALPHA / INVSRCALPHA (alpha = how opaque the pane is; map glass such as ref_glass). Its alpha is
+//   low, so a reflection added to the colour alone would be scaled down by it and hardly show. The pane instead reflects the
+//   share s (Fresnel x glass flag) of the light from behind away, and the draw's alpha rises to cover that: the background
+//   shows (1 - a)(1 - s), and colour x alpha carries the picture (a (1 - s)) plus what the reflection and glint add.
+// - GLASS_BLEND_TRANSMIT, ONE / SRCALPHA (the colour is added as it is, alpha = how much of the background shows through;
+//   the Humvee's and the Nod truck's near-black 'windows'): the colour becomes picture x (1 - s) + added, the alpha a (1 - s).
+// D3D9 values (this header includes no D3D).
+constexpr uint32_t GLASS_D3DBLEND_ONE = 2;
+constexpr uint32_t GLASS_D3DBLEND_SRCALPHA = 5;
+constexpr uint32_t GLASS_D3DBLEND_INVSRCALPHA = 6;
+
+enum GlassBlend : int {
+	GLASS_BLEND_NONE = -1,		// a blend that takes no glass term (additive particles, glows, decals, other ops)
+	GLASS_BLEND_OPAQUE = 0,
+	GLASS_BLEND_ALPHA = 1,
+	GLASS_BLEND_TRANSMIT = 2,
+};
+
+// Which glass blend a draw has: opaque, one of the two above with op ADD (D3D9 ops 2..5 are SUBTRACT, REVSUBTRACT, MIN, MAX;
+// anything else blends with ADD, as in vk_pipeline_manifest.h), or none.
+inline GlassBlend Glass_Blend_Mode(bool blend, uint32_t src_blend, uint32_t dest_blend, uint32_t blend_op)
+{
+	if (!blend) {
+		return GLASS_BLEND_OPAQUE;
+	}
+	if (blend_op >= 2 && blend_op <= 5) {
+		return GLASS_BLEND_NONE;
+	}
+	if (src_blend == GLASS_D3DBLEND_SRCALPHA && dest_blend == GLASS_D3DBLEND_INVSRCALPHA) {
+		return GLASS_BLEND_ALPHA;
+	}
+	if (src_blend == GLASS_D3DBLEND_ONE && dest_blend == GLASS_D3DBLEND_SRCALPHA) {
+		return GLASS_BLEND_TRANSMIT;
+	}
+	return GLASS_BLEND_NONE;
+}
+
+// GLASS_BLEND_TRANSMIT: the colour (one channel) and the alpha (the background's share) of a glass texel.
+inline float Glass_Transmit_Colour(float picture, float s, float added)
+{
+	return picture * (1.0f - std::min(std::max(s, 0.0f), 1.0f)) + added;
+}
+
+inline float Glass_Transmit_Alpha(float a, float s)
+{
+	return std::min(std::max(a, 0.0f), 1.0f) * (1.0f - std::min(std::max(s, 0.0f), 1.0f));
+}
+
+// The raised alpha of a blended glass texel: alpha a, reflected share s, carried the brightest channel of colour x alpha
+// that the draw must carry (picture x a x (1 - s) + added). At least 1 - (1 - a)(1 - s), and at least carried, so the
+// colour stays <= 1 also on a draw target without float range (a bright glint then hides a little more of the background);
+// never above 1.
+inline float Glass_Blend_Alpha(float a, float s, float carried)
+{
+	const float clamped_a = std::min(std::max(a, 0.0f), 1.0f), clamped_s = std::min(std::max(s, 0.0f), 1.0f);
+	const float raised = 1.0f - (1.0f - clamped_a) * (1.0f - clamped_s);
+	return std::min(std::max(raised, carried), 1.0f);
+}
+
+// The colour (one channel) of a blended glass texel with the raised alpha, so that colour x raised = picture x a x (1 - s)
+// + added. Raised 0 (nothing reflected over a clear texel): the picture as it was.
+inline float Glass_Blend_Colour(float picture, float a, float s, float added, float raised)
+{
+	if (raised <= 1e-4f) {
+		return picture;
+	}
+	return (picture * a * (1.0f - s) + added) / raised;
 }
 
 } // namespace vkrhi

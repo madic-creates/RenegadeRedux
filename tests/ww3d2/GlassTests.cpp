@@ -94,6 +94,45 @@ int main()
 	// Per texel: the glass flag decides (bilinear between pane and frame: the pane side).
 	Check(Glass_Rt_Texel(0.9f) && Glass_Rt_Texel(0.5f) && !Glass_Rt_Texel(0.3f) && !Glass_Rt_Texel(0.0f), "glass texel by the flag");
 
+	// Blended glass: SRCALPHA / INVSRCALPHA (map glass) and ONE / SRCALPHA (the Humvee's and Nod truck's 'windows'), op ADD.
+	Check(Glass_Blend_Mode(false, 0, 0, 0) == GLASS_BLEND_OPAQUE, "opaque: the old path");
+	Check(Glass_Blend_Mode(true, GLASS_D3DBLEND_SRCALPHA, GLASS_D3DBLEND_INVSRCALPHA, 1) == GLASS_BLEND_ALPHA, "SRCALPHA / INVSRCALPHA");
+	Check(Glass_Blend_Mode(true, GLASS_D3DBLEND_ONE, GLASS_D3DBLEND_SRCALPHA, 1) == GLASS_BLEND_TRANSMIT, "ONE / SRCALPHA ('windows')");
+	Check(Glass_Blend_Mode(true, GLASS_D3DBLEND_SRCALPHA, GLASS_D3DBLEND_ONE, 1) == GLASS_BLEND_NONE, "additive: no");
+	Check(Glass_Blend_Mode(true, GLASS_D3DBLEND_ONE, GLASS_D3DBLEND_ONE, 1) == GLASS_BLEND_NONE, "ONE / ONE: no");
+	Check(Glass_Blend_Mode(true, GLASS_D3DBLEND_SRCALPHA, GLASS_D3DBLEND_INVSRCALPHA, 2) == GLASS_BLEND_NONE, "SUBTRACT: no");
+	Check(Glass_Blend_Mode(true, GLASS_D3DBLEND_ONE, GLASS_D3DBLEND_SRCALPHA, 0) == GLASS_BLEND_TRANSMIT, "op outside 2..5 blends with ADD");
+
+	// ONE / SRCALPHA: the result is colour + background x alpha; the pane reflects s of both the picture and the background away
+	// and adds the reflection at full strength.
+	{
+		const float a = 0.7f, s = 0.2f, picture = 0.03f, added = 0.25f, behind = 0.6f;
+		const float composite = Glass_Transmit_Colour(picture, s, added) + behind * Glass_Transmit_Alpha(a, s);
+		Check(Near(composite, (picture + behind * a) * (1.0f - s) + added), "transmit blend: picture and background through, plus the reflection");
+		Check(composite - (picture + behind * a) > 0.1f, "the reflection shows at full strength");
+		Check(Near(Glass_Transmit_Alpha(a, 0.0f), a) && Near(Glass_Transmit_Colour(picture, 0.0f, 0.0f), picture), "nothing reflected: unchanged");
+	}
+
+	// The raised alpha: the pane reflects the share s of what is behind it away, so the background shows (1 - a)(1 - s) and
+	// the draw's colour times its alpha carries the picture's (a, less the reflected share) plus what the reflection adds.
+	{
+		const float a = 0.3f, s = 0.2f, picture = 0.05f, added = 0.25f, behind = 0.6f;
+		const float raised = Glass_Blend_Alpha(a, s, picture * a * (1.0f - s) + added);
+		Check(Near(raised, 1.0f - (1.0f - a) * (1.0f - s)), "alpha raised by the reflected share");
+		const float colour = Glass_Blend_Colour(picture, a, s, added, raised);
+		const float composite = colour * raised + behind * (1.0f - raised);
+		Check(Near(composite, picture * a * (1.0f - s) + added + behind * (1.0f - a) * (1.0f - s)),
+			"blended result: picture and background through the pane, plus the reflection, whatever the low alpha");
+		Check(composite - (picture * a + behind * (1.0f - a)) > 0.1f, "the reflection shows at full strength over the low alpha");
+	}
+	Check(Near(Glass_Blend_Alpha(0.4f, 0.0f, 0.0f), 0.4f), "nothing reflected: alpha unchanged");
+	Check(Near(Glass_Blend_Alpha(1.0f, 0.3f, 0.5f), 1.0f), "opaque stays opaque");
+	// A draw target without float range: the alpha rises to the brightest channel to carry, so the colour stays <= 1.
+	Check(Near(Glass_Blend_Alpha(0.05f, 0.04f, 0.4f), 0.4f), "a bright reflection over a nearly clear pane raises the alpha to it");
+	Check(Glass_Blend_Colour(0.0f, 0.05f, 0.04f, 0.4f, Glass_Blend_Alpha(0.05f, 0.04f, 0.4f)) <= 1.0001f, "its colour stays <= 1");
+	Check(Near(Glass_Blend_Alpha(0.05f, 0.04f, 3.0f), 1.0f), "alpha never above 1");
+	Check(Near(Glass_Blend_Colour(0.5f, 0.0f, 0.0f, 0.0f, 0.0f), 0.5f), "zero alpha, nothing added: colour kept (no division by 0)");
+
 	// materials.txt: the glass share is the seventh column (after the skin share); older lines read 0.
 	HDMaterialLine line;
 	Check(Parse_HD_Material_Line("0.130\t0.000\t0.997\tglass\t0.000\t1.000", line) && Near(line.Glass, 1.0f), "glass column read");

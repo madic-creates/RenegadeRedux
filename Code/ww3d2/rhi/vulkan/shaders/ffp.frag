@@ -1055,9 +1055,33 @@ void main()
 			if (dot(material_sun.xyz, material_sun.xyz) > 0.25) {
 				glint = Glass_Glint(n, v, normalize(material_sun.xyz), glass_map.r) * glass * strength * sun_shadow;
 			}
-			vec3 glassy = color.rgb * (1.0 - fresnel * glass) + reflection + material_sun_color.rgb * glint;
-			if (!any(isnan(glassy)) && !any(isinf(glassy))) {
-				color.rgb = glassy;
+			vec3 added = reflection + material_sun_color.rgb * glint;
+			if (material.w < -1.5) {
+				// Glass drawn ONE / SRCALPHA (the 'windows' of the Humvee and the Nod truck; vk_glass.h Glass_Transmit_Colour,
+				// Glass_Transmit_Alpha): its alpha is the background's share. The pane reflects s of picture and background away
+				// and adds the reflection at full strength.
+				float s = fresnel * glass;
+				vec4 transmitted = vec4(color.rgb * (1.0 - s) + added, clamp(color.a, 0.0, 1.0) * (1.0 - s));
+				if (!any(isnan(transmitted)) && !any(isinf(transmitted))) {
+					color = transmitted;
+				}
+			} else if (material.w < 0.0) {
+				// Glass drawn SRCALPHA / INVSRCALPHA (vk_glass.h Glass_Blend_Alpha, Glass_Blend_Colour): the pane reflects the
+				// share s of the light from behind away, so the alpha rises to 1 - (1 - a)(1 - s) (at least to the brightest
+				// channel it carries, never above 1), and the colour carries the picture's a (1 - s) plus what is added,
+				// divided by the raised alpha. Otherwise the low alpha would scale the reflection down until it hardly shows.
+				float s = fresnel * glass;
+				float a = clamp(color.a, 0.0, 1.0);
+				vec3 carried = color.rgb * (a * (1.0 - s)) + added;
+				float raised = min(max(1.0 - (1.0 - a) * (1.0 - s), max(carried.r, max(carried.g, carried.b))), 1.0);
+				if (raised > 1e-4 && !any(isnan(carried)) && !any(isinf(carried))) {
+					color = vec4(carried / raised, raised);
+				}
+			} else {
+				vec3 glassy = color.rgb * (1.0 - fresnel * glass) + added;
+				if (!any(isnan(glassy)) && !any(isinf(glassy))) {
+					color.rgb = glassy;
+				}
 			}
 		}
 	}

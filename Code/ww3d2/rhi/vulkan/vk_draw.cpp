@@ -120,7 +120,7 @@ struct DrawConstants
 
 	Vec4 fall[3];				// waterfalls (vk_water.cpp)
 
-	Vec4 material;				// generated material (ffp.frag MATERIALS): roughness scale, skin strength (0 off, vk_skin.h), strength (0 off), Fresnel weight
+	Vec4 material;				// generated material (ffp.frag MATERIALS): roughness scale, skin strength (0 off, vk_skin.h) or -glass strength, strength (0 off), Fresnel weight (-1, -2: blended glass)
 	Vec4 material_sun;			// camera-space direction towards the sun, 0
 	Vec4 material_sun_color;	// rgb sun colour (SetSunColor), 0
 
@@ -1157,6 +1157,8 @@ VkPipeline Device::Get_Pipeline(D3DPRIMITIVETYPE type)
 // vk_pipeline_manifest.h decides the FFP fragment shader's specialization from these values without the headers.
 static_assert(uint32_t(VK_FORMAT_R16G16B16A16_SFLOAT) == vkrhi::FFP_FORMAT_HDR_WORLD, "HDR world format");
 static_assert(uint32_t(D3DBLEND_ONE) == vkrhi::FFP_D3DBLEND_ONE && uint32_t(D3DBLEND_SRCALPHA) == vkrhi::FFP_D3DBLEND_SRCALPHA, "D3DBLEND");
+static_assert(uint32_t(D3DBLEND_ONE) == vkrhi::GLASS_D3DBLEND_ONE && uint32_t(D3DBLEND_SRCALPHA) == vkrhi::GLASS_D3DBLEND_SRCALPHA &&
+	uint32_t(D3DBLEND_INVSRCALPHA) == vkrhi::GLASS_D3DBLEND_INVSRCALPHA, "D3DBLEND (vk_glass.h)");
 static_assert(uint32_t(D3DBLENDOP_SUBTRACT) == vkrhi::FFP_D3DBLENDOP_SUBTRACT && uint32_t(D3DBLENDOP_REVSUBTRACT) == 3
 	&& uint32_t(D3DBLENDOP_MIN) == 4 && uint32_t(D3DBLENDOP_MAX) == vkrhi::FFP_D3DBLENDOP_MAX, "D3DBLENDOP: the non-ADD ops are 2-5");
 
@@ -1494,12 +1496,20 @@ void Device::Prepare_Textures(void)
 		DrawNormalMap = static_cast<Texture *>(Textures[0])->Get_Normal_Map(BumpStrength);
 	}
 	// Generated material map (vk_materials.h): opaque draws whose stage 0 picture has one; DrawIndexedPrimitive narrows it down.
+	// Blended draws get it only for their glass, with the two blends vk_glass.h knows (Glass_Blend_Mode: SRCALPHA / INVSRCALPHA,
+	// map glass; ONE / SRCALPHA, the Humvee's and Nod truck's 'windows').
 	DrawMaterialMap = nullptr;
 	// Skin shading (vk_skin.h) reads the same map, for pictures with skin in it, whatever MaterialsOn.
-	if ((MaterialsOn || SkinOn) && RenderStates[D3DRS_ALPHABLENDENABLE] == 0 && Textures[0] != nullptr && Textures[0]->GetType() == D3DRTYPE_TEXTURE &&
-		StageStates[0][D3DTSS_COLOROP] != D3DTOP_DISABLE && static_cast<Texture *>(Textures[0])->Material &&
-		(MaterialsOn || vkrhi::Skin_Active(SkinOn, static_cast<Texture *>(Textures[0])->Skin))) {
-		DrawMaterialMap = static_cast<Texture *>(Textures[0])->Get_Material_Map();
+	if ((MaterialsOn || SkinOn) && Textures[0] != nullptr && Textures[0]->GetType() == D3DRTYPE_TEXTURE &&
+		StageStates[0][D3DTSS_COLOROP] != D3DTOP_DISABLE && static_cast<Texture *>(Textures[0])->Material) {
+		const Texture *t = static_cast<Texture *>(Textures[0]);
+		const bool blend = RenderStates[D3DRS_ALPHABLENDENABLE] != 0;
+		const bool opaque_ok = !blend && (MaterialsOn || vkrhi::Skin_Active(SkinOn, t->Skin));
+		const bool glass_ok = blend && MaterialsOn && t->Glass >= vkrhi::GLASS_MIN_SHARE &&
+			vkrhi::Glass_Blend_Mode(true, RenderStates[D3DRS_SRCBLEND], RenderStates[D3DRS_DESTBLEND], RenderStates[D3DRS_BLENDOP]) > vkrhi::GLASS_BLEND_OPAQUE;
+		if (opaque_ok || glass_ok) {
+			DrawMaterialMap = static_cast<Texture *>(Textures[0])->Get_Material_Map();
+		}
 	}
 	// Close-range detail tile (vk_detail.h): draws whose stage 0 picture stands for ground, rock, sand, snow, ice or concrete;
 	// DrawIndexedPrimitive narrows it down.
@@ -2038,13 +2048,17 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 	c.ps_flags = { RenderStates[D3DRS_ALPHATESTENABLE] ? int(RenderStates[D3DRS_ALPHAFUNC]) : 0, fog ? 1 : 0,
 				   RenderStates[D3DRS_SPECULARENABLE] ? 1 : 0, Debug_Draw() ? 1 : 0 };
 	// Generated materials (vk_materials.h): the sun's highlight on opaque world surfaces whose picture has a material. Not on
-	// blended draws (particles, decals, glass), the special materials, foliage, water, the sky, lamps and screens.
+	// blended draws (particles, decals; alpha-blended glass gets only the glass term below), the special materials, foliage,
+	// water, the sky, lamps and screens.
 	bool material_draw = false;
 	if (DrawMaterialMap != nullptr && World_Redirect() && c.fall[0].x == 0.0f &&
 		particle_kind == 0 && !particle_raster_lit && !rock && Textures[0] != nullptr && Textures[0]->GetType() == D3DRTYPE_TEXTURE &&
 		c.stage_color[0].x > 1 && (StageStates[0][D3DTSS_TEXCOORDINDEX] >> 16) == 0) {
 		const Texture *t = static_cast<const Texture *>(Textures[0]);
 		const bool surface_ok = t->Tree <= 0 && !t->Water && !t->Fall && t->Sky == 0 && !t->Halo && !t->Glow && !t->SelfLit && !t->Crystal;
+		// (an alpha-blended draw has the map only for its glass, Prepare_Textures: no skin, no sun highlight)
+		const bool blended = RenderStates[D3DRS_ALPHABLENDENABLE] != 0;
+		bool sun_material = false;
 		float sun[3] = { 0.0f, 0.0f, 0.0f };
 		if (SunValid) {
 			for (int j = 0; j < 3; ++j) {		// world -> camera (D3D row vectors: rotation part of the view matrix)
@@ -2053,7 +2067,7 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 		}
 		// Skin shading (vk_skin.h, skin.glsl): the softened light on every light, the sun's scattered band where there is a
 		// sun (material_sun 0 without). material.y: the strength (0 off). OPENW3D_SKIN_STRENGTH overrides SKIN_STRENGTH.
-		if (surface_ok && Skin_Active(SkinOn, t->Skin)) {
+		if (surface_ok && !blended && Skin_Active(SkinOn, t->Skin)) {
 			static const float skin_strength = getenv("OPENW3D_SKIN_STRENGTH") ? float(atof(getenv("OPENW3D_SKIN_STRENGTH"))) : SKIN_STRENGTH;
 			static bool skin_logged = false;
 			if (!skin_logged) {
@@ -2068,7 +2082,7 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 				c.material_sun_color = { SunValid ? SunColor[0] : 0.0f, SunValid ? SunColor[1] : 0.0f, SunValid ? SunColor[2] : 0.0f, 0.0f };
 			}
 		}
-		if (SunValid && Materials_Active(MaterialsOn, DrawMaterialMap != nullptr) && surface_ok) {
+		if (SunValid && Materials_Active(MaterialsOn, DrawMaterialMap != nullptr) && surface_ok && !blended) {
 			// Tuning overrides of the vk_materials.h constants: OPENW3D_MATERIALS_STRENGTH, OPENW3D_MATERIALS_ROUGHNESS (scale),
 			// OPENW3D_MATERIALS_FRESNEL (weight), OPENW3D_MATERIALS_ENV (sky reflection).
 			static const float strength = getenv("OPENW3D_MATERIALS_STRENGTH") ? float(atof(getenv("OPENW3D_MATERIALS_STRENGTH"))) : MATERIAL_STRENGTH;
@@ -2082,6 +2096,7 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 					strength, rough_scale, fresnel, env, 10);
 			}
 			material_draw = true;
+			sun_material = true;
 			c.material = { rough_scale, c.material.y, strength, fresnel };
 			c.material_sun = { sun[0], sun[1], sun[2], 0.0f };
 			c.material_sun_color = { SunColor[0], SunColor[1], SunColor[2], env };
@@ -2091,6 +2106,9 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 		// a sun. material.y < 0: the glass strength (pictures with glass have no skin, whose strength is > 0 there). fall[1] /
 		// fall[2]: the weather's horizon and zenith colours (material draws are no special material: fall[0].x is 0);
 		// inverse_view turns the reflected direction to world space for its elevation. OPENW3D_GLASS: 0 off, else a strength.
+		// Blended glass (vk_glass.h Glass_Blend_Mode): material.w -1 for SRCALPHA / INVSRCALPHA (the glass block raises the alpha
+		// by the reflected share, Glass_Blend_Alpha), -2 for ONE / SRCALPHA (the Humvee's and Nod truck's 'windows': it lowers
+		// the background's share, Glass_Transmit_Alpha); no sun highlight (material.z 0).
 		const float glass_strength = Glass_Env_Strength();
 		if (surface_ok && Glass_Active(MaterialsOn, glass_strength > 0.0f, t->Glass) && !(c.material.y > 0.0f)) {
 			static bool glass_logged = false;
@@ -2099,19 +2117,30 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 				Log("Glass: first draw with glass (%s, share %.3f), strength %.2f, sun %s%c", t->Name.c_str(), t->Glass, glass_strength,
 					SunValid ? "on" : "none", 10);
 			}
+			if (blended) {
+				static bool blend_logged = false;
+				if (!blend_logged) {
+					blend_logged = true;
+					Log("Glass: first blended glass draw (%s, share %.3f, src %u dst %u)%c", t->Name.c_str(), t->Glass,
+						unsigned(RenderStates[D3DRS_SRCBLEND]), unsigned(RenderStates[D3DRS_DESTBLEND]), 10);
+				}
+				const GlassBlend mode = Glass_Blend_Mode(true, RenderStates[D3DRS_SRCBLEND], RenderStates[D3DRS_DESTBLEND], RenderStates[D3DRS_BLENDOP]);
+				c.material = { 0.0f, 0.0f, 0.0f, mode == GLASS_BLEND_TRANSMIT ? -2.0f : -1.0f };
+			}
 			const float fallback_horizon[3] = { 0.55f, 0.60f, 0.68f }, fallback_sky[3] = { 0.30f, 0.42f, 0.60f };
 			const float *horizon = WeatherValid ? Weather.horizon : fallback_horizon;
 			const float *zenith = WeatherValid ? Weather.sky : fallback_sky;
 			material_draw = true;
 			c.material.y = -glass_strength;
 			// fall[1].w = 1: the RT reflection pass traces these glass texels (vk_glass.h Glass_Rt_Traced, the same conditions as
-			// Rt_Record_Draw's glass map) and adds what it finds there, the sky included; the block here leaves the sky out.
-			const bool rt_traced = RtEnabled && RenderStates[D3DRS_ZWRITEENABLE] != 0 && StageStates[0][D3DTSS_TEXTURETRANSFORMFLAGS] == 0 &&
+			// Rt_Record_Draw's glass map) and adds what it finds there, the sky included; the block here leaves the sky out. Not
+			// blended glass: the pass shades the opaque surface behind the pane, so the pane keeps the raster sky.
+			const bool rt_traced = !blended && RtEnabled && RenderStates[D3DRS_ZWRITEENABLE] != 0 && StageStates[0][D3DTSS_TEXTURETRANSFORMFLAGS] == 0 &&
 				Glass_Rt_Traced(Rt_Reflections_On(), RtGlossy && Glass_Rt_Env_On(), true, RenderStates[D3DRS_ALPHATESTENABLE] != 0);
 			c.fall[1] = { horizon[0], horizon[1], horizon[2], rt_traced ? 1.0f : 0.0f };
 			c.fall[2] = { zenith[0], zenith[1], zenith[2], 0.0f };
 			c.inverse_view = Rigid_Inverse(view);
-			if (!SunValid || !Materials_Active(MaterialsOn, true)) {
+			if (!sun_material) {
 				c.material_sun = { sun[0], sun[1], sun[2], 0.0f };
 				c.material_sun_color = { SunValid ? SunColor[0] : 0.0f, SunValid ? SunColor[1] : 0.0f, SunValid ? SunColor[2] : 0.0f, 0.0f };
 			}
