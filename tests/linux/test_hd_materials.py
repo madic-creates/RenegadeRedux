@@ -439,6 +439,49 @@ class AnalyseTests(unittest.TestCase):
         self.assertEqual(stats["category"], "concrete")
         self.assertEqual(stats["metalness"], 0.0)
 
+    # Glass (alpha channel of the map outside the skin pictures, game option Materials): glass by name, and the windows
+    # painted into vehicle atlases (GLASS_REGIONS), smooth and not metal.
+    def test_glass_region_of_an_atlas_is_glass(self):
+        size = 256
+        mode, x0, y0, x1, y1 = self.hm.GLASS_REGIONS["v_gdi_transport"][0]
+        a = np.asarray(self.picture((150, 135, 100), size)).copy()                 # tan paint
+        window = np.asarray(self.picture((20, 45, 55), size, seed=3))               # dark teal cockpit window
+        ys, xs = slice(int(y0 * size) + 1, int(y1 * size) - 1), slice(int(x0 * size) + 1, int(x1 * size) - 1)
+        a[ys, xs] = window[ys, xs]
+        a[200:230, 200:230] = window[200:230, 200:230]                              # a dark panel outside every region
+        out, stats = self.hm.analyse(Image.fromarray(a, "RGBA"), "v_gdi_transport")
+        inner = (slice(int(y0 * size) + 3, int(y1 * size) - 3), slice(int(x0 * size) + 3, int(x1 * size) - 3))
+        self.assertGreater(out[..., 3][inner].mean(), 0.9)
+        self.assertLess(out[..., 0][inner].mean(), 0.12)
+        self.assertLess(out[..., 1][inner].max(), 0.01)
+        self.assertLess(out[..., 3][205:225, 205:225].max(), 0.01)
+        self.assertLess(out[..., 3][150:190, 150:190].max(), 0.01)                  # the paint
+        self.assertGreater(stats["glass"], 0.0)
+        self.assertLess(stats["glass"], 0.1)
+        self.assertEqual(stats["skin"], 0.0)
+
+    def test_paint_inside_a_glass_region_is_not_glass(self):
+        # the frame of a window (the vehicle's paint) inside its box stays paint
+        size = 256
+        mode, x0, y0, x1, y1 = self.hm.GLASS_REGIONS["v_nod_truck"][0]
+        out, stats = self.hm.analyse(self.picture((150, 20, 18), size), "v_nod_truck")        # red paint only
+        self.assertLess(out[..., 3].max(), 0.01)
+        self.assertEqual(stats["glass"], 0.0)
+
+    def test_glass_by_name_is_glass_everywhere(self):
+        out, stats = self.hm.analyse(self.picture((3, 5, 8), amp=1), "windows")
+        self.assertEqual(stats["category"], "glass")
+        self.assertGreater(float(out[..., 3].min()), 0.99)
+        self.assertGreater(stats["glass"], 0.99)
+        self.assertEqual(stats["skin"], 0.0)
+
+    def test_other_pictures_have_no_glass(self):
+        for stem in ("v_gdi_medtnk", "beach_sand", "civ1_head"):
+            out, stats = self.hm.analyse(self.picture((20, 45, 55)), stem)
+            self.assertEqual(stats["glass"], 0.0)
+            if stem != "civ1_head":
+                self.assertEqual(float(out[..., 3].max()), 0.0)
+
     # Skin (alpha channel of the map, game option SkinShading): skin-coloured, coherent areas of character pictures.
     def test_face_of_a_character_is_skin_and_its_uniform_is_not(self):
         size = 128
@@ -479,18 +522,22 @@ class AnalyseTests(unittest.TestCase):
 
 
 class MaterialsIndexTests(unittest.TestCase):
-    """materials.txt: the skin share is a sixth column, after the category (older games read the first five)."""
+    """materials.txt: the skin share is a sixth column, after the category (older games read the first five), the glass share
+    a seventh (HD version 22)."""
 
     @unittest.skipIf(np is None, "numpy and Pillow not installed")
     def test_skin_column(self):
         mh = load_make_hd()
         with tempfile.TemporaryDirectory() as tmp:
             manifest = {"c_havoc": {"roughness": 0.7, "metalness": 0.0, "ao": 0.9, "category": "character", "skin": 0.1294},
-                        "old_entry": {"roughness": 0.9, "metalness": 0.0, "ao": 1.0, "category": "unknown"}}
+                        "old_entry": {"roughness": 0.9, "metalness": 0.0, "ao": 1.0, "category": "unknown"},
+                        "windows": {"roughness": 0.13, "metalness": 0.0, "ao": 0.99, "category": "glass", "skin": 0.0,
+                                    "glass": 1.0}}
             mh.write_materials_index(tmp, manifest)
             lines = dict(l.split("\t", 1) for l in (Path(tmp) / "materials.txt").read_text().splitlines()[1:])
-            self.assertEqual(lines["c_havoc"], "0.700\t0.000\t0.900\tcharacter\t0.129")
-            self.assertEqual(lines["old_entry"], "0.900\t0.000\t1.000\tunknown\t0.000")
+            self.assertEqual(lines["c_havoc"], "0.700\t0.000\t0.900\tcharacter\t0.129\t0.000")
+            self.assertEqual(lines["old_entry"], "0.900\t0.000\t1.000\tunknown\t0.000\t0.000")
+            self.assertEqual(lines["windows"], "0.130\t0.000\t0.990\tglass\t0.000\t1.000")
 
 
 def load_make_hd():
@@ -540,8 +587,8 @@ class RemakeMaterialsTests(unittest.TestCase):
             self.assertNotEqual((hd / "materials" / "v_gdi_medtnk_mat.png").read_bytes(), b"PNG old")
             self.assertEqual((hd / "materials" / "gdi_trim_mat.png").read_bytes(), b"PNG old")
             lines = dict(l.split("\t", 1) for l in (hd / "materials" / "materials.txt").read_text().splitlines()[1:])
-            self.assertTrue(lines["v_gdi_medtnk"].endswith("\tpainted\t0.000"))
-            self.assertTrue(lines["gdi_trim"].endswith("\tunknown\t0.000"))      # the old entry, kept
+            self.assertTrue(lines["v_gdi_medtnk"].endswith("\tpainted\t0.000\t0.000"))
+            self.assertTrue(lines["gdi_trim"].endswith("\tunknown\t0.000\t0.000"))      # the old entry, kept
             self.assertFalse((hd / "_materials").exists())
 
     def test_repair_of_a_set_with_current_textures_makes_the_maps_and_stamps(self):

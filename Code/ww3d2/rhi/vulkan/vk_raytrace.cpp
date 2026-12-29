@@ -53,6 +53,7 @@
 #include "vk_rt_targets.h"
 #include "vk_water_raster.h"
 #include "vk_terrain.h"
+#include "vk_glass.h"
 #include "vk_skin.h"
 #include "vk_headlights.h"
 #include "vk_ceiling_fixture.h"
@@ -2016,8 +2017,11 @@ void Device::SetTextureName(RhiBaseTexture *texture, const char *name)
 		const uint32_t name_class = Rt_Classify_Surface(name);
 		material_texture->SurfaceClass = Rt_Material_Surface(name, name_class, MaterialsOn);
 		// The sun highlight of the raster draws (ffp.frag MATERIALS, per pixel from the material map): kept whatever the
-		// option, the draw reads MaterialsOn. Glass keeps none (its look is the reflection's).
-		material_texture->Material = name != nullptr && name_class != RT_SURFACE_GLASS && HDTextures::Find_Material(name, nullptr, nullptr, nullptr);
+		// option, the draw reads MaterialsOn. Glass by name keeps none (its look is the reflection's) unless its map flags the
+		// glass (HD version 22): then the glass reflection (vk_glass.h) reads the map.
+		const bool has_material = name != nullptr && HDTextures::Find_Material(name, nullptr, nullptr, nullptr);
+		material_texture->Glass = has_material ? HDTextures::Find_Glass(name) : 0.0f;
+		material_texture->Material = has_material && (name_class != RT_SURFACE_GLASS || material_texture->Glass >= GLASS_MIN_SHARE);
 		// Skin shading (vk_skin.h): the share of skin in its map, whatever the option (the draws and RT instances read SkinOn).
 		material_texture->Skin = material_texture->Material ? HDTextures::Find_Skin(name) : 0.0f;
 		if (material_texture->Skin >= SKIN_MIN_SHARE && (++SkinTextures == 1 || SkinTextures % 20 == 0)) {

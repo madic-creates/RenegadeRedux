@@ -1904,3 +1904,15 @@ C&C_Islands, cross build of branch `td/td-0e2ed5`, 3440x1440 output, reference s
 | RT on, option off / on | 7.19 / 7.20 | 7.10 / 7.10 | 8.80 / 7.70 | 5.35 / 5.39 |
 
 Within noise: no new pass or ray. With RT the weapon's pixels (about 10 to 15 % of the screen) now take the existing sun shadow rays of the lighting pass and skip its AO rays; without RT the weapon's few draws leave the shadow map and are read as receivers. Runs `td-96654a_bench_rt<0|1>_vms<0|1>`, copies in `~/renegade-captures/td-96654a/bench/`.
+
+## Glass reflection (2026-12-29)
+
+td-1feec3 (docs/RHI_DESIGN.md "Glass reflection"). C&C_Hourglass in daylight, the five glass test models (`OPENW3D_CAPTURE_MODELS=v_gdi_humvee,v_gdi_trnspt,v_nod_apache,v_nod_trnspt,v_pickup01`, `MODELS_AT "-3 -115 180"`, spacing 12), the camera held on the GDI transport's cockpit (`glass_gdi_trnspt_front`: the windows fill a good part of the screen), player INI (RT on, DLSS 67 %, 2293x960 render), 30 s benches alternating. Before = the branch base `a5b083cf` with the installed HD set (version 21), after = this branch with a version 22 set (material maps of the glass pictures and atlases made again). Runs `td-1feec3_bench_*` under `build/rrtest/`.
+
+| Run | Frame avg | p99 | `world raster` | RT total |
+|---|---:|---:|---:|---:|
+| before 1 / 2 | 8.90 / 8.93 ms | 9.4 / 10.8 ms | 2.19 / 2.18 ms | 6.31 / 6.36 ms |
+| after 1 / 2 | 8.97 / 8.95 ms | 11.1 / 9.3 ms | 2.23 / 2.22 ms | 6.34 / 6.31 ms |
+
+- The world raster gets about 0.04 ms dearer in both pairs (2.18 -> 2.23 ms), the frame about as much (8.92 -> 8.96 ms, within the run-to-run spread); the RT passes do not change (the reflection pass is untouched). The glass block runs only on draws whose picture has glass; the rest of the cost is the larger fragment module.
+- Image check (rendiff, before vs after, entries field, islands, interior, geo_vehicles, geo_vehicles_day; `~/renegade-captures/td-1feec3/rendiff/summary.md`): Field bit-identical except `field_obelisk` and `field_distance_haze` (0.016 % and 0.001 % of pixels); the others differ at most 8/255 in under 0.01 % of pixels, the known grain between two different binaries. The test set's vehicles (medium tank, mammoth, Humvee, buggy, APC) have no glass texels the raster path reaches, so nothing there changes.

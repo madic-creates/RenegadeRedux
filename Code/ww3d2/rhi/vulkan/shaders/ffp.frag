@@ -314,6 +314,35 @@ float Material_Highlight(vec3 n, vec3 v, vec3 l, float roughness, float f0, floa
 	return min(d * (0.5 / max(vd, 1e-5)) * max(f, 0.0) * nl * strength, 0.6);		// MATERIAL_MAX_HIGHLIGHT
 }
 
+// Glass reflection (vk_glass.h, keep in step): what the sky adds to a glass texel and the sun's glint, per the CPU reference.
+float Glass_Fresnel(float nv)
+{
+	float m = 1.0 - clamp(nv, 0.0, 1.0);
+	return 0.04 + 0.96 * m * m * m * m * m;		// GLASS_F0
+}
+
+vec3 Glass_Sky(float up)
+{
+	// fall[1] horizon colour, fall[2] zenith colour (vk_draw.cpp); below the horizon the darker ground (GLASS_GROUND 0.35,
+	// GLASS_GROUND_FADE 4)
+	return up >= 0.0 ? mix(fall[1].rgb, fall[2].rgb, sqrt(min(up, 1.0))) : mix(fall[1].rgb, fall[1].rgb * 0.35, min(-up * 4.0, 1.0));
+}
+
+float Glass_Glint(vec3 n, vec3 v, vec3 l, float roughness)
+{
+	float nl = min(dot(n, l), 1.0), nv = min(dot(n, v), 1.0);
+	if (nl <= 0.0 || nv <= 0.0) {
+		return 0.0;
+	}
+	float a = max(max(roughness, 0.08) * max(roughness, 0.08), 1e-3);		// GLASS_MIN_ROUGHNESS
+	float a2 = a * a;
+	float nh = clamp(dot(n, normalize(l + v)), 0.0, 1.0);
+	float dd = nh * nh * (a2 - 1.0) + 1.0;
+	float d = a2 / (3.14159265 * dd * dd);
+	float vd = nl * sqrt(nv * nv * (1.0 - a2) + a2) + nv * sqrt(nl * nl * (1.0 - a2) + a2);
+	return clamp(d * (0.5 / max(vd, 1e-5)) * Glass_Fresnel(nv) * nl, 0.0, 2.0);		// GLASS_MAX_GLINT
+}
+
 bool Alpha_Test(float alpha)
 {
 	float a = floor(alpha * 255.0 + 0.5);
@@ -955,7 +984,10 @@ void main()
 		// picture) stands in, so the shaded side of a building stays matte; sun shadow maps and the RT passes darken it more.
 		// Roughness, metalness and AO of this texel (setup/hd/hd_materials.py): smooth paint and bare metal panels shine,
 		// grime, rust, seams and cavities stay matte.
-		vec3 texel_material = texture(material_map, albedo_uv).rgb;
+		vec4 texel_map = texture(material_map, albedo_uv);
+		vec3 texel_material = texel_map.rgb;
+		// glass texels (material.y < 0, the map's alpha): the glass block below gives their glint and sky instead
+		float not_glass = material.y < 0.0 ? 1.0 - texel_map.a : 1.0;
 		float roughness = texel_material.r * material.x;
 		float metalness = texel_material.g;
 		vec3 v = normalize(-in_view_position);
@@ -980,7 +1012,7 @@ void main()
 		vec3 sky = max(particle_ambient.rgb, fog_color.rgb * 0.5);
 		vec3 reflected = sky * (f0 * ab.x + ab.y) * clamp(light, 0.0, 1.0) * material_sun_color.w * texel_material.b;
 		if (!isnan(highlight) && !isinf(highlight) && !any(isnan(reflected))) {
-			color.rgb += clamp((material_sun_color.rgb * highlight + reflected) * tint, 0.0, 0.6);		// Material_Added, MATERIAL_MAX_ADDED
+			color.rgb += clamp((material_sun_color.rgb * highlight + reflected) * tint, 0.0, 0.6) * not_glass;		// Material_Added, MATERIAL_MAX_ADDED
 		}
 	}
 	if (DETAIL && detail_sheen.x > 0.0) {
@@ -993,6 +1025,39 @@ void main()
 		}
 	}
 	color.rgb *= sun_shadow;
+	if (MATERIALS && material.y < 0.0) {
+		// Glass reflection (vk_glass.h, docs/RHI_DESIGN.md "Glass reflection"): glass texels (the map's alpha, HD version 22)
+		// reflect the sky by the reflected direction's elevation (world space: inverse_view) with the Schlick rise, show that
+		// much less of their picture, and catch the sun in a sharp glint (shadowed by the sun shadow maps). The sky is
+		// dimmed where the pixel's own light is dim (indoors, baked dark: its vertex light). Not by the map's AO: that is a
+		// cavity guessed from brightness, and a dark pane inside bright paint reads as a deep one.
+		vec4 glass_map = texture(material_map, albedo_uv);
+		float glass = glass_map.a;
+		if (glass > 0.004) {
+			float strength = -material.y;
+			// (a pane is flat: not the generated normal map, whose relief is the painted interior behind it)
+			vec3 v = normalize(-in_view_position);
+			vec3 n = dot(in_view_normal, in_view_normal) > 1e-8 ? normalize(in_view_normal) : normalize(material_face);
+			if (dot(n, v) < 0.0) {
+				n = -n;
+			}
+			float nv = clamp(dot(n, v), 0.0, 1.0);
+			float fresnel = Glass_Fresnel(nv);
+			vec3 r = mat3(inverse_view) * reflect(-v, n);
+			float up = r.z / max(length(r), 1e-4);
+			float gloss = (1.0 - glass_map.r) * (1.0 - glass_map.r);
+			float place = clamp(Luma(in_diffuse.rgb) * 2.0, 0.3, 1.0);
+			vec3 reflection = min(Glass_Sky(up) * 6.0 * fresnel * gloss * glass * place * strength, vec3(0.85));		// GLASS_SKY_BRIGHTNESS, GLASS_MAX_ADDED
+			float glint = 0.0;
+			if (dot(material_sun.xyz, material_sun.xyz) > 0.25) {
+				glint = Glass_Glint(n, v, normalize(material_sun.xyz), glass_map.r) * glass * strength * sun_shadow;
+			}
+			vec3 glassy = color.rgb * (1.0 - fresnel * glass) + reflection + material_sun_color.rgb * glint;
+			if (!any(isnan(glassy)) && !any(isinf(glassy))) {
+				color.rgb = glassy;
+			}
+		}
+	}
 	slope_water.a = max(slope_water.a, color.a * 0.97);
 	color = mix(color, slope_water, slope);
 	if (crystal) {

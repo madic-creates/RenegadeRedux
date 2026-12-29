@@ -66,7 +66,8 @@ layout(set = 0, binding = 0, std140) uniform DrawState
 	vec4 fall[3];
 
 	// Generated materials (vk_materials.h, ffp.frag MATERIALS; roughness and metalness per pixel from material_map): x roughness
-	// scale, z strength (0: no highlight), w Fresnel weight
+	// scale, y skin strength (> 0, vk_skin.h) or glass strength (< 0, vk_glass.h: fall[1] / fall[2] then carry the horizon and
+	// zenith colours, inverse_view is valid), z strength (0: no highlight), w Fresnel weight
 	vec4 material;
 	vec4 material_sun;			// camera-space direction towards the sun
 	vec4 material_sun_color;	// rgb sun colour, w sky reflection strength

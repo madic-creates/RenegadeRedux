@@ -70,7 +70,11 @@ namespace HDTextures
 	// entry or the column (older sets, whose maps carry 255 in alpha everywhere).
 	float Find_Skin(const char* texture_name);
 
-	// The per-pixel material map of a texture (<dir>\materials\<stem>_mat.png: R roughness, G metalness, B AO, A skin). True
+	// Share of glass texels of a texture (materials.txt seventh column; the alpha of the maps of pictures without skin, HD
+	// version 22, vk_glass.h): 0 without an entry or the column.
+	float Find_Glass(const char* texture_name);
+
+	// The per-pixel material map of a texture (<dir>\materials\<stem>_mat.png: R roughness, G metalness, B AO, A skin or glass). True
 	// when materials.txt has an entry for it; path receives where the PNG should be (it may still be missing).
 	bool Find_Material_Map(const char* texture_name, std::string* path);
 

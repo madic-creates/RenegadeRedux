@@ -73,6 +73,10 @@ material maps of version 19 stay current.
 Version 21 changed only the material maps: a name in OVERRIDES takes the rule of its category whose words match it, the
 category's general one if none does, no longer its first (steel beams and nod_detail were tank treads, dsp_plastdrum a
 tyre); version 9 textures stay current, the maps are made again (MATERIALS_SAME_FROM).
+Version 22 changed only the material maps: glass (glass by name, and the windows painted into vehicle atlases,
+hd_materials.GLASS_REGIONS) is smooth, not metal and flagged in the maps' alpha (the other pictures than characters), its
+share a seventh column of materials.txt (the game's glass reflection, Materials); version 9 textures stay current, the maps
+are made again (MATERIALS_SAME_FROM).
 
 Prints "PROGRESS <done> <total> <stage>" lines (also written to --progress <file>, last line only).
 Exit code 0: done. 2: no usable Vulkan GPU for the upscaler: the monitor repair is written, no HD
@@ -96,7 +100,7 @@ with open(os.path.join(HERE, 'hd_version.txt')) as _f:
     _v = _f.read().split()
 VERSION, REPAIR_FROM = int(_v[0]), int(_v[2])       # textures of REPAIR_FROM .. VERSION - 1 need only a repair
 TEXTURES_SAME_FROM = 9          # textures of this version and later are the same as VERSION's (9: BC7 for painted textures)
-MATERIALS_SAME_FROM = 21        # material maps of this version and later are the same as VERSION's (21: override rules)
+MATERIALS_SAME_FROM = 22        # material maps of this version and later are the same as VERSION's (22: glass flag)
 
 SCALE = 4
 MAX_OUT = 2048
@@ -894,12 +898,14 @@ def write_materials_index(mat_dir, manifest):
     with open(os.path.join(mat_dir, 'materials.json.tmp'), 'w') as f:
         json.dump(manifest, f, indent=1, sort_keys=True)
     with open(os.path.join(mat_dir, 'materials.txt.tmp'), 'w', newline='\n') as f:
-        f.write('# stem<TAB>roughness<TAB>metalness<TAB>ao<TAB>category<TAB>skin  (hd_materials.py; averages of <stem>_mat.png)\n')
+        f.write('# stem<TAB>roughness<TAB>metalness<TAB>ao<TAB>category<TAB>skin<TAB>glass  (hd_materials.py; averages of '
+                '<stem>_mat.png)\n')
         for stem in sorted(manifest):
             s = manifest[stem]
-            # skin: share of skin texels (the map's alpha, HD version 12); 0 for an entry kept from an older map
-            f.write('%s\t%.3f\t%.3f\t%.3f\t%s\t%.3f\n' % (stem, s['roughness'], s['metalness'], s['ao'], s['category'],
-                                                      s.get('skin', 0.0)))
+            # skin: share of skin texels (the map's alpha, HD version 12), glass: share of glass texels (the alpha of the
+            # other maps, HD version 22); 0 for an entry kept from an older map
+            f.write('%s\t%.3f\t%.3f\t%.3f\t%s\t%.3f\t%.3f\n' % (stem, s['roughness'], s['metalness'], s['ao'], s['category'],
+                                                          s.get('skin', 0.0), s.get('glass', 0.0)))
     for name in ('materials.json', 'materials.txt'):
         os.replace(os.path.join(mat_dir, name + '.tmp'), os.path.join(mat_dir, name))
 

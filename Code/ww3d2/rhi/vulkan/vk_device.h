@@ -157,6 +157,7 @@ public:
 	uint32_t SurfaceClass = 0;	// RT_SURFACE_* from the file name (SetTextureName): glossy reflections
 	bool Material = false;		// has a generated material (HDTextures::Find_Material, SetTextureName): ffp.frag's sun highlight
 	float Skin = 0.0f;			// share of skin texels in its material map (HDTextures::Find_Skin, SetTextureName; vk_skin.h)
+	float Glass = 0.0f;			// share of glass texels in its material map (HDTextures::Find_Glass, SetTextureName; vk_glass.h)
 	int DetailTile = -1;		// close-range detail tile (vk_detail.h, SetTextureName from the name): -1 none
 	float DetailScale = 1.0f;	// factor on the detail strength (vk_detail.h Detail_Strength_Scale_For_Name)
 	float DetailSheen = 0.0f;	// additive sheen of dark polished floors (vk_detail.h Detail_Sheen_For_Name): 0 none

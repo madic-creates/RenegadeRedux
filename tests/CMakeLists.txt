@@ -210,6 +210,12 @@ w3d_add_test(ww3d2_skin_tests
     SOURCES ww3d2/SkinTests.cpp)
 target_include_directories(ww3d2_skin_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan" "${code_dir}/ww3d2")
 
+# Glass reflection: the sky and the sun's glint in glass texels of the material maps, and the materials.txt glass column
+# (vk_glass.h, hdmaterial_line.h; header only, portable).
+w3d_add_test(ww3d2_glass_tests
+    SOURCES ww3d2/GlassTests.cpp)
+target_include_directories(ww3d2_glass_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan" "${code_dir}/ww3d2")
+
 # Procedural scatter placement (geometry probe, header only, portable).
 w3d_add_test(ww3d2_scatter_place_tests
     SOURCES ww3d2/ScatterPlaceTests.cpp)

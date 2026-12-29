@@ -32,6 +32,7 @@
 #include "vk_boundary.h"
 #include "vk_device.h"
 #include "vk_pipeline_manifest.h"
+#include "vk_glass.h"
 #include "vk_materials.h"
 #include "vk_skin.h"
 #include "vk_particle_light.h"
@@ -2085,6 +2086,31 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 			c.material_sun = { sun[0], sun[1], sun[2], 0.0f };
 			c.material_sun_color = { SunColor[0], SunColor[1], SunColor[2], env };
 			c.particle_ambient = To_Vec4(D3DCOLOR(RtGlobalAmbient));		// (unused by material draws otherwise) the sky's light
+		}
+		// Glass reflection (vk_glass.h): the sky and the sun's glint in the glass texels of the map (its alpha), with or without
+		// a sun. material.y < 0: the glass strength (pictures with glass have no skin, whose strength is > 0 there). fall[1] /
+		// fall[2]: the weather's horizon and zenith colours (material draws are no special material: fall[0].x is 0);
+		// inverse_view turns the reflected direction to world space for its elevation. OPENW3D_GLASS: 0 off, else a strength.
+		static const float glass_strength = Glass_Strength(getenv("OPENW3D_GLASS"));
+		if (surface_ok && Glass_Active(MaterialsOn, glass_strength > 0.0f, t->Glass) && !(c.material.y > 0.0f)) {
+			static bool glass_logged = false;
+			if (!glass_logged) {
+				glass_logged = true;
+				Log("Glass: first draw with glass (%s, share %.3f), strength %.2f, sun %s%c", t->Name.c_str(), t->Glass, glass_strength,
+					SunValid ? "on" : "none", 10);
+			}
+			const float fallback_horizon[3] = { 0.55f, 0.60f, 0.68f }, fallback_sky[3] = { 0.30f, 0.42f, 0.60f };
+			const float *horizon = WeatherValid ? Weather.horizon : fallback_horizon;
+			const float *zenith = WeatherValid ? Weather.sky : fallback_sky;
+			material_draw = true;
+			c.material.y = -glass_strength;
+			c.fall[1] = { horizon[0], horizon[1], horizon[2], 0.0f };
+			c.fall[2] = { zenith[0], zenith[1], zenith[2], 0.0f };
+			c.inverse_view = Rigid_Inverse(view);
+			if (!SunValid || !Materials_Active(MaterialsOn, true)) {
+				c.material_sun = { sun[0], sun[1], sun[2], 0.0f };
+				c.material_sun_color = { SunValid ? SunColor[0] : 0.0f, SunValid ? SunColor[1] : 0.0f, SunValid ? SunColor[2] : 0.0f, 0.0f };
+			}
 		}
 	}
 	// Close-range detail tile (vk_detail.h): world-space tiles on ground, rock, sand, snow, ice and concrete, blended in under

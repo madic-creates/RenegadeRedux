@@ -227,9 +227,10 @@ class CompressionChoice(unittest.TestCase):
         # version 19 changed only the material maps (unknown names by neighbouring usage): they are made again
         # version 20 changed only the meshes (a vertex per mapping at moved bevel corners): textures and maps stay current
         # version 21 changed only the material maps (overrides take the matching or general rule): they are made again
-        self.assertEqual(self.m.VERSION, 21)
+        # version 22 changed only the material maps (the glass flag in the alpha, a glass column): they are made again
+        self.assertEqual(self.m.VERSION, 22)
         self.assertEqual(self.m.TEXTURES_SAME_FROM, 9)
-        self.assertEqual(self.m.MATERIALS_SAME_FROM, 21)
+        self.assertEqual(self.m.MATERIALS_SAME_FROM, 22)
         self.assertEqual(self.m.REPAIR_FROM, 9)
 
 

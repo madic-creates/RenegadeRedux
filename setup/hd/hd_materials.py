@@ -16,16 +16,20 @@ No artist data exists for Renegade, so the maps are estimated:
               (SkinShading, subsurface scattering): skin-coloured pixels (red the largest, then green, then blue; a hue
               of about 2 to 38 degrees, saturation 0.15 to 0.72, not dark), kept only inside coherent areas of them, so
               brown camouflage specks, leather and single texels of hair drop out. 0 for every other picture.
+  glass     : every texel of a glass picture (by name), and the windows painted into vehicle atlases (GLASS_REGIONS: listed
+              boxes, inside them the dark or blue-tinted texels, not the paint of the frame): roughness GLASS_ROUGHNESS, no
+              metal. The game reflects the sky in it (Materials, ffp.frag glass).
 
 Called by make_hd.py: analyse() + write_png() per texture (the HD replacement at full resolution, or the
 original texture), materials.txt / materials.json written by make_hd.py.
 
 Output (Data/HD/materials/):
-  <stem>_mat.png   RGBA8, R = roughness, G = metalness, B = AO, A = skin (0 none; until HD version 11 A was 255
-                   everywhere: the game reads A only from maps whose materials.txt line has the skin column); at most
+  <stem>_mat.png   RGBA8, R = roughness, G = metalness, B = AO, A = skin on character and skin pictures, glass on all
+                   others (0 none; until HD version 11 A was 255 everywhere: the game reads A as skin only from maps
+                   whose materials.txt line has a skin share, as glass only from those with a glass share); at most
                    MAX_SIZE px
-  materials.txt    one tab-separated line per texture: stem, roughness, metalness, ao, category, skin, the
-                   averages over its opaque pixels (what the engine's per-instance RT material uses)
+  materials.txt    one tab-separated line per texture: stem, roughness, metalness, ao, category, skin, glass (HD version
+                   22), the averages over its opaque pixels (what the engine's per-instance RT material uses)
   materials.json   the same plus source, size and pixel statistics
 
 """
@@ -121,6 +125,26 @@ RUBBER_REGIONS = {
     'v_gdi_humvee': _HUMVEE_TYRE,
     'vdx_gdi_humvee': _HUMVEE_TYRE,     # the damaged humvee, same layout
 }
+# Windows painted into vehicle atlases (lower case stem -> regions in texture coordinates 0..1, top left origin:
+# (look, x0, y0, x1, y1)). Inside a region a texel is glass by its look, so the window's frame (the paint) stays paint:
+#   'dark'  near-black texels (the trucks', the pickup's and Nod transport's black windows);
+#   'tint'  texels with more blue than red (a tinted canopy, the GDI transport's teal cockpit), or near-black.
+# Glass texels get GLASS_ROUGHNESS, no metal and the glass flag (the map's alpha; the game's glass reflection, Materials).
+# Picked by eye over the HD atlases (UV islands are the same in the original textures); damaged (vdx_) atlases are left out.
+_TRANSPORT_WINDOWS = (('tint', 0.010, 0.678, 0.105, 0.722), ('tint', 0.140, 0.695, 0.232, 0.790),
+                      ('tint', 0.003, 0.752, 0.165, 0.840))
+_NOD_TRANSPORT_WINDOWS = tuple(('dark',) + r[1:] for r in _TRANSPORT_WINDOWS)
+_APACHE_CANOPY = (('tint', 0.865, 0.055, 1.000, 0.128), ('tint', 0.870, 0.132, 1.000, 0.195))
+GLASS_REGIONS = {
+    'v_gdi_transport': _TRANSPORT_WINDOWS,
+    'v_nod_trnspt': _NOD_TRANSPORT_WINDOWS,
+    'v_nod_transport': _NOD_TRANSPORT_WINDOWS,      # the same picture
+    'v_nod_truck': (('dark', 0.020, 0.018, 0.372, 0.172),),
+    'v_pickup_d5': (('dark', 0.385, 0.655, 0.730, 0.760),),
+    'v_nod_apache': _APACHE_CANOPY,
+    'v_nod_apache_m': _APACHE_CANOPY,
+}
+GLASS_ROUGHNESS = 0.05
 # grate / grill metal is perforated: keep it rougher; floors, decks, walkways, ramps, ladders and ship hulls are walked on,
 # weathered or painted steel: rougher still, and only half metal (no mirror in the ray traced reflections)
 ROUGH_METAL_WORDS = ('grate', 'grill', 'mesh', 'diamond', 'tread', 'trd')
@@ -356,6 +380,27 @@ def rubber_region_mask(stem, shape):
     return mask
 
 
+def glass_mask(stem, cat, rgb, lum, r):
+    """Glass weight 0..1 per texel: every texel of a glass picture (by name), the glass look inside the listed regions of
+    a vehicle atlas (GLASS_REGIONS), 0 elsewhere. r: the small blur radius (noise in a window does not punch holes)."""
+    if cat == 'glass':
+        return np.ones_like(lum)
+    regions = GLASS_REGIONS.get(stem.lower(), ())
+    out = np.zeros_like(lum)
+    if not regions:
+        return out
+    h, w = lum.shape
+    v, u = (np.mgrid[:h, :w] + 0.5) / np.array([h, w], np.float32)[:, None, None]
+    near = blur(lum, r)
+    tint_rb = blur(rgb[..., 2] - rgb[..., 0], r)
+    dark = _ramp(near, 0.16, 0.10)
+    for look, x0, y0, x1, y1 in regions:
+        inside = (u >= x0) & (u < x1) & (v >= y0) & (v < y1)
+        weight = dark if look == 'dark' else np.maximum(dark, _ramp(tint_rb, 0.0, 0.04) * _ramp(near, 0.65, 0.5))
+        out = np.where(inside, np.maximum(out, weight), out)
+    return out.astype(np.float32)
+
+
 def box_blur(a, r):
     """Box blur with wrap-around (most world textures tile), radius r, via an integral image."""
     if r < 1:
@@ -509,6 +554,12 @@ def analyse(im, stem, hint=None):
     cavity = blur(lum, r2 * 2) - height
     ao = np.clip(1.0 - 2.5 * np.maximum(cavity, 0.0), 0.4, 1.0)
 
+    # glass: smooth, no metal, flagged in the alpha (pictures with skin keep the alpha for it: none of them has glass)
+    glass = glass_mask(stem, cat, rgb, lum, r1) if cat not in SKIN_CATEGORIES else np.zeros_like(lum)
+    if cat != 'glass':
+        rough = rough + (GLASS_ROUGHNESS - rough) * glass
+        metal = metal * (1.0 - glass)
+
     rough = np.clip(rough, 0.0, 1.0)
     metal = np.clip(metal, 0.0, 1.0)
     skin = skin_mask(rgb) if cat in SKIN_CATEGORIES else np.zeros_like(lum)
@@ -521,12 +572,13 @@ def analyse(im, stem, hint=None):
         'metalness': float(metal[mask].mean()),
         'ao': float(ao[mask].mean()),
         'skin': float(skin[mask].mean()),
+        'glass': float(glass[mask].mean()),
         'busy': float(busy[mask].mean()),
         'opaque': float(mask.mean()),
     }
     if hint and stem.lower() not in OVERRIDES:
         stats['category_from'] = 'neighbours'      # the name alone says classify_name(stem)
-    out = np.stack([rough, metal, ao, skin], -1)
+    out = np.stack([rough, metal, ao, skin if cat in SKIN_CATEGORIES else glass], -1)
     return out, stats
 
 

@@ -51,7 +51,7 @@ namespace
 	hdhud::Switch HudSwitch;
 	std::atomic<unsigned> LoggedLoads{0};
 
-	struct Material { float Roughness, Metalness, Ao, Skin; };
+	struct Material { float Roughness, Metalness, Ao, Skin, Glass; };
 	std::once_flag MaterialsOnce;
 	std::unordered_map<std::string, Material> Materials;	// lower case stem -> materials.txt entry
 
@@ -278,8 +278,8 @@ bool HDTextures::Find(const char* texture_name, std::string* path)
 	return true;
 }
 
-// materials.txt: "stem<TAB>roughness<TAB>metalness<TAB>ao<TAB>category[<TAB>skin]" (stems may contain spaces;
-// hdmaterial_line.h: the skin share since HD version 12, 0 without it).
+// materials.txt: "stem<TAB>roughness<TAB>metalness<TAB>ao<TAB>category[<TAB>skin[<TAB>glass]]" (stems may contain spaces;
+// hdmaterial_line.h: the skin share since HD version 12, the glass share since 22, 0 without them).
 static void Load_Materials()
 {
 	Read_Environment();
@@ -294,7 +294,7 @@ static void Load_Materials()
 		*tab = 0;
 		HDMaterialLine entry;
 		if (!Parse_HD_Material_Line(tab + 1, entry)) continue;
-		Materials[Lower(line)] = { entry.Roughness, entry.Metalness, entry.Ao, entry.Skin };
+		Materials[Lower(line)] = { entry.Roughness, entry.Metalness, entry.Ao, entry.Skin, entry.Glass };
 	}
 	fclose(f);
 	char text[512];
@@ -320,6 +320,14 @@ float HDTextures::Find_Skin(const char* texture_name)
 	std::call_once(MaterialsOnce, Load_Materials);
 	const auto it = Materials.find(Stem_Of(texture_name));
 	return it == Materials.end() ? 0.0f : it->second.Skin;
+}
+
+float HDTextures::Find_Glass(const char* texture_name)
+{
+	if (!texture_name || !*texture_name) return 0.0f;
+	std::call_once(MaterialsOnce, Load_Materials);
+	const auto it = Materials.find(Stem_Of(texture_name));
+	return it == Materials.end() ? 0.0f : it->second.Glass;
 }
 
 std::string HDTextures::Detail_Tile_Path(const char* stem)
