@@ -2,6 +2,7 @@
 // validity and normal weights, the brick grid and its cap, half packing, and the cache format with its rejections.
 
 #include "rhi_light_probes.h"
+#include "rhi_light_probe_bake.h"
 
 #include <algorithm>
 #include <array>
@@ -68,6 +69,56 @@ RhiLightProbes Two_Brick_Grid()
 	const float origin[3] = { 0.0f, 0.0f, 0.0f };
 	Light_Probes_Init(probes, origin, LIGHT_PROBE_SPACING, 2, 1, 1);
 	return probes;
+}
+
+// Two triangles of the quad a, b, c, d (counter-clockwise seen from where its front faces).
+void Add_Quad(RhiProbeBakeScene &scene, const float a[3], const float b[3], const float c[3], const float d[3], uint32_t material, bool two_sided = false)
+{
+	RhiProbeBakeTriangle t0 = {}, t1 = {};
+	for (int k = 0; k < 3; ++k) {
+		t0.V[0][k] = a[k]; t0.V[1][k] = b[k]; t0.V[2][k] = c[k];
+		t1.V[0][k] = a[k]; t1.V[1][k] = c[k]; t1.V[2][k] = d[k];
+	}
+	t0.Material = t1.Material = material;
+	t0.TwoSided = t1.TwoSided = two_sided ? 1u : 0u;
+	scene.Triangles.push_back(t0);
+	scene.Triangles.push_back(t1);
+}
+
+// An axis-aligned box from lo to hi; inward = true: its faces front the inside (a room), false: the outside (a solid block).
+void Add_Box(RhiProbeBakeScene &scene, const float lo[3], const float hi[3], bool inward, uint32_t material)
+{
+	float c[8][3];
+	for (int i = 0; i < 8; ++i) {
+		c[i][0] = (i & 1) ? hi[0] : lo[0];
+		c[i][1] = (i & 2) ? hi[1] : lo[1];
+		c[i][2] = (i & 4) ? hi[2] : lo[2];
+	}
+	// Faces wound to front the outside.
+	const int faces[6][4] = { { 0, 2, 3, 1 }, { 4, 5, 7, 6 }, { 0, 1, 5, 4 }, { 2, 6, 7, 3 }, { 0, 4, 6, 2 }, { 1, 3, 7, 5 } };
+	for (const auto &f : faces) {
+		if (inward) Add_Quad(scene, c[f[3]], c[f[2]], c[f[1]], c[f[0]], material);
+		else Add_Quad(scene, c[f[0]], c[f[1]], c[f[2]], c[f[3]], material);
+	}
+}
+
+bool Brute_Trace(const RhiProbeBakeScene &scene, const float o[3], const float dir[3], float tmax, RhiProbeBakeHit &hit)
+{
+	RhiProbeBakeScene one;
+	one.Colors = scene.Colors;
+	bool found = false;
+	float best = tmax;
+	for (const RhiProbeBakeTriangle &t : scene.Triangles) {
+		one.Triangles.assign(1, t);
+		Light_Probe_Bake_Build(one);
+		RhiProbeBakeHit h;
+		if (Light_Probe_Bake_Trace(one, o, dir, best, h)) {
+			best = h.T;
+			hit = h;
+			found = true;
+		}
+	}
+	return found;
 }
 
 } // namespace
@@ -289,6 +340,186 @@ int main()
 		std::remove((path + ".tmp").c_str());
 
 		Check(Light_Probe_Cache_Name("C&C_Islands.mix", 0x0123456789abcdefull) == "C&C_Islands_0123456789abcdef.probes", "cache file name");
+	}
+
+	// ---- bake (rhi_light_probe_bake.h)
+	{
+		// The ray set covers the sphere evenly: the directions sum to about zero, all unit.
+		float sum[3] = {};
+		bool unit = true;
+		for (int r = 0; r < LIGHT_PROBE_BAKE_RAYS; ++r) {
+			float d[3];
+			Light_Probe_Bake_Ray(r, d);
+			unit = unit && Near(d[0] * d[0] + d[1] * d[1] + d[2] * d[2], 1.0f, 1e-4f);
+			for (int a = 0; a < 3; ++a) sum[a] += d[a];
+		}
+		Check(unit, "bake rays are unit");
+		Check(Near(sum[0], 0.0f, 0.5f) && Near(sum[1], 0.0f, 0.5f) && Near(sum[2], 0.0f, 0.5f), "bake rays spread evenly");
+
+		// The W3D far fall-off.
+		Check(Light_Probe_Bake_Falloff(2.0f, 3.0f, 5.0f) == 1.0f, "fall-off full inside start");
+		Check(Near(Light_Probe_Bake_Falloff(4.0f, 3.0f, 5.0f), 0.5f, 1e-5f), "fall-off linear");
+		Check(Light_Probe_Bake_Falloff(6.0f, 3.0f, 5.0f) == 0.0f, "fall-off none past end");
+
+		// BVH trace = brute force over random rays through a cluttered scene.
+		RhiProbeBakeScene clutter;
+		clutter.Colors = { 0.5f, 0.5f, 0.5f };
+		uint32_t seed = 12345;
+		auto rnd = [&]() { seed = seed * 1664525u + 1013904223u; return float(seed >> 8) / float(1u << 24); };
+		for (int i = 0; i < 300; ++i) {
+			RhiProbeBakeTriangle t = {};
+			const float c[3] = { rnd() * 40.0f, rnd() * 40.0f, rnd() * 10.0f };
+			for (int v = 0; v < 3; ++v) for (int a = 0; a < 3; ++a) t.V[v][a] = c[a] + (rnd() - 0.5f) * 4.0f;
+			clutter.Triangles.push_back(t);
+		}
+		RhiProbeBakeScene reference = clutter;
+		Light_Probe_Bake_Build(clutter);
+		bool same = true;
+		for (int i = 0; i < 400; ++i) {
+			const float o[3] = { rnd() * 40.0f, rnd() * 40.0f, rnd() * 10.0f };
+			float d[3];
+			Light_Probe_Bake_Ray(int(rnd() * LIGHT_PROBE_BAKE_RAYS) % LIGHT_PROBE_BAKE_RAYS, d);
+			RhiProbeBakeHit a, b;
+			const bool ha = Light_Probe_Bake_Trace(clutter, o, d, 100.0f, a);
+			const bool hb = Brute_Trace(reference, o, d, 100.0f, b);
+			same = same && ha == hb && (!ha || (Near(a.T, b.T, 1e-4f) && a.Front == b.Front));
+		}
+		Check(same, "BVH trace matches brute force");
+
+		// Open sky only (a far small triangle so there is a scene): the probe gives the ambient for every normal.
+		RhiProbeBakeScene open;
+		open.Colors = { 1.0f, 1.0f, 1.0f };
+		open.Sky[0] = 0.3f; open.Sky[1] = 0.4f; open.Sky[2] = 0.5f;
+		const float f0[3] = { 500, 500, 500 }, f1[3] = { 501, 500, 500 }, f2[3] = { 501, 501, 500 }, f3[3] = { 500, 501, 500 };
+		Add_Quad(open, f0, f1, f2, f3, 0);
+		Light_Probe_Bake_Build(open);
+		RhiProbeSh sky_sh;
+		const float origin_pos[3] = { 0, 0, 0 };
+		Check(Light_Probe_Bake_Probe(open, origin_pos, sky_sh) == 1.0f, "open-sky probe is valid");
+		bool sky_ok = true;
+		for (int r = 0; r < LIGHT_PROBE_BAKE_RAYS; r += 7) {
+			float n[3], rgb[3];
+			Light_Probe_Bake_Ray(r, n);
+			Sh_Irradiance(sky_sh, n, rgb);
+			sky_ok = sky_ok && Near(rgb[0], 0.3f, 0.03f) && Near(rgb[1], 0.4f, 0.04f) && Near(rgb[2], 0.5f, 0.05f);
+		}
+		Check(sky_ok, "open sky gives the ambient for every normal");
+
+		// A closed room (faces front the inside): probes inside are valid and see no sky, only the walls' colour.
+		RhiProbeBakeScene room;
+		room.Colors = { 0.2f, 0.6f, 0.2f, 0.9f, 0.9f, 0.9f };
+		room.Sky[0] = room.Sky[1] = room.Sky[2] = 5.0f;		// would dominate if it leaked in
+		const float rlo[3] = { 0, 0, 0 }, rhi[3] = { 10, 10, 6 };
+		Add_Box(room, rlo, rhi, true, 0);
+		// A solid block (faces front the outside) standing beside the room.
+		const float blo[3] = { 20, 0, 0 }, bhi[3] = { 26, 6, 6 };
+		Add_Box(room, blo, bhi, false, 1);
+		Light_Probe_Bake_Build(room);
+		RhiProbeSh in_sh;
+		const float inside[3] = { 5, 5, 3 };
+		Check(Light_Probe_Bake_Probe(room, inside, in_sh) == 1.0f, "probe inside a closed room is valid");
+		float up_rgb[3];
+		const float up[3] = { 0, 0, 1 };
+		Sh_Irradiance(in_sh, up, up_rgb);
+		Check(Near(up_rgb[0], 0.2f, 0.03f) && Near(up_rgb[1], 0.6f, 0.06f) && Near(up_rgb[2], 0.2f, 0.03f), "closed room: no sky inside, the walls' bounce");
+		RhiProbeSh wall_sh;
+		const float in_block[3] = { 23, 3, 3 };
+		Check(Light_Probe_Bake_Probe(room, in_block, wall_sh) == 0.0f, "probe inside a wall is invalid");
+		float wall_rgb[3];
+		Sh_Irradiance(wall_sh, up, wall_rgb);
+		Check(wall_rgb[0] == 0.0f && wall_rgb[1] == 0.0f, "invalid probe holds no light");
+
+		// The same block made two-sided (a fence, foliage): never invalid.
+		for (RhiProbeBakeTriangle &t : room.Triangles) t.TwoSided = t.Material == 1 ? 1u : 0u;
+		Check(Light_Probe_Bake_Probe(room, in_block, wall_sh) == 1.0f, "two-sided geometry does not invalidate");
+
+		// A level light inside the room: lights a probe that sees it, with its fall-off; a wall in between blocks it.
+		RhiProbeBakeScene lit = room;
+		lit.Sky[0] = lit.Sky[1] = lit.Sky[2] = 0.0f;
+		lit.Colors = { 0, 0, 0, 0, 0, 0 };	// no bounce: only the light
+		RhiProbeBakeLight light = {};
+		light.Position[0] = 5; light.Position[1] = 5; light.Position[2] = 5;
+		light.Rgb[0] = light.Rgb[1] = light.Rgb[2] = 1.0f;
+		light.FarStart = 1.0f;
+		light.FarEnd = 5.0f;
+		lit.Lights.push_back(light);
+		RhiProbeSh lit_sh;
+		Light_Probe_Bake_Probe(lit, inside, lit_sh);		// 2 m below the light: fall-off (5 - 2) / 4
+		float lit_rgb[3];
+		Sh_Irradiance(lit_sh, up, lit_rgb);
+		Check(Near(lit_rgb[0], 0.75f, 0.02f), "visible light adds its irradiance with the W3D fall-off");
+		const float down[3] = { 0, 0, -1 };
+		Sh_Irradiance(lit_sh, down, lit_rgb);
+		Check(lit_rgb[0] < 0.05f, "light only on the side facing it");
+		RhiProbeBakeScene blocked = lit;
+		blocked.Lights[0].Position[0] = 5; blocked.Lights[0].Position[1] = 5; blocked.Lights[0].Position[2] = 8;	// above the ceiling
+		blocked.Lights[0].FarEnd = 20.0f;
+		Light_Probe_Bake_Probe(blocked, inside, lit_sh);
+		Sh_Irradiance(lit_sh, up, lit_rgb);
+		Check(lit_rgb[0] < 1e-4f, "a wall between probe and light blocks it");
+		RhiProbeBakeScene spot = lit;
+		spot.Lights[0].Spot = true;
+		spot.Lights[0].SpotDir[0] = 1; spot.Lights[0].SpotDir[1] = 0; spot.Lights[0].SpotDir[2] = 0;	// points away from the probe
+		spot.Lights[0].SpotCos = 0.7f;
+		Light_Probe_Bake_Probe(spot, inside, lit_sh);
+		Sh_Irradiance(lit_sh, up, lit_rgb);
+		Check(lit_rgb[0] < 1e-4f, "a spot light pointing away adds nothing");
+
+		// Placement: bricks only near geometry; the room's interior probes exist, a far point has none.
+		RhiLightProbes placed;
+		Check(Light_Probe_Bake_Place(room, placed), "placement over the room and block");
+		Check(placed.Spacing == LIGHT_PROBE_SPACING, "small level keeps the 2 m spacing");
+		Check(!placed.Probes.empty() && placed.Probes.size() % LIGHT_PROBE_BRICK_PROBES == 0, "placement adds whole bricks");
+		auto probe_near = [&](const RhiLightProbes &p, const float at[3]) {
+			int idx[3];
+			for (int a = 0; a < 3; ++a) idx[a] = int(std::floor((at[a] - p.Origin[a]) / p.Spacing));
+			return Light_Probes_At(p, idx[0], idx[1], idx[2]) != nullptr;
+		};
+		Check(probe_near(placed, inside), "a probe brick inside the room");
+		// Origin and size: the grid reaches 4 m past the geometry on every side.
+		Check(placed.Origin[0] <= -LIGHT_PROBE_NEAR_GEOMETRY && placed.Origin[2] <= -LIGHT_PROBE_NEAR_GEOMETRY, "grid starts 4 m before the geometry");
+		RhiProbeBakeScene apart;
+		Add_Box(apart, rlo, rhi, true, 0);
+		const float flo[3] = { 200, 0, 0 }, fhi[3] = { 210, 10, 6 };
+		Add_Box(apart, flo, fhi, true, 0);
+		RhiLightProbes apart_probes;
+		Light_Probe_Bake_Place(apart, apart_probes);
+		const float between[3] = { 100, 5, 3 };
+		Check(!probe_near(apart_probes, between), "no probes far from geometry");
+
+		// A huge flat map: the spacing doubles until the bricks fit the cap.
+		RhiProbeBakeScene huge;
+		for (int x = 0; x < 64; ++x) {
+			for (int y = 0; y < 64; ++y) {
+				const float a[3] = { x * 30.0f, y * 30.0f, 0 }, b[3] = { x * 30.0f + 30, y * 30.0f, 0 };
+				const float c[3] = { x * 30.0f + 30, y * 30.0f + 30, 0 }, d[3] = { x * 30.0f, y * 30.0f + 30, 0 };
+				Add_Quad(huge, a, b, c, d, 0);
+			}
+		}
+		RhiLightProbes huge_probes;
+		Check(Light_Probe_Bake_Place(huge, huge_probes), "placement over a huge map");
+		Check(huge_probes.Spacing > LIGHT_PROBE_SPACING, "huge map: coarser spacing");
+		Check(huge_probes.Probes.size() <= size_t(LIGHT_PROBE_MAX), "huge map: within the cap");
+		RhiProbeBakeScene empty;
+		Check(!Light_Probe_Bake_Place(empty, huge_probes), "no geometry: no grid");
+
+		// A whole bake of the room: interior probes valid and lit by the walls, probes in the solid block invalid;
+		// a cancelled bake reports it.
+		RhiProbeBakeScene baked = room;
+		for (RhiProbeBakeTriangle &t : baked.Triangles) t.TwoSided = 0;
+		RhiLightProbes grid;
+		Light_Probe_Bake_Place(baked, grid);
+		Light_Probe_Bake_Build(baked);
+		Check(Light_Probe_Bake_Range(baked, grid, 0, grid.Probes.size()), "bake range runs");
+		float lookup[3];
+		const float n_up[3] = { 0, 0, 1 };
+		Check(Light_Probes_Irradiance(grid, inside, n_up, lookup) && Near(lookup[1], 0.6f, 0.1f), "baked grid: room interior lit by its walls");
+		int ii[3];
+		for (int a = 0; a < 3; ++a) ii[a] = int(std::lround((in_block[a] - grid.Origin[a]) / grid.Spacing));
+		const RhiLightProbe *block_probe = Light_Probes_At(grid, ii[0], ii[1], ii[2]);
+		Check(block_probe && Light_Probe_Half_To_Float(block_probe->Validity) == 0.0f, "baked grid: probe in the solid block invalid");
+		std::atomic<bool> cancel(true);
+		Check(!Light_Probe_Bake_Range(baked, grid, 0, grid.Probes.size(), &cancel), "cancelled bake reports it");
 	}
 
 	if (Failures != 0) {

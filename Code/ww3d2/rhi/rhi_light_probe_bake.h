@@ -1,0 +1,370 @@
+#pragma once
+
+// CPU bake of the Relit world light probes (docs/specs/relit-world.md decision 4, plan Task 8). Portable, no engine types: the
+// game copies the level's static triangles, their colours and the level lights into an RhiProbeBakeScene on the main thread at
+// level load (lightprobebake.cpp), and a background job bakes from that copy alone, so it never touches the physics scene the
+// game thread keeps changing. The tests drive the same code with synthetic geometry.
+//
+// Per probe: LIGHT_PROBE_BAKE_RAYS rays on a stratified sphere. A miss brings the sky (the level's ambient: the same "sky" the
+// RT relight uses); a front-face hit brings one bounce, the hit surface's colour as the prelit draw shows it (mean texture x
+// mean bake of its mesh); a back-face hit of a one-sided triangle brings nothing and counts towards invalid (more than
+// LIGHT_PROBE_INVALID_BACKFACE_SHARE: the probe sits inside geometry). Level lights within range add their light when a
+// visibility ray reaches them, with the W3D far fall-off (full to FarStart, linear to 0 at FarEnd). The sun is not in the
+// probes (the shadow maps shade it per pixel).
+//
+// Units: engine colour units. A surface that shows colour V reflects radiance V / pi, the sky ambient A arrives as radiance
+// A / pi from every open direction, so a probe under an open sky reconstructs irradiance A, as the engine's ambient term.
+
+#include "rhi_light_probes.h"
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstdint>
+#include <vector>
+
+constexpr int LIGHT_PROBE_BAKE_RAYS = 64;				// rays per probe (8 bands of 8)
+constexpr float LIGHT_PROBE_BAKE_RAY_LENGTH = 2000.0f;	// metres a ray may travel before it counts as sky
+constexpr size_t LIGHT_PROBE_BAKE_MAX_CELLS = size_t(64) << 20;	// placement mask bound; above it the spacing doubles
+
+struct RhiProbeBakeTriangle
+{
+	float V[3][3];
+	uint32_t Material;		// index into RhiProbeBakeScene::Colors
+	uint32_t TwoSided;		// 1: both faces are fronts (never counts towards invalid)
+};
+
+struct RhiProbeBakeLight
+{
+	float Position[3];
+	float Rgb[3];			// diffuse x intensity
+	float FarStart;			// full light up to here (m)
+	float FarEnd;			// none from here (m)
+	float SpotDir[3];		// unit; only with Spot
+	float SpotCos;			// cosine of the half angle
+	bool Spot;
+};
+
+struct RhiProbeBakeNode
+{
+	float Min[3], Max[3];
+	uint32_t First;			// leaf: first triangle; inner: left child (right = First + 1)
+	uint32_t Count;			// leaf: triangle count; 0 = inner
+};
+
+struct RhiProbeBakeScene
+{
+	std::vector<RhiProbeBakeTriangle> Triangles;
+	std::vector<float> Colors;		// 3 per material: what the prelit draw shows (mean texture x mean bake)
+	std::vector<RhiProbeBakeLight> Lights;
+	float Sky[3] = {};				// the level's ambient
+	std::vector<RhiProbeBakeNode> Nodes;	// Light_Probe_Bake_Build
+};
+
+struct RhiProbeBakeHit
+{
+	float T = 0.0f;
+	uint32_t Triangle = 0;
+	bool Front = false;
+};
+
+// ---- tracing
+
+inline void Light_Probe_Bake_Tri_Bounds(const RhiProbeBakeTriangle &t, float mn[3], float mx[3])
+{
+	for (int a = 0; a < 3; ++a) {
+		mn[a] = std::min(t.V[0][a], std::min(t.V[1][a], t.V[2][a]));
+		mx[a] = std::max(t.V[0][a], std::max(t.V[1][a], t.V[2][a]));
+	}
+}
+
+// Builds the BVH over the triangles (reorders them). Median split on the widest centroid axis, leaves of at most 4.
+inline void Light_Probe_Bake_Build(RhiProbeBakeScene &scene)
+{
+	scene.Nodes.clear();
+	const uint32_t count = uint32_t(scene.Triangles.size());
+	if (count == 0) return;
+	std::vector<float> centroid(size_t(count) * 3);
+	for (uint32_t i = 0; i < count; ++i) {
+		for (int a = 0; a < 3; ++a) {
+			const RhiProbeBakeTriangle &t = scene.Triangles[i];
+			centroid[size_t(i) * 3 + a] = (t.V[0][a] + t.V[1][a] + t.V[2][a]) / 3.0f;
+		}
+	}
+	std::vector<uint32_t> order(count);
+	for (uint32_t i = 0; i < count; ++i) order[i] = i;
+	struct Task { uint32_t Node, First, Count; };
+	std::vector<Task> stack;
+	scene.Nodes.reserve(size_t(count) * 2 / 3 + 1);
+	scene.Nodes.push_back(RhiProbeBakeNode{});
+	stack.push_back({ 0, 0, count });
+	while (!stack.empty()) {
+		const Task task = stack.back();
+		stack.pop_back();
+		RhiProbeBakeNode node;
+		float cmin[3] = { 1e30f, 1e30f, 1e30f }, cmax[3] = { -1e30f, -1e30f, -1e30f };
+		for (int a = 0; a < 3; ++a) { node.Min[a] = 1e30f; node.Max[a] = -1e30f; }
+		for (uint32_t i = task.First; i < task.First + task.Count; ++i) {
+			float mn[3], mx[3];
+			Light_Probe_Bake_Tri_Bounds(scene.Triangles[order[i]], mn, mx);
+			for (int a = 0; a < 3; ++a) {
+				node.Min[a] = std::min(node.Min[a], mn[a]);
+				node.Max[a] = std::max(node.Max[a], mx[a]);
+				cmin[a] = std::min(cmin[a], centroid[size_t(order[i]) * 3 + a]);
+				cmax[a] = std::max(cmax[a], centroid[size_t(order[i]) * 3 + a]);
+			}
+		}
+		int axis = 0;
+		for (int a = 1; a < 3; ++a) {
+			if (cmax[a] - cmin[a] > cmax[axis] - cmin[axis]) axis = a;
+		}
+		if (task.Count <= 4 || !(cmax[axis] - cmin[axis] > 0.0f)) {
+			node.First = task.First;
+			node.Count = task.Count;
+			scene.Nodes[task.Node] = node;
+			continue;
+		}
+		const uint32_t half = task.Count / 2;
+		std::nth_element(order.begin() + task.First, order.begin() + task.First + half, order.begin() + task.First + task.Count,
+			[&](uint32_t l, uint32_t r) { return centroid[size_t(l) * 3 + axis] < centroid[size_t(r) * 3 + axis]; });
+		node.First = uint32_t(scene.Nodes.size());
+		node.Count = 0;
+		scene.Nodes[task.Node] = node;
+		scene.Nodes.push_back(RhiProbeBakeNode{});
+		scene.Nodes.push_back(RhiProbeBakeNode{});
+		stack.push_back({ node.First, task.First, half });
+		stack.push_back({ node.First + 1, task.First + half, task.Count - half });
+	}
+	std::vector<RhiProbeBakeTriangle> sorted(count);
+	for (uint32_t i = 0; i < count; ++i) sorted[i] = scene.Triangles[order[i]];
+	scene.Triangles.swap(sorted);
+}
+
+inline bool Light_Probe_Bake_Box_Hit(const RhiProbeBakeNode &n, const float o[3], const float inv[3], float tmax)
+{
+	float t0 = 0.0f, t1 = tmax;
+	for (int a = 0; a < 3; ++a) {
+		float n0 = (n.Min[a] - o[a]) * inv[a];
+		float f0 = (n.Max[a] - o[a]) * inv[a];
+		if (n0 > f0) std::swap(n0, f0);
+		t0 = std::max(t0, n0);
+		t1 = std::min(t1, f0);
+		if (t0 > t1) return false;
+	}
+	return true;
+}
+
+// Nearest hit along o + t dir, 0 < t < tmax (dir unit). any = true stops at the first hit (visibility rays).
+inline bool Light_Probe_Bake_Trace(const RhiProbeBakeScene &scene, const float o[3], const float dir[3], float tmax, RhiProbeBakeHit &hit, bool any = false)
+{
+	if (scene.Nodes.empty()) return false;
+	float inv[3];
+	for (int a = 0; a < 3; ++a) inv[a] = 1.0f / (std::fabs(dir[a]) > 1e-12f ? dir[a] : (dir[a] < 0.0f ? -1e-12f : 1e-12f));
+	uint32_t stack[64];
+	int top = 0;
+	stack[top++] = 0;
+	bool found = false;
+	float best = tmax;
+	while (top > 0) {
+		const RhiProbeBakeNode &node = scene.Nodes[stack[--top]];
+		if (!Light_Probe_Bake_Box_Hit(node, o, inv, best)) continue;
+		if (node.Count == 0) {
+			if (top + 2 > 64) continue;		// deeper than any median split of 2^32 triangles
+			stack[top++] = node.First;
+			stack[top++] = node.First + 1;
+			continue;
+		}
+		for (uint32_t i = node.First; i < node.First + node.Count; ++i) {
+			const RhiProbeBakeTriangle &t = scene.Triangles[i];
+			float e1[3], e2[3], s[3];
+			for (int a = 0; a < 3; ++a) {
+				e1[a] = t.V[1][a] - t.V[0][a];
+				e2[a] = t.V[2][a] - t.V[0][a];
+				s[a] = o[a] - t.V[0][a];
+			}
+			const float p[3] = { dir[1] * e2[2] - dir[2] * e2[1], dir[2] * e2[0] - dir[0] * e2[2], dir[0] * e2[1] - dir[1] * e2[0] };
+			const float det = e1[0] * p[0] + e1[1] * p[1] + e1[2] * p[2];
+			if (std::fabs(det) < 1e-12f) continue;
+			const float id = 1.0f / det;
+			const float u = (s[0] * p[0] + s[1] * p[1] + s[2] * p[2]) * id;
+			if (u < 0.0f || u > 1.0f) continue;
+			const float q[3] = { s[1] * e1[2] - s[2] * e1[1], s[2] * e1[0] - s[0] * e1[2], s[0] * e1[1] - s[1] * e1[0] };
+			const float v = (dir[0] * q[0] + dir[1] * q[1] + dir[2] * q[2]) * id;
+			if (v < 0.0f || u + v > 1.0f) continue;
+			const float tt = (e2[0] * q[0] + e2[1] * q[1] + e2[2] * q[2]) * id;
+			if (tt <= 1e-4f || tt >= best) continue;
+			best = tt;
+			found = true;
+			hit.T = tt;
+			hit.Triangle = i;
+			// normal n = e1 x e2 (W3D's plane equation); det = e1 . (dir x e2) = -dir . n, so the ray meets the front
+			// (runs against n) when det > 0.
+			hit.Front = t.TwoSided != 0 || det > 0.0f;
+			if (any) return true;
+		}
+	}
+	return found;
+}
+
+// ---- rays and lights
+
+// Direction r of n (8 bands equal in area, 8 azimuths each, each band turned by the golden angle).
+inline void Light_Probe_Bake_Ray(int r, float dir[3])
+{
+	const int bands = 8, per = LIGHT_PROBE_BAKE_RAYS / 8;
+	const int band = r / per, step = r % per;
+	const float z = 1.0f - 2.0f * (float(band) + 0.5f) / float(bands);
+	const float phi = 6.28318530718f * (float(step) + 0.5f) / float(per) + 2.39996322973f * float(band);
+	const float s = std::sqrt(std::max(0.0f, 1.0f - z * z));
+	dir[0] = s * std::cos(phi);
+	dir[1] = s * std::sin(phi);
+	dir[2] = z;
+}
+
+// The W3D far fall-off: 1 up to start, linear to 0 at end (end <= start: a hard edge at start).
+inline float Light_Probe_Bake_Falloff(float distance, float start, float end)
+{
+	if (distance <= start) return 1.0f;
+	if (end <= start || distance >= end) return 0.0f;
+	return (end - distance) / (end - start);
+}
+
+// Bakes one probe at pos; returns its validity (0 inside geometry, else 1).
+inline float Light_Probe_Bake_Probe(const RhiProbeBakeScene &scene, const float pos[3], RhiProbeSh &sh)
+{
+	constexpr float PI = 3.14159265358979f;
+	sh = RhiProbeSh();
+	const float solid = 4.0f * PI / float(LIGHT_PROBE_BAKE_RAYS);
+	const float sky[3] = { scene.Sky[0] / PI, scene.Sky[1] / PI, scene.Sky[2] / PI };
+	int back = 0;
+	for (int r = 0; r < LIGHT_PROBE_BAKE_RAYS; ++r) {
+		float dir[3];
+		Light_Probe_Bake_Ray(r, dir);
+		RhiProbeBakeHit hit;
+		if (!Light_Probe_Bake_Trace(scene, pos, dir, LIGHT_PROBE_BAKE_RAY_LENGTH, hit)) {
+			Sh_Add_Radiance(sh, dir, sky, solid);
+		} else if (!hit.Front) {
+			++back;
+		} else {
+			const uint32_t m = scene.Triangles[hit.Triangle].Material;
+			if (size_t(m) * 3 + 2 < scene.Colors.size()) {
+				const float rgb[3] = { scene.Colors[m * 3] / PI, scene.Colors[m * 3 + 1] / PI, scene.Colors[m * 3 + 2] / PI };
+				Sh_Add_Radiance(sh, dir, rgb, solid);
+			}
+		}
+	}
+	if (float(back) > LIGHT_PROBE_INVALID_BACKFACE_SHARE * float(LIGHT_PROBE_BAKE_RAYS)) {
+		sh = RhiProbeSh();
+		return 0.0f;
+	}
+	for (const RhiProbeBakeLight &light : scene.Lights) {
+		float d[3] = { light.Position[0] - pos[0], light.Position[1] - pos[1], light.Position[2] - pos[2] };
+		const float dist = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+		if (dist < 1e-3f) continue;
+		const float fall = Light_Probe_Bake_Falloff(dist, light.FarStart, light.FarEnd);
+		if (fall <= 0.0f) continue;
+		for (float &c : d) c /= dist;
+		if (light.Spot && -(d[0] * light.SpotDir[0] + d[1] * light.SpotDir[1] + d[2] * light.SpotDir[2]) < light.SpotCos) continue;
+		RhiProbeBakeHit block;
+		if (Light_Probe_Bake_Trace(scene, pos, d, dist - 1e-2f, block, true)) continue;
+		const float rgb[3] = { light.Rgb[0] * fall, light.Rgb[1] * fall, light.Rgb[2] * fall };
+		Sh_Add_Radiance(sh, d, rgb, 1.0f);
+	}
+	return 1.0f;
+}
+
+// ---- placement
+
+// Lays the grid over the triangles and adds a brick wherever its probes' cells lie within LIGHT_PROBE_NEAR_GEOMETRY of a
+// triangle's bounds. The spacing starts at LIGHT_PROBE_SPACING and doubles until the bricks fit LIGHT_PROBE_MAX (large
+// outdoor maps) and the grid LIGHT_PROBE_MAX_DIM. False when there is no geometry.
+inline bool Light_Probe_Bake_Place(const RhiProbeBakeScene &scene, RhiLightProbes &probes)
+{
+	probes = RhiLightProbes();
+	if (scene.Triangles.empty()) return false;
+	float lo[3] = { 1e30f, 1e30f, 1e30f }, hi[3] = { -1e30f, -1e30f, -1e30f };
+	for (const RhiProbeBakeTriangle &t : scene.Triangles) {
+		float mn[3], mx[3];
+		Light_Probe_Bake_Tri_Bounds(t, mn, mx);
+		for (int a = 0; a < 3; ++a) {
+			lo[a] = std::min(lo[a], mn[a]);
+			hi[a] = std::max(hi[a], mx[a]);
+		}
+	}
+	for (int a = 0; a < 3; ++a) {
+		if (!(std::fabs(lo[a]) < 1e7f) || !(std::fabs(hi[a]) < 1e7f)) return false;
+	}
+	const float reach = LIGHT_PROBE_NEAR_GEOMETRY;
+	for (float spacing = LIGHT_PROBE_SPACING; spacing <= 1024.0f; spacing *= 2.0f) {
+		const float brick = spacing * LIGHT_PROBE_BRICK;
+		float origin[3];
+		int dims[3];
+		bool fits = true;
+		for (int a = 0; a < 3; ++a) {
+			origin[a] = std::floor((lo[a] - reach) / spacing) * spacing;
+			dims[a] = int(std::floor((hi[a] + reach - origin[a]) / brick)) + 1;
+			if (dims[a] > LIGHT_PROBE_MAX_DIM) fits = false;
+		}
+		if (!fits || size_t(dims[0]) * dims[1] * dims[2] > LIGHT_PROBE_BAKE_MAX_CELLS) continue;
+		std::vector<uint8_t> mark(size_t(dims[0]) * dims[1] * dims[2], 0);
+		size_t marked = 0;
+		for (const RhiProbeBakeTriangle &t : scene.Triangles) {
+			float mn[3], mx[3];
+			Light_Probe_Bake_Tri_Bounds(t, mn, mx);
+			int b0[3], b1[3];
+			for (int a = 0; a < 3; ++a) {
+				// A brick's probes cover [start, start + brick) of the trilinear lookup.
+				b0[a] = std::max(0, int(std::floor((mn[a] - reach - origin[a]) / brick)));
+				b1[a] = std::min(dims[a] - 1, int(std::floor((mx[a] + reach - origin[a]) / brick)));
+			}
+			for (int z = b0[2]; z <= b1[2]; ++z) {
+				for (int y = b0[1]; y <= b1[1]; ++y) {
+					for (int x = b0[0]; x <= b1[0]; ++x) {
+						uint8_t &m = mark[(size_t(z) * dims[1] + y) * dims[0] + x];
+						if (!m) { m = 1; ++marked; }
+					}
+				}
+			}
+		}
+		if (marked > size_t(LIGHT_PROBE_MAX_BRICKS)) continue;
+		Light_Probes_Init(probes, origin, spacing, dims[0], dims[1], dims[2]);
+		for (int z = 0; z < dims[2]; ++z) {
+			for (int y = 0; y < dims[1]; ++y) {
+				for (int x = 0; x < dims[0]; ++x) {
+					if (mark[(size_t(z) * dims[1] + y) * dims[0] + x]) Light_Probes_Add_Brick(probes, x, y, z);
+				}
+			}
+		}
+		return true;
+	}
+	return false;
+}
+
+// Bakes the probes [first, end) of a placed grid (probe index = brick x 64 + local). A worker each takes a range; cancel stops
+// early (the result is then incomplete and must not be written). Returns false when cancelled.
+inline bool Light_Probe_Bake_Range(const RhiProbeBakeScene &scene, RhiLightProbes &probes, size_t first, size_t end, const std::atomic<bool> *cancel = nullptr)
+{
+	// Brick slot of each brick index (the reverse of Bricks), found once per call.
+	std::vector<int> slot_of(probes.Probes.size() / LIGHT_PROBE_BRICK_PROBES, -1);
+	for (size_t s = 0; s < probes.Bricks.size(); ++s) {
+		if (probes.Bricks[s] >= 0) slot_of[size_t(probes.Bricks[s])] = int(s);
+	}
+	end = std::min(end, probes.Probes.size());
+	for (size_t p = first; p < end; ++p) {
+		if (cancel && (p & 63) == 0 && cancel->load(std::memory_order_relaxed)) return false;
+		const size_t brick = p / LIGHT_PROBE_BRICK_PROBES;
+		const int local = int(p % LIGHT_PROBE_BRICK_PROBES);
+		const int s = slot_of[brick];
+		if (s < 0) continue;
+		const int bx = s % probes.Dims[0], by = (s / probes.Dims[0]) % probes.Dims[1], bz = s / (probes.Dims[0] * probes.Dims[1]);
+		const int i = bx * LIGHT_PROBE_BRICK + local % LIGHT_PROBE_BRICK;
+		const int j = by * LIGHT_PROBE_BRICK + (local / LIGHT_PROBE_BRICK) % LIGHT_PROBE_BRICK;
+		const int k = bz * LIGHT_PROBE_BRICK + local / (LIGHT_PROBE_BRICK * LIGHT_PROBE_BRICK);
+		float pos[3];
+		Light_Probe_Position(probes, i, j, k, pos);
+		RhiProbeSh sh;
+		const float validity = Light_Probe_Bake_Probe(scene, pos, sh);
+		probes.Probes[p] = Light_Probe_Pack(sh, validity);
+	}
+	return true;
+}
