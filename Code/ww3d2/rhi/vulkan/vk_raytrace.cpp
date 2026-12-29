@@ -599,6 +599,9 @@ bool Device::Create_Relight_Pipelines(void)
 	RtRelightPipeline = Rt_Compute_Pipeline(Dev, RtLayout, rt_relight_comp_spv, sizeof(rt_relight_comp_spv), &relight_spec);
 	relight_data.detail_only = 1;
 	RtRelightDetailInPlace = Rt_Compute_Pipeline(Dev, RtLayout, rt_relight_comp_spv, sizeof(rt_relight_comp_spv), &relight_spec);
+	// (Relit world becomes a specialization of these in the plan's Task 3; the log shows a live switch made them again)
+	Log("RT relight pipelines made: %d samples, Relit world %s%c", RtRelightSamples,
+		Enhancement_Wanted(RhiEnhancement::RELIT_WORLD) ? "on" : "off", 10);
 	return RtGiPipeline != VK_NULL_HANDLE && RtRelightPipeline != VK_NULL_HANDLE && RtRelightDetailInPlace != VK_NULL_HANDLE;
 }
 
@@ -713,6 +716,30 @@ void Device::Read_Rt_Option_Flags(void)
 	if (const char *relight = getenv("OPENW3D_RT_RELIGHT")) {
 		RtRelightStrength = std::min(std::max(float(atof(relight)), 0.0f), 1.0f);	// 0 off, 1 the bake fully replaced
 	}
+	// Relit world rides on the relight (ray queries; the relight pipelines are made again when it flips). Without RT
+	// relighting it has nothing to change: logged, and the world keeps the bake.
+	const bool relit_world = RtLayout != VK_NULL_HANDLE && Enhancement_Wanted(RhiEnhancement::RELIT_WORLD);
+	if (relit_world && RtRelightStrength <= 0.0f) {
+		Log("Relit world: on, but RT relighting is off; the world keeps the bake%c", 10);
+	}
+	RelitWorldOn = relit_world;
+	RelitWorldLevelSet = false;		// the level's blend and gain again, with the new state
+	Update_Relit_World_Level();
+}
+
+void Device::Update_Relit_World_Level(void)
+{
+	const char *level = Rhi_Get_Level_Name();
+	if (RelitWorldLevelSet && RelitWorldLevel == level) {
+		return;
+	}
+	RelitWorldLevel = level;
+	RelitWorldLevelSet = true;
+	const float gain = Relit_World_Gain(level, getenv("OPENW3D_RELIT_WORLD_GAIN"));
+	const float blend = Relit_World_Blend(level, getenv("OPENW3D_RELIT_WORLD_BLEND"));
+	RelitRelight = Relit_Relight_Constants(RelitWorldOn, gain, blend);
+	Log("Relit world: %s, level '%s', gain %.3f, blend %.3f%c", RelitWorldOn ? "on" : "off", level, RelitRelight.gain,
+		RelitRelight.blend, 10);
 }
 
 // Whether any pass traces rays with the current flags (the scene is only built then).
@@ -3391,6 +3418,7 @@ void Device::Rt_Relight_Passes(VkCommandBuffer cmd)
 	if (!light_images()) {
 		return;
 	}
+	Update_Relit_World_Level();		// (used by the Relit world apply, plan Task 3; nothing renders differently yet)
 	constants.params[0] = RtRelightStrength;
 	constants.params[1] = float(RtRelightDebug);
 	memcpy(&constants.params[2], &RtGlobalAmbient, 4);		// raw D3DCOLOR bits: radiance of rays that miss (sky)

@@ -958,6 +958,7 @@ enum class RenegadeDialogID {
 #define IDC_LEVEL_GRADES_CHECK          1782
 #define IDC_IMPACT_EFFECTS_CHECK        1783
 #define IDC_VEHICLE_DIRT_CHECK          1784
+#define IDC_RELIT_WORLD_CHECK           1785
 #define IDC_VISIT_WEB_BUTTON            11037
 #define IDC_EXIT_BUTTON                 11038
 

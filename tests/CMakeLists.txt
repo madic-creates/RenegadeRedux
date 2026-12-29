@@ -105,6 +105,11 @@ w3d_add_test(ww3d2_level_look_tests
     SOURCES ww3d2/LevelLookTests.cpp)
 target_include_directories(ww3d2_level_look_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan")
 
+# Relit world: per-level blend and gain, overrides, relight constants with the option off (vk_relit_world.h, portable header).
+w3d_add_test(ww3d2_relit_world_tests
+    SOURCES ww3d2/RelitWorldTests.cpp)
+target_include_directories(ww3d2_relit_world_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan")
+
 w3d_add_test(ww3d2_rt_defaults_tests
     SOURCES ww3d2/RtDefaultsTests.cpp)
 target_include_directories(ww3d2_rt_defaults_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan")

@@ -158,6 +158,10 @@ int main()
 	// Per-map colour looks: the HDR resolve reads the switch every frame; nothing rebuilt.
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::LEVEL_GRADES), true) == 0);
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::VEHICLE_DIRT), true) == 0);
+	// Relit world: a specialization of the relight pipelines (vk_raytrace.cpp). Also without ray queries the group runs: it
+	// is where the device reports that the option could not be turned on (no probes yet).
+	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::RELIT_WORLD), true) == (REBUILD_FLAGS | REBUILD_RELIGHT_PIPELINES));
+	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::RELIT_WORLD), false) == (REBUILD_FLAGS | REBUILD_RELIGHT_PIPELINES));
 	{
 		RhiOptionState high = a;
 		high.rock_displacement_height = 100;

@@ -33,6 +33,7 @@
 #include "vk_prebuild_claims.h"
 #include "vk_background_job.h"
 #include "vk_rt_defaults.h"
+#include "vk_relit_world.h"
 #include "vk_shadowmap.h"
 #include "vk_filmic.h"
 #include "vk_eye_adapt.h"
@@ -431,6 +432,7 @@ public:
 	// the RT switches and strengths, RtEnabled), each followed by its environment override as at creation.
 	void Read_Option_Flags(void);
 	void Read_Rt_Option_Flags(void);		// part of it, also called by Create_Rt_Resources
+	void Update_Relit_World_Level(void);	// RelitRelight for the current level (Rhi_Get_Level_Name); logs a change
 	void Read_Filmic_Flag(void);			// part of it, also called by Create_Hdr_Resources (even with HDR off)
 	void Read_Surface_Flags(void);			// part of it: BumpStrength, GroundDetail, SoftParticles
 	bool Rt_Enabled_Wanted(void) const;		// RtEnabled from the current flags
@@ -990,6 +992,14 @@ private:
 	float RtRelightAvertedFloor = RT_RELIGHT_AVERTED_FLOOR;	// OPENW3D_RT_RELIGHT_AVERTED_FLOOR
 	float RtRelightAvertedSky = RT_RELIGHT_AVERTED_SKY;	// OPENW3D_RT_RELIGHT_AVERTED_SKY: sky fill of averted faces
 	int RtRelightDebug = 0;			// OPENW3D_RT_RELIGHT_DEBUG: 1 light, 2 new / baked ratio
+	// Relit world (RhiEnhancement::RELIT_WORLD, vk_relit_world.h, docs/specs/relit-world.md). RelitWorldOn: the option as the
+	// relight runs it (RT only, Read_Rt_Option_Flags); RelitRelight: the relight constants of the mode, with the level's gain
+	// (OPENW3D_RELIT_WORLD_GAIN) and blend (OPENW3D_RELIT_WORLD_BLEND), re-evaluated when the level changes
+	// (Update_Relit_World_Level). With the option off they are today's constants.
+	bool RelitWorldOn = false;
+	RelitRelightConstants RelitRelight = Relit_Relight_Constants(false, 1.0f, 0.0f);
+	std::string RelitWorldLevel;	// the level RelitRelight was evaluated for; cleared to re-evaluate (and log)
+	bool RelitWorldLevelSet = false;
 	float SunColor[3] = { 1.0f, 1.0f, 1.0f };	// SetSunColor
 	// Volumetric fog (vk_volumetric.cpp, --volumetric-fog / OPENW3D_VOLUMETRIC).
 	VkPipeline RtVolumetricPipeline = VK_NULL_HANDLE;

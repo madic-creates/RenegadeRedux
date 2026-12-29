@@ -185,6 +185,11 @@ bool Device::Rebuild_Traces_Rocks(RhiApplyResult &result)
 
 bool Device::Rebuild_Relight_Pipelines(RhiApplyResult &result)
 {
+	// Relit world needs RT relighting (and on non-RT GPUs the irradiance probes, not made yet: docs/specs/relit-world.md).
+	// Wanted without it: "could not turn on", the world keeps the bake (the INI keeps the player's choice).
+	if (Enhancement_Wanted(RhiEnhancement::RELIT_WORLD) && (RtLayout == VK_NULL_HANDLE || !Rhi_Get_Ray_Traced_Relight())) {
+		Fail_Enhancements(result, Enhancement_Bit(RhiEnhancement::RELIT_WORLD));
+	}
 	if (RtLayout == VK_NULL_HANDLE) {
 		return true;		// no ray queries: no relighting, as at start
 	}

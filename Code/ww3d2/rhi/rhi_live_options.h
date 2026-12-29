@@ -135,6 +135,9 @@ constexpr uint32_t Live_Enhancement_Rebuild(RhiEnhancement which)
 		// The game reads it at each bullet hit (Combat/ambientlife.cpp) and drops its impact emitters when it is off.
 		case RhiEnhancement::IMPACT_EFFECTS:     return 0;
 		case RhiEnhancement::VEHICLE_DIRT:       return 0;
+		// A specialization constant of the relight pipelines (vk_raytrace.cpp Create_Relight_Pipelines); the device reads the
+		// flag, the level's blend and gain with the flags.
+		case RhiEnhancement::RELIT_WORLD:        return REBUILD_RELIGHT_PIPELINES | REBUILD_FLAGS;
 		default:                                 return 0;
 	}
 }

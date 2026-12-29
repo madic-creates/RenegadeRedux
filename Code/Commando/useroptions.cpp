@@ -159,6 +159,7 @@ cRegistryInt cUserOptions::EyeAdaptation(						APPLICATION_SUB_KEY_NAME_OPTIONS,
 cRegistryInt cUserOptions::LevelGrades(							APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(LEVEL_GRADES));
 cRegistryInt cUserOptions::ImpactEffects(						APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(IMPACT_EFFECTS));
 cRegistryInt cUserOptions::VehicleDirt(							APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(VEHICLE_DIRT));
+cRegistryInt cUserOptions::RelitWorld(							APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(RELIT_WORLD));
 cRegistryInt cUserOptions::RockDisplacementHeight(				APPLICATION_SUB_KEY_NAME_OPTIONS,	"RockDisplacementHeight",			DEFAULT_ROCK_DISPLACEMENT_HEIGHT);
 cRegistryInt cUserOptions::SharpenStrength(						APPLICATION_SUB_KEY_NAME_OPTIONS,	"SharpenStrength",					DEFAULT_SHARPEN_STRENGTH);
 cRegistryInt cUserOptions::ClarityStrength(						APPLICATION_SUB_KEY_NAME_OPTIONS,	"ClarityStrength",					DEFAULT_CLARITY_STRENGTH);
@@ -196,7 +197,7 @@ cRegistryInt &cUserOptions::Enhancement_Option(RhiEnhancement which)
 		&Sharpen, &GroundClutter, &SmoothVehicles, &RockDisplacement, &SharpHudText, &TerrainMapping, &SmoothCharacters,
 		&ContactShadows, &HdMovies, &SkinShading, &Headlights, &ImpactCraters,
 		&SmoothBuildings, &HdHud, &AmbientLife, &MetalGlint, &ViewModelSunFade, &SunShafts, &ViewModelShadows, &EyeAdaptation, &LevelGrades, &ImpactEffects,
-		&VehicleDirt,
+		&VehicleDirt, &RelitWorld,
 	};
 	static_assert(sizeof(options) / sizeof(options[0]) == size_t(RhiEnhancement::COUNT), "one option per enhancement");
 	return *options[int(which)];
@@ -772,7 +773,7 @@ void cUserOptions::Print_Command_Line_Help(bool error)
 	fprintf(file, "    [--bump-maps|--smooth-silhouettes|--soft-particles|--volumetric-fog on|off]\n");
 	fprintf(file, "    [--dynamic-lights|--emissive-lights|--water|--hdr|--lit-decals on|off]\n");
 	fprintf(file, "    [--motion-blur|--depth-of-field|--volumetric-smoke|--grass on|off]\n");
-	fprintf(file, "    [--filmic|--clouds|--aerial-haze|--shadow-maps|--ssao|--contact-shadows|--headlights|--materials|--detail-textures|--lens|--impact-craters|--ambient-life|--metal-glint|--viewmodel-sun-fade|--sun-shafts|--viewmodel-shadows|--eye-adaptation|--level-grades|--vehicle-dirt on|off]\n");
+	fprintf(file, "    [--filmic|--clouds|--aerial-haze|--shadow-maps|--ssao|--contact-shadows|--headlights|--materials|--detail-textures|--lens|--impact-craters|--ambient-life|--metal-glint|--viewmodel-sun-fade|--sun-shafts|--viewmodel-shadows|--eye-adaptation|--level-grades|--vehicle-dirt|--relit-world on|off]\n");
 	fprintf(file, "    [--visual-defaults (code defaults instead of the saved video options)]\n");
 	fprintf(file, "    [--draw-distance PERCENT (100..300)] [--max-lod on|off] [--reflex off|on|boost]\n");
 	fprintf(file, "    [--raw-mouse|--headphone-audio|--reverb|--debris|--lock-mouse on|off]\n");

@@ -91,7 +91,7 @@ int main()
 				CHECK(envs.insert(info.env).second);
 			}
 		}
-		CHECK(with_env == 43);
+		CHECK(with_env == 44);
 	}
 
 	// New rows of the visual upgrade, appended in this order.
@@ -119,7 +119,8 @@ int main()
 	CHECK(int(RhiEnhancement::LEVEL_GRADES) == int(RhiEnhancement::EYE_ADAPTATION) + 1);
 	CHECK(int(RhiEnhancement::IMPACT_EFFECTS) == int(RhiEnhancement::LEVEL_GRADES) + 1);
 	CHECK(int(RhiEnhancement::VEHICLE_DIRT) == int(RhiEnhancement::IMPACT_EFFECTS) + 1);
-	CHECK(int(RhiEnhancement::VEHICLE_DIRT) + 1 == int(RhiEnhancement::COUNT));
+	CHECK(int(RhiEnhancement::RELIT_WORLD) == int(RhiEnhancement::VEHICLE_DIRT) + 1);
+	CHECK(int(RhiEnhancement::RELIT_WORLD) + 1 == int(RhiEnhancement::COUNT));
 	Check_Row(RhiEnhancement::FILMIC, "Filmic", "--filmic", true);
 	Check_Row(RhiEnhancement::CLOUDS, "Clouds", "--clouds", true);
 	Check_Row(RhiEnhancement::AERIAL_HAZE, "AerialHaze", "--aerial-haze", true);
@@ -215,6 +216,13 @@ int main()
 		std::strcmp(Rhi_Enhancement_Info(RhiEnhancement::IMPACT_EFFECTS).env, "OPENW3D_IMPACT_EFFECTS") == 0);
 	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::IMPACT_EFFECTS).needs_ray_query);
 	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::IMPACT_EFFECTS).restart);
+	// Relit world (vk_relit_world.h, docs/specs/relit-world.md, 2026-12-29): off by default until the plan's last task, applied
+	// live by rebuilding the relight pipelines. Not ray-query-only: non-RT GPUs get it from probes (later plan tasks).
+	Check_Row(RhiEnhancement::RELIT_WORLD, "RelitWorld", "--relit-world", false);
+	CHECK(Rhi_Enhancement_Info(RhiEnhancement::RELIT_WORLD).env != nullptr &&
+		std::strcmp(Rhi_Enhancement_Info(RhiEnhancement::RELIT_WORLD).env, "OPENW3D_RELIT_WORLD") == 0);
+	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::RELIT_WORLD).needs_ray_query);
+	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::RELIT_WORLD).restart);
 	// Metal glint (rhi_metal_glint.h, 2026-12-28): on by default, the trace pass reads it every frame.
 	Check_Row(RhiEnhancement::METAL_GLINT, "MetalGlint", "--metal-glint", true);
 	CHECK(Rhi_Enhancement_Info(RhiEnhancement::METAL_GLINT).env != nullptr &&
