@@ -38,7 +38,10 @@ enum class LightRayMode
 // Default: One when a temporal upscaler (TAAU, DLSS, FSR) is active, Adaptive otherwise.
 // OPENW3D_RT_LIGHT_RAYS=1|2|4 forces One, Adaptive or Four (values above 4 mean Four); anything else is the default.
 // One without a temporal upscaler keeps the same random points every frame: a fixed noise pattern, for comparison only.
-inline LightRayMode Select_Light_Ray_Mode(const char *env, bool temporal)
+// relit_world: Adaptive also with a temporal upscaler. Relit world lights rooms with the glowing surfaces at
+// RELIT_EMISSIVE_GAIN, and one ray's speckle then shows in their penumbrae while the camera moves (docs/RHI_DESIGN.md
+// "Relit world: interior light": penumbra grain 9.9 one, 6.7 adaptive, 6.3 four).
+inline LightRayMode Select_Light_Ray_Mode(const char *env, bool temporal, bool relit_world = false)
 {
 	int forced = env != nullptr ? std::atoi(env) : 0;
 	if (forced >= 4) {
@@ -50,7 +53,7 @@ inline LightRayMode Select_Light_Ray_Mode(const char *env, bool temporal)
 	if (forced == 1) {
 		return LightRayMode::One;
 	}
-	return temporal ? LightRayMode::One : LightRayMode::Adaptive;
+	return temporal && !relit_world ? LightRayMode::One : LightRayMode::Adaptive;
 }
 
 } // namespace vkrhi

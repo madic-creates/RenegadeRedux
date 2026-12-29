@@ -24,9 +24,11 @@ constexpr float RELIT_CHROMA_MAX = 2.0f;
 // The relight's roll-off of brightened pixels (rt_relight_finish.glsl) starts at max(the old brightness, this) in Relit world
 // (0.5 off): measured on islands_nod_ref (docs/RHI_DESIGN.md "Relit world: RT colour and absolute exposure").
 constexpr float RELIT_KNEE = 0.8f;
-// Gain of the glowing-surface and ceiling-fixture lights in Relit world (spec decision 2). 1 until the plan's interior task
-// sets it by measurement.
-constexpr float RELIT_EMISSIVE_GAIN = 1.0f;
+// Gain of the glowing-surface and ceiling-fixture lights in Relit world (spec decision 2; vk_ceiling_fixture.h
+// Rt_Emissive_Gain). Measured on the interior views of the visual set against Relit world off (docs/RHI_DESIGN.md "Relit
+// world: interior light"): 1 leaves the Nod power plant at 0.60 of today's mean, 4 brings every interior view but one to
+// 0.80..1.56 with screens and strip lights casting visible pools, 8 overshoots the C&C_Field rooms (up to 1.53).
+constexpr float RELIT_EMISSIVE_GAIN = 4.0f;
 
 // Per-level gain (spec decision 3): the new light in absolute engine units times this. OPENW3D_RELIT_WORLD_GAIN overrides it
 // for every level, clamped to this range.

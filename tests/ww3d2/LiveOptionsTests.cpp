@@ -159,8 +159,8 @@ int main()
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::VEHICLE_DIRT), true) == 0);
 	// Relit world: a specialization of the relight pipelines (vk_raytrace.cpp). Also without ray queries the group runs: it
 	// is where the device reports that the option could not be turned on (no probes yet).
-	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::RELIT_WORLD), true) == (REBUILD_FLAGS | REBUILD_RELIGHT_PIPELINES));
-	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::RELIT_WORLD), false) == (REBUILD_FLAGS | REBUILD_RELIGHT_PIPELINES));
+	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::RELIT_WORLD), true) == (REBUILD_FLAGS | REBUILD_RELIGHT_PIPELINES | REBUILD_DYNLIGHT));
+	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::RELIT_WORLD), false) == (REBUILD_FLAGS | REBUILD_RELIGHT_PIPELINES | REBUILD_DYNLIGHT));
 	{
 		RhiOptionState high = a;
 		high.rock_displacement_height = 100;

@@ -110,10 +110,10 @@ Make rooms take their light from their visible sources at a usable brightness.
 - Modify: `vk_raytrace.cpp`, `vk_ceiling_fixture.h` (gain `RELIT_EMISSIVE_GAIN` applied in Relit world only), `vk_rt_defaults.h` (`RT_RELIGHT_SAMPLES_RELIT` if more rays are needed), `vk_relit_world.h`
 - Test: `tests/ww3d2/CeilingFixtureTests.cpp` (gain only in Relit world), `RelitWorldTests.cpp`
 
-- [ ] **Step 1:** Measure with Task 3/4 on: per interior view, frame mean against Task 1 (80 % floor), contrast near screens and strip lights (`relit_metrics.py`). List the views under the floor and why (no level light nearby, fixture too weak, doorway light only).
-- [ ] **Step 2: Tests first** for the gain switch; implement; expect pass.
-- [ ] **Step 3: Tune** `RELIT_EMISSIVE_GAIN`, bounce rays and per-level gain on the interior views until every interior view is at least 80 % of today's mean or listed as intentionally darker (reason in the table comment), and screens and strip lights visibly light their surroundings. Watch noise and temporal lag in a moving capture (`dolly_*` sets or a held-view sequence, `OPENW3D_CAPTURE_SEQUENCE_VIEW=1`); raise rays rather than smear. Record each tried value and its numbers in the td log.
-- [ ] **Step 4: Standard verification** on interior, interior_more, interior_power, readability_night; RHI_DESIGN section with the chosen constants and why; commit.
+- [x] **Step 1:** Measure with Task 3/4 on: per interior view, frame mean against Task 1 (80 % floor), contrast near screens and strip lights (`relit_metrics.py`). List the views under the floor and why (no level light nearby, fixture too weak, doorway light only).
+- [x] **Step 2: Tests first** for the gain switch; implement; expect pass.
+- [x] **Step 3: Tune** `RELIT_EMISSIVE_GAIN`, bounce rays and per-level gain on the interior views until every interior view is at least 80 % of today's mean or listed as intentionally darker (reason in the table comment), and screens and strip lights visibly light their surroundings. Watch noise and temporal lag in a moving capture (`dolly_*` sets or a held-view sequence, `OPENW3D_CAPTURE_SEQUENCE_VIEW=1`); raise rays rather than smear. Record each tried value and its numbers in the td log.
+- [x] **Step 4: Standard verification** on interior, interior_more, interior_power, readability_night; RHI_DESIGN section with the chosen constants and why; commit.
 
 ### Task 6: RT verification, readability and cost
 

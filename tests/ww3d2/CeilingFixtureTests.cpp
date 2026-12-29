@@ -2,6 +2,7 @@
 
 #include "vk_ceiling_fixture.h"
 
+#include <cmath>
 #include <iostream>
 
 namespace {
@@ -41,6 +42,26 @@ int main()
 	// At eye height there is no telling which side it lights.
 	const float level[3] = { 90.6f, -22.5f, 1.8f };
 	Expect("at eye height", Rt_Ceiling_Fixture(true, up, level, eye), false);
+
+	// Relit world: the glowing-surface and ceiling-fixture lights take the Relit world gain; off they keep today's light.
+	using vkrhi::Rt_Emissive_Gain;
+	auto near = [](float a, float b) { return std::fabs(a - b) < 1e-6f; };
+	Expect("off: gain 1 whatever the Relit world gain", near(Rt_Emissive_Gain(false, 3.0f), 1.0f), true);
+	Expect("off: gain 1 with a zero Relit world gain", near(Rt_Emissive_Gain(false, 0.0f), 1.0f), true);
+	Expect("on: the Relit world gain", near(Rt_Emissive_Gain(true, 3.0f), 3.0f), true);
+	Expect("on: gain 1 stays 1", near(Rt_Emissive_Gain(true, 1.0f), 1.0f), true);
+	Expect("on: NaN gives 1", near(Rt_Emissive_Gain(true, std::nanf("")), 1.0f), true);
+	Expect("on: infinity gives 1", near(Rt_Emissive_Gain(true, INFINITY), 1.0f), true);
+	Expect("on: negative clamps to 0", near(Rt_Emissive_Gain(true, -2.0f), 0.0f), true);
+	Expect("on: clamps high", near(Rt_Emissive_Gain(true, 1000.0f), vkrhi::RT_EMISSIVE_GAIN_MAX), true);
+
+	// The glowing-surface lights run with their own option, or with Relit world (with RT relighting), whose rooms they light.
+	using vkrhi::Rt_Glowing_Lights_Wanted;
+	Expect("option on", Rt_Glowing_Lights_Wanted(true, false, false), true);
+	Expect("option on, Relit world on", Rt_Glowing_Lights_Wanted(true, true, true), true);
+	Expect("option off, Relit world off", Rt_Glowing_Lights_Wanted(false, false, true), false);
+	Expect("option off, Relit world on with relighting", Rt_Glowing_Lights_Wanted(false, true, true), true);
+	Expect("option off, Relit world on without relighting", Rt_Glowing_Lights_Wanted(false, true, false), false);
 
 	if (Failures != 0) {
 		std::cerr << Failures << " failure(s)\n";

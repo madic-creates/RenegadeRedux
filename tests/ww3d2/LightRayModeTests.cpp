@@ -44,6 +44,21 @@ int main()
 	Expect("3", false, LightRayMode::Adaptive);
 	Expect("abc", false, LightRayMode::Adaptive);
 
+	// Relit world: its glowing surfaces light rooms at RELIT_EMISSIVE_GAIN, where one ray's speckle shows in the penumbrae,
+	// so adaptive also with a temporal upscaler; a forced mode still wins.
+	if (vkrhi::Select_Light_Ray_Mode(nullptr, true, true) != LightRayMode::Adaptive) {
+		std::cerr << "Relit world with a temporal upscaler: expected adaptive\n";
+		++Failures;
+	}
+	if (vkrhi::Select_Light_Ray_Mode(nullptr, false, true) != LightRayMode::Adaptive) {
+		std::cerr << "Relit world without a temporal upscaler: expected adaptive\n";
+		++Failures;
+	}
+	if (vkrhi::Select_Light_Ray_Mode("1", true, true) != LightRayMode::One || vkrhi::Select_Light_Ray_Mode("4", true, true) != LightRayMode::Four) {
+		std::cerr << "Relit world: a forced mode should win\n";
+		++Failures;
+	}
+
 	// The values are params.y of rt_dynlight.comp.
 	if (int(LightRayMode::Four) != 0 || int(LightRayMode::Adaptive) != 1 || int(LightRayMode::One) != 2) {
 		std::cerr << "LightRayMode values no longer match rt_dynlight.comp\n";

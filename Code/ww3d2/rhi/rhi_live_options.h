@@ -137,7 +137,7 @@ constexpr uint32_t Live_Enhancement_Rebuild(RhiEnhancement which)
 		case RhiEnhancement::VEHICLE_DIRT:       return 0;
 		// A specialization constant of the relight pipelines (vk_raytrace.cpp Create_Relight_Pipelines); the device reads the
 		// flag, the level's blend and gain with the flags.
-		case RhiEnhancement::RELIT_WORLD:        return REBUILD_RELIGHT_PIPELINES | REBUILD_FLAGS;
+		case RhiEnhancement::RELIT_WORLD:        return REBUILD_RELIGHT_PIPELINES | REBUILD_FLAGS | REBUILD_DYNLIGHT;	// (glowing surfaces, Rt_Glowing_Lights_Wanted)
 		default:                                 return 0;
 	}
 }

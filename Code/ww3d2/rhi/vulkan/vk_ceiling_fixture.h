@@ -25,6 +25,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 
 namespace vkrhi {
@@ -40,6 +41,28 @@ const float RT_CEILING_FIXTURE_GAIN = 8.0f;		// over a glowing surface of its si
 inline bool Rt_Ceiling_Fixture(bool flat, const float normal[3], const float position[3], const float eye[3])
 {
 	return flat && std::fabs(normal[2]) > 0.82f && position[2] > eye[2] + 0.5f;
+}
+
+// Relit world (docs/specs/relit-world.md decision 2, vk_relit_world.h RELIT_EMISSIVE_GAIN): with the bake gone, the glowing
+// surfaces and ceiling fixtures are, with the level's lights, all the light a room gets, so their colour is scaled by
+// relit_gain there (RELIT_EMISSIVE_GAIN or OPENW3D_RELIT_EMISSIVE_GAIN). With Relit world off they keep today's light (1).
+// Limited to 0..RT_EMISSIVE_GAIN_MAX; a NaN or infinite gain gives 1.
+const float RT_EMISSIVE_GAIN_MAX = 16.0f;
+
+// Whether the glowing-surface lights run: with their own option (EmissiveLights), or with Relit world while RT relighting
+// runs (Relit world needs them: with the bake gone they are, with the level's lights, a room's light; many rooms, such as the
+// Hourglass power plants, have no level light at all).
+inline bool Rt_Glowing_Lights_Wanted(bool emissive_option, bool relit_world, bool relight)
+{
+	return emissive_option || (relit_world && relight);
+}
+
+inline float Rt_Emissive_Gain(bool relit_world, float relit_gain)
+{
+	if (!relit_world || !std::isfinite(relit_gain)) {
+		return 1.0f;
+	}
+	return std::min(std::max(relit_gain, 0.0f), RT_EMISSIVE_GAIN_MAX);
 }
 
 } // namespace vkrhi
