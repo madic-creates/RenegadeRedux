@@ -496,6 +496,10 @@ int Rhi_Get_Ground_Clutter_Density(void);
 // per draw (vk_draw.cpp), so it applies on Apply without a rebuild; OPENW3D_ROCK_DISPLACEMENT_HEIGHT overrides it.
 void Rhi_Set_Rock_Displacement_Height(int cm);
 int Rhi_Get_Rock_Displacement_Height(void);
+// Parallax depth in percent of the setup's relief, clamped 50..200 (RhiEnhancement::PARALLAX_MAPPING; INI ParallaxDepth).
+// Read per draw (vk_draw.cpp), so it applies on Apply without a rebuild; OPENW3D_PARALLAX_DEPTH overrides it.
+void Rhi_Set_Parallax_Depth(int percent);
+int Rhi_Get_Parallax_Depth(void);
 // The map file of the level being loaded ("C&C_Islands.mix"): per-level colour grade (RhiEnhancement::FILMIC).
 // Read every frame; "" until a level is loaded.
 void Rhi_Set_Level_Name(const char *map_name);

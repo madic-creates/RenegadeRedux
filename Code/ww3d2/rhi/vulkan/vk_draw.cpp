@@ -155,8 +155,12 @@ struct DrawConstants
 	Vec4 relit_sun;
 	Vec4 relit_sun_color;
 	Vec4 relit_tint;
+	// Parallax mapping (vk_parallax.h, ffp.frag PARALLAX): x relief depth (m; 0 none), y 1 = shade (sun ratio and
+	// self-shadow), z sun strength, w ambient | camera-space direction towards the sun, w 1 valid
+	Vec4 parallax;
+	Vec4 parallax_sun;
 };
-static_assert(sizeof(DrawConstants) == 64 * 5 + 16 * 13 + 16 * 11 + 112 * 4 + 64 + 16 + 64 + 48 + 48 + 48 + 16 + 16 + 16 * 10 + 16 * 4 + 64 + 16 * 4, "DrawConstants must match the std140 layout");
+static_assert(sizeof(DrawConstants) == 64 * 5 + 16 * 13 + 16 * 11 + 112 * 4 + 64 + 16 + 64 + 48 + 48 + 48 + 16 + 16 + 16 * 10 + 16 * 4 + 64 + 16 * 4 + 16 * 2, "DrawConstants must match the std140 layout");
 
 // Inverse of a rigid (rotation + translation) D3D row-vector matrix.
 D3DMATRIX Rigid_Inverse(const D3DMATRIX &m)
@@ -1158,7 +1162,7 @@ VkPipeline Device::Get_Pipeline(D3DPRIMITIVETYPE type)
 		| (PnDraw ? vkrhi::FFP_PN : 0) | (ParticleLitDraw ? vkrhi::FFP_PARTICLE_LIT : 0) | (RockDrawOn ? vkrhi::FFP_ROCK : 0)
 		| (lean ? vkrhi::FFP_LEAN : 0) | (ShadowMapsActive ? vkrhi::FFP_SHADOW_MAPS : 0)
 		| (MaterialsOn || SkinOn ? vkrhi::FFP_MATERIALS : 0) | (DetailOn ? vkrhi::FFP_DETAIL : 0) | (DisplaceDraw ? vkrhi::FFP_DISPLACE : 0)
-		| (RelitProbePath && ShadowMapsActive ? vkrhi::FFP_RELIT_PROBES : 0);
+		| (RelitProbePath && ShadowMapsActive ? vkrhi::FFP_RELIT_PROBES : 0) | (ParallaxDraw ? vkrhi::FFP_PARALLAX : 0);
 	const uint64_t key = vkrhi::Ffp_Pipeline_Key(desc);
 
 	auto found = Pipelines.find(key);
@@ -1216,6 +1220,7 @@ VkResult Device::Build_Ffp_Pipeline(const vkrhi::FfpPipelineDesc &desc, VkPipeli
 	const bool detail_on = (desc.Flags & vkrhi::FFP_DETAIL) != 0;
 	const bool displace = (desc.Flags & vkrhi::FFP_DISPLACE) != 0;
 	const bool relit_probes = (desc.Flags & vkrhi::FFP_RELIT_PROBES) != 0 && shadow_maps_on;
+	const bool parallax = (desc.Flags & vkrhi::FFP_PARALLAX) != 0 && !rock;		// (rock.glsl has its own relief)
 	if ((pn && PnControlShader == VK_NULL_HANDLE) || (displace && DispControlShader == VK_NULL_HANDLE)) {
 		return VK_ERROR_FEATURE_NOT_PRESENT;		// no tessellation (or no probe) this session (e.g. a manifest entry from a run with it)
 	}
@@ -1360,15 +1365,15 @@ VkResult Device::Build_Ffp_Pipeline(const vkrhi::FfpPipelineDesc &desc, VkPipeli
 	// Sun shadow maps (shadow_map.glsl), generated materials and detail tiles (ffp.frag): specialization constants 0, 1 and 2,
 	// so pipelines without them stay as they were (the lean variant keeps its registers while they are off). 3: the emissive
 	// share in the world image's alpha (AO_SHARE). 4: additive overlays and that share (ADD_SHARE, an int). 5: Relit world from
-	// the light probes (RELIT_PROBES, non-RT, only with the shadow maps).
-	const uint32_t fragment_constants[6] = { shadow_maps_on ? VK_TRUE : VK_FALSE, materials_on ? VK_TRUE : VK_FALSE, detail_on ? VK_TRUE : VK_FALSE,
-		ao_share ? VK_TRUE : VK_FALSE, uint32_t(add_share), relit_probes ? VK_TRUE : VK_FALSE };
-	const VkSpecializationMapEntry fragment_entries[6] = { { 0, 0, sizeof(VkBool32) }, { 1, sizeof(VkBool32), sizeof(VkBool32) },
+	// the light probes (RELIT_PROBES, non-RT, only with the shadow maps). 6: parallax mapping (PARALLAX, vk_parallax.h).
+	const uint32_t fragment_constants[7] = { shadow_maps_on ? VK_TRUE : VK_FALSE, materials_on ? VK_TRUE : VK_FALSE, detail_on ? VK_TRUE : VK_FALSE,
+		ao_share ? VK_TRUE : VK_FALSE, uint32_t(add_share), relit_probes ? VK_TRUE : VK_FALSE, parallax ? VK_TRUE : VK_FALSE };
+	const VkSpecializationMapEntry fragment_entries[7] = { { 0, 0, sizeof(VkBool32) }, { 1, sizeof(VkBool32), sizeof(VkBool32) },
 		{ 2, 2 * sizeof(VkBool32), sizeof(VkBool32) }, { 3, 3 * sizeof(VkBool32), sizeof(VkBool32) }, { 4, 4 * sizeof(VkBool32), sizeof(int32_t) },
-		{ 5, 5 * sizeof(VkBool32), sizeof(VkBool32) } };
-	const VkSpecializationInfo fragment_specialization = { 6, fragment_entries, sizeof(fragment_constants), fragment_constants };
+		{ 5, 5 * sizeof(VkBool32), sizeof(VkBool32) }, { 6, 6 * sizeof(VkBool32), sizeof(VkBool32) } };
+	const VkSpecializationInfo fragment_specialization = { 7, fragment_entries, sizeof(fragment_constants), fragment_constants };
 	stages[1] = { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT,
-		fragment_shader, "main", (shadow_maps_on || materials_on || detail_on || ao_share || add_share != 0 || relit_probes) ? &fragment_specialization : nullptr };
+		fragment_shader, "main", (shadow_maps_on || materials_on || detail_on || ao_share || add_share != 0 || relit_probes || parallax) ? &fragment_specialization : nullptr };
 	stages[2] = { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT, PnControlShader, "main", nullptr };
 	stages[3] = { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT, PnEvalShader, "main", nullptr };
 	// Displaced rock (vk_displace.h): its constants as specialization constants (ffp_disp.tesc 0-2, ffp_disp.tese 0-1); the
@@ -1530,6 +1535,23 @@ void Device::Prepare_Textures(void)
 		RenderStates[D3DRS_LIGHTING] != 0 && RenderStates[D3DRS_ALPHABLENDENABLE] == 0 && Textures[0] != nullptr &&
 		StageStates[0][D3DTSS_COLOROP] != D3DTOP_DISABLE && (FVF & D3DFVF_NORMAL) != 0 && (StageStates[0][D3DTSS_TEXCOORDINDEX] >> 16) == 0) {
 		DrawNormalMap = static_cast<Texture *>(Textures[0])->Get_Normal_Map(BumpStrength, GeneratedNormalMapsOn);
+	}
+	// Parallax mapping (vk_parallax.h): the setup's map of stage 0's picture (its height in alpha) for opaque, not alpha-tested
+	// draws with plain UVs, lit or prelit, whatever Bump maps; DrawIndexedPrimitive narrows it down (world pass, no special
+	// material). Textures with a flat relief (depth 0) have no map.
+	DrawParallaxMap = nullptr;
+	DrawParallaxDepth = 0.0f;
+	if (ParallaxOn && Textures[0] != nullptr && Textures[0]->GetType() == D3DRTYPE_TEXTURE && RenderStates[D3DRS_ALPHABLENDENABLE] == 0 &&
+		RenderStates[D3DRS_ALPHATESTENABLE] == 0 && StageStates[0][D3DTSS_COLOROP] != D3DTOP_DISABLE &&
+		(StageStates[0][D3DTSS_TEXCOORDINDEX] >> 16) == 0 && StageStates[0][D3DTSS_TEXTURETRANSFORMFLAGS] == 0) {
+		Texture *picture = static_cast<Texture *>(Textures[0]);
+		if (!(GrassOn && picture->Cracked)) {
+			GpuImage *map = picture->Get_Generated_Normal_Map(BumpStrength > 0.0f ? BumpStrength : 1.0f);
+			if (map != nullptr && map->View != VK_NULL_HANDLE && picture->Normal_Depth_Cm() > 0.0f) {
+				DrawParallaxMap = map;
+				DrawParallaxDepth = picture->Normal_Depth_Cm() * Parallax_Depth_Scale();
+			}
+		}
 	}
 	// The setup's normal maps of the pictures the RT relight may bump (stage 0, or stage 1 of a lightmapped draw:
 	// Rt_Record_Draw picks), whatever the draw's lighting: the relight's receivers are prelit.
@@ -2491,6 +2513,35 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 		c.shore_sun = { SunDirection[0], SunDirection[1], SunDirection[2], SunValid && !(WeatherValid && Weather.night) ? 1.0f : 0.0f };
 		c.shore_sun_color = { SunColor[0], SunColor[1], SunColor[2], 0.0f };
 	}
+	// Parallax mapping (vk_parallax.h, ffp.frag PARALLAX): world draws of plain pictures with the setup's relief (Prepare_Textures),
+	// not the special materials (falls, sky, crystals, cracked soil, water, particles), not rock or terrain (rock.glsl has its
+	// own relief). The relief is shaded toward the sun here only where neither the raster bump (lit draws with Bump maps: ffp.frag
+	// leaves it to Bump_Factor) nor the RT relight's surface detail (it marches the same relief, rt_relight.comp) shades it.
+	DrawParallaxActive = false;
+	if (DrawParallaxMap != nullptr && DrawParallaxDepth > 0.0f && World_Redirect() && HaveWorldCamera && !Debug_Draw() && particle_kind == 0 &&
+		!particle_raster_lit && fall == nullptr && sky_draw == 0 && c.fall[0].x == 0.0f && !rock && !terrain && !tib_map && c.dirt.x <= 0.0f) {
+		DrawParallaxActive = true;
+		const bool rt_detail = RtEnabled && RtRelightBump > 0.0f;
+		float sun[3] = { 0.0f, 0.0f, 0.0f };
+		if (SunValid) {
+			for (int j = 0; j < 3; ++j) {		// world -> camera (D3D row vectors: rotation part of the view matrix)
+				sun[j] = SunDirection[0] * view.m[0][j] + SunDirection[1] * view.m[1][j] + SunDirection[2] * view.m[2][j];
+			}
+		}
+		const Vec4 ambient = To_Vec4(D3DCOLOR(RtGlobalAmbient));
+		const float ambient_luma = 0.299f * ambient.x + 0.587f * ambient.y + 0.114f * ambient.z + 0.02f;
+		const float sun_luma = 0.299f * SunColor[0] + 0.587f * SunColor[1] + 0.114f * SunColor[2];
+		const bool night = WeatherValid && Weather.night;
+		c.parallax = { DrawParallaxDepth, rt_detail ? 0.0f : 1.0f, sun_luma, ambient_luma };
+		c.parallax_sun = { sun[0], sun[1], sun[2], SunValid && !night ? 1.0f : 0.0f };
+		static bool logged = false;
+		if (!logged) {
+			logged = true;
+			Log("Parallax mapping: first draw (%s, depth %.2f cm, shading %s, sun %.2f, ambient %.2f)%c",
+				static_cast<Texture *>(Textures[0])->Name.c_str(), DrawParallaxDepth * 100.0f, rt_detail ? "by the RT relight" : "raster",
+				sun_luma, ambient_luma, 10);
+		}
+	}
 	memcpy(constants_ptr, &c, sizeof(c));
 
 	/*
@@ -2531,6 +2582,7 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 	ParticleLitDraw = particle_lit;
 	RockDrawOn = rock || terrain;
 	DisplaceDraw = displaced;
+	ParallaxDraw = DrawParallaxActive;
 	LeanDraw = c.fall[0].x == 0.0f && c.particle_params.x <= 0.0f && c.particle_params.z <= 0.0f && c.dirt.x <= 0.0f;		// none of ffp.frag's special paths (LEAN)
 	VkPipeline pipeline = Get_Pipeline(type);
 	LeanDraw = false;
@@ -2539,6 +2591,7 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 	ParticleLitDraw = false;
 	RockDrawOn = false;
 	DisplaceDraw = false;
+	ParallaxDraw = false;
 	if (pipeline == VK_NULL_HANDLE) {
 		++DrawSkips[2];
 		return D3D_OK;
@@ -2608,6 +2661,9 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 		image_infos[1] = { CloudSampler, CloudNoise.View, VK_IMAGE_LAYOUT_GENERAL };
 	}
 	VkDescriptorImageInfo normal_info = { Get_Sampler(0), DrawNormalMap != nullptr && DrawNormalMap->View != VK_NULL_HANDLE ? DrawNormalMap->View : FlatNormal.View, VK_IMAGE_LAYOUT_GENERAL };
+	if (DrawParallaxActive && DrawNormalMap == nullptr) {
+		normal_info.imageView = DrawParallaxMap->View;		// (the height for the march; stage_misc[0].z stays 0: no raster bump)
+	}
 	if (tib_map) {
 		normal_info = { PointClamp, TibMap.View, VK_IMAGE_LAYOUT_GENERAL };
 	}

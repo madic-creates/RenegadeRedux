@@ -101,6 +101,13 @@ enum class RhiEnhancement {
 	// BUMP_MAPS on; a texture without a generated map keeps the luminance estimate. The device drops the cached normal maps
 	// when it flips (read with the flags), nothing else is made again.
 	GENERATED_NORMAL_MAPS,
+	// Parallax occlusion mapping (docs/specs/surface-detail.md, vk_parallax.h, parallax.glsl): stage 0's picture of opaque
+	// world draws is read where the eye ray meets the relief of the setup's height map (the alpha of the generated normal
+	// map), faded out with distance and at grazing angles; prelit draws also take the relief's light toward the sun and its
+	// self-shadow, and the RT relight marches the same relief. Needs the setup's maps and GENERATED_NORMAL_MAPS on (their
+	// height); independent of BUMP_MAPS. Depth: ParallaxDepth (50..200 % of the setup's relief, default 100). Pipelines are
+	// keyed by it (ffp.frag specialization constant 6, made on first use).
+	PARALLAX_MAPPING,
 	COUNT
 };
 
@@ -159,6 +166,7 @@ inline constexpr RhiEnhancementInfo RhiEnhancementTable[] = {
 	{ RhiEnhancement::VEHICLE_DIRT,        "VehicleDirt",       "--vehicle-dirt",       "OPENW3D_VEHICLE_DIRT",    true,  false, false },
 	{ RhiEnhancement::RELIT_WORLD,         "RelitWorld",        "--relit-world",        "OPENW3D_RELIT_WORLD",     false, false, false },
 	{ RhiEnhancement::GENERATED_NORMAL_MAPS, "GeneratedNormalMaps", "--generated-normal-maps", "OPENW3D_GENERATED_NORMAL_MAPS", true, false, false },
+	{ RhiEnhancement::PARALLAX_MAPPING,    "ParallaxMapping",   "--parallax-mapping",   "OPENW3D_PARALLAX_MAPPING", true,  false, false },
 };
 
 static_assert(sizeof(RhiEnhancementTable) / sizeof(RhiEnhancementTable[0]) == size_t(RhiEnhancement::COUNT),

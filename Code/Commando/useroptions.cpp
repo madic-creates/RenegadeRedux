@@ -104,6 +104,7 @@ static const int DEFAULT_RT_SUN_CONTRAST = 1;	// sun-averted faces darker under 
 static const int DEFAULT_DEBRIS = 1;	// VU-15: vehicle deaths and heavy explosions throw debris (debris_rules.h)
 static const int DEFAULT_VOLUMETRIC_FOG_QUALITY = RHI_VOLUMETRIC_FOG_QUALITY_DEFAULT;
 static const int DEFAULT_ROCK_DISPLACEMENT_HEIGHT = 70;	// cm (vk_displace.h DISPLACE_HEIGHT_DEFAULT_CM; 35..100)
+static const int DEFAULT_PARALLAX_DEPTH = 100;	// percent of the setup's relief (vk_parallax.h PARALLAX_DEPTH_DEFAULT; 50..200)
 static const int DEFAULT_GROUND_CLUTTER_DENSITY = 2;	// high: the probe's density (vk_scatter_place.h Scatter_Clutter_Density)
 static const int DEFAULT_SHARPEN_STRENGTH = 45;	// CAS sharpness in percent (vk_sharpen.h SHARPEN_CAS_PERCENT_DEFAULT)
 static const int DEFAULT_CLARITY_STRENGTH = 40;	// Clarity strength in percent (vk_sharpen.h SHARPEN_CLARITY_PERCENT_DEFAULT)
@@ -161,6 +162,8 @@ cRegistryInt cUserOptions::ImpactEffects(						APPLICATION_SUB_KEY_NAME_OPTIONS,
 cRegistryInt cUserOptions::VehicleDirt(							APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(VEHICLE_DIRT));
 cRegistryInt cUserOptions::RelitWorld(							APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(RELIT_WORLD));
 cRegistryInt cUserOptions::GeneratedNormalMaps(					APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(GENERATED_NORMAL_MAPS));
+cRegistryInt cUserOptions::ParallaxMapping(						APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(PARALLAX_MAPPING));
+cRegistryInt cUserOptions::ParallaxDepth(							APPLICATION_SUB_KEY_NAME_OPTIONS,	"ParallaxDepth",					DEFAULT_PARALLAX_DEPTH);
 cRegistryInt cUserOptions::RockDisplacementHeight(				APPLICATION_SUB_KEY_NAME_OPTIONS,	"RockDisplacementHeight",			DEFAULT_ROCK_DISPLACEMENT_HEIGHT);
 cRegistryInt cUserOptions::SharpenStrength(						APPLICATION_SUB_KEY_NAME_OPTIONS,	"SharpenStrength",					DEFAULT_SHARPEN_STRENGTH);
 cRegistryInt cUserOptions::ClarityStrength(						APPLICATION_SUB_KEY_NAME_OPTIONS,	"ClarityStrength",					DEFAULT_CLARITY_STRENGTH);
@@ -197,7 +200,7 @@ cRegistryInt &cUserOptions::Enhancement_Option(RhiEnhancement which)
 		&Sharpen, &GroundClutter, &SmoothVehicles, &RockDisplacement, &SharpHudText, &TerrainMapping, &SmoothCharacters,
 		&ContactShadows, &HdMovies, &SkinShading, &Headlights, &ImpactCraters,
 		&SmoothBuildings, &HdHud, &AmbientLife, &MetalGlint, &ViewModelSunFade, &SunShafts, &ViewModelShadows, &EyeAdaptation, &LevelGrades, &ImpactEffects,
-		&VehicleDirt, &RelitWorld, &GeneratedNormalMaps,
+		&VehicleDirt, &RelitWorld, &GeneratedNormalMaps, &ParallaxMapping,
 	};
 	static_assert(sizeof(options) / sizeof(options[0]) == size_t(RhiEnhancement::COUNT), "one option per enhancement");
 	return *options[int(which)];
@@ -228,6 +231,7 @@ static const char *Forced_Option_Env(const char *ini_key)
 		{ "VolumetricFogQuality", "OPENW3D_VOLUMETRIC_QUALITY" },
 		{ "GroundClutterDensity", "OPENW3D_GROUND_CLUTTER_DENSITY" },
 		{ "RockDisplacementHeight", "OPENW3D_ROCK_DISPLACEMENT_HEIGHT" },
+		{ "ParallaxDepth",        "OPENW3D_PARALLAX_DEPTH" },
 		{ "Upscaler",             "OPENW3D_UPSCALER" },
 		{ "RenderScalePercent",   "OPENW3D_RENDER_SCALE" },
 		{ "HDTextures",           "OPENW3D_HD_TEXTURES" },
@@ -307,6 +311,7 @@ cUserOptions::ParseResult cUserOptions::Parse_Command_Line(int argc, char *argv[
 		Rhi_Set_Volumetric_Fog_Quality(visual_defaults ? DEFAULT_VOLUMETRIC_FOG_QUALITY : VolumetricFogQuality.Get());
 		Rhi_Set_Ground_Clutter_Density(visual_defaults ? DEFAULT_GROUND_CLUTTER_DENSITY : GroundClutterDensity.Get());
 		Rhi_Set_Rock_Displacement_Height(visual_defaults ? DEFAULT_ROCK_DISPLACEMENT_HEIGHT : RockDisplacementHeight.Get());
+		Rhi_Set_Parallax_Depth(visual_defaults ? DEFAULT_PARALLAX_DEPTH : ParallaxDepth.Get());
 		Rhi_Set_Sharpen_Strength(visual_defaults ? DEFAULT_SHARPEN_STRENGTH : SharpenStrength.Get());
 		Rhi_Set_Clarity_Strength(visual_defaults ? DEFAULT_CLARITY_STRENGTH : ClarityStrength.Get());
 		CCameraClass::Set_Field_Of_View(float(FieldOfView.Get()));

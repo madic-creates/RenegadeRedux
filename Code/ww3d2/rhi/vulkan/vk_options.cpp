@@ -29,6 +29,7 @@
 #include "vk_fsr.h"
 #include "vk_shadowmap.h"
 #include "vk_tessellation.h"
+#include "vk_parallax.h"
 
 #include <algorithm>
 #include <chrono>
@@ -378,6 +379,13 @@ void Device::Read_Surface_Flags(void)
 		GeneratedNormalMapsOn = generated;
 		GeneratedNormalMapsRead = true;
 	}
+	// Parallax mapping (vk_parallax.h): pipelines keyed by FFP_PARALLAX; it reads the height of the setup's maps, so it
+	// needs Generated normal maps on (not Bump maps).
+	ParallaxOn = Rhi_Get_Enhancement(RhiEnhancement::PARALLAX_MAPPING);
+	if (const char *env = getenv("OPENW3D_PARALLAX_MAPPING")) {
+		ParallaxOn = atoi(env) != 0;
+	}
+	ParallaxOn = ParallaxOn && GeneratedNormalMapsOn;
 	GroundDetail = BumpStrength > 0.0f ? 1.0f : 0.0f;		// part of the "Bump maps" option
 	if (const char *detail = getenv("OPENW3D_GROUND_DETAIL")) {
 		GroundDetail = float(atof(detail));
@@ -405,6 +413,16 @@ int Device::Displace_Height_Now(void)
 		return vkrhi::Displace_Height_Cm(atoi(env));
 	}
 	return vkrhi::Displace_Height_Cm(Rhi_Get_Rock_Displacement_Height());
+}
+
+float Device::Parallax_Depth_Scale(void)
+{
+	// Read per draw: the slider applies on Apply without a rebuild (Live_Rebuild_Set ignores the depth). Metres per cm of the
+	// setup's relief (vk_parallax.h Parallax_Depth_Metres).
+	static const char *env = getenv("OPENW3D_PARALLAX_DEPTH");
+	static const float gain = getenv("OPENW3D_PARALLAX_GAIN") ? float(atof(getenv("OPENW3D_PARALLAX_GAIN"))) : vkrhi::PARALLAX_RELIEF_GAIN;
+	const int percent = env != nullptr && env[0] != 0 ? atoi(env) : Rhi_Get_Parallax_Depth();
+	return vkrhi::Parallax_Depth_Metres(1.0f, gain, percent);
 }
 
 void Device::Read_Option_Flags(void)

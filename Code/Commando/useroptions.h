@@ -148,6 +148,8 @@ class cUserOptions
 		static cRegistryInt LevelGrades;			// rhi_enhancements.h LEVEL_GRADES (vk_level_look.h)
 		static cRegistryInt ImpactEffects;			// rhi_enhancements.h IMPACT_EFFECTS (rhi_impact_effects.h, Combat/ambientlife.cpp)
 		static cRegistryInt RockDisplacementHeight;	// cm, 35..100 (default 70)
+		static cRegistryInt ParallaxMapping;		// rhi_enhancements.h PARALLAX_MAPPING (vk_parallax.h)
+		static cRegistryInt ParallaxDepth;			// percent of the setup's relief, 50..200 (default 100)
 		static cRegistryInt ContactShadows;			// rhi_enhancements.h CONTACT_SHADOWS, vk_contact_shadows.h
 		static cRegistryInt Headlights;				// rhi_enhancements.h HEADLIGHTS, vk_headlights.h
 		static cRegistryInt SharpenStrength;		// percent, CAS sharpness (0 = CAS off)

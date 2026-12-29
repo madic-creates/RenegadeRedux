@@ -99,6 +99,7 @@ namespace
 			{ "VolumetricFogQuality", &cUserOptions::VolumetricFogQuality },
 			{ "GroundClutterDensity", &cUserOptions::GroundClutterDensity },
 			{ "RockDisplacementHeight", &cUserOptions::RockDisplacementHeight },
+			{ "ParallaxDepth",        &cUserOptions::ParallaxDepth },
 			{ "Upscaler",             &cUserOptions::Upscaler },
 			{ "RenderScalePercent",   &cUserOptions::RenderScalePercent },
 			{ "HDTextures",           &cUserOptions::HDTexturesOption },
@@ -187,6 +188,13 @@ bool LiveOptions::Set_Option (const char *ini_key, int value)
 		const int cm = value < 35 ? 35 : value > 100 ? 100 : value;
 		cUserOptions::RockDisplacementHeight.Set (cm);
 		Rhi_Set_Rock_Displacement_Height (cm);
+		return true;
+	}
+	// Parallax depth: read per draw by the device (vk_draw.cpp, the parallax uniform), no rebuild.
+	if (_stricmp (ini_key, "ParallaxDepth") == 0) {
+		const int percent = value < 50 ? 50 : value > 200 ? 200 : value;
+		cUserOptions::ParallaxDepth.Set (percent);
+		Rhi_Set_Parallax_Depth (percent);
 		return true;
 	}
 	if (_stricmp (ini_key, "VolumetricFogQuality") == 0) {

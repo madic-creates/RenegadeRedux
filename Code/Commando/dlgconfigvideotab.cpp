@@ -251,6 +251,7 @@ static const struct { int Id; RhiEnhancement Which; } VisualUpgradeChecks[] = {
 	{ IDC_VEHICLE_DIRT_CHECK, RhiEnhancement::VEHICLE_DIRT },
 	{ IDC_RELIT_WORLD_CHECK, RhiEnhancement::RELIT_WORLD },
 	{ IDC_GENERATED_NORMAL_MAPS_CHECK, RhiEnhancement::GENERATED_NORMAL_MAPS },
+	{ IDC_PARALLAX_CHECK, RhiEnhancement::PARALLAX_MAPPING },
 };
 
 // Rock displacement height slider (RockDisplacementHeight): cm, 35..100. The device reads it per draw, so it applies live
@@ -267,6 +268,15 @@ static void Show_Rock_Height (DialogBaseClass *dialog, int cm)
 	WideStringClass text;
 	text.Format (U_CHAR("%d cm"), cm);
 	dialog->Set_Dlg_Item_Text (IDC_ROCK_HEIGHT_SETTING, text);
+}
+
+// Parallax depth slider (ParallaxDepth): percent of the setup's relief, 50..200. Read per draw by the device: applies live
+// without a rebuild.
+static const int PARALLAX_DEPTH_MIN = 50, PARALLAX_DEPTH_MAX = 200;
+
+static int Clamp_Parallax_Depth (int percent)
+{
+	return std::min (std::max (percent, PARALLAX_DEPTH_MIN), PARALLAX_DEPTH_MAX);
 }
 
 // FOV (0 = original in its right proportions, 1 = original stretched from 4:3), HUD scale (percent, 0 = automatic) and frame limit (0 = off) choices.
@@ -1207,7 +1217,7 @@ DlgConfigVisualUpgradeTabClass::On_Init_Dialog (void)
 				if (DialogControlClass *check = Get_Dlg_Item (mesh_check.Check)) {
 					check->Enable (false);
 				}
-				note->Set_Text (Local_Text (U_CHAR("Not generated (setup option)")));
+				note->Set_Text (Local_Text (U_CHAR("Not generated (setup)")));	// (one column wide)
 			}
 		}
 	}
@@ -1225,6 +1235,39 @@ DlgConfigVisualUpgradeTabClass::On_Init_Dialog (void)
 			check->Enable (false);
 		}
 	}
+	// Parallax mapping and its depth: they read the height of the setup's normal maps, so they are greyed (keeping the INI
+	// values) without them, or with Generated normal maps off (on the same tab: its value when the options were opened).
+	if (SliderCtrlClass *slider = (SliderCtrlClass *)Get_Dlg_Item (IDC_PARALLAX_DEPTH_SLIDER)) {
+		int percent = Clamp_Parallax_Depth (cUserOptions::ParallaxDepth.Get ());
+		if (Grey_If_Forced (slider, cUserOptions::Is_Forced ("ParallaxDepth"))) {
+			percent = Rhi_Get_Parallax_Depth ();		// as the device reads it (vk_options.cpp Parallax_Depth_Scale)
+			if (const char *env = getenv ("OPENW3D_PARALLAX_DEPTH")) {
+				if (env[0] != 0) {
+					percent = Clamp_Parallax_Depth (atoi (env));
+				}
+			}
+			any_forced = true;
+		}
+		slider->Set_Range (PARALLAX_DEPTH_MIN, PARALLAX_DEPTH_MAX);
+		slider->Set_Pos (percent);
+		Show_Percent (this, IDC_PARALLAX_DEPTH_SETTING, percent);
+	}
+	if (DialogControlClass *note = Get_Dlg_Item (IDC_PARALLAX_NOTE)) {
+		const bool normals_made = HDTextures::Get_Normal_Map_Count () > 0;
+		const bool generated = Effective_Enhancement (RhiEnhancement::GENERATED_NORMAL_MAPS);
+		note->Set_Text_Color (Vector3 (1.0F, 1.0F, 1.0F));
+		note->Show (!normals_made || !generated);
+		if (!normals_made || !generated) {
+			if (normals_made) {
+				note->Set_Text (Local_Text (U_CHAR("Needs normal maps.")));		// (Generated normal maps off)
+			}
+			for (int id : { IDC_PARALLAX_CHECK, IDC_PARALLAX_DEPTH_SLIDER }) {
+				if (DialogControlClass *ctrl = Get_Dlg_Item (id)) {
+					ctrl->Enable (false);
+				}
+			}
+		}
+	}
 	Show_Forced_Note (Get_Dlg_Item (IDC_FORCED_NOTE), any_forced);
 	ChildDialogClass::On_Init_Dialog ();
 }
@@ -1239,6 +1282,9 @@ DlgConfigVisualUpgradeTabClass::On_SliderCtrl_Pos_Changed (SliderCtrlClass *slid
 	}
 	if (ctrl_id == IDC_ROCK_HEIGHT_SLIDER && !cUserOptions::Is_Forced ("RockDisplacementHeight")) {
 		Show_Rock_Height (this, slider_ctrl->Get_Pos ());
+	}
+	if (ctrl_id == IDC_PARALLAX_DEPTH_SLIDER && !cUserOptions::Is_Forced ("ParallaxDepth")) {
+		Show_Percent (this, IDC_PARALLAX_DEPTH_SETTING, slider_ctrl->Get_Pos ());
 	}
 	ChildDialogClass::On_SliderCtrl_Pos_Changed (slider_ctrl, ctrl_id, new_pos);
 }
@@ -1268,6 +1314,13 @@ DlgConfigVisualUpgradeTabClass::On_Destroy (void)
 		const SliderCtrlClass *slider = (const SliderCtrlClass *)Get_Dlg_Item (IDC_ROCK_HEIGHT_SLIDER);
 		if (slider != nullptr && !cUserOptions::Is_Forced ("RockDisplacementHeight")) {
 			Set_Live_Option_If_Changed ("RockDisplacementHeight", Clamp_Rock_Height (slider->Get_Pos ()));
+		}
+	}
+	{
+		// (greyed without the setup's normal maps: the slider still holds the INI value, so nothing changes)
+		const SliderCtrlClass *slider = (const SliderCtrlClass *)Get_Dlg_Item (IDC_PARALLAX_DEPTH_SLIDER);
+		if (slider != nullptr && !cUserOptions::Is_Forced ("ParallaxDepth")) {
+			Set_Live_Option_If_Changed ("ParallaxDepth", Clamp_Parallax_Depth (slider->Get_Pos ()));
 		}
 	}
 	if (!cUserOptions::Is_Forced ("RayTracedSunContrast")) {

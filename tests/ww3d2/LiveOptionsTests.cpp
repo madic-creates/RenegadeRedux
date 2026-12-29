@@ -24,6 +24,7 @@ static RhiOptionState Defaults()
 	s.fog_quality = 2;
 	s.ground_clutter_density = 2;
 	s.rock_displacement_height = 70;
+	s.parallax_depth = 100;
 	s.rt_shadows = s.rt_ao = s.rt_reflections = s.rt_gi = s.rt_relight = true;
 	s.rt_sun_contrast = true;
 	s.rt_ao_strength = 100;
@@ -165,6 +166,15 @@ int main()
 	// pipeline, no texture reload, no RT rebuild.
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::GENERATED_NORMAL_MAPS), true) == REBUILD_FLAGS);
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::GENERATED_NORMAL_MAPS), false) == REBUILD_FLAGS);
+	// Parallax mapping: its pipelines are keyed by FFP_PARALLAX (ffp.frag specialization constant 6, made on first use, like
+	// the detail tiles'); the draws read the flag again. The depth is a uniform per draw: no rebuild.
+	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::PARALLAX_MAPPING), true) == REBUILD_FLAGS);
+	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::PARALLAX_MAPPING), false) == REBUILD_FLAGS);
+	{
+		RhiOptionState deep = a;
+		deep.parallax_depth = 200;
+		CHECK(Live_Rebuild_Set(a, deep, true) == 0);
+	}
 	{
 		RhiOptionState high = a;
 		high.rock_displacement_height = 100;

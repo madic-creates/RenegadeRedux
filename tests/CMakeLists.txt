@@ -534,3 +534,8 @@ target_include_directories(ww3d2_dds_bc7_tests PRIVATE "${code_dir}/ww3d2")
 w3d_add_test(ww3d2_hd_normal_line_tests
     SOURCES ww3d2/HdNormalLineTests.cpp)
 target_include_directories(ww3d2_hd_normal_line_tests PRIVATE "${code_dir}/ww3d2")
+
+# Parallax occlusion mapping: fade, steps, the march and the self-shadow (vk_parallax.h; header only, portable).
+w3d_add_test(ww3d2_parallax_tests
+    SOURCES ww3d2/ParallaxTests.cpp)
+target_include_directories(ww3d2_parallax_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan")

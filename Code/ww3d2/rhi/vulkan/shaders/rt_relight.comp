@@ -154,6 +154,13 @@ CellLights cell_lights(ivec2 p, vec3 world, vec3 n, vec3 relief, uint first, uin
 	return s;
 }
 
+// Parallax mapping (parallax.glsl, vk_parallax.h): the relight reads the height of the setup's map (its alpha) at the mip
+// level of its normal, set by bumped_normal before the march.
+uint g_parallax_map = 0u;
+float g_parallax_lod = 0.0;
+#define PARALLAX_HEIGHT(at) textureLod(rt_textures[nonuniformEXT(g_parallax_map)], at, g_parallax_lod).a
+#include "parallax.glsl"
+
 // The texture's luminance as a height map: the normal bent by its gradient (see the header). e1, e2: the
 // triangle's edges from its first corner (world).
 // The picture is the albedo (rt_albedo_texture: a lightmapped receiver's second stage).
@@ -186,6 +193,31 @@ vec3 bumped_normal(RtMaterial m, uvec3 tri, vec3 w, vec3 e1, vec3 e2, vec3 n, ve
 		uint map = uint(m.normal_texture);
 		ivec2 map_size = textureSize(rt_textures[nonuniformEXT(map)], 0);
 		float map_lod = log2(max(footprint * max(float(map_size.x) / lu, float(map_size.y) / lv), 1.0));
+		// Parallax mapping (RtMaterial.parallax_depth, the option and its depth applied): the normal where the eye ray meets
+		// the relief, the march of ffp.frag Parallax_Pixel on the same flat triangle (the depth buffer keeps it), so the bump
+		// lines up with the raster's shifted picture instead of showing a second, unshifted relief.
+		if (m.parallax_depth > 0.0) {
+			vec3 face = normalize(cross(e1, e2));
+			if (dot(face, n) < 0.0) {
+				face = -face;
+			}
+			vec3 ray = world - pc.eye.xyz;
+			float eye_distance = length(ray);
+			ray /= max(eye_distance, 1e-4);
+			float cos_view = -dot(face, ray);
+			float fade = Parallax_Fade(eye_distance, cos_view);
+			// UV per metre along the ray: its part along the triangle in the frame of dp_du, dp_dv (2x2 Gram system).
+			vec3 along = ray - face * dot(face, ray);
+			float a = dot(dp_du, dp_du), b = dot(dp_du, dp_dv), c = dot(dp_dv, dp_dv);
+			float gram = a * c - b * b;
+			if (fade > 0.0 && gram > 1e-12) {
+				vec2 r = vec2(dot(dp_du, along), dot(dp_dv, along));
+				vec2 rate = vec2(c * r.x - b * r.y, a * r.y - b * r.x) / gram;
+				g_parallax_map = map;
+				g_parallax_lod = map_lod;
+				uv = Parallax_Uv(uv, Parallax_Span(rate, dot(face, ray), m.parallax_depth, fade), Parallax_Steps(cos_view));
+			}
+		}
 		vec3 tn = textureLod(rt_textures[nonuniformEXT(map)], uv, map_lod).xyz * 2.0 - 1.0;
 		float s = BUMP * m.bump_scale / 8.0;
 		vec3 tg = normalize(dp_du / lu - n * dot(n, dp_du / lu));

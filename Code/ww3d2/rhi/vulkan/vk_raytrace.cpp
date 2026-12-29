@@ -1290,7 +1290,9 @@ bool Device::Rt_Record_Draw(D3DPRIMITIVETYPE type, INT base_vertex, UINT min_ind
 		if (DrawRtNormalMap[stage] != nullptr && DrawRtNormalMap[stage]->View != VK_NULL_HANDLE && picture != nullptr &&
 			has_uv && StageStates[stage][D3DTSS_TEXTURETRANSFORMFLAGS] == 0) {
 			record.NormalMap = DrawRtNormalMap[stage]->View;
-			record.ParallaxDepth = picture->Normal_Depth_Cm() * 0.01f;
+			// The relief the raster parallax moves stage 0's picture by (Rt_Write_Materials applies the option and its depth);
+			// a lightmapped draw's picture is stage 1, which the raster leaves in place.
+			record.ParallaxDepth = stage == 0 ? picture->Normal_Depth_Cm() : 0.0f;		// (cm here)
 		}
 	}
 	record.Skin = texture != nullptr && Skin_Active(SkinOn, texture->Skin) ? texture->Skin : 0.0f;
@@ -2775,7 +2777,8 @@ void Device::Rt_Write_Materials(std::vector<RtInstanceRecord> &records, std::vec
 				texture_slot.emplace(record.NormalMap, uint32_t(material.normal_texture));
 				textures.push_back(record.NormalMap);
 			}
-			material.parallax_depth = material.normal_texture >= 0 ? record.ParallaxDepth : 0.0f;
+			// Parallax mapping (vk_parallax.h): the relight marches the same relief as the raster (rt_relight.comp bumped_normal).
+			material.parallax_depth = material.normal_texture >= 0 && ParallaxOn ? record.ParallaxDepth * Parallax_Depth_Scale() : 0.0f;	// (m)
 		}
 		material.flags |= Skin_Pack(record.Skin);		// (vk_skin.h, skin.glsl Skin_Unpack: bits 16-23)
 		memcpy(material.to_world, record.Transform.matrix, sizeof(material.to_world));

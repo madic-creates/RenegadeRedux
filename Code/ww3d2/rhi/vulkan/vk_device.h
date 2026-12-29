@@ -923,7 +923,7 @@ private:
 		uint32_t GiFlags = 0;		// RT_MATERIAL_*_VERTEX: material colours taken from the vertex colour
 		float BumpScale = 1.0f;
 		VkImageView NormalMap = VK_NULL_HANDLE;	// the setup's normal map of the relit picture (Generated normal maps; RtMaterial.normal_texture)
-		float ParallaxDepth = 0.0f;	// its relief depth (m; RtMaterial.parallax_depth)
+		float ParallaxDepth = 0.0f;	// its relief depth (the setup's cm, stage 0 only; Rt_Write_Materials makes RtMaterial.parallax_depth in m)
 		float SunRatio = 0.0f;		// sunlit dynamic draws: sun diffuse / the rest of the draw's light
 		float Skin = 0.0f;			// skin share of its picture (vk_skin.h; 0 with SkinShading off): RtMaterial.flags bits 16-23
 		float Diffuse[3] = {}, Ambient[3] = {};	// FFP material diffuse, ambient term (global ambient x material ambient)
@@ -1891,6 +1891,12 @@ private:
 	// The setup's normal maps of stage 0 and 1's pictures for the RT relight (Prepare_Textures, Rt_Record_Draw); null without.
 	GpuImage *DrawRtNormalMap[2] = {};
 	GpuImage *DrawMaterialMap = nullptr;	// this draw's generated material map (Prepare_Textures, MaterialsOn)
+	// Parallax mapping (vk_parallax.h): the setup's map of stage 0's picture and its relief depth (m, the setting applied)
+	// where the draw's states allow it (Prepare_Textures); DrawParallaxActive where the draw uses it (DrawIndexedPrimitive).
+	GpuImage *DrawParallaxMap = nullptr;
+	float DrawParallaxDepth = 0.0f;
+	bool DrawParallaxActive = false;
+	bool ParallaxDraw = false;		// Get_Pipeline: this draw's pipeline has FFP_PARALLAX
 	// Close-range detail tiles (vk_detail.h, Data\HD\detail\<name>.png), read on first use (main thread, outside rendering);
 	// nullptr when the file is missing or cannot be read. Kept until the device goes (Destroy_Detail_Tiles).
 	GpuImage *Get_Detail_Tile(int tile);
@@ -1904,6 +1910,11 @@ private:
 	// estimate where they exist (Texture::Get_Normal_Map); a flip drops the made ones (Drop_Normal_Maps).
 	bool GeneratedNormalMapsOn = true;
 	bool GeneratedNormalMapsRead = false;	// read once: later reads compare with it
+	// ParallaxMapping (OPENW3D_PARALLAX_MAPPING, vk_parallax.h): effective with GeneratedNormalMapsOn (it reads their height).
+	bool ParallaxOn = true;
+	// Metres of march depth per cm of the setup's relief: PARALLAX_RELIEF_GAIN (OPENW3D_PARALLAX_GAIN) x ParallaxDepth
+	// (OPENW3D_PARALLAX_DEPTH, else the setting); read per draw, applies without a rebuild.
+	static float Parallax_Depth_Scale(void);
 	void Drop_Normal_Maps(void);
 	VkDeviceSize UniformAlignment = 256;
 	VkPipeline BoundPipeline = VK_NULL_HANDLE;

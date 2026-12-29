@@ -299,7 +299,7 @@ int main()
 	{
 		const uint32_t other_flags[] = { vkrhi::FFP_ROCK, vkrhi::FFP_LEAN, vkrhi::FFP_SHADOW_MAPS, vkrhi::FFP_MATERIALS,
 			vkrhi::FFP_DETAIL, vkrhi::FFP_OBJECT_MOTION, vkrhi::FFP_WRITES_MOTION, 4u << vkrhi::FFP_REACTIVE_SHIFT,
-			vkrhi::FFP_PARTICLE_LIT, vkrhi::FFP_RELIT_PROBES };
+			vkrhi::FFP_PARTICLE_LIT, vkrhi::FFP_RELIT_PROBES, vkrhi::FFP_PARALLAX };
 		for (uint32_t flag : other_flags) {
 			vkrhi::FfpPipelineDesc changed = lean;
 			changed.Flags ^= flag;

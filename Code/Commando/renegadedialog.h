@@ -959,6 +959,10 @@ enum class RenegadeDialogID {
 #define IDC_VEHICLE_DIRT_CHECK          1784
 #define IDC_RELIT_WORLD_CHECK           1785
 #define IDC_GENERATED_NORMAL_MAPS_CHECK 1786
+#define IDC_PARALLAX_CHECK              1787
+#define IDC_PARALLAX_DEPTH_SLIDER       1788
+#define IDC_PARALLAX_DEPTH_SETTING      1789
+#define IDC_PARALLAX_NOTE               1790
 #define IDC_VISIT_WEB_BUTTON            11037
 #define IDC_EXIT_BUTTON                 11038
 

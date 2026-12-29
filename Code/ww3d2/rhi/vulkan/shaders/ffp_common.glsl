@@ -108,6 +108,12 @@ layout(set = 0, binding = 0, std140) uniform DrawState
 	vec4 relit_sun;
 	vec4 relit_sun_color;
 	vec4 relit_tint;
+
+	// Parallax mapping (vk_parallax.h, parallax.glsl, ffp.frag PARALLAX): x relief depth (m, the setting applied; 0: none),
+	// y 1 = shade the relief toward the sun and its self-shadow (draws without the raster bump, while the RT relight does not
+	// bump), z the sun's strength, w the ambient's | camera-space direction towards the sun, w 1 valid
+	vec4 parallax;
+	vec4 parallax_sun;
 };
 
 // vs_flags.x bits
