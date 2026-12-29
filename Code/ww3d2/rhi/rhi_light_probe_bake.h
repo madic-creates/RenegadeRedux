@@ -22,11 +22,22 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <vector>
 
 constexpr int LIGHT_PROBE_BAKE_RAYS = 64;				// rays per probe (8 bands of 8)
 constexpr float LIGHT_PROBE_BAKE_RAY_LENGTH = 2000.0f;	// metres a ray may travel before it counts as sky
 constexpr size_t LIGHT_PROBE_BAKE_MAX_CELLS = size_t(64) << 20;	// placement mask bound; above it the spacing doubles
+
+// Whether a level bakes its probes (lightprobebake.cpp Bake_Wanted). Only the non-RT path reads them: with the RT relight
+// shading the world (RhiDevice::RelightsWorldByTracing) the bake would be wasted work, so it runs only with Relit world on and
+// no RT relight. Checked every frame until it starts, so switching the RT relight off live starts the bake then.
+// force_env: OPENW3D_PROBE_BAKE (a number, above 0 bakes, else never; unset or empty: the rule above).
+inline bool Light_Probe_Bake_Wanted(const char *force_env, bool relit_world, bool rt_relights_world)
+{
+	if (force_env != nullptr && force_env[0] != 0) return std::atof(force_env) > 0.0;
+	return relit_world && !rt_relights_world;
+}
 
 struct RhiProbeBakeTriangle
 {

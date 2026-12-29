@@ -403,6 +403,9 @@ public:
 	// Relit world on non-RT GPUs (docs/specs/relit-world.md decision 4): the level's baked irradiance probes, nullptr = none
 	// (level change, bake not done yet: the world keeps its bake). The device copies what it needs during the call.
 	virtual void SetLightProbes(const RhiLightProbes * /*probes*/) {}
+	// Whether the ray traced relight shades the world (Relit world's RT path): then the probes are never read, and the game
+	// skips their bake (rhi_light_probe_bake.h Light_Probe_Bake_Wanted).
+	virtual bool RelightsWorldByTracing() const { return false; }
 	// The level's glowing surfaces (static and static anim meshes, at their place at level load), once their textures have
 	// loaded; 0 / nullptr = none (level change). Ray traced backends make the ones near the eye lights whether or not they are
 	// drawn in the frame (a ceiling lamp overhead lights the room). The device copies them during the call.

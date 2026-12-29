@@ -397,6 +397,7 @@ public:
 	void SetSunLight(const float *toward_sun) override;
 	void SetSunColor(const float *rgb) override;
 	void SetLightProbes(const RhiLightProbes *probes) override;		// vk_light_probes.cpp
+	bool RelightsWorldByTracing() const override { return RtLayout != VK_NULL_HANDLE && Rt_Relight_On(); }	// as Update_Relit_Probe_Frame
 	void SetLevelGlows(UINT count, const RhiLevelGlow *glows) override;	// vk_raytrace.cpp
 	void SetDrawLighting(RhiDrawLighting lighting) override;
 	void SetLightSources(UINT count, const RhiLightSource *sources) override;

@@ -836,6 +836,18 @@ int main()
 		Check(!Light_Probes_Gpu_Irradiance(gpu.data(), 3, points[0], normals[0], e), "gpu: truncated buffer refused");
 	}
 
+	// The bake runs only where the probes are read: Relit world on and the RT relight not shading the world (an RT GPU traces
+	// instead); OPENW3D_PROBE_BAKE forces it either way.
+	{
+		Check(Light_Probe_Bake_Wanted(nullptr, true, false), "bake wanted: Relit world on, no RT relight");
+		Check(!Light_Probe_Bake_Wanted(nullptr, true, true), "bake skipped: the RT relight shades the world");
+		Check(!Light_Probe_Bake_Wanted(nullptr, false, false), "bake skipped: Relit world off");
+		Check(!Light_Probe_Bake_Wanted("", false, false), "bake: an empty force switch counts as unset");
+		Check(Light_Probe_Bake_Wanted("", true, false), "bake: an empty force switch keeps the option");
+		Check(Light_Probe_Bake_Wanted("1", false, true), "bake forced on: OPENW3D_PROBE_BAKE=1 bakes with RT relight and Relit world off");
+		Check(!Light_Probe_Bake_Wanted("0", true, false), "bake forced off: OPENW3D_PROBE_BAKE=0 never bakes");
+	}
+
 	if (Failures != 0) {
 		std::cerr << Failures << " failure(s)\n";
 		return 1;

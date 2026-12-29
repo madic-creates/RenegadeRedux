@@ -112,6 +112,7 @@ enum class State { IDLE, WAITING, BAKING, HANDED, NONE };
 
 State Current = State::IDLE;
 std::string CurrentLevel;
+bool SkipLogged = false;	// "no bake, the RT relight shades the world" written for this level
 std::unique_ptr<BakeJob> Job;
 std::thread Worker;
 
@@ -127,12 +128,21 @@ void Log(const char *format, ...)
 	fflush(file);
 }
 
-bool Bake_Wanted(void)
+RhiDevice *Device(void);
+
+bool Bake_Wanted(const std::string &level)
 {
-	const char *force = getenv("OPENW3D_PROBE_BAKE");
-	if (force != nullptr && force[0] != 0) return Env_Switch_On(force, false);
 	const char *env = getenv(Rhi_Enhancement_Info(RhiEnhancement::RELIT_WORLD).env);
-	return Env_Switch_On(env != nullptr && env[0] != 0 ? env : nullptr, Rhi_Get_Enhancement(RhiEnhancement::RELIT_WORLD));
+	const bool relit_world = Env_Switch_On(env != nullptr && env[0] != 0 ? env : nullptr, Rhi_Get_Enhancement(RhiEnhancement::RELIT_WORLD));
+	RhiDevice *device = Device();
+	const bool rt_relights = device != nullptr && device->RelightsWorldByTracing();
+	const char *force = getenv("OPENW3D_PROBE_BAKE");
+	const bool wanted = Light_Probe_Bake_Wanted(force, relit_world, rt_relights);
+	if (!wanted && relit_world && rt_relights && !SkipLogged) {
+		Log("Relit probes: %s: no bake, the RT relight shades the world (switching it off starts the bake)", level.c_str());
+		SkipLogged = true;
+	}
+	return wanted;
 }
 
 bool Texture_Mean(TextureClass *texture, float rgb[3])
@@ -722,7 +732,7 @@ void LightProbeBake::Update(void)
 	}
 	Glow_List_Update(CurrentLevel);
 	if (Current == State::IDLE) {
-		if (Bake_Wanted()) Start(CurrentLevel);
+		if (Bake_Wanted(CurrentLevel)) Start(CurrentLevel);
 		return;
 	}
 	if (Current == State::WAITING && Job) {
@@ -759,4 +769,5 @@ void LightProbeBake::Reset(void)
 	Job.reset();
 	Current = State::IDLE;
 	CurrentLevel.clear();
+	SkipLogged = false;
 }
