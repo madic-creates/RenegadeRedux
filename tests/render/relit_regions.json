@@ -1,0 +1,386 @@
+{
+ "comment": "Relit world region numbers (docs/specs/relit-world.md 'Checks', tests/render/relit_metrics.py). Rectangles WxH+X+Y in capture pixels at 3440x1440 (reference settings). Kinds: band/band_ref, wall/floor/light, shade/sun, unit/unit_surround; regions sharing a group are paired. Picked on the td-4cfb93 baseline captures.",
+ "views": {
+  "int_ref_mct": {
+   "note": "diagonal dark band on the green wall left of the corner (the named band) vs the lit wall left of it; wall under the strip light in the next room vs the band's wall",
+   "regions": [
+    {
+     "name": "band",
+     "kind": "band",
+     "rect": "160x360+1240+440"
+    },
+    {
+     "name": "wall_beside",
+     "kind": "band_ref",
+     "rect": "280x360+520+440"
+    },
+    {
+     "name": "under_strip_light",
+     "kind": "light",
+     "rect": "400x240+2800+260",
+     "group": "strip"
+    },
+    {
+     "name": "wall",
+     "kind": "wall",
+     "rect": "280x360+520+440",
+     "group": "strip"
+    }
+   ]
+  },
+  "int_hon_mct": {
+   "note": "dark vertical bands left and right of the bright panel behind the MCT (issue: 30-43 vs 113)",
+   "regions": [
+    {
+     "name": "band_left",
+     "kind": "band",
+     "rect": "200x300+840+160"
+    },
+    {
+     "name": "band_right",
+     "kind": "band",
+     "rect": "200x300+2300+160"
+    },
+    {
+     "name": "panel",
+     "kind": "band_ref",
+     "rect": "200x300+1200+160"
+    }
+   ]
+  },
+  "int_wf_mct": {
+   "note": "wall beside the MCT vs the far wall; lit floor of the green room vs the near floor",
+   "regions": [
+    {
+     "name": "wall_by_mct",
+     "kind": "light",
+     "rect": "80x160+1280+600",
+     "group": "wall"
+    },
+    {
+     "name": "wall_far",
+     "kind": "wall",
+     "rect": "200x200+500+300",
+     "group": "wall"
+    },
+    {
+     "name": "floor_green_room",
+     "kind": "light",
+     "rect": "400x80+2400+800",
+     "group": "floor"
+    },
+    {
+     "name": "floor_near",
+     "kind": "floor",
+     "rect": "400x120+200+1260",
+     "group": "floor"
+    }
+   ]
+  },
+  "int_gpwr_mct": {
+   "note": "wall beside the MCT screen vs the far wall; floor under it vs the far floor",
+   "regions": [
+    {
+     "name": "wall_by_mct",
+     "kind": "light",
+     "rect": "180x200+1000+500",
+     "group": "wall"
+    },
+    {
+     "name": "wall_far",
+     "kind": "wall",
+     "rect": "180x200+200+500",
+     "group": "wall"
+    },
+    {
+     "name": "floor_under_mct",
+     "kind": "light",
+     "rect": "600x80+1300+1120",
+     "group": "floor"
+    },
+    {
+     "name": "floor_far",
+     "kind": "floor",
+     "rect": "600x160+200+1200",
+     "group": "floor"
+    }
+   ]
+  },
+  "int_npwr_mct": {
+   "note": "wall beside the red MCT screen vs the wall right of it; floor under it vs floor at the right",
+   "regions": [
+    {
+     "name": "wall_by_mct",
+     "kind": "light",
+     "rect": "100x200+1100+500",
+     "group": "wall"
+    },
+    {
+     "name": "wall_far",
+     "kind": "wall",
+     "rect": "200x200+2800+500",
+     "group": "wall"
+    },
+    {
+     "name": "floor_under_mct",
+     "kind": "light",
+     "rect": "500x100+1400+1120",
+     "group": "floor"
+    },
+    {
+     "name": "floor_far",
+     "kind": "floor",
+     "rect": "400x100+2600+1200",
+     "group": "floor"
+    }
+   ]
+  },
+  "int_barracks_e": {
+   "note": "wall and floor at the green screen vs far wall and far floor",
+   "regions": [
+    {
+     "name": "wall_by_screen",
+     "kind": "light",
+     "rect": "100x200+1440+560",
+     "group": "wall"
+    },
+    {
+     "name": "wall_far",
+     "kind": "wall",
+     "rect": "400x200+200+560",
+     "group": "wall"
+    },
+    {
+     "name": "floor_under_screen",
+     "kind": "light",
+     "rect": "400x100+1400+820",
+     "group": "floor"
+    },
+    {
+     "name": "floor_far",
+     "kind": "floor",
+     "rect": "400x120+100+1200",
+     "group": "floor"
+    }
+   ]
+  },
+  "int_barracks_far": {
+   "note": "green-lit wall right of the screen vs the dark wall left; floor under the screen vs the near floor",
+   "regions": [
+    {
+     "name": "wall_by_screen",
+     "kind": "light",
+     "rect": "200x200+2120+600",
+     "group": "wall"
+    },
+    {
+     "name": "wall_far",
+     "kind": "wall",
+     "rect": "200x200+1100+300",
+     "group": "wall"
+    },
+    {
+     "name": "floor_under_screen",
+     "kind": "light",
+     "rect": "300x80+1700+880",
+     "group": "floor"
+    },
+    {
+     "name": "floor_near",
+     "kind": "floor",
+     "rect": "400x120+200+1200",
+     "group": "floor"
+    }
+   ]
+  },
+  "int_barracks_door_out": {
+   "note": "frame mean only (interior floor check)",
+   "regions": []
+  },
+  "int_barracks_door_in": {
+   "note": "frame mean only (interior floor check)",
+   "regions": []
+  },
+  "int_barracks_n": {
+   "note": "frame mean only (interior floor check)",
+   "regions": []
+  },
+  "int_ref_corridor": {
+   "note": "frame mean only (interior floor check)",
+   "regions": []
+  },
+  "int_nodref_mct": {
+   "note": "frame mean only (interior floor check)",
+   "regions": []
+  },
+  "int_hon_door": {
+   "note": "frame mean only (interior floor check)",
+   "regions": []
+  },
+  "int_atr_door": {
+   "note": "frame mean only (interior floor check)",
+   "regions": []
+  },
+  "int_atr_mct": {
+   "note": "frame mean only (interior floor check)",
+   "regions": []
+  },
+  "int_gpwr_door": {
+   "note": "frame mean only (interior floor check)",
+   "regions": []
+  },
+  "int_npwr_door": {
+   "note": "frame mean only (interior floor check)",
+   "regions": []
+  },
+  "islands_nod_ref": {
+   "note": "silo shadow on grass vs open sunlit grass (docs/RHI_DESIGN.md, non-RT day prelit share)",
+   "regions": [
+    {
+     "name": "shade",
+     "kind": "shade",
+     "rect": "1100x140+400+1220"
+    },
+    {
+     "name": "sun",
+     "kind": "sun",
+     "rect": "500x140+2000+1000"
+    }
+   ]
+  },
+  "islands_wf_exterior": {
+   "note": "left and right weapons factory shade vs open sun",
+   "regions": [
+    {
+     "name": "shade_l",
+     "kind": "shade",
+     "rect": "200x300+20+1060",
+     "group": "l"
+    },
+    {
+     "name": "sun_l",
+     "kind": "sun",
+     "rect": "1000x200+700+1080",
+     "group": "l"
+    },
+    {
+     "name": "shade_r",
+     "kind": "shade",
+     "rect": "500x200+2850+1180",
+     "group": "r"
+    },
+    {
+     "name": "sun_r",
+     "kind": "sun",
+     "rect": "1000x200+700+1080",
+     "group": "r"
+    }
+   ]
+  },
+  "islands_gdi_ref": {
+   "note": "GDI refinery shade vs sun",
+   "regions": [
+    {
+     "name": "shade",
+     "kind": "shade",
+     "rect": "700x80+2660+935"
+    },
+    {
+     "name": "sun",
+     "kind": "sun",
+     "rect": "700x100+400+945"
+    }
+   ]
+  },
+  "rd_day_soldier_shade": {
+   "note": "soldier in the wall's shade vs the wall beside him",
+   "regions": [
+    {
+     "name": "soldier",
+     "kind": "unit",
+     "rect": "60x140+1690+630"
+    },
+    {
+     "name": "wall",
+     "kind": "unit_surround",
+     "rect": "70x150+1780+590"
+    }
+   ]
+  },
+  "rd_day_tank_shade": {
+   "note": "tank hull vs the shaded wall above it",
+   "regions": [
+    {
+     "name": "tank",
+     "kind": "unit",
+     "rect": "600x80+1400+740"
+    },
+    {
+     "name": "wall",
+     "kind": "unit_surround",
+     "rect": "300x120+2100+460"
+    }
+   ]
+  },
+  "rd_night_soldier_shade": {
+   "note": "soldier vs the wall left of him",
+   "regions": [
+    {
+     "name": "soldier",
+     "kind": "unit",
+     "rect": "60x200+1690+640"
+    },
+    {
+     "name": "wall",
+     "kind": "unit_surround",
+     "rect": "100x160+1520+600"
+    }
+   ]
+  },
+  "rd_night_tank_shade": {
+   "note": "tank hull vs the dark wall left of it",
+   "regions": [
+    {
+     "name": "tank",
+     "kind": "unit",
+     "rect": "560x80+1400+760"
+    },
+    {
+     "name": "wall",
+     "kind": "unit_surround",
+     "rect": "240x120+800+760"
+    }
+   ]
+  },
+  "rd_nfar_soldier_near": {
+   "note": "soldier vs the bunker wall behind him",
+   "regions": [
+    {
+     "name": "soldier",
+     "kind": "unit",
+     "rect": "80x260+1680+600"
+    },
+    {
+     "name": "wall",
+     "kind": "unit_surround",
+     "rect": "100x120+1520+580"
+    }
+   ]
+  },
+  "rd_nfar_tank_near": {
+   "note": "tank hull vs the pyramid wall above it",
+   "regions": [
+    {
+     "name": "tank",
+     "kind": "unit",
+     "rect": "400x80+1700+760"
+    },
+    {
+     "name": "wall",
+     "kind": "unit_surround",
+     "rect": "200x120+1400+400"
+    }
+   ]
+  }
+ }
+}
