@@ -96,10 +96,10 @@ Skip to the documentation step if Task 1 found no lightmapped prelit draws in an
 - Modify: the RT vertex data upload if the second UV set is not in the BLAS vertex streams today (check `RT_MATERIAL_UV` handling first)
 - Test: a portable helper for the draw classification (stage states in, bake source out) in `vk_relit_world.h`, cases in `RelitWorldTests.cpp`
 
-- [ ] **Step 1: Tests first** for the classification: texture x diffuse gives vertex bake; stage 1 `MODULATE` of `TEXTURE` and `CURRENT` with a second texture gives lightmap bake with UV index; a self-lit texture gives none; a dynamically lit draw gives none. Expect failures, implement, expect pass.
-- [ ] **Step 2: Implement** recording and `rt_bake`; build and deploy; `OPENW3D_RELIT_LOG=1` shows the lightmapped meshes as relit.
-- [ ] **Step 3: Standard verification** with `PrelitMode` set to the lightmap mode(s) Task 1 found, `<only>` = interior, interior_more, interior_power. A lightmap band from Task 1 must be gone (region numbers: band within 15 % of its neighbouring wall). Off vs parent at run noise in both prelit modes.
-- [ ] **Step 4:** RHI_DESIGN section, commit.
+- [x] **Step 1: Tests first** for the classification: texture x diffuse gives vertex bake; stage 1 `MODULATE` of `TEXTURE` and `CURRENT` with a second texture gives lightmap bake with UV index; a self-lit texture gives none; a dynamically lit draw gives none. Expect failures, implement, expect pass.
+- [x] **Step 2: Implement** recording and `rt_bake`; build and deploy; `OPENW3D_RELIT_LOG=1` shows the lightmapped meshes as relit.
+- [x] **Step 3: Standard verification** with `PrelitMode` set to the lightmap mode(s) Task 1 found, `<only>` = interior, interior_more, interior_power. A lightmap band from Task 1 must be gone (region numbers: band within 15 % of its neighbouring wall). Off vs parent at run noise in both prelit modes.
+- [x] **Step 4:** RHI_DESIGN section, commit.
 
 ### Task 5: Interior light: level lights, glowing surfaces, doorways
 
