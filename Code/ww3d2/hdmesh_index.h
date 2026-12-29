@@ -23,6 +23,8 @@
 // Portable and header only, so tests/ww3d2/HDMeshTests.cpp checks it without the game.
 
 #include <cctype>
+#include <cmath>
+#include <cstdint>
 #include <string>
 #include <unordered_set>
 #include <utility>
@@ -201,4 +203,82 @@ namespace hdmesh
 		std::unordered_set<std::string> Overlays;
 		size_t Counts[int(Group::COUNT)] = {};
 	};
+
+	// A level's vertex light solve (the .lsd user lighting: one ARGB colour per vertex, C&C_Glacier_Flying) belongs to the
+	// original mesh; a bevelled building mesh has other vertices. Each of dst's vertices takes the colour interpolated at
+	// the nearest point of src's triangles (src_tri_count 0: of the nearest vertex). Positions xyz, triangles 3 indices.
+	inline void Remap_Vertex_Colors(const float *src_pos, int src_vert_count, const uint32_t *src_tris, int src_tri_count,
+		const uint32_t *src_colors, const float *dst_pos, int dst_vert_count, uint32_t *dst_colors)
+	{
+		struct V { double x, y, z; };
+		auto at = [](const float *p, uint32_t i) { return V{ p[i * 3], p[i * 3 + 1], p[i * 3 + 2] }; };
+		auto sub = [](V a, V b) { return V{ a.x - b.x, a.y - b.y, a.z - b.z }; };
+		auto dot = [](V a, V b) { return a.x * b.x + a.y * b.y + a.z * b.z; };
+		auto mix = [&](const uint32_t *idx, const double *w) {
+			uint32_t out = 0;
+			for (int shift = 0; shift < 32; shift += 8) {
+				double c = 0.0;
+				for (int k = 0; k < 3; ++k) {
+					c += w[k] * double((src_colors[idx[k]] >> shift) & 0xFFu);
+				}
+				const long v = std::lround(c);
+				out |= uint32_t(v < 0 ? 0 : (v > 255 ? 255 : v)) << shift;
+			}
+			return out;
+		};
+		for (int d = 0; d < dst_vert_count; ++d) {
+			const V p = at(dst_pos, uint32_t(d));
+			double best = INFINITY, best_w[3] = { 1.0, 0.0, 0.0 };
+			uint32_t best_idx[3] = { 0, 0, 0 };
+			for (int t = 0; t < src_tri_count; ++t) {
+				const uint32_t *idx = src_tris + t * 3;
+				if (idx[0] >= uint32_t(src_vert_count) || idx[1] >= uint32_t(src_vert_count) || idx[2] >= uint32_t(src_vert_count)) {
+					continue;
+				}
+				// Closest point on triangle abc (Ericson, Real-Time Collision Detection 5.1.5), as barycentrics.
+				const V a = at(src_pos, idx[0]), b = at(src_pos, idx[1]), c = at(src_pos, idx[2]);
+				const V ab = sub(b, a), ac = sub(c, a), ap = sub(p, a);
+				double w[3];
+				const double d1 = dot(ab, ap), d2 = dot(ac, ap);
+				const V bp = sub(p, b);
+				const double d3 = dot(ab, bp), d4 = dot(ac, bp);
+				const V cp = sub(p, c);
+				const double d5 = dot(ab, cp), d6 = dot(ac, cp);
+				const double vc = d1 * d4 - d3 * d2, vb = d5 * d2 - d1 * d6, va = d3 * d6 - d5 * d4;
+				if (d1 <= 0 && d2 <= 0) { w[0] = 1; w[1] = 0; w[2] = 0; }
+				else if (d3 >= 0 && d4 <= d3) { w[0] = 0; w[1] = 1; w[2] = 0; }
+				else if (d6 >= 0 && d5 <= d6) { w[0] = 0; w[1] = 0; w[2] = 1; }
+				else if (vc <= 0 && d1 >= 0 && d3 <= 0) { const double v = d1 / (d1 - d3); w[0] = 1 - v; w[1] = v; w[2] = 0; }
+				else if (vb <= 0 && d2 >= 0 && d6 <= 0) { const double v = d2 / (d2 - d6); w[0] = 1 - v; w[1] = 0; w[2] = v; }
+				else if (va <= 0 && (d4 - d3) >= 0 && (d5 - d6) >= 0) {
+					const double v = (d4 - d3) / ((d4 - d3) + (d5 - d6)); w[0] = 0; w[1] = 1 - v; w[2] = v;
+				} else {
+					const double den = va + vb + vc;
+					if (!(std::fabs(den) > 1e-30)) {
+						continue;
+					}
+					w[1] = vb / den; w[2] = vc / den; w[0] = 1 - w[1] - w[2];
+				}
+				const V q = { a.x * w[0] + b.x * w[1] + c.x * w[2], a.y * w[0] + b.y * w[1] + c.y * w[2], a.z * w[0] + b.z * w[1] + c.z * w[2] };
+				const V e = sub(p, q);
+				const double dist = dot(e, e);
+				if (dist < best) {
+					best = dist;
+					for (int k = 0; k < 3; ++k) { best_w[k] = w[k]; best_idx[k] = idx[k]; }
+				}
+			}
+			if (best == INFINITY) {								// no usable triangle: the nearest vertex
+				for (int v = 0; v < src_vert_count; ++v) {
+					const V e = sub(p, at(src_pos, uint32_t(v)));
+					const double dist = dot(e, e);
+					if (dist < best) {
+						best = dist;
+						best_idx[0] = best_idx[1] = best_idx[2] = uint32_t(v);
+					}
+				}
+				best_w[0] = 1; best_w[1] = best_w[2] = 0;
+			}
+			dst_colors[d] = src_vert_count > 0 ? mix(best_idx, best_w) : 0xFFFFFFFFu;
+		}
+	}
 }

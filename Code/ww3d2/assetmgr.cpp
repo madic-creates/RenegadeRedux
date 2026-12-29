@@ -524,9 +524,10 @@ void WW3DAssetManager::Release_Unused_Assets(void)
  *=============================================================================================*/
 // Smooth buildings (hdmesh.h): the bevelled building meshes differ from the originals by a few centimetres at their
 // edges, and building shells are terrain that collides. So that collision, hits and building damage stay exactly as
-// they were (multiplayer), every colliding mesh of the archive's file is loaded once more, outside the prototype list,
-// and the replacement prototype of the same name, if it was bevelled, takes its model as collision shape
-// (MeshModelClass::Set_Collision_Model).
+// they were (multiplayer), every mesh of the archive's file is loaded once more, outside the prototype list, and the
+// replacement prototype of the same name, if it was bevelled, takes its model as collision shape
+// (MeshModelClass::Set_Collision_Model). Meshes that do not collide take it too: a level's vertex light solve is stored
+// for the original's vertices (MeshClass::Load_User_Lighting carries it over).
 // Returns the number of meshes that got one.
 static int Attach_Original_Collision( WW3DAssetManager & manager, const char * filename )
 {
@@ -540,7 +541,7 @@ static int Attach_Original_Collision( WW3DAssetManager & manager, const char * f
 		while ( cload.Open_Chunk() ) {
 			if ( cload.Cur_Chunk_ID() == W3D_CHUNK_MESH ) {
 				MeshClass * original = NEW_REF( MeshClass, () );
-				if ( original->Load_W3D( cload ) == WW3D_ERROR_OK && original->Get_Collision_Type() != 0 ) {
+				if ( original->Load_W3D( cload ) == WW3D_ERROR_OK ) {
 					PrototypeClass * proto = manager.Find_Prototype( original->Get_Name() );
 					if ( proto != nullptr && proto->Get_Class_ID() == RenderObjClass::CLASSID_MESH ) {
 						MeshClass * replacement = static_cast<MeshClass *>( static_cast<PrimitivePrototypeClass *>( proto )->Proto );
@@ -565,7 +566,8 @@ static int Attach_Original_Collision( WW3DAssetManager & manager, const char * f
 
 // Smooth buildings (hdmesh.h, meshes.json "overlays"): the overlay holds only the bevelled meshes of a map terrain file.
 // They are added first; then the original file loads as usual, except that a mesh the overlay replaced is not added but
-// lends its model as the collision shape (as Attach_Original_Collision), so collision, hits and damage stay as they were.
+// lends its model as the collision shape (as Attach_Original_Collision), so collision, hits and damage stay as they were
+// and the level's vertex light solve finds the original's vertices.
 // Returns false, having added nothing, when the overlay holds no usable mesh.
 bool WW3DAssetManager::Load_3D_Assets_Overlay( FileClass & overlay, FileClass & original )
 {
@@ -635,7 +637,7 @@ bool WW3DAssetManager::Load_3D_Assets_Overlay( FileClass & overlay, FileClass & 
 				}
 				MeshClass * mesh = static_cast<MeshClass *>( static_cast<PrimitivePrototypeClass *>( proto )->Proto );
 				PrototypeClass * bevelled = Find_Prototype( proto->Get_Name() );
-				if ( mesh != nullptr && mesh->Get_Collision_Type() != 0 && bevelled != nullptr
+				if ( mesh != nullptr && bevelled != nullptr
 						&& bevelled->Get_Class_ID() == RenderObjClass::CLASSID_MESH ) {
 					MeshClass * replacement = static_cast<MeshClass *>( static_cast<PrimitivePrototypeClass *>( bevelled )->Proto );
 					if ( replacement != nullptr && replacement->Peek_Model() != nullptr ) {

@@ -87,6 +87,9 @@
  * - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
 
 #include "mesh.h"
+#include "hdmesh_index.h"
+#include <cstdint>
+#include <vector>
 #include <assert.h>
 #include <string.h>
 #include "w3d_file.h"
@@ -1589,6 +1592,30 @@ void MeshClass::Load_User_Lighting (ChunkLoadClass & cload)
 		{
 			unsigned int * lighting = Get_User_Lighting_Array(true);
 			cload.Read(lighting,Model->Get_Vertex_Count() * 4);
+			setup_materials_for_user_lighting();
+		}
+		else if (cload.Cur_Chunk_ID() == CHUNKID_USER_LIGHTING_ARRAY && Model->Peek_Collision_Model() != Model &&
+				cload.Cur_Chunk_Length() == (unsigned)(Model->Peek_Collision_Model()->Get_Vertex_Count() * 4))
+		{
+			// A bevelled building mesh (SmoothBuildings, hdmesh.h): the level's solve is stored for the original mesh,
+			// which it keeps as its collision model. Without it the shell was lit as a dynamic mesh, much brighter and
+			// otherwise shaded than the original (C&C_Glacier_Flying AGT, td-1b5463); its vertices take the solve
+			// interpolated at their nearest point of the original's triangles.
+			MeshModelClass * original = Model->Peek_Collision_Model();
+			const int src_verts = original->Get_Vertex_Count();
+			std::vector<uint32_t> solve(src_verts);
+			cload.Read(solve.data(), src_verts * 4);
+			std::vector<uint32_t> tris;
+			tris.reserve(size_t(original->Get_Polygon_Count()) * 3);
+			const TriIndex * poly = original->Get_Polygon_Array();
+			for (int i = 0; i < original->Get_Polygon_Count(); ++i) {
+				tris.push_back(uint32_t(poly[i].I));
+				tris.push_back(uint32_t(poly[i].J));
+				tris.push_back(uint32_t(poly[i].K));
+			}
+			static_assert(sizeof(Vector3) == 3 * sizeof(float), "Vector3 is three floats");
+			hdmesh::Remap_Vertex_Colors(&original->Get_Vertex_Array()[0].X, src_verts, tris.data(), original->Get_Polygon_Count(),
+				solve.data(), &Model->Get_Vertex_Array()[0].X, Model->Get_Vertex_Count(), Get_User_Lighting_Array(true));
 			setup_materials_for_user_lighting();
 		}
 		cload.Close_Chunk();

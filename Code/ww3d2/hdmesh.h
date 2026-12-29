@@ -38,8 +38,9 @@
 // "buildings", e.g. mp_field.w3d; SmoothBuildings) are bevelled, not subdivided: their hard edges get a narrow
 // rounded strip, so the shape differs from the original by a few centimetres. Building shells are terrain the level
 // places mesh by mesh and that collides, so the vehicles' hidden-copy trick does not apply; instead the asset manager
-// reads the archive's file too and gives each colliding replacement mesh the original model as its collision shape
-// (MeshModelClass::Set_Collision_Model): collision, hits and building damage stay exactly as before. A terrain file is
+// reads the archive's file too and gives each replacement mesh the original model as its collision shape
+// (MeshModelClass::Set_Collision_Model): collision, hits and building damage stay exactly as before, and a level's vertex
+// light solve, stored for the original's vertices, is carried over (MeshClass::Load_User_Lighting). A terrain file is
 // megabytes of ground and rocks around a few shells, so for those the generator writes an overlay (meshes.json
 // "overlays"): only the bevelled meshes. The asset manager loads them first, then the original file, whose meshes of the
 // same name it does not add but uses as the collision shape of the bevelled ones.

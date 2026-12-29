@@ -3,6 +3,7 @@
 
 #include "hdmesh_index.h"
 
+#include <cstdint>
 #include <cstdio>
 
 static int Failures = 0;
@@ -203,6 +204,28 @@ int main()
 		Index stray;														// an overlay name that is not a file
 		stray.Set_Files(Parse_Index("{\"files\": [\"v_humvee.w3d\"]}"), {}, { "mp_city.w3d" });
 		CHECK(!stray.Is_Overlay("mp_city.w3d"));
+	}
+
+	// A level's vertex light solve (the .lsd user lighting, C&C_Glacier_Flying) is stored per vertex of the original
+	// mesh; a bevelled replacement takes it at each of its vertices from the nearest point of the original triangles.
+	{
+		// One quad (two triangles) in z = 0 with a colour per corner (ARGB bytes).
+		const float src_pos[] = { 0, 0, 0, 2, 0, 0, 2, 2, 0, 0, 2, 0 };
+		const uint32_t src_tris[] = { 0, 1, 2, 0, 2, 3 };
+		const uint32_t src_col[] = { 0xFF000000u, 0xFF0000C8u, 0xFF00C8C8u, 0xFF000000u };
+		// A corner, a point on an edge, a point inside, and one off the surface (lifted and outside the quad).
+		const float dst_pos[] = { 0, 0, 0, 1, 0, 0, 1.5f, 1, 0, 3, 1, 0.5f };
+		uint32_t dst_col[4] = {};
+		hdmesh::Remap_Vertex_Colors(src_pos, 4, src_tris, 2, src_col, dst_pos, 4, dst_col);
+		CHECK(dst_col[0] == 0xFF000000u);
+		CHECK(dst_col[1] == 0xFF000064u);				// half way along the bottom edge: blue 100
+		CHECK(dst_col[2] == 0xFF006496u);				// x 1.5, y 1 (triangle 0): blue 150, green 100
+		CHECK(dst_col[3] == 0xFF0064C8u);				// nearest point (2, 1, 0) on the right edge
+		// No triangles: the nearest vertex.
+		uint32_t one = 0;
+		const float far_pos[] = { 1.9f, 2.1f, 0 };
+		hdmesh::Remap_Vertex_Colors(src_pos, 4, src_tris, 0, src_col, far_pos, 1, &one);
+		CHECK(one == 0xFF00C8C8u);
 	}
 
 	if (Failures == 0) {
