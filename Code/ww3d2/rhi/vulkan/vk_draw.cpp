@@ -2369,8 +2369,8 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 	// Not the special materials (falls, sky, crystals, water, particles). Rock and terrain draws keep their own shading in
 	// the scene colour (the division by the bake leaves it in the albedo).
 	if (RelitProbePath && ShadowMapsActive && RelitProbeCount != 0 && World_Redirect() && particle_kind == 0 && !particle_raster_lit &&
-		fall == nullptr && sky_draw == 0 && c.fall[0].x <= 0.0f && (c.ps_flags.w & SHADOW_RECEIVE_PRELIT) != 0 &&
-		DrawLighting != RhiDrawLighting::DYNAMIC) {
+		fall == nullptr && sky_draw == 0 && c.fall[0].x <= 0.0f && (c.ps_flags.w & SHADOW_RECEIVE_PRELIT) != 0) {
+		// (Dynamically lit draws come out NONE, but for the lit level meshes whose colour is the vertex colour alone.)
 		const RelitBakeSource bake = Rt_Bake_Source((FVF & D3DFVF_DIFFUSE) != 0);
 		if (bake.kind != RelitBake::NONE) {
 			c.relit = { bake.kind == RelitBake::LIGHTMAP ? 2.0f : 1.0f, RelitProbeBlend, RelitProbeGain, float(RelitDebug) };

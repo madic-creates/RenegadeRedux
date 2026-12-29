@@ -854,6 +854,28 @@ void Device::Destroy_Rt_Resources(void)
 	RtEnabled = false;
 }
 
+// Relit world (RT or the non-RT probe path) on, and the current draw a level mesh drawn lit whose colour is its vertex colour
+// alone (vk_relit_world.h Relit_Lit_Vertex_Is_Bake: C&C_Glacier_Flying): Rt_Bake_Source takes it as a vertex bake, so the
+// relight and the probe shading take it as a prelit receiver. Off: today's dynamically lit draw, unchanged.
+bool Device::Relit_Lit_Vertex_Bake(bool has_color)
+{
+	if (!RelitWorldOn && !RelitProbePath) {
+		return false;
+	}
+	const DWORD g = RenderStates[D3DRS_AMBIENT];
+	RelitLitVertexState s = {};
+	s.lighting = RenderStates[D3DRS_LIGHTING] != 0;
+	s.level = DrawLevel && Stream != nullptr && (Stream->Desc.Usage & D3DUSAGE_DYNAMIC) == 0;
+	s.vertex_color = has_color;
+	s.color_vertex = RenderStates[D3DRS_COLORVERTEX] != 0;
+	s.ambient_source = RenderStates[D3DRS_AMBIENTMATERIALSOURCE];
+	s.emissive_source = RenderStates[D3DRS_EMISSIVEMATERIALSOURCE];
+	s.emissive = { Material.Emissive.r, Material.Emissive.g, Material.Emissive.b };
+	s.global_ambient = { float((g >> 16) & 255) / 255.0f, float((g >> 8) & 255) / 255.0f, float(g & 255) / 255.0f };
+	s.lights = int(std::count_if(LightEnabled, LightEnabled + 8, [](BOOL on) { return on != 0; }));
+	return Relit_Lit_Vertex_Is_Bake(s);
+}
+
 // Which bake a prelit draw multiplies (vk_relit_world.h Relit_Bake_Source): record.Relight / record.Bake and what
 // OPENW3D_RELIT_LOG reports, so the two cannot disagree. Stage 0's picture is the albedo of an unlit draw; a lit draw's may
 // sit on either stage.
@@ -879,6 +901,7 @@ RelitBakeSource Device::Rt_Bake_Source(bool has_color)
 	stages.material_from_vertex = stages.lighting && has_color && RenderStates[D3DRS_COLORVERTEX] != 0 &&
 		(RenderStates[D3DRS_DIFFUSEMATERIALSOURCE] == D3DMCS_COLOR1 || RenderStates[D3DRS_AMBIENTMATERIALSOURCE] == D3DMCS_COLOR1 ||
 		 RenderStates[D3DRS_EMISSIVEMATERIALSOURCE] == D3DMCS_COLOR1);
+	stages.lit_vertex_bake = stages.lighting && Relit_Lit_Vertex_Bake(has_color);
 	return Relit_Bake_Source(stages);
 }
 
@@ -1162,7 +1185,9 @@ bool Device::Rt_Record_Draw(D3DPRIMITIVETYPE type, INT base_vertex, UINT min_ind
 		const bool flip = (cull == D3DCULL_CW) == (det < 0.0f);
 		record.Flags = flip ? VK_GEOMETRY_INSTANCE_TRIANGLE_FLIP_FACING_BIT_KHR : 0;
 	}
-	const bool dynamic_lit = transient || DrawLighting == RhiDrawLighting::DYNAMIC;
+	// A lit level mesh whose colour is the vertex colour alone is a vertex bake in Relit world (Relit_Lit_Vertex_Bake): relit
+	// like a prelit draw, not given the indirect light of dynamically lit surfaces on top.
+	const bool dynamic_lit = transient || (DrawLighting == RhiDrawLighting::DYNAMIC && bake.kind != RelitBake::VERTEX);
 	// Level geometry lit at run time (not skins) is a static occluder all the same (vk_rt_instance.h).
 	const RtInstanceClass instance_class = Rt_Instance_Class(TraceMode == RhiTraceMode::SHADOW_ONLY, TraceMode == RhiTraceMode::VIEW_MODEL,
 		dynamic_lit, DrawLevel && !transient);
@@ -2396,7 +2421,7 @@ void Device::Rt_Log_Emissive_Candidate(size_t vertex_begin, UINT num_vertices, u
 }
 
 // OPENW3D_RELIT_LOG=1 (Relit world, docs/RHI_DESIGN.md "Relit world: where the bake's bands come from"): every unlit
-// or prelit (DrawLighting BAKED) draw near the camera, once per surface and pass setup, with what the draw multiplies (stage 0 and 1, their textures),
+// or prelit (DrawLighting BAKED) draw near the camera, and every lit level draw (Glacier's level is lit, not prelit), once per surface and pass setup, with what the draw multiplies (stage 0 and 1, their textures),
 // the pass number on that surface this run, the vertex colours (the bake in vertex mode), and whether the level relight
 // rescales it (record.Relight) or why not.
 void Device::Rt_Log_Relit_Draw(size_t vertex_begin, UINT num_vertices, uint64_t reflect_key)
@@ -2404,7 +2429,7 @@ void Device::Rt_Log_Relit_Draw(size_t vertex_begin, UINT num_vertices, uint64_t 
 	static std::unordered_set<uint64_t> seen;
 	static std::unordered_map<uint64_t, int> passes;	// surface -> pass setups logged so far
 	const bool lit = RenderStates[D3DRS_LIGHTING] != 0;
-	if ((lit && DrawLighting != RhiDrawLighting::BAKED) || seen.size() > 20000 || (FVF & D3DFVF_POSITION_MASK) == D3DFVF_XYZRHW) {
+	if ((lit && DrawLighting != RhiDrawLighting::BAKED && !DrawLevel) || seen.size() > 20000 || (FVF & D3DFVF_POSITION_MASK) == D3DFVF_XYZRHW) {
 		return;
 	}
 	const auto tex_of = [&](int stage) {
@@ -2473,13 +2498,16 @@ void Device::Rt_Log_Relit_Draw(size_t vertex_begin, UINT num_vertices, uint64_t 
 	const char *relit = "yes";
 	if (blend || !zwrite) {
 		relit = "no: blended or no depth write (not in the RT scene; a multi-pass lightmap is this)";
+	} else if (lit && bake.kind == RelitBake::VERTEX) {
+		relit = "yes: lit, but the colour is the vertex colour alone (Relit world)";
+	} else if (DrawLighting == RhiDrawLighting::DYNAMIC) {
+		relit = lit ? "no: dynamically lit level geometry (not prelit; a vertex bake in Relit world if its colour is the vertex colour alone)" :
+			"no: dynamically lit";
 	} else if (lit && bake.kind == RelitBake::LIGHTMAP) {
 		relit = RelitWorldOn ? "yes: lightmap (stage 0) x lit material, albedo stage 1 (Relit world)" :
 			"no: lightmap (stage 0) x lit material, a receiver in Relit world only";
 	} else if (lit) {
 		relit = "no: prelit but drawn with lighting on and not stage 0 lightmap x stage 1 albedo";
-	} else if (DrawLighting == RhiDrawLighting::DYNAMIC) {
-		relit = "no: dynamically lit";
 	} else if (!has_color) {
 		relit = "no: no vertex colour";
 	} else if (self_lit) {
@@ -2491,14 +2519,16 @@ void Device::Rt_Log_Relit_Draw(size_t vertex_begin, UINT num_vertices, uint64_t 
 	}
 	Log("Relit log: relit %s | pass %d lighting %d d3d-lighting %d | tex0 %s op0 %u arg %u/%u | tex1 %s op1 %u arg %u/%u tci1 %u | blend %d src %u dst %u zwrite %d "
 		"| vcol %d mean %.2f %.2f %.2f luma %.2f..%.2f | centre %.1f %.1f %.1f size %.1f dist %.1f verts %u | mat emissive %.2f %.2f %.2f ambient %.2f %.2f %.2f "
-		"global ambient %08x lights %d%c",
+		"global ambient %08x lights %d | colorvertex %d src diffuse %u ambient %u emissive %u%c",
 		relit, pass, int(DrawLighting), int(lit), t0 != nullptr ? t0->Name.c_str() : "-", unsigned(op0), unsigned(StageStates[0][D3DTSS_COLORARG1]),
 		unsigned(StageStates[0][D3DTSS_COLORARG2]), t1 != nullptr ? t1->Name.c_str() : "-", unsigned(op1), unsigned(StageStates[1][D3DTSS_COLORARG1]),
 		unsigned(StageStates[1][D3DTSS_COLORARG2]), unsigned(StageStates[1][D3DTSS_TEXCOORDINDEX]), int(blend), unsigned(RenderStates[D3DRS_SRCBLEND]),
 		unsigned(RenderStates[D3DRS_DESTBLEND]), int(zwrite), int(has_color), num_vertices > 0 ? sum[0] / num_vertices : 0.0,
 		num_vertices > 0 ? sum[1] / num_vertices : 0.0, num_vertices > 0 ? sum[2] / num_vertices : 0.0, has_color ? cmin : 0.0f, has_color ? cmax : 0.0f,
 		wc[0], wc[1], wc[2], size, distance, num_vertices, Material.Emissive.r, Material.Emissive.g, Material.Emissive.b, Material.Ambient.r,
-		Material.Ambient.g, Material.Ambient.b, unsigned(RenderStates[D3DRS_AMBIENT]), int(std::count_if(LightEnabled, LightEnabled + 8, [](BOOL on) { return on != 0; })), 10);
+		Material.Ambient.g, Material.Ambient.b, unsigned(RenderStates[D3DRS_AMBIENT]), int(std::count_if(LightEnabled, LightEnabled + 8, [](BOOL on) { return on != 0; })),
+		int(RenderStates[D3DRS_COLORVERTEX] != 0), unsigned(RenderStates[D3DRS_DIFFUSEMATERIALSOURCE]), unsigned(RenderStates[D3DRS_AMBIENTMATERIALSOURCE]),
+		unsigned(RenderStates[D3DRS_EMISSIVEMATERIALSOURCE]), 10);
 }
 
 void Device::SetDynamicLights(UINT count, const RhiLightSource *lights)

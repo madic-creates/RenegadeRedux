@@ -582,6 +582,8 @@ inline void Relit_Unpack_Detail(float packed, float &detail, float &saturation)
 //   LIGHTMAP  lighting on (prelit, not dynamic), stage 0 = texture x lit diffuse, stage 1 = texture x current: stage 0's
 //             texture is the lightmap (times the lit material's colour, Relit_Lit_Bake_Scale) and stage 1's the albedo, on
 //             UV set albedo_uv (PrelitMode 2 as the game draws it: e.g. mgref_int_n+\0.tga x wp_wall01.tga on UV set 1).
+//             Also level meshes drawn lit whose lit colour is the vertex colour alone (Relit_Lit_Vertex_Is_Bake, Relit world
+//             only): C&C_Glacier_Flying's meshes are not prelit but carry their light in the vertex colours that way.
 //   NONE      anything else: dynamically lit, self-lit (lamps, screens), lit with one texture, generated coordinates.
 // The multi-pass lightmap mode (PrelitMode 1, a blended second pass) is not covered: its lightmap pass is not in the RT scene.
 enum class RelitBake
@@ -603,6 +605,7 @@ struct RelitDrawStages
 	bool dynamic;			// lit at run time (RhiDrawLighting::DYNAMIC or a skin), not prelit
 	bool self_lit;			// a self-lit picture on either stage (lamps, screens, lit windows)
 	bool material_from_vertex;	// lighting on and a material colour taken from the vertex colours (COLORVERTEX + *SOURCE COLOR1)
+	bool lit_vertex_bake;	// lighting on, but the lit colour is the vertex colour alone (Relit_Lit_Vertex_Is_Bake): a vertex bake
 };
 
 struct RelitBakeSource
@@ -638,10 +641,10 @@ constexpr bool Relit_Stage0_Is_Bake(uint32_t op, uint32_t arg1, uint32_t arg2)
 constexpr RelitBakeSource Relit_Bake_Source(const RelitDrawStages &s)
 {
 	using namespace relit_detail;
-	if (s.dynamic || s.self_lit) {
+	if (s.self_lit || (s.dynamic && !s.lit_vertex_bake)) {
 		return { RelitBake::NONE, 0 };
 	}
-	if (!s.lighting) {
+	if (!s.lighting || s.lit_vertex_bake) {
 		const bool vertex = s.vertex_color && Relit_Stage0_Is_Bake(s.op[0], s.arg1[0], s.arg2[0]);
 		return { vertex ? RelitBake::VERTEX : RelitBake::NONE, 0 };
 	}
@@ -651,6 +654,38 @@ constexpr RelitBakeSource Relit_Bake_Source(const RelitDrawStages &s)
 		return { RelitBake::NONE, 0 };
 	}
 	return { RelitBake::LIGHTMAP, s.texcoord[1] & 0xFFFF };
+}
+
+// What decides whether a lit draw's colour is its vertex colour alone (D3D8 values; no D3D headers here).
+struct RelitLitVertexState
+{
+	bool lighting;				// D3DRS_LIGHTING
+	bool level;					// static level geometry (SetDrawLevel, not a skin's or dynamic vertex buffer)
+	bool vertex_color;			// the vertices have diffuse colours
+	bool color_vertex;			// D3DRS_COLORVERTEX
+	uint32_t ambient_source;	// D3DRS_AMBIENTMATERIALSOURCE (D3DMCS_COLOR1 = 1)
+	uint32_t emissive_source;	// D3DRS_EMISSIVEMATERIALSOURCE
+	RelitRgb emissive;			// the material's emissive colour
+	RelitRgb global_ambient;	// D3DRS_AMBIENT
+	int lights;					// lights enabled
+};
+
+// A level mesh drawn lit whose FFP colour is its vertex colour and nothing else: emissive + ambient source x (global ambient +
+// the lights' ambient) + diffuse source x the lights' diffuse, with no light enabled, no emissive and the ambient taken from
+// the vertex colour under a white (or brighter: clamped) global ambient. C&C_Glacier_Flying draws its level that way (not
+// prelit, COLORVERTEX, ambient and diffuse from COLOR1, global ambient 00ffffff, no lights): the vertex colour is its bake,
+// as for an unlit prelit draw, so Relit world takes it as a vertex bake. Non-finite colours say no.
+inline bool Relit_Lit_Vertex_Is_Bake(const RelitLitVertexState &s)
+{
+	constexpr uint32_t D3D_MCS_COLOR1 = 1;
+	const auto black = [](const RelitRgb &c) {
+		return std::isfinite(c.r) && std::isfinite(c.g) && std::isfinite(c.b) && std::max(std::max(c.r, c.g), c.b) < 1e-3f;
+	};
+	const auto white = [](const RelitRgb &c) {
+		return std::isfinite(c.r) && std::isfinite(c.g) && std::isfinite(c.b) && std::min(std::min(c.r, c.g), c.b) > 1.0f - 1e-3f;
+	};
+	return s.lighting && s.level && s.vertex_color && s.color_vertex && s.ambient_source == D3D_MCS_COLOR1 &&
+		s.emissive_source != D3D_MCS_COLOR1 && s.lights == 0 && black(s.emissive) && white(s.global_ambient);
 }
 
 // The colour the FFP gives a lit draw without vertex colours apart from its lights' diffuse: emissive + material ambient x

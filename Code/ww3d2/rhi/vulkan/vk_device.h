@@ -1450,6 +1450,7 @@ private:
 	// OPENW3D_RELIT_LOG=1: once per unlit surface and pass setup near the camera, its stages, bake and whether it is relit.
 	void Rt_Log_Relit_Draw(size_t vertex_begin, UINT num_vertices, uint64_t reflect_key);
 	RelitBakeSource Rt_Bake_Source(bool has_color);	// which bake the current draw multiplies (vk_relit_world.h)
+	bool Relit_Lit_Vertex_Bake(bool has_color);		// Relit world on and a lit level draw whose colour is the vertex colour alone
 	// Water (vk_water.cpp, --water / OPENW3D_WATER).
 	VkPipeline RtWaterPipeline = VK_NULL_HANDLE;
 	bool WaterOn = false;

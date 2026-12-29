@@ -275,6 +275,69 @@ int main()
 		RelitDrawStages lit_vertex = vertex;
 		lit_vertex.lighting = true;
 		Check(Relit_Bake_Source(lit_vertex).kind == RelitBake::NONE, "lit single-texture draw: none (as today)");
+		// Level meshes lit by the FFP whose lit colour is the vertex colour alone (C&C_Glacier_Flying: not prelit, COLORVERTEX
+		// with the ambient from COLOR1, no lights, white global ambient): a vertex bake, though drawn lit and dynamic.
+		RelitDrawStages lit_vertex_bake = lit_vertex;
+		lit_vertex_bake.dynamic = true;
+		lit_vertex_bake.material_from_vertex = true;
+		lit_vertex_bake.lit_vertex_bake = true;
+		Check(Relit_Bake_Source(lit_vertex_bake).kind == RelitBake::VERTEX, "lit, colour = vertex colour alone: vertex bake");
+		RelitDrawStages lvb_self_lit = lit_vertex_bake;
+		lvb_self_lit.self_lit = true;
+		Check(Relit_Bake_Source(lvb_self_lit).kind == RelitBake::NONE, "lit vertex bake of a self-lit texture: none");
+		RelitDrawStages lvb_add = lit_vertex_bake;
+		lvb_add.op[0] = 7;
+		Check(Relit_Bake_Source(lvb_add).kind == RelitBake::NONE, "lit vertex bake, stage 0 ADD: none");
+		RelitDrawStages lvb_no_color = lit_vertex_bake;
+		lvb_no_color.vertex_color = false;
+		Check(Relit_Bake_Source(lvb_no_color).kind == RelitBake::NONE, "lit vertex bake without vertex colours: none");
+
+		// When the lit colour is the vertex colour alone (D3DMCS: MATERIAL 0, COLOR1 1).
+		RelitLitVertexState glacier = {};
+		glacier.lighting = true;
+		glacier.level = true;
+		glacier.vertex_color = true;
+		glacier.color_vertex = true;
+		glacier.ambient_source = 1;
+		glacier.emissive_source = 0;
+		glacier.emissive = { 0.0f, 0.0f, 0.0f };
+		glacier.global_ambient = { 1.0f, 1.0f, 1.0f };
+		glacier.lights = 0;
+		Check(Relit_Lit_Vertex_Is_Bake(glacier), "Glacier's level meshes: lit colour is the vertex colour");
+		RelitLitVertexState lv = glacier;
+		lv.lighting = false;
+		Check(!Relit_Lit_Vertex_Is_Bake(lv), "lighting off: the unlit rule, not this one");
+		lv = glacier;
+		lv.level = false;
+		Check(!Relit_Lit_Vertex_Is_Bake(lv), "not level geometry (objects, skins): no");
+		lv = glacier;
+		lv.vertex_color = false;
+		Check(!Relit_Lit_Vertex_Is_Bake(lv), "no vertex colours: no");
+		lv = glacier;
+		lv.color_vertex = false;
+		Check(!Relit_Lit_Vertex_Is_Bake(lv), "COLORVERTEX off: the material's ambient, not the vertex colour");
+		lv = glacier;
+		lv.ambient_source = 0;
+		Check(!Relit_Lit_Vertex_Is_Bake(lv), "ambient from the material: no");
+		lv = glacier;
+		lv.emissive_source = 1;
+		Check(!Relit_Lit_Vertex_Is_Bake(lv), "emissive from the vertex colour: no");
+		lv = glacier;
+		lv.emissive = { 0.0f, 0.3f, 0.0f };
+		Check(!Relit_Lit_Vertex_Is_Bake(lv), "emissive material adds light: no");
+		lv = glacier;
+		lv.lights = 1;
+		Check(!Relit_Lit_Vertex_Is_Bake(lv), "a light enabled adds its diffuse: no");
+		lv = glacier;
+		lv.global_ambient = { 1.0f, 0.5f, 1.0f };
+		Check(!Relit_Lit_Vertex_Is_Bake(lv), "global ambient not white: the colour is the vertex colour scaled, no");
+		lv = glacier;
+		lv.global_ambient = { NAN, 1.0f, 1.0f };
+		Check(!Relit_Lit_Vertex_Is_Bake(lv), "NaN global ambient: no");
+		lv = glacier;
+		lv.global_ambient = { 2.0f, 1.0f, 1.5f };
+		Check(Relit_Lit_Vertex_Is_Bake(lv), "global ambient above white still clamps to the vertex colour");
+
 		// The vertex rule wins over the lightmap one when lighting is off (today's receivers stay as they are).
 		RelitDrawStages unlit_two = lightmap;
 		unlit_two.lighting = false;

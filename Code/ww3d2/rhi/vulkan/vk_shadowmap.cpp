@@ -543,6 +543,11 @@ int Device::Shadow_Receiver_Flags(bool other_camera, bool special)
 	if (RenderStates[D3DRS_LIGHTING] == 0) {
 		return DrawLighting != RhiDrawLighting::DYNAMIC ? SHADOW_RECEIVE_PRELIT : 0;
 	}
+	// Relit world: a lit level mesh whose colour is the vertex colour alone is a vertex bake (Relit_Lit_Vertex_Bake), so a
+	// prelit receiver like the unlit ones.
+	if (Relit_Lit_Vertex_Bake((FVF & D3DFVF_DIFFUSE) != 0)) {
+		return SHADOW_RECEIVE_PRELIT;
+	}
 	int slot = 0;
 	float ratio = 0.0f;
 	if (Draw_Sun_Light(&slot, &ratio) < 0 || slot >= 4) {
