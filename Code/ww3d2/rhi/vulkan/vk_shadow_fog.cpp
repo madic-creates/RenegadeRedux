@@ -109,7 +109,7 @@ bool Device::Create_Shadow_Fog_Resources(void)
 	{
 		int32_t steps;
 		float sun_g, light_g, height_falloff, near_ramp, haze_share, lamp_halo, shaft_boost, shaft_span, history_alpha, history_clip,
-			halo_radius, shaft_cover_min, shaft_lit_max, shaft_eye_clear, lamp_eye_far, shaft_g, shaft_gain, cover_radius, lit_reach;
+			halo_radius, shaft_cover_min, shaft_lit_max, shaft_eye_clear, lamp_eye_far, shaft_g, shaft_gain, cover_radius, lit_reach, young_frames;
 	} data = {
 		Env_Int("OPENW3D_VOLUMETRIC_STEPS", Shadow_Fog_Steps(quality), 4, 64),
 		FOG_SUN_G,
@@ -131,13 +131,14 @@ bool Device::Create_Shadow_Fog_Resources(void)
 		FOG_SHAFT_GAIN,
 		SHADOW_FOG_COVER_RADIUS_M,
 		SHADOW_FOG_LIT_REACH_M,
+		Env_Float("OPENW3D_VOLUMETRIC_YOUNG_FRAMES", FOG_YOUNG_FRAMES, 0.0f, 1000.0f),
 	};
-	static_assert(sizeof(data) == 20 * 4, "specialization data");
-	VkSpecializationMapEntry entries[20];
-	for (uint32_t i = 0; i < 20; ++i) {
+	static_assert(sizeof(data) == 21 * 4, "specialization data");
+	VkSpecializationMapEntry entries[21];
+	for (uint32_t i = 0; i < 21; ++i) {
 		entries[i] = { i, i * 4, 4 };
 	}
-	const VkSpecializationInfo spec = { 20, entries, sizeof(data), &data };
+	const VkSpecializationInfo spec = { 21, entries, sizeof(data), &data };
 
 	// 0 depth, 1 fog block, 2 result (storage), 3 scene / last history, 4 half fog, 5 shadow map, 6 shadow state.
 	const VkDescriptorType types[7] = {
@@ -172,9 +173,9 @@ bool Device::Create_Shadow_Fog_Resources(void)
 		return false;
 	}
 	Log("Shadow-map fog: ready where the RT fog does not run (quality %d: %d steps, strength %.2f, near ramp %.0f m, haze share %.2f, "
-		"lamp halo %.2f/m, shafts x %.0f to %.0f m under the roof layer, up to %d local lights, history %s)%c", quality, data.steps,
+		"lamp halo %.2f/m, shafts x %.0f to %.0f m under the roof layer, up to %d local lights, history %s, young %.0f frames)%c", quality, data.steps,
 		ShadowFogStrength, data.near_ramp, data.haze_share, data.lamp_halo, data.shaft_boost, data.shaft_span, SHADOW_FOG_MAX_LIGHTS,
-		ShadowFogTemporal ? "on" : "off", 10);
+		ShadowFogTemporal ? "on" : "off", data.young_frames, 10);
 	return true;
 }
 

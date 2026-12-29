@@ -280,6 +280,59 @@ int main()
 		std::cerr << "FOG_HISTORY_ALPHA = " << vkrhi::FOG_HISTORY_ALPHA << ", expected 0.04 .. 0.2\n";
 		++Failures;
 	}
+	// A young history (just after a camera cut or a disocclusion) averages a few frames of the noisy march: capture stills
+	// 3 frames after the jump and the first frames after every cut in play were grainy (snow_overhang_light, the
+	// field_obelisk lamp halos), while a held view settled smooth. While the history is young each frame's march is blended
+	// towards a depth-aware spatial mean of its neighbourhood, fully at first, none from FOG_YOUNG_FRAMES on.
+	if (vkrhi::Fog_Young_Share(0.0f) != 1.0f || vkrhi::Fog_Young_Share(vkrhi::FOG_YOUNG_FRAMES) != 0.0f
+		|| vkrhi::Fog_Young_Share(1000.0f) != 0.0f) {
+		std::cerr << "Fog_Young_Share: expected 1 with no history and 0 from FOG_YOUNG_FRAMES on\n";
+		++Failures;
+	}
+	for (float f = 0.0f; f < vkrhi::FOG_YOUNG_FRAMES + 2.0f; f += 0.5f) {
+		if (vkrhi::Fog_Young_Share(f + 0.5f) > vkrhi::Fog_Young_Share(f)) {
+			std::cerr << "Fog_Young_Share must not rise with the frames in the history (at " << f << ")\n";
+			++Failures;
+			break;
+		}
+	}
+	if (vkrhi::Fog_Young_Tap_Weight(0, 0) != 1.0f || !(vkrhi::Fog_Young_Tap_Weight(1, 0) < 1.0f)
+		|| !(vkrhi::Fog_Young_Tap_Weight(2, 2) < vkrhi::Fog_Young_Tap_Weight(1, 1)) || !(vkrhi::Fog_Young_Tap_Weight(2, 2) > 0.0f)) {
+		std::cerr << "Fog_Young_Tap_Weight: expected 1 at the centre, falling off with the distance, above 0 at the corner\n";
+		++Failures;
+	}
+	// Noise left in the history after n frames of an uncorrelated march of unit variance (each frame's input the young
+	// blend of the cell and its neighbours, the history blended with Fog_History_Weight). A full history holds
+	// alpha / (2 - alpha) of it; no frame after a cut may be more than 1.5 x as noisy (standard deviation), and the capture
+	// still (3 frames in) must be no noisier than the full history. Without the young blend it is 2.5 x at frame 3.
+	{
+		float sum = 0.0f, sum2 = 0.0f;
+		for (int dy = -vkrhi::FOG_YOUNG_RADIUS; dy <= vkrhi::FOG_YOUNG_RADIUS; ++dy) {
+			for (int dx = -vkrhi::FOG_YOUNG_RADIUS; dx <= vkrhi::FOG_YOUNG_RADIUS; ++dx) {
+				const float w = vkrhi::Fog_Young_Tap_Weight(dx, dy);
+				sum += w;
+				sum2 += w * w;
+			}
+		}
+		const float spatial = sum2 / (sum * sum);	// variance of the weighted mean
+		const float settled = std::sqrt(vkrhi::FOG_HISTORY_ALPHA / (2.0f - vkrhi::FOG_HISTORY_ALPHA));
+		float variance = 0.0f, worst = 0.0f, at_three = 0.0f;
+		for (int n = 0; n < 200; ++n) {
+			const float s = vkrhi::Fog_Young_Share(float(n));
+			const float input = (1.0f - s) * (1.0f - s) + s * s * spatial + 2.0f * s * (1.0f - s) * (1.0f / sum);
+			const float w = vkrhi::Fog_History_Weight(float(n));
+			variance = (1.0f - w) * (1.0f - w) * variance + w * w * input;
+			worst = std::fmax(worst, std::sqrt(variance) / settled);
+			if (n == 2) {
+				at_three = std::sqrt(variance) / settled;
+			}
+		}
+		if (worst > 1.5f || at_three > 1.0f) {
+			std::cerr << "young fog history: noise up to " << worst << " x the full history's, " << at_three
+				<< " x at frame 3; expected at most 1.5 x and 1 x\n";
+			++Failures;
+		}
+	}
 	// Reprojection: a history texel is reused only if it saw the same surface (view depth within a few percent), sky with sky.
 	if (!vkrhi::Fog_History_Match(100.0f, 102.0f) || vkrhi::Fog_History_Match(100.0f, 130.0f) || vkrhi::Fog_History_Match(10.0f, 100.0f)) {
 		std::cerr << "Fog_History_Match does not accept 100 vs 102 m and reject 100 vs 130 m and 10 vs 100 m\n";

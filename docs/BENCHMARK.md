@@ -2105,3 +2105,15 @@ Readability rule with RT off (td-e220c2 metric, `~/renegade-captures/td-317fb1/c
 | non-RT (`OPENW3D_RT=0`) | on | 6.85 / 6.86 | 6.8 / 6.8 | 7.2 / 7.2 | |
 
 About +0.09 ms of world raster and +0.1 ms per frame (RT), +0.13 ms per frame (non-RT) on this view, more than the 0.05 ms estimated: vehicle draws leave the lean fragment shader (more registers on all their pixels, not only the dirty ones) and pay two noise lookups and the gradient. Views with fewer vehicle pixels pay in proportion, views without vehicles nothing (the ground colour is a few map lookups per new level draw on the CPU). Runs `td-cb72e4_bench_rt{1,0}_d{0,1}_{1,2}` under `build/rrtest/`.
+
+## Volumetric fog young history (2026-12-29)
+
+Young-history blend of the fog resolve (`docs/RHI_DESIGN.md` "Volumetric fog: young history"). Cross build, `rrtest.py bench --seconds 45` (C&C_Field, `--visual-defaults`, DLSS 67 %, 2293x960, RT on), the same exe with `OPENW3D_VOLUMETRIC_YOUNG_FRAMES` 0 (old resolve), 16 (default) and 1000 (every texel always young: the cost in the 16 frames after a camera cut).
+
+| Run | Frame avg | p99 | `fog resolve` |
+|---|---:|---:|---:|
+| 0 (off) | 7.33 ms | 7.70 ms | 0.06 ms |
+| 16 (default) | 7.36 ms | 7.70 ms | 0.07 ms |
+| 1000 (always young) | 7.52 ms | 8.20 ms | 0.25 ms |
+
+A settled view pays nothing measurable (+0.01 ms resolve, within noise); right after a cut the resolve costs about +0.19 ms for up to 16 frames. Runs `td-b24d27_bench_y*` under `build/rrtest/`.

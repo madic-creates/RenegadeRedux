@@ -248,6 +248,31 @@ inline float Fog_History_Weight(float frames)
 	return average > FOG_HISTORY_ALPHA ? average : FOG_HISTORY_ALPHA;
 }
 
+// A young history (the first frames after a camera cut, a disoccluded texel) averages only a few marches, so for about
+// 1 / FOG_HISTORY_ALPHA frames the fog was grainy: capture stills 3 frames after the jump (snow_overhang_light, the lamp
+// halos of field_obelisk) and in play after every respawn, scope or cut, while a held view settled smooth (td-b24d27). The
+// resolve (volumetric_composite.glsl resolve_fog) therefore blends each frame's march towards the depth-aware mean of its
+// (2 x FOG_YOUNG_RADIUS + 1)^2 half-resolution neighbours (weights Fog_Young_Tap_Weight, neighbours on another surface left
+// out as in Fog_History_Match) by Fog_Young_Share of the frames already in the history: fully with none, none from
+// FOG_YOUNG_FRAMES on. A full history pays nothing (the mean is skipped).
+constexpr float FOG_YOUNG_FRAMES = 16.0f;
+constexpr int FOG_YOUNG_RADIUS = 3;
+constexpr float FOG_YOUNG_FALLOFF = 0.05f;	// tap weight exp(-falloff x (dx^2 + dy^2)), in half-resolution cells
+
+inline float Fog_Young_Share(float frames, float young_frames = FOG_YOUNG_FRAMES)
+{
+	if (!(young_frames > 0.0f)) {
+		return 0.0f;
+	}
+	const float share = 1.0f - frames / young_frames;
+	return share < 0.0f ? 0.0f : (share > 1.0f ? 1.0f : share);
+}
+
+inline float Fog_Young_Tap_Weight(int dx, int dy)
+{
+	return std::exp(-FOG_YOUNG_FALLOFF * float(dx * dx + dy * dy));
+}
+
 // The whole history is reused only if it was written last frame and no camera cut (vk_rt_exposure.h Camera_Cut, counted in
 // RtCameraCuts) came since. Sky texels match sky texels of any view (Fog_History_Match), so a cut kept the last view's fog
 // in the sky: its lamp halos, and its frustum edges as straight lines across the sky (Field night sky after a respawn).

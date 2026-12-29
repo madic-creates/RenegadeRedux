@@ -58,6 +58,7 @@ layout(constant_id = 19) const float LAMP_EYE_FAR = 2.0;	// a lamp's halo: none 
 layout(constant_id = 20) const float SHAFT_G = 0.2;	// the shaft medium's phase (FOG_SHAFT_G) ...
 layout(constant_id = 21) const float SHAFT_GAIN = 3.0;	// ... x this (FOG_SHAFT_GAIN): shafts seen from the side (Fog_Sun_Phase)
 layout(constant_id = 22) const float SHAFT_ENCLOSURE = 3.0;	// the boost spans this x the mean distance of the cover rays' hits (FOG_SHAFT_ENCLOSURE)
+layout(constant_id = 23) const float YOUNG_FRAMES = 16.0;	// a young history's march blended towards its neighbours' mean, 0 = off (FOG_YOUNG_FRAMES)
 const uint RT_MASK_STATIC = 1u;		// vk_raytrace.cpp: prelit level geometry
 
 layout(set = 0, binding = 0) uniform sampler2D scene_depth;

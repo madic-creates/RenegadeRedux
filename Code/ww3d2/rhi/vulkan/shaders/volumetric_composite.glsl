@@ -3,7 +3,11 @@
 // The volumetric fog's resolve (history) and upsample + composite runs, shared by rt_volumetric.comp (RT) and shadow_fog.comp
 // (shadow maps, no ray queries). The includer declares the push constants pc (inverse_vp, eye, render, params as in
 // rt_volumetric.comp), the bindings scene_depth, scene_color, half_fog and result, and the constants HAZE_SHARE,
-// HISTORY_ALPHA and HISTORY_CLIP.
+// HISTORY_ALPHA, HISTORY_CLIP and YOUNG_FRAMES (0: no young blend).
+
+// vk_volumetric_quality.h FOG_YOUNG_RADIUS and FOG_YOUNG_FALLOFF.
+const int YOUNG_RADIUS = 3;
+const float YOUNG_FALLOFF = 0.05;
 
 // Second run: the half resolution fog between the nearest samples, those at another depth left out.
 void apply_fog(ivec2 p)
@@ -85,8 +89,9 @@ void resolve_fog(ivec2 cell, bool history)
 	vec4 clip = vec4(2.0 * screen.x / pc.render.x - 1.0, 1.0 - 2.0 * screen.y / pc.render.y, min(depth, 1.0), 1.0);
 	bool sky = depth >= 1.0;
 	float view_depth = sky ? -1.0 : 1.0 / max(dot(pc.params, clip), 1e-9);
-	vec4 result_fog = current;
+	vec4 old = vec4(0.0);
 	float frames = 0.0;
+	bool reused = false;
 	vec4 previous = pc.inverse_vp * clip;	// last frame's clip position / this frame's view depth
 	if (history && previous.w > 1e-9) {
 		vec2 ndc = previous.xy / previous.w;
@@ -113,11 +118,38 @@ void resolve_fog(ivec2 cell, bool history)
 			total += w;
 		}
 		if (total > 0.01) {
-			vec4 old = clamp(sum / total, m1 - sigma * HISTORY_CLIP, m1 + sigma * HISTORY_CLIP);
+			old = clamp(sum / total, m1 - sigma * HISTORY_CLIP, m1 + sigma * HISTORY_CLIP);
 			frames = frame_sum / total;
-			result_fog = mix(old, current, max(HISTORY_ALPHA, 1.0 / (frames + 1.0)));	// Fog_History_Weight
+			reused = true;
 		}
 	}
+	// A young history: this frame's march towards the depth-aware mean of its neighbours (vk_volumetric_quality.h
+	// Fog_Young_Share, Fog_Young_Tap_Weight; neighbours on another surface left out as in the reprojection).
+	float young = YOUNG_FRAMES > 0.0 ? clamp(1.0 - frames / YOUNG_FRAMES, 0.0, 1.0) : 0.0;
+	if (young > 0.0) {
+		vec4 spatial = vec4(0.0);
+		float spatial_total = 0.0;
+		for (int dy = -YOUNG_RADIUS; dy <= YOUNG_RADIUS; ++dy) {
+			for (int dx = -YOUNG_RADIUS; dx <= YOUNG_RADIUS; ++dx) {
+				ivec2 q = cell + ivec2(dx, dy);
+				if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, cells))) {
+					continue;
+				}
+				float q_depth = texelFetch(scene_depth, q * 2, 0).r;
+				vec2 q_screen = vec2(q * 2) - pc.render.zw;
+				vec4 q_clip = vec4(2.0 * q_screen.x / pc.render.x - 1.0, 1.0 - 2.0 * q_screen.y / pc.render.y, min(q_depth, 1.0), 1.0);
+				float q_view = q_depth >= 1.0 ? -1.0 : 1.0 / max(dot(pc.params, q_clip), 1e-9);
+				if (!history_match(q_view, view_depth)) {
+					continue;
+				}
+				float w = exp(-YOUNG_FALLOFF * float(dx * dx + dy * dy));
+				spatial += texelFetch(half_fog, q, 0) * w;
+				spatial_total += w;
+			}
+		}
+		current = mix(current, spatial / spatial_total, young);	// the centre always matches itself: total >= 1
+	}
+	vec4 result_fog = reused ? mix(old, current, max(HISTORY_ALPHA, 1.0 / (frames + 1.0))) : current;	// Fog_History_Weight
 	frames = min(frames + 1.0, 1.0 / HISTORY_ALPHA);
 	imageStore(result, cell, result_fog);
 	imageStore(result, cell + ivec2(cells.x, 0), vec4(view_depth, frames, 0.0, 1.0));

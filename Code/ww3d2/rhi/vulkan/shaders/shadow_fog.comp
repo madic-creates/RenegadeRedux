@@ -42,6 +42,7 @@ layout(constant_id = 16) const float SHAFT_G = 0.2;			// FOG_SHAFT_G
 layout(constant_id = 17) const float SHAFT_GAIN = 3.0;		// FOG_SHAFT_GAIN
 layout(constant_id = 18) const float COVER_RADIUS = 6.0;	// SHADOW_FOG_COVER_RADIUS_M
 layout(constant_id = 19) const float LIT_REACH = 12.0;		// SHADOW_FOG_LIT_REACH_M
+layout(constant_id = 20) const float YOUNG_FRAMES = 16.0;	// FOG_YOUNG_FRAMES (0 = off)
 
 layout(set = 0, binding = 0) uniform sampler2D scene_depth;
 #define SHADOW_FOG_MAX_LIGHTS 8		// vk_shadow_fog.h
