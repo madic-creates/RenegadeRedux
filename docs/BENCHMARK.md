@@ -1864,3 +1864,16 @@ C&C_Islands, 30 s `--capture-play`, 3440x1440 output (2293x960 render), RT off (
 | this 1 / 2 | 4.40 / 4.39 | 4.50 / 4.50 | 3.60 / 3.58 | 0.18 / 0.17 | 0.31 / 0.31 |
 
 No measurable cost. RT off (`--rt-* off --rt-relight off`, also with `--bump-maps off`, and `OPENW3D_RT=0`): the two exes differ in 0.5 % of the pixels by at most 8/255, spread evenly over the frame as grain and edge shimmer, also with `OPENW3D_RT=0`, where no relighting code runs. The logs show the first pipelines of the two exes built one frame apart (frame 47 vs 48), which shifts the temporal noise phase; the same exe under a second name and repeated runs of one exe are bit-identical. Not a rendering change.
+
+## Ceiling fixtures light the room (2026-12-29)
+
+`docs/RHI_DESIGN.md` "Ceiling fixtures light the room". Cross builds: before = main `c0e868be` (`renegade_td-84ae4d_before.exe`), after = branch `td/td-84ae4d` (`renegade_td-84ae4d.exe`). Reference settings `--upscaler dlss --render-scale 0.67 --visual-defaults --emissive-lights on` (2293x960 -> 3440x1440), 60 s benches; interior with the camera at `int_barracks_e` (C&C_Field barracks, two strip lights in reach), outdoors at `islands_beach_n` (C&C_Islands; the Field spawn is inside the barracks). Runs `td-84ae4d_bench_<in|out>_<before|new>` (copies in `~/renegade-captures/td-84ae4d/`).
+
+| place | frame avg ms before -> after | p99 ms | RT total ms | `lights` pass ms |
+|---|---:|---:|---:|---:|
+| barracks `int_barracks_e` | 6.53 -> 6.65 | 6.8 -> 6.9 | 5.20 -> 5.31 | 0.23 -> 0.36 |
+| Islands `islands_beach_n` | 4.40 -> 4.37 | 4.5 -> 4.5 | 3.58 -> 3.57 | (none) |
+
+- The cost is the longer reach (9 m instead of 7) of the ceiling fixtures: more pixels inside a light's range, each with its shadow ray. The number of lights does not change (the lamps were already picked). Within the +0.1-0.3 ms the issue estimated.
+- Outdoors no ceiling fixture is in reach: no change.
+

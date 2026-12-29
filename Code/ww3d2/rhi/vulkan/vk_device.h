@@ -28,6 +28,7 @@
 #include "vk_water_raster.h"
 #include "vk_pipeline_manifest.h"
 #include "vk_displace.h"
+#include "vk_ceiling_fixture.h"
 #include "vk_prebuild_claims.h"
 #include "vk_background_job.h"
 #include "vk_rt_defaults.h"
@@ -171,6 +172,9 @@ public:
 	GpuImage *Get_Normal_Map(float strength);
 	// Average colour of the brightest quarter of the texels (emissive light colour); false if unknown.
 	bool Get_Glow_Color(float rgb[3]);
+	// Share of texels brighter than 3/4 white and their average colour (a lamp's lit part on a larger picture);
+	// false if unknown. Made with the glow colour.
+	bool Get_Bright_Texels(float &share, float rgb[3]);
 	std::string Name;		// file name, lower case (SetTextureName)
 	bool Halo = false;		// name says halo or flare: a glow that sits on its lamp, not a particle
 	bool Water = false;		// name says water: never tessellated (its open edges would leave the shore)
@@ -211,6 +215,8 @@ private:
 	int MaterialState = 0;	// 0 not tried, 1 made, -1 none
 	int GlowState = 0;		// 0 not tried, 1 known, -1 none
 	float GlowColor[3] = {};
+	float BrightShare = 0.0f;
+	float BrightColor[3] = {};
 	std::atomic<bool> Dirty{true};
 	DWORD LOD = 0;
 	DWORD Priority = 0;
@@ -1287,12 +1293,18 @@ private:
 		float Color[3];
 		float Radius;
 		float Axes[3];		// the surface's two longest half axes, packed (rt_dynlight.comp)
+		float Normal[3];	// its shortest axis in the world, unit length
+		bool Flat;			// a panel: the shortest axis well under the other two (Rt_Ceiling_Fixture)
 	};
 	bool EmissiveLightsOn = false;
 	float EmissiveStrength = 0.4f;			// OPENW3D_EMISSIVE_STRENGTH
+	float CeilingFixtureGain = RT_CEILING_FIXTURE_GAIN;		// OPENW3D_EMISSIVE_CEILING (vk_ceiling_fixture.h)
+	float CeilingFixtureDrop = RT_CEILING_FIXTURE_DROP;		// OPENW3D_EMISSIVE_CEILING_DROP
 	std::vector<RtEmissiveCandidate> RtEmissive;	// this frame's
 	const void *DrawObject = nullptr;	// mesh being drawn (SetMotionObject)
 	void Rt_Add_Emissive(Texture *texture, const D3DMATRIX &world, const float lo[3], const float hi[3], const float tint[3]);
+	// OPENW3D_EMISSIVE_LOG=1: once per surface near the camera with bright texels, why it is or is not a glowing surface.
+	void Rt_Log_Emissive_Candidate(size_t vertex_begin, UINT num_vertices, uint64_t reflect_key);
 	// Water (vk_water.cpp, --water / OPENW3D_WATER).
 	VkPipeline RtWaterPipeline = VK_NULL_HANDLE;
 	bool WaterOn = false;

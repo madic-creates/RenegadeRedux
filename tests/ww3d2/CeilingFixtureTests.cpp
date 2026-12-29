@@ -1,0 +1,51 @@
+// Glowing surfaces that are lamp panels in a ceiling (vk_ceiling_fixture.h): which ones get the downward light.
+
+#include "vk_ceiling_fixture.h"
+
+#include <iostream>
+
+namespace {
+
+int Failures = 0;
+
+void Expect(const char *what, bool got, bool expected)
+{
+	if (got != expected) {
+		std::cerr << what << ": got " << got << ", expected " << expected << "\n";
+		++Failures;
+	}
+}
+
+} // namespace
+
+int main()
+{
+	using vkrhi::Rt_Ceiling_Fixture;
+	const float up[3] = { 0.0f, 0.0f, 1.0f };
+	const float down[3] = { 0.0f, 0.0f, -1.0f };
+	const float tilted[3] = { 0.0f, 0.5f, 0.866f };		// 30 degrees off vertical
+	const float wall[3] = { 1.0f, 0.0f, 0.0f };
+	const float eye[3] = { 83.3f, -25.6f, 1.7f };
+	const float lamp[3] = { 90.6f, -22.5f, 4.0f };		// the barracks strip light (C&C_Field)
+	const float floor_marker[3] = { 90.0f, -22.5f, 0.05f };
+
+	// A flat horizontal panel above the eye: a ceiling lamp, whichever way its axis was modelled.
+	Expect("flat panel above, axis up", Rt_Ceiling_Fixture(true, up, lamp, eye), true);
+	Expect("flat panel above, axis down", Rt_Ceiling_Fixture(true, down, lamp, eye), true);
+	Expect("flat panel above, tilted 30 degrees", Rt_Ceiling_Fixture(true, tilted, lamp, eye), true);
+	// Screens on walls keep their light as it is.
+	Expect("wall screen", Rt_Ceiling_Fixture(true, wall, lamp, eye), false);
+	// A boxy glowing object (not a panel) and glowing floor markers are no ceiling lamps.
+	Expect("not flat", Rt_Ceiling_Fixture(false, up, lamp, eye), false);
+	Expect("below the eye", Rt_Ceiling_Fixture(true, up, floor_marker, eye), false);
+	// At eye height there is no telling which side it lights.
+	const float level[3] = { 90.6f, -22.5f, 1.8f };
+	Expect("at eye height", Rt_Ceiling_Fixture(true, up, level, eye), false);
+
+	if (Failures != 0) {
+		std::cerr << Failures << " failure(s)\n";
+		return 1;
+	}
+	std::cout << "ceiling fixture tests passed\n";
+	return 0;
+}

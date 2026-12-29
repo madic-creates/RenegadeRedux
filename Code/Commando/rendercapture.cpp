@@ -727,7 +727,7 @@ static void Spawn_Test_Models(void)
 	}
 	// OPENW3D_CAPTURE_SOLDIERS="<count> [preset|-] [spacing]": a crowd of soldier game objects (the player's own preset for
 	// "-" or none) in rows of 8, spacing (2) m apart, the first row OPENW3D_CAPTURE_MODELS_DIST m in front of the camera,
-	// facing it: RT scene cost of many skinned characters in view. OPENW3D_CAPTURE_SOLDIERS_AT="x y degrees": the first row
+	// facing it: RT scene cost of many skinned characters in view. OPENW3D_CAPTURE_SOLDIERS_AT="x y degrees [z]": the first row
 	// is centred there instead and the rows go on in that direction (for a bench with a views file: the camera of a timed
 	// play is placed only after the spawn).
 	if (const char *soldiers_text = getenv("OPENW3D_CAPTURE_SOLDIERS")) {
@@ -740,8 +740,13 @@ static void Spawn_Test_Models(void)
 		}
 		Vector3 origin = pos + fwd * dist, rows = fwd, columns = right;
 		float soldier_facing = facing + 3.14159265f;
-		float at_x = 0.0f, at_y = 0.0f, at_deg = 0.0f;
-		const bool placed = getenv("OPENW3D_CAPTURE_SOLDIERS_AT") && sscanf(getenv("OPENW3D_CAPTURE_SOLDIERS_AT"), "%f %f %f", &at_x, &at_y, &at_deg) == 3;
+		float at_x = 0.0f, at_y = 0.0f, at_deg = 0.0f, at_z = 0.0f;
+		// A fourth word, the height of a floor: the ground is looked for from 1.5 m above it (inside a building; from far
+		// above, the soldiers would stand on its roof).
+		const int at_words = getenv("OPENW3D_CAPTURE_SOLDIERS_AT") ?
+			sscanf(getenv("OPENW3D_CAPTURE_SOLDIERS_AT"), "%f %f %f %f", &at_x, &at_y, &at_deg, &at_z) : 0;
+		const bool placed = at_words >= 3;
+		const bool on_floor = at_words == 4;
 		if (placed) {
 			const float a = at_deg * 3.14159265f / 180.0f;
 			origin.Set(at_x, at_y, 0.0f);
@@ -812,8 +817,8 @@ static void Spawn_Test_Models(void)
 			Vector3 at = origin + rows * (float(row) * soldier_spacing) + columns * ((float(column) - 3.5f) * soldier_spacing);
 			CastResultStruct result;
 			const float reach = placed ? 200.0f : 30.0f;		// (from far above for a place away from the camera)
-			at.Z = pos.Z;
-			LineSegClass ray(at + Vector3(0.0f, 0.0f, reach), at - Vector3(0.0f, 0.0f, reach));
+			at.Z = on_floor ? at_z : pos.Z;
+			LineSegClass ray(at + Vector3(0.0f, 0.0f, on_floor ? 1.5f : reach), at - Vector3(0.0f, 0.0f, reach));
 			PhysRayCollisionTestClass test(ray, &result, TERRAIN_ONLY_COLLISION_GROUP, COLLISION_TYPE_PROJECTILE);
 			COMBAT_SCENE->Cast_Ray(test);
 			ray.Compute_Point(result.Fraction, &at);

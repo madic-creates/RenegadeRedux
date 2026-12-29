@@ -563,6 +563,21 @@ bool Texture::Get_Glow_Color(float rgb[3])
 						}
 						GlowState = 1;
 					}
+					double bright[3] = {};
+					size_t bright_count = 0;
+					for (size_t i = 0; i < argb.size(); ++i) {
+						if (lumas[i] >= 191.0f) {
+							const uint32_t c = argb[i];
+							bright[0] += (c >> 16) & 0xFF;
+							bright[1] += (c >> 8) & 0xFF;
+							bright[2] += c & 0xFF;
+							++bright_count;
+						}
+					}
+					BrightShare = float(double(bright_count) / double(argb.size()));
+					for (int k = 0; k < 3 && bright_count > 0; ++k) {
+						BrightColor[k] = float(bright[k] / double(bright_count) / 255.0);
+					}
 				}
 			}
 		}
@@ -571,6 +586,17 @@ bool Texture::Get_Glow_Color(float rgb[3])
 		return false;
 	}
 	memcpy(rgb, GlowColor, sizeof(GlowColor));
+	return true;
+}
+
+bool Texture::Get_Bright_Texels(float &share, float rgb[3])
+{
+	float glow[3];
+	if (!Get_Glow_Color(glow)) {
+		return false;
+	}
+	share = BrightShare;
+	memcpy(rgb, BrightColor, sizeof(BrightColor));
 	return true;
 }
 

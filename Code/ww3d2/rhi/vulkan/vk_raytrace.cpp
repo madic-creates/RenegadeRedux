@@ -55,6 +55,7 @@
 #include "vk_terrain.h"
 #include "vk_skin.h"
 #include "vk_headlights.h"
+#include "vk_ceiling_fixture.h"
 #include "../../hdtexture.h"
 #include "rt_debug_comp.h"
 #include "rt_lighting_comp.h"
@@ -663,6 +664,8 @@ uint64_t Device::Create_Dynamic_Lights(void)
 	}
 	EmissiveLightsOn = RtLayout != VK_NULL_HANDLE && Enhancement_Wanted(RhiEnhancement::EMISSIVE_LIGHTS);
 	EmissiveStrength = Rt_Env_Float("OPENW3D_EMISSIVE_STRENGTH", EmissiveStrength, 0.0f, 8.0f);
+	CeilingFixtureGain = Rt_Env_Float("OPENW3D_EMISSIVE_CEILING", RT_CEILING_FIXTURE_GAIN, 0.0f, 50.0f);
+	CeilingFixtureDrop = Rt_Env_Float("OPENW3D_EMISSIVE_CEILING_DROP", RT_CEILING_FIXTURE_DROP, 0.0f, 2.0f);
 	if (EmissiveLightsOn && RtDynLightPipeline == VK_NULL_HANDLE && !Create_Dynlight_Pipeline()) {
 		EmissiveLightsOn = false;
 		failed |= Enhancement_Bit(RhiEnhancement::EMISSIVE_LIGHTS);
@@ -866,6 +869,11 @@ bool Device::Rt_Record_Draw(D3DPRIMITIVETYPE type, INT base_vertex, UINT min_ind
 			}
 			return false;
 		}
+	}
+
+	static const bool emissive_log = getenv("OPENW3D_EMISSIVE_LOG") != nullptr;
+	if (emissive_log && EmissiveLightsOn && !other_camera) {
+		Rt_Log_Emissive_Candidate(vertex_begin, num_vertices, reflect_key);
 	}
 
 	// The surfaces that define the depth buffer: opaque, depth-writing, transformed (not XYZRHW).
@@ -2092,14 +2100,24 @@ void Device::SetSceneLights(UINT count, const RhiLightSource *lights)
 
 void Device::Rt_Add_Emissive(Texture *texture, const D3DMATRIX &world, const float lo[3], const float hi[3], const float tint[3])
 {
+	static const bool emissive_log = getenv("OPENW3D_EMISSIVE_LOG") != nullptr;
+	static unsigned rejects = 0;
+	auto reject = [&](const char *why) {
+		if (emissive_log && rejects < 200) {
+			++rejects;
+			Log("Emissive log: %s dropped in Rt_Add_Emissive: %s%c", texture->Name.c_str(), why, 10);
+		}
+	};
 	float color[3];
 	if (RtEmissive.size() >= 4096 || !texture->Get_Glow_Color(color)) {
+		reject("no glow colour or list full");
 		return;
 	}
 	for (int k = 0; k < 3; ++k) {
 		color[k] *= std::min(tint[k], 1.0f);
 	}
 	if (0.299f * color[0] + 0.587f * color[1] + 0.114f * color[2] < 0.2f) {
+		reject("too dark");
 		return;		// not bright enough to light anything
 	}
 	const float c[3] = { (lo[0] + hi[0]) * 0.5f, (lo[1] + hi[1]) * 0.5f, (lo[2] + hi[2]) * 0.5f };
@@ -2111,6 +2129,7 @@ void Device::Rt_Add_Emissive(Texture *texture, const D3DMATRIX &world, const flo
 	const float ex = hi[0] - lo[0], ey = hi[1] - lo[1], ez = hi[2] - lo[2];
 	const float size = std::sqrt(ex * ex + ey * ey + ez * ez) * scale;
 	if (!(size > 0.05f) || size > 30.0f) {
+		reject("degenerate or over 30 m");
 		return;		// degenerate, or a whole level chunk (its glow is the texture's, not a lamp's)
 	}
 	candidate.Radius = std::min(std::max(2.5f + 1.5f * size, 2.5f), 8.0f);
@@ -2126,7 +2145,89 @@ void Device::Rt_Add_Emissive(Texture *texture, const D3DMATRIX &world, const flo
 	for (int k = 0; k < 3; ++k) {
 		candidate.Axes[k] = pack(half[first] * world.m[first][k]) * 4096.0f + pack(half[second] * world.m[second][k]);
 	}
+	const float axis = std::sqrt(world.m[thin][0] * world.m[thin][0] + world.m[thin][1] * world.m[thin][1] + world.m[thin][2] * world.m[thin][2]);
+	for (int k = 0; k < 3; ++k) {
+		candidate.Normal[k] = axis > 1e-6f ? world.m[thin][k] / axis : (k == 2 ? 1.0f : 0.0f);
+	}
+	candidate.Flat = half[thin] <= 0.25f * std::min(half[first], half[second]);
 	RtEmissive.push_back(candidate);
+}
+
+void Device::Rt_Log_Emissive_Candidate(size_t vertex_begin, UINT num_vertices, uint64_t reflect_key)
+{
+	static std::unordered_set<uint64_t> seen;
+	Texture *texture = Textures[0] != nullptr && Textures[0]->GetType() == D3DRTYPE_TEXTURE ? static_cast<Texture *>(Textures[0]) : nullptr;
+	if (texture == nullptr || seen.size() > 20000 || (FVF & D3DFVF_POSITION_MASK) == D3DFVF_XYZRHW) {
+		return;
+	}
+	const uint64_t key = Mix(reflect_key, uint64_t(uintptr_t(texture)));
+	if (seen.count(key) != 0) {
+		return;
+	}
+	float glow[3], bright[3], share = 0.0f;
+	if (!texture->Get_Glow_Color(glow) || !texture->Get_Bright_Texels(share, bright)) {
+		return;
+	}
+	const float glow_luma = 0.299f * glow[0] + 0.587f * glow[1] + 0.114f * glow[2];
+	if (glow_luma < 0.35f && share < 0.01f && !texture->Glow) {
+		return;		// nothing bright on it
+	}
+	D3DMATRIX view_inv;
+	if (!Rt_Invert(WorldView, view_inv)) {
+		return;
+	}
+	float lo[3] = { 1e30f, 1e30f, 1e30f }, hi[3] = { -1e30f, -1e30f, -1e30f };
+	const uint8_t *src = Stream->Storage.Data.data() + vertex_begin;
+	for (UINT v = 0; v < num_vertices; ++v) {
+		float p[3];
+		memcpy(p, src + size_t(v) * StreamStride, 12);
+		for (int k = 0; k < 3; ++k) {
+			lo[k] = std::min(lo[k], p[k]);
+			hi[k] = std::max(hi[k], p[k]);
+		}
+	}
+	const D3DMATRIX &w = Transforms[D3DTS_WORLD];
+	const float c[3] = { (lo[0] + hi[0]) * 0.5f, (lo[1] + hi[1]) * 0.5f, (lo[2] + hi[2]) * 0.5f };
+	float wc[3];
+	for (int k = 0; k < 3; ++k) {
+		wc[k] = c[0] * w.m[0][k] + c[1] * w.m[1][k] + c[2] * w.m[2][k] + w.m[3][k];
+	}
+	const float scale = std::sqrt(w._11 * w._11 + w._12 * w._12 + w._13 * w._13);
+	const float ex = (hi[0] - lo[0]) * scale, ey = (hi[1] - lo[1]) * scale, ez = (hi[2] - lo[2]) * scale;
+	const float size = std::sqrt(ex * ex + ey * ey + ez * ez);
+	const float dx = wc[0] - view_inv._41, dy = wc[1] - view_inv._42, dz = wc[2] - view_inv._43;
+	const float distance = std::sqrt(dx * dx + dy * dy + dz * dz);
+	if (distance > 15.0f + size * 0.5f) {
+		return;		// too far to be what the view shows up close
+	}
+	seen.insert(key);
+	const bool lit = RenderStates[D3DRS_LIGHTING] != 0;
+	const bool blend = RenderStates[D3DRS_ALPHABLENDENABLE] != 0;
+	const bool alpha_test = RenderStates[D3DRS_ALPHATESTENABLE] != 0;
+	const bool zwrite = RenderStates[D3DRS_ZWRITEENABLE] != 0;
+	const bool vertex_color = (FVF & D3DFVF_DIFFUSE) != 0 && RenderStates[D3DRS_COLORVERTEX] != 0;
+	const DWORD emissive_source = RenderStates[D3DRS_EMISSIVEMATERIALSOURCE];
+	const float e = std::max(Material.Emissive.r, std::max(Material.Emissive.g, Material.Emissive.b));
+	const char *reason = "candidate";
+	if (blend || !zwrite) {
+		reason = "blended or no depth write (not in the RT scene)";
+	} else if (alpha_test) {
+		reason = "alpha tested";
+	} else if (lit && !(vertex_color && emissive_source == D3DMCS_COLOR1) && !(e > 0.2f)) {
+		reason = "lit without emissive";
+	} else if (!lit && !texture->Glow) {
+		reason = "unlit, name not a glow word";
+	} else if (glow_luma < 0.2f) {
+		reason = "brightest quarter too dark";
+	} else if (size > 30.0f) {
+		reason = "bounds over 30 m";
+	}
+	Log("Emissive log: %s | tex %s %ux%u glow %.2f %.2f %.2f (luma %.2f) bright share %.3f colour %.2f %.2f %.2f | lit %d vcol %d emis-src %u mat-emis %.2f "
+		"blend %d src %u dst %u atest %d zwrite %d op %u arg %u/%u | centre %.1f %.1f %.1f size %.1f (%.1f x %.1f x %.1f) dist %.1f verts %u%c",
+		reason, texture->Name.c_str(), texture->Width, texture->Height, glow[0], glow[1], glow[2], glow_luma, share, bright[0], bright[1], bright[2], int(lit),
+		int(vertex_color), unsigned(emissive_source), e, int(blend), unsigned(RenderStates[D3DRS_SRCBLEND]), unsigned(RenderStates[D3DRS_DESTBLEND]),
+		int(alpha_test), int(zwrite), unsigned(StageStates[0][D3DTSS_COLOROP]), unsigned(StageStates[0][D3DTSS_COLORARG1]),
+		unsigned(StageStates[0][D3DTSS_COLORARG2]), wc[0], wc[1], wc[2], size, ex, ey, ez, distance, num_vertices, 10);
 }
 
 void Device::SetDynamicLights(UINT count, const RhiLightSource *lights)
@@ -2492,6 +2593,17 @@ void Device::Rt_Write_Materials(std::vector<RtInstanceRecord> &records, std::vec
 			light.atten_end = c.Radius;
 			memcpy(light.spot, c.Axes, sizeof(light.spot));
 			light.spot_cos = -3.0f;		// a glowing surface: spot = its half axes
+			if (Rt_Ceiling_Fixture(c.Flat, c.Normal, c.Position, eye)) {
+				// A lamp panel in a ceiling: its light lies in the ceiling's plane at the panel's centre, where the ceiling
+				// next to it gets none (N.L 0) and the floor 4 m below a fraction. Moved under the panel, reaching the floor,
+				// brighter, and shining down (rt_dynlight.comp: spot.w -4, a hemisphere facing down).
+				light.position[2] -= CeilingFixtureDrop;
+				light.atten_end = std::max(c.Radius, RT_CEILING_FIXTURE_RANGE);
+				for (int k = 0; k < 3; ++k) {
+					light.color[k] *= CeilingFixtureGain;
+				}
+				light.spot_cos = -4.0f;
+			}
 			extra.push_back(light);
 		}
 		RtStats.Emissive = uint32_t(extra.size() - first_emissive);
@@ -2523,7 +2635,12 @@ void Device::Rt_Write_Materials(std::vector<RtInstanceRecord> &records, std::vec
 				VolumetricDensity, VolumetricMaxDistance, int(SunValid), SunDirection[0], SunDirection[1], SunDirection[2], SunColor[0], SunColor[1], SunColor[2], 10);
 			for (size_t i = extra.size() - RtStats.Emissive; i < extra.size(); ++i) {
 				const RtLight &l = extra[i];
-				Log("  glow at %.1f %.1f %.1f colour %.2f %.2f %.2f range %.1f%c", l.position[0], l.position[1], l.position[2], l.color[0], l.color[1], l.color[2], l.atten_end, 10);
+				Log("  glow at %.1f %.1f %.1f colour %.2f %.2f %.2f range %.1f%s%c", l.position[0], l.position[1], l.position[2], l.color[0], l.color[1], l.color[2],
+					l.atten_end, l.spot_cos < -3.5f ? " (ceiling fixture)" : "", 10);
+			}
+			for (size_t i = 0; i < RtEmissive.size() && i < 64; ++i) {
+				const RtEmissiveCandidate &c = RtEmissive[i];
+				Log("  candidate at %.1f %.1f %.1f colour %.2f %.2f %.2f range %.1f%c", c.Position[0], c.Position[1], c.Position[2], c.Color[0], c.Color[1], c.Color[2], c.Radius, 10);
 			}
 			// The ray traced instances whose world bounds come within 3 m of each dynamic light: what its shadow rays can
 			// hit near the lamp.
