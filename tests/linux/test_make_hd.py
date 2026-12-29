@@ -231,7 +231,8 @@ class CompressionChoice(unittest.TestCase):
         # version 22 changed only the material maps (the glass flag in the alpha, a glass column): they are made again
         # version 23 added the height and normal maps (Data/HD/normals, hd_height.py), made with the material maps: they
         # are made again by the CPU-only remake, the textures stay
-        self.assertEqual(self.m.VERSION, 23)
+        # version 24 changed only the meshes (kinked bevel corners, footprints kept at bottom rims): textures and maps stay current
+        self.assertEqual(self.m.VERSION, 24)
         self.assertEqual(self.m.TEXTURES_SAME_FROM, 9)
         self.assertEqual(self.m.MATERIALS_SAME_FROM, 23)
         self.assertEqual(self.m.REPAIR_FROM, 9)

@@ -82,6 +82,12 @@ are made again (MATERIALS_SAME_FROM).
 Version 23 adds the height and normal maps (Data/HD/normals, hd_height.py: RGB normal, A height, and normals.txt with the
 relief depth per texture; game options Generated normal maps and parallax), made with the material maps: version 9
 textures stay current, the maps and normals are made again (MATERIALS_SAME_FROM, CPU only).
+Version 24 changed only --meshes: two bevelled edges that run on in almost one line at a corner (a corner edge kinked at a
+soft bend, the Glacier AGT) take one width, so the corner no longer slides up to a metre along the edge and skews the
+face; a bottom rim on the ground pins its corners, so the bevel tapers to nothing at a building's foot and no longer
+cuts the footprint away (the bare ground showed as a light wedge at the Islands refinery buttress); at other open rims
+the strips' middles stay in the rim's plane and a corner held on a line stays on it; textures of version 9 and material
+and normal maps of version 23 stay current.
 
 Prints "PROGRESS <done> <total> <stage>" lines (also written to --progress <file>, last line only).
 Exit code 0: done. 2: no usable Vulkan GPU for the upscaler: the monitor repair is written, no HD
