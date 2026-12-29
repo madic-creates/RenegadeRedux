@@ -522,6 +522,57 @@ int main()
 		Check(!Light_Probe_Bake_Range(baked, grid, 0, grid.Probes.size(), &cancel), "cancelled bake reports it");
 	}
 
+	// GPU layout (plan Task 9, ffp.frag / light_probes.glsl): the packed buffer's header, brick map and probes, and the
+	// shader-mirror lookup on it agrees with the CPU lookup.
+	{
+		RhiLightProbes probes = Two_Brick_Grid();
+		probes.Origin[0] = -3.0f;
+		probes.Origin[1] = 1.5f;
+		probes.Origin[2] = -0.25f;
+		Light_Probes_Add_Brick(probes, 1, 0, 0);
+		Light_Probes_Add_Brick(probes, 0, 0, 0);
+		const float tint[3] = { 0.9f, 0.4f, 0.2f };
+		for (int k = 0; k < 4; ++k) {
+			for (int j = 0; j < 4; ++j) {
+				for (int i = 0; i < 8; ++i) {
+					RhiProbeSh sh;
+					const float dir[3] = { 0.6f, 0.0f, 0.8f };
+					const float rgb[3] = { tint[0] * (1.0f + 0.1f * i), tint[1] * (1.0f + 0.2f * j), tint[2] * (1.0f + 0.3f * k) };
+					Sh_Add_Radiance(sh, dir, rgb, 1.0f);
+					const float sky[3] = { 0.05f, 0.06f, 0.08f };
+					Sh_Add_Radiance(sh, dir, sky, 4.0f * PI);
+					*Light_Probes_At(probes, i, j, k) = Light_Probe_Pack(sh, (i + j + k) % 5 == 0 ? 0.0f : 1.0f);
+				}
+			}
+		}
+		const std::vector<uint32_t> gpu = Light_Probes_Gpu_Pack(probes);
+		Check(gpu.size() == size_t(LIGHT_PROBE_GPU_HEADER) + 2 + 2 * 64 * 7, "gpu: header + bricks + 7 words per probe");
+		float origin_x;
+		std::memcpy(&origin_x, &gpu[0], 4);
+		Check(origin_x == -3.0f && gpu[4] == 2u && gpu[5] == 1u && gpu[6] == 1u, "gpu: header origin and dims");
+		Check(gpu[8] == uint32_t(LIGHT_PROBE_GPU_HEADER) && gpu[9] == uint32_t(LIGHT_PROBE_GPU_HEADER) + 2, "gpu: offsets of bricks and probes");
+		Check(int32_t(gpu[LIGHT_PROBE_GPU_HEADER]) == 1 && int32_t(gpu[LIGHT_PROBE_GPU_HEADER + 1]) == 0, "gpu: brick map as is");
+		const float points[][3] = { { -2.0f, 2.5f, 0.75f }, { 3.3f, 4.1f, 3.9f }, { 9.0f, 7.0f, 5.5f }, { 4.0f, 1.5f, -0.25f }, { 30.0f, 2.0f, 2.0f } };
+		const float normals[][3] = { { 0.0f, 0.0f, 1.0f }, { 1.0f, 0.0f, 0.0f }, { 0.0f, -0.6f, 0.8f } };
+		bool same = true;
+		for (const auto &pt : points) {
+			for (const auto &n : normals) {
+				float cpu[3], gpu_rgb[3];
+				const bool a = Light_Probes_Irradiance(probes, pt, n, cpu);
+				const bool b = Light_Probes_Gpu_Irradiance(gpu.data(), gpu.size(), pt, n, gpu_rgb);
+				same = same && a == b;
+				for (int c = 0; c < 3; ++c) same = same && Near(cpu[c], gpu_rgb[c], 1e-5f + 1e-5f * std::fabs(cpu[c]));
+			}
+		}
+		Check(same, "gpu: shader-mirror lookup equals the CPU lookup");
+		RhiLightProbes none;
+		const std::vector<uint32_t> empty = Light_Probes_Gpu_Pack(none);
+		float e[3];
+		Check(empty.size() == size_t(LIGHT_PROBE_GPU_HEADER) && !Light_Probes_Gpu_Irradiance(empty.data(), empty.size(), points[0], normals[0], e) &&
+			e[0] == 0.0f, "gpu: no probes packs a header the lookup finds empty");
+		Check(!Light_Probes_Gpu_Irradiance(gpu.data(), 3, points[0], normals[0], e), "gpu: truncated buffer refused");
+	}
+
 	if (Failures != 0) {
 		std::cerr << Failures << " failure(s)\n";
 		return 1;

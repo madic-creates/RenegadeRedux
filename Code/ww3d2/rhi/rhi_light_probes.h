@@ -264,6 +264,97 @@ inline bool Light_Probes_Irradiance(const RhiLightProbes &probes, const float po
 	return true;
 }
 
+// ---- GPU layout (vk_light_probes.cpp uploads it, light_probes.glsl reads it)
+
+// One storage buffer of 32-bit words: LIGHT_PROBE_GPU_HEADER words of header (0..2 origin as float bits, 3 spacing, 4..6
+// bricks per axis, 7 brick count, 8 word offset of the brick map, 9 word offset of the probes, rest 0), the brick map (one
+// int32 per brick slot, -1 empty), then the probes, 7 words each: RhiLightProbe as it is (the halves in pairs, low half
+// first: unpackHalf2x16), so words 0..5 are the 12 SH coefficients and word 6's low half the validity.
+constexpr int LIGHT_PROBE_GPU_HEADER = 16;
+constexpr int LIGHT_PROBE_GPU_WORDS = 7;
+static_assert(sizeof(RhiLightProbe) == LIGHT_PROBE_GPU_WORDS * 4, "RhiLightProbe is 7 words");
+
+inline std::vector<uint32_t> Light_Probes_Gpu_Pack(const RhiLightProbes &probes)
+{
+	const bool any = !probes.Probes.empty() && !probes.Bricks.empty();
+	const size_t bricks = any ? probes.Bricks.size() : 0;
+	const size_t words = any ? probes.Probes.size() * LIGHT_PROBE_GPU_WORDS : 0;
+	std::vector<uint32_t> out(LIGHT_PROBE_GPU_HEADER + bricks + words, 0u);
+	if (!any) return out;
+	for (int a = 0; a < 3; ++a) {
+		std::memcpy(&out[a], &probes.Origin[a], 4);
+		out[4 + a] = uint32_t(probes.Dims[a]);
+	}
+	std::memcpy(&out[3], &probes.Spacing, 4);
+	out[7] = uint32_t(probes.Probes.size() / LIGHT_PROBE_BRICK_PROBES);
+	out[8] = uint32_t(LIGHT_PROBE_GPU_HEADER);
+	out[9] = uint32_t(LIGHT_PROBE_GPU_HEADER + bricks);
+	std::memcpy(&out[LIGHT_PROBE_GPU_HEADER], probes.Bricks.data(), bricks * 4);
+	std::memcpy(&out[LIGHT_PROBE_GPU_HEADER + bricks], probes.Probes.data(), words * 4);
+	return out;
+}
+
+// Light_Probes_Irradiance on the packed buffer, as light_probes.glsl does it (the tests hold the two together). False (rgb 0)
+// where no valid probe is near, the buffer holds no probes or is too short.
+inline bool Light_Probes_Gpu_Irradiance(const uint32_t *buffer, size_t size, const float pos[3], const float n[3], float rgb[3])
+{
+	rgb[0] = rgb[1] = rgb[2] = 0.0f;
+	if (!buffer || size < size_t(LIGHT_PROBE_GPU_HEADER) || buffer[7] == 0) return false;
+	float origin[3], spacing;
+	int dims[3];
+	for (int a = 0; a < 3; ++a) {
+		std::memcpy(&origin[a], &buffer[a], 4);
+		dims[a] = int(buffer[4 + a]);
+	}
+	std::memcpy(&spacing, &buffer[3], 4);
+	const uint32_t brick_at = buffer[8], probe_at = buffer[9];
+	const size_t slots = size_t(dims[0]) * dims[1] * dims[2];
+	if (!(spacing > 0.0f) || brick_at + slots > size || probe_at + size_t(buffer[7]) * LIGHT_PROBE_BRICK_PROBES * LIGHT_PROBE_GPU_WORDS > size) return false;
+	const auto half = [&](uint32_t word, int high) { return Light_Probe_Half_To_Float(uint16_t(high ? word >> 16 : word & 0xffffu)); };
+	int base[3];
+	float frac[3];
+	for (int a = 0; a < 3; ++a) {
+		const float g = (pos[a] - origin[a]) / spacing;
+		if (!(std::fabs(g) < 1e8f)) return false;
+		const float f = std::floor(g);
+		base[a] = int(f);
+		frac[a] = g - f;
+	}
+	RhiProbeSh sum;
+	float weight = 0.0f;
+	for (int corner = 0; corner < 8; ++corner) {
+		const int idx[3] = { base[0] + (corner & 1), base[1] + ((corner >> 1) & 1), base[2] + ((corner >> 2) & 1) };
+		float w = 1.0f;
+		for (int a = 0; a < 3; ++a) w *= (idx[a] - base[a]) ? frac[a] : 1.0f - frac[a];
+		if (w <= 0.0f) continue;
+		if (idx[0] < 0 || idx[1] < 0 || idx[2] < 0) continue;
+		const int b[3] = { idx[0] / LIGHT_PROBE_BRICK, idx[1] / LIGHT_PROBE_BRICK, idx[2] / LIGHT_PROBE_BRICK };
+		if (b[0] >= dims[0] || b[1] >= dims[1] || b[2] >= dims[2]) continue;
+		const int32_t brick = int32_t(buffer[brick_at + (size_t(b[2]) * dims[1] + b[1]) * dims[0] + b[0]]);
+		if (brick < 0) continue;
+		const int local = (idx[0] % LIGHT_PROBE_BRICK) + (idx[1] % LIGHT_PROBE_BRICK) * LIGHT_PROBE_BRICK
+			+ (idx[2] % LIGHT_PROBE_BRICK) * LIGHT_PROBE_BRICK * LIGHT_PROBE_BRICK;
+		const uint32_t *probe = &buffer[probe_at + (size_t(brick) * LIGHT_PROBE_BRICK_PROBES + local) * LIGHT_PROBE_GPU_WORDS];
+		const float validity = half(probe[6], 0);
+		if (validity <= 0.0f) continue;
+		const float d[3] = { origin[0] + float(idx[0]) * spacing - pos[0], origin[1] + float(idx[1]) * spacing - pos[1],
+			origin[2] + float(idx[2]) * spacing - pos[2] };
+		const float len = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+		float facing = 1.0f;
+		if (len > 1e-4f) {
+			const float s = 0.5f * (1.0f + (d[0] * n[0] + d[1] * n[1] + d[2] * n[2]) / len);
+			facing = std::max(LIGHT_PROBE_NORMAL_WEIGHT_FLOOR, s * s);
+		}
+		w *= validity * facing;
+		for (int i = 0; i < 12; ++i) sum.C[i] += w * half(probe[i / 2], i & 1);
+		weight += w;
+	}
+	if (weight <= 0.0f) return false;
+	for (int i = 0; i < 12; ++i) sum.C[i] /= weight;
+	Sh_Irradiance(sum, n, rgb);
+	return true;
+}
+
 // ---- cache
 
 // FNV-1a 64 (the level file's bytes; chain calls with the previous result as seed).

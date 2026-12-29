@@ -456,4 +456,51 @@ inline RelitRgb Relit_Lit_Bake_Scale(RelitRgb emissive, RelitRgb global_ambient,
 	return scale;
 }
 
+// Non-RT Relit world (plan Task 9, docs/RHI_DESIGN.md "Relit world: non-RT shading from probes"): a prelit pixel lit by the
+// sun through the shadow maps and by the level's irradiance probes (rhi_light_probes.h). ffp.frag (Relit_Probe_Shade there)
+// mirrors this line by line; a change here goes there too.
+struct RelitProbePixel
+{
+	RelitRgb scene;				// the pixel as the texture stages made it (texture x bake)
+	RelitRgb bake;				// what they multiplied in: the vertex colour, or the lightmap stage's result
+	float texture_saturation;	// the albedo texture's own saturation (Relit_Chroma_Clamp)
+	RelitRgb sun;				// sun or moon colour in engine light units (SetSunColor)
+	float n_dot_l;				// surface normal . direction towards the sun
+	float sun_visible;			// the shadow maps' lit fraction: 0 shadowed .. 1 in the sun
+	RelitRgb probe;				// probe irradiance at the pixel (engine units, no sun)
+	RelitRgb tint;				// Relit_Night_Tint (1 by day)
+	float gain;					// Relit_World_Gain of the level
+	float blend;				// Relit_World_Blend of the level
+	float prelit_shadow;		// today's shadow factor of the pixel (Shadow_Prelit_Factor, faded): the blend's bake side only
+};
+
+// The new light of a probe-shaded pixel: (sun x N.L x visibility + probe) x tint x gain. Non-finite inputs count as 0 (gain
+// as 1, visibility as 1).
+inline RelitRgb Relit_Probe_Light(const RelitProbePixel &p)
+{
+	using relit_detail::Finite_Or;
+	const float direct = std::max(Finite_Or(p.n_dot_l, 0.0f), 0.0f) * std::min(std::max(Finite_Or(p.sun_visible, 1.0f), 0.0f), 1.0f);
+	const float gain = std::min(std::max(Finite_Or(p.gain, 1.0f), RELIT_GAIN_MIN), RELIT_GAIN_MAX);
+	const auto channel = [&](float sun, float probe, float tint) {
+		return (std::max(Finite_Or(sun, 0.0f), 0.0f) * direct + std::max(Finite_Or(probe, 0.0f), 0.0f)) * std::max(Finite_Or(tint, 1.0f), 0.0f) * gain;
+	};
+	return { channel(p.sun.r, p.probe.r, p.tint.r), channel(p.sun.g, p.probe.g, p.tint.g), channel(p.sun.b, p.probe.b, p.tint.b) };
+}
+
+// The pixel's colour: the Relit world colour (Relit_World_Light with Relit_Probe_Light) mixed with today's (scene x the prelit
+// shadow factor) by the blend. The shadow maps shade only the sun term of the relit colour; the prelit share
+// (Shadow_Prelit_Strength) is applied to today's side alone.
+inline RelitRgb Relit_Probe_Shade(const RelitProbePixel &p)
+{
+	using relit_detail::Finite_Or;
+	const RelitRgb relit = Relit_World_Light(p.scene, p.bake, Relit_Probe_Light(p), p.texture_saturation);
+	const float shadow = Finite_Or(p.prelit_shadow, 1.0f);
+	const float blend = std::min(std::max(Finite_Or(p.blend, 1.0f), 0.0f), 1.0f);
+	const auto mix = [&](float today, float relit_c) {
+		const float t = Finite_Or(today, 0.0f) * shadow;
+		return t + (Finite_Or(relit_c, t) - t) * blend;
+	};
+	return { mix(p.scene.r, relit.r), mix(p.scene.g, relit.g), mix(p.scene.b, relit.b) };
+}
+
 } // namespace vkrhi

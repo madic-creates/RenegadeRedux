@@ -2,6 +2,7 @@
 // spheres and light matrices, and the readability floor shared with the RT sun shadows.
 
 #include "vk_shadowmap.h"
+#include "vk_relit_world.h"
 #include "vk_rt_defaults.h"
 
 #include <cmath>
@@ -198,6 +199,31 @@ int main()
 	Check(std::fabs(Shadow_Decode_Ratio(Shadow_Encode_Ratio(1.75f)) - 1.75f) < 1.0f / 256.0f, "sun ratio round trip");
 	Check(Shadow_Encode_Ratio(-1.0f) == 0, "negative ratio encodes as 0");
 	Check(Shadow_Decode_Ratio(Shadow_Encode_Ratio(1e9f)) <= SHADOW_RATIO_MAX, "huge ratio capped");
+
+	// Relit world on non-RT GPUs (plan Task 9): the shares are unchanged (Relit world off keeps today's prelit shadow), and
+	// where the probes shade a pixel the prelit share is not applied to it: the shadow map shades the sun term only.
+	Check(Shadow_Prelit_Strength(false) == RT_SHADOW_STRENGTH * SHADOW_DAY_PRELIT_SHARE, "day share unchanged");
+	Check(Shadow_Prelit_Strength(true) == RT_SHADOW_STRENGTH * SHADOW_NIGHT_PRELIT_SHARE, "night share unchanged");
+	{
+		vkrhi::RelitProbePixel p = {};
+		p.scene = { 0.3f, 0.3f, 0.3f };
+		p.bake = { 0.6f, 0.6f, 0.6f };
+		p.sun = { 1.0f, 1.0f, 1.0f };
+		p.n_dot_l = 1.0f;
+		p.sun_visible = 0.0f;
+		p.probe = { 0.3f, 0.3f, 0.3f };
+		p.tint = { 1.0f, 1.0f, 1.0f };
+		p.gain = 1.0f;
+		const float factor = Shadow_Prelit_Factor(1.0f, Shadow_Prelit_Strength(false), 0.3f);
+		p.prelit_shadow = factor;
+		p.blend = 0.0f;
+		Check(std::fabs(vkrhi::Relit_Probe_Shade(p).r - 0.3f * factor) < 1e-6f, "Relit world off (blend 0): today's prelit share");
+		p.blend = 1.0f;
+		const float relit = vkrhi::Relit_Probe_Shade(p).r;
+		p.prelit_shadow = 1.0f;
+		Check(std::fabs(vkrhi::Relit_Probe_Shade(p).r - relit) < 1e-7f && std::fabs(relit - 0.15f) < 1e-5f,
+			"Relit world on: the prelit share is not applied, the shadow removes the sun term only");
+	}
 
 	if (Failures != 0) {
 		std::cerr << Failures << " check(s) failed\n";

@@ -313,6 +313,65 @@ int main()
 			"tint packing clamps to 0..2");
 	}
 
+	// Non-RT probe shading of a prelit pixel (plan Task 9, ffp.frag mirrors Relit_Probe_Shade): light = (sun x N.L x the
+	// shadow map's visibility + probe irradiance) x tint x gain, the albedo recovered as in the RT path, mixed with today's
+	// colour (scene x the prelit shadow factor) by the blend.
+	{
+		RelitProbePixel p = {};
+		p.scene = { 0.25f, 0.25f, 0.25f };	// grey texture 0.5 x bake 0.5
+		p.bake = { 0.5f, 0.5f, 0.5f };
+		p.texture_saturation = 0.0f;
+		p.sun = { 1.0f, 1.0f, 1.0f };
+		p.n_dot_l = 1.0f;
+		p.sun_visible = 1.0f;
+		p.probe = { 0.2f, 0.2f, 0.2f };
+		p.tint = { 1.0f, 1.0f, 1.0f };
+		p.gain = 1.0f;
+		p.blend = 1.0f;
+		p.prelit_shadow = 0.7f;
+		const RelitRgb lit = Relit_Probe_Shade(p);
+		Check(std::fabs(lit.r - 0.6f) < 1e-5f && std::fabs(lit.b - 0.6f) < 1e-5f, "probe shade: albedo 0.5 x (sun 1 + probe 0.2)");
+		RelitProbePixel shaded = p;
+		shaded.sun_visible = 0.0f;
+		Check(std::fabs(Relit_Probe_Shade(shaded).g - 0.1f) < 1e-5f, "probe shade: in the shadow only the probe light");
+		RelitProbePixel averted = p;
+		averted.n_dot_l = -0.5f;
+		Check(std::fabs(Relit_Probe_Shade(averted).g - 0.1f) < 1e-5f, "probe shade: a face turned from the sun gets no sun");
+		RelitProbePixel other_shadow = p;
+		other_shadow.prelit_shadow = 0.3f;
+		Check(std::fabs(Relit_Probe_Shade(other_shadow).r - lit.r) < 1e-7f, "probe shade: the prelit shadow share does not touch the relit colour");
+		RelitProbePixel off = p;
+		off.blend = 0.0f;
+		const RelitRgb today = Relit_Probe_Shade(off);
+		Check(std::fabs(today.r - 0.25f * 0.7f) < 1e-7f && std::fabs(today.g - 0.25f * 0.7f) < 1e-7f, "probe shade: blend 0 is today's colour x the prelit shadow");
+		RelitProbePixel half = p;
+		half.blend = 0.5f;
+		Check(std::fabs(Relit_Probe_Shade(half).r - 0.5f * (0.6f + 0.175f)) < 1e-5f, "probe shade: blend mixes the two colours");
+		RelitProbePixel gained = p;
+		gained.gain = 2.0f;
+		Check(std::fabs(Relit_Probe_Shade(gained).r - 1.2f) < 1e-5f, "probe shade: gain scales the light");
+		RelitProbePixel night = p;
+		night.tint = { 0.8f, 1.0f, 1.5f };
+		const RelitRgb blue = Relit_Probe_Shade(night);
+		Check(std::fabs(blue.r - 0.6f * 0.8f) < 1e-5f && std::fabs(blue.b - 0.6f * 1.5f) < 1e-5f, "probe shade: night tint on sun and probes");
+		RelitProbePixel green_bake = p;
+		green_bake.scene = { 0.1f, 0.25f, 0.1f };		// grey 0.5 under a green bake (0.2, 0.5, 0.2)
+		green_bake.bake = { 0.2f, 0.5f, 0.2f };
+		const RelitRgb neutral = Relit_Probe_Shade(green_bake);
+		Check(std::fabs(neutral.r - neutral.g) < 1e-5f && std::fabs(neutral.g - 0.6f) < 1e-5f, "probe shade: the bake's green is divided out");
+		RelitProbePixel broken = p;
+		broken.probe = { std::nanf(""), 0.2f, 0.2f };
+		broken.sun_visible = std::nanf("");
+		broken.gain = std::nanf("");
+		const RelitRgb safe = Relit_Probe_Shade(broken);
+		Check(std::isfinite(safe.r) && std::isfinite(safe.g) && std::isfinite(safe.b), "probe shade: NaN inputs stay finite");
+		RelitProbePixel black = p;
+		black.bake = { 0.0f, 0.0f, 0.0f };
+		black.scene = { 0.0f, 0.0f, 0.0f };
+		const RelitRgb dark = Relit_Probe_Shade(black);
+		Check(std::isfinite(dark.r) && dark.r >= 0.0f && dark.r <= 1e-6f, "probe shade: black bake and scene stay black, no NaN");
+	}
+
 	if (Failures == 0) {
 		std::cout << "RelitWorldTests: all passed\n";
 	}
