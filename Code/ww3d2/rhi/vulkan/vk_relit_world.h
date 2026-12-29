@@ -9,6 +9,7 @@
 #include "vk_rt_exposure.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <cmath>
 #include <cstdlib>
 
@@ -277,6 +278,102 @@ inline void Relit_Unpack_Detail(float packed, float &detail, float &saturation)
 	detail = q / 127.0f;
 	const float root = (packed - q * 8.0f) / 7.0f;
 	saturation = root * root;
+}
+
+// Which bake a prelit draw multiplies (plan Task 4, docs/RHI_DESIGN.md "Relit world: lightmapped draws as relight receivers"):
+//   VERTEX    lighting off, stage 0 = texture x vertex colour (or the vertex colour alone): the bake is the interpolated
+//             vertex colour (today's relight receivers, PrelitMode 0).
+//   LIGHTMAP  lighting on (prelit, not dynamic), stage 0 = texture x lit diffuse, stage 1 = texture x current: stage 0's
+//             texture is the lightmap (times the lit material's colour, Relit_Lit_Bake_Scale) and stage 1's the albedo, on
+//             UV set albedo_uv (PrelitMode 2 as the game draws it: e.g. mgref_int_n+\0.tga x wp_wall01.tga on UV set 1).
+//   NONE      anything else: dynamically lit, self-lit (lamps, screens), lit with one texture, generated coordinates.
+// The multi-pass lightmap mode (PrelitMode 1, a blended second pass) is not covered: its lightmap pass is not in the RT scene.
+enum class RelitBake
+{
+	NONE,
+	VERTEX,
+	LIGHTMAP,
+};
+
+// A draw's texture stages as the device has them (D3D8 values; no D3D headers here).
+struct RelitDrawStages
+{
+	uint32_t op[2];			// D3DTSS_COLOROP
+	uint32_t arg1[2], arg2[2];	// D3DTSS_COLORARG1/2 (modifier bits are masked off)
+	bool texture[2];		// a texture is bound
+	uint32_t texcoord[2];	// D3DTSS_TEXCOORDINDEX (bits 16+: generated coordinates)
+	bool lighting;			// D3DRS_LIGHTING
+	bool vertex_color;		// the vertices have diffuse colours
+	bool dynamic;			// lit at run time (RhiDrawLighting::DYNAMIC or a skin), not prelit
+	bool self_lit;			// a self-lit picture on either stage (lamps, screens, lit windows)
+	bool material_from_vertex;	// lighting on and a material colour taken from the vertex colours (COLORVERTEX + *SOURCE COLOR1)
+};
+
+struct RelitBakeSource
+{
+	RelitBake kind;
+	uint32_t albedo_uv;		// LIGHTMAP: the albedo's (stage 1's) UV set
+};
+
+namespace relit_detail {
+
+constexpr uint32_t D3D_TOP_SELECTARG1 = 2, D3D_TOP_SELECTARG2 = 3, D3D_TOP_MODULATE = 4;
+constexpr uint32_t D3D_TA_DIFFUSE = 0, D3D_TA_CURRENT = 1, D3D_TA_TEXTURE = 2, D3D_TA_SELECTMASK = 0xF;
+
+constexpr bool Modulates(uint32_t op, uint32_t arg1, uint32_t arg2, uint32_t a, uint32_t b)
+{
+	arg1 &= D3D_TA_SELECTMASK;
+	arg2 &= D3D_TA_SELECTMASK;
+	return op == D3D_TOP_MODULATE && ((arg1 == a && arg2 == b) || (arg1 == b && arg2 == a));
+}
+
+} // namespace relit_detail
+
+// Stage 0 of a prelit draw that the level relight rescales in vertex mode: texture x vertex colour, or the vertex colour
+// alone (vk_raytrace.cpp record.Relight; also what OPENW3D_RELIT_LOG reports).
+constexpr bool Relit_Stage0_Is_Bake(uint32_t op, uint32_t arg1, uint32_t arg2)
+{
+	using namespace relit_detail;
+	return Modulates(op, arg1, arg2, D3D_TA_TEXTURE, D3D_TA_DIFFUSE) ||
+		(op == D3D_TOP_SELECTARG2 && (arg2 & D3D_TA_SELECTMASK) == D3D_TA_DIFFUSE) ||
+		(op == D3D_TOP_SELECTARG1 && (arg1 & D3D_TA_SELECTMASK) == D3D_TA_DIFFUSE);
+}
+
+constexpr RelitBakeSource Relit_Bake_Source(const RelitDrawStages &s)
+{
+	using namespace relit_detail;
+	if (s.dynamic || s.self_lit) {
+		return { RelitBake::NONE, 0 };
+	}
+	if (!s.lighting) {
+		const bool vertex = s.vertex_color && Relit_Stage0_Is_Bake(s.op[0], s.arg1[0], s.arg2[0]);
+		return { vertex ? RelitBake::VERTEX : RelitBake::NONE, 0 };
+	}
+	if (s.material_from_vertex || !s.texture[0] || !s.texture[1] || (s.texcoord[1] >> 16) != 0 ||
+		!Modulates(s.op[0], s.arg1[0], s.arg2[0], D3D_TA_TEXTURE, D3D_TA_DIFFUSE) ||
+		!Modulates(s.op[1], s.arg1[1], s.arg2[1], D3D_TA_TEXTURE, D3D_TA_CURRENT)) {
+		return { RelitBake::NONE, 0 };
+	}
+	return { RelitBake::LIGHTMAP, s.texcoord[1] & 0xFFFF };
+}
+
+// The colour the FFP gives a lit draw without vertex colours apart from its lights' diffuse: emissive + material ambient x
+// (global ambient + the enabled lights' ambient), clamped to 0..1 per channel as the FFP clamps it. A lightmapped draw's
+// bake is its lightmap texel times this. Non-finite channels count as 0; an all-black result (the light would then have
+// to come from the lights' diffuse, which this cannot know) gives 1: the lightmap alone.
+inline RelitRgb Relit_Lit_Bake_Scale(RelitRgb emissive, RelitRgb global_ambient, RelitRgb material_ambient, RelitRgb lights_ambient)
+{
+	const auto channel = [](float e, float g, float m, float l) {
+		const float value = relit_detail::Finite_Or(e, 0.0f) + relit_detail::Finite_Or(m, 0.0f) * (relit_detail::Finite_Or(g, 0.0f) + relit_detail::Finite_Or(l, 0.0f));
+		return std::min(std::max(relit_detail::Finite_Or(value, 0.0f), 0.0f), 1.0f);
+	};
+	const RelitRgb scale = { channel(emissive.r, global_ambient.r, material_ambient.r, lights_ambient.r),
+		channel(emissive.g, global_ambient.g, material_ambient.g, lights_ambient.g),
+		channel(emissive.b, global_ambient.b, material_ambient.b, lights_ambient.b) };
+	if (std::max(std::max(scale.r, scale.g), scale.b) < 1e-3f) {
+		return { 1.0f, 1.0f, 1.0f };
+	}
+	return scale;
 }
 
 } // namespace vkrhi

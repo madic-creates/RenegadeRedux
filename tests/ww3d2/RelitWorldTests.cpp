@@ -186,6 +186,101 @@ int main()
 		Check(Near(s, 1.0f), "NaN saturation packs as unknown (1, no limit)");
 	}
 
+	// Which bake a prelit draw multiplies (plan Task 4): vertex colours, a lightmap, or none (not relit).
+	{
+		// D3D8 values: MODULATE 4, SELECTARG1 2, SELECTARG2 3, DISABLE 1; DIFFUSE 0, CURRENT 1, TEXTURE 2.
+		RelitDrawStages vertex = {};
+		vertex.op[0] = 4;
+		vertex.arg1[0] = 2;
+		vertex.arg2[0] = 0;
+		vertex.texture[0] = true;
+		vertex.op[1] = 1;
+		vertex.vertex_color = true;
+		RelitBakeSource source = Relit_Bake_Source(vertex);
+		Check(source.kind == RelitBake::VERTEX, "texture x diffuse, lighting off, vertex colours: vertex bake");
+		vertex.arg1[0] = 0;
+		vertex.arg2[0] = 2;
+		Check(Relit_Bake_Source(vertex).kind == RelitBake::VERTEX, "diffuse x texture: vertex bake");
+		RelitDrawStages diffuse_only = vertex;
+		diffuse_only.op[0] = 3;
+		diffuse_only.arg2[0] = 0;
+		diffuse_only.texture[0] = false;
+		Check(Relit_Bake_Source(diffuse_only).kind == RelitBake::VERTEX, "vertex colour alone: vertex bake");
+		RelitDrawStages no_color = vertex;
+		no_color.vertex_color = false;
+		Check(Relit_Bake_Source(no_color).kind == RelitBake::NONE, "lighting off without vertex colours: none");
+		RelitDrawStages self_lit = vertex;
+		self_lit.self_lit = true;
+		Check(Relit_Bake_Source(self_lit).kind == RelitBake::NONE, "self-lit texture: none");
+		RelitDrawStages dynamic = vertex;
+		dynamic.dynamic = true;
+		Check(Relit_Bake_Source(dynamic).kind == RelitBake::NONE, "dynamically lit: none");
+		RelitDrawStages add = vertex;
+		add.op[0] = 7;	// ADD
+		Check(Relit_Bake_Source(add).kind == RelitBake::NONE, "stage 0 not texture x diffuse: none");
+		// The argument modifiers (complement, alpha replicate) are not plain arguments.
+		RelitDrawStages complement = vertex;
+		complement.arg2[0] = 0x10 | 2;
+		Check(Relit_Bake_Source(complement).kind == RelitBake::VERTEX, "argument modifiers are masked as today (select mask)");
+
+		// PrelitMode 2 as the game draws it: stage 0 = lightmap x lit material (lighting on, no vertex colours), stage 1 =
+		// diffuse texture x current on UV set 1.
+		RelitDrawStages lightmap = {};
+		lightmap.op[0] = 4;
+		lightmap.arg1[0] = 2;
+		lightmap.arg2[0] = 0;
+		lightmap.texture[0] = true;
+		lightmap.op[1] = 4;
+		lightmap.arg1[1] = 2;
+		lightmap.arg2[1] = 1;
+		lightmap.texture[1] = true;
+		lightmap.texcoord[1] = 1;
+		lightmap.lighting = true;
+		source = Relit_Bake_Source(lightmap);
+		Check(source.kind == RelitBake::LIGHTMAP, "stage 1 MODULATE of TEXTURE and CURRENT over a lit stage 0 texture: lightmap bake");
+		Check(source.albedo_uv == 1, "lightmap bake: the albedo's UV set is stage 1's");
+		RelitDrawStages swapped = lightmap;
+		swapped.arg1[1] = 1;
+		swapped.arg2[1] = 2;
+		swapped.texcoord[1] = 2;
+		source = Relit_Bake_Source(swapped);
+		Check(source.kind == RelitBake::LIGHTMAP && source.albedo_uv == 2, "current x texture, UV set 2: lightmap bake");
+		RelitDrawStages generated = lightmap;
+		generated.texcoord[1] = 0x10000 | 1;	// D3DTSS_TCI_CAMERASPACENORMAL
+		Check(Relit_Bake_Source(generated).kind == RelitBake::NONE, "generated stage 1 coordinates: none");
+		RelitDrawStages lm_self_lit = lightmap;
+		lm_self_lit.self_lit = true;
+		Check(Relit_Bake_Source(lm_self_lit).kind == RelitBake::NONE, "self-lit lightmapped draw: none");
+		RelitDrawStages lm_dynamic = lightmap;
+		lm_dynamic.dynamic = true;
+		Check(Relit_Bake_Source(lm_dynamic).kind == RelitBake::NONE, "dynamically lit two-texture draw: none");
+		RelitDrawStages lm_vertex_material = lightmap;
+		lm_vertex_material.material_from_vertex = true;
+		Check(Relit_Bake_Source(lm_vertex_material).kind == RelitBake::NONE, "lit colour from vertex colours (unknown bake scale): none");
+		RelitDrawStages no_second = lightmap;
+		no_second.texture[1] = false;
+		Check(Relit_Bake_Source(no_second).kind == RelitBake::NONE, "lit, one texture: none (nothing to tell bake from albedo)");
+		RelitDrawStages add_second = lightmap;
+		add_second.op[1] = 7;
+		Check(Relit_Bake_Source(add_second).kind == RelitBake::NONE, "stage 1 ADD (a glow, not a lightmap): none");
+		RelitDrawStages lit_vertex = vertex;
+		lit_vertex.lighting = true;
+		Check(Relit_Bake_Source(lit_vertex).kind == RelitBake::NONE, "lit single-texture draw: none (as today)");
+		// The vertex rule wins over the lightmap one when lighting is off (today's receivers stay as they are).
+		RelitDrawStages unlit_two = lightmap;
+		unlit_two.lighting = false;
+		unlit_two.vertex_color = true;
+		Check(Relit_Bake_Source(unlit_two).kind == RelitBake::VERTEX, "lighting off with a second stage: vertex bake as today");
+
+		// The lit material's colour the lightmap is multiplied with (no per-light diffuse): emissive + ambient terms, clamped.
+		RelitRgb scale = Relit_Lit_Bake_Scale({ 1.0f, 1.0f, 1.0f }, { 0.0f, 0.0f, 0.0f }, { 1.0f, 1.0f, 1.0f }, { 0.0f, 0.0f, 0.0f });
+		Check(Near(scale.r, 1.0f) && Near(scale.g, 1.0f) && Near(scale.b, 1.0f), "white emissive: bake scale 1");
+		scale = Relit_Lit_Bake_Scale({ 0.0f, 0.0f, 0.0f }, { 0.5f, 0.25f, 1.0f }, { 0.5f, 1.0f, 1.0f }, { 0.25f, 0.25f, 0.5f });
+		Check(Near(scale.r, 0.375f) && Near(scale.g, 0.5f) && Near(scale.b, 1.0f), "ambient: material ambient x (global + lights' ambient), clamped to 1");
+		scale = Relit_Lit_Bake_Scale({ NAN, 0.0f, -1.0f }, { 0.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 0.0f });
+		Check(Near(scale.r, 1.0f) && Near(scale.b, 1.0f), "NaN or black bake scale gives 1 (the lightmap alone)");
+	}
+
 	if (Failures == 0) {
 		std::cout << "RelitWorldTests: all passed\n";
 	}
