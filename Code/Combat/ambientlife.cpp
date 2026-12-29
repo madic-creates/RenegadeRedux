@@ -280,7 +280,7 @@ void Make_Textures( void )
 		const float n = 0.65f * n1 + 0.35f * n2;
 		const float fall = 1.0f - Smooth( 0.0f, 1.0f, r + 0.45f * ( n - 0.5f ) );
 		c[0] = c[1] = c[2] = 0.85f + 0.15f * n;
-		c[3] = fall * fall * ( 0.35f + 0.65f * Smooth( 0.25f, 0.75f, n ) ) * 1.4f;
+		c[3] = fall * ( 0.45f + 0.55f * Smooth( 0.2f, 0.7f, n ) ) * 1.25f;
 	} );
 	// Shards: irregular polygons (five corners at uneven radii), a lighter face and a darker one so they glint as they spin.
 	ChipTexture = Make_Texture( 128, []( float u, float v, float * c ) {
@@ -288,14 +288,14 @@ void Make_Textures( void )
 		int cell;
 		Tri_Picture( u, v, 2, x, y, cell );
 		const float r = std::sqrt( x * x + y * y );
-		const int corners = 5;
+		const int corners = 4;
 		const float step = 2.0f * WWMATH_PI / float( corners );
 		float a = std::atan2( y, x ) + float( cell ) * 1.3f;
 		while ( a < 0.0f ) {
 			a += 2.0f * WWMATH_PI;
 		}
 		const int k = int( a / step ) % corners;
-		const float ra = 0.55f + 0.4f * Hash( cell, k ), rb = 0.55f + 0.4f * Hash( cell, ( k + 1 ) % corners );
+		const float ra = 0.3f + 0.7f * Hash( cell, k ), rb = 0.3f + 0.7f * Hash( cell, ( k + 1 ) % corners );		// (uneven: long sharp shards)
 		const float t = std::min( std::max( a / step - std::floor( a / step ), 0.0f ), 1.0f );
 		const float edge = ra + ( rb - ra ) * t;
 		const float inside = 1.0f - Smooth( edge - 0.06f, edge, r );

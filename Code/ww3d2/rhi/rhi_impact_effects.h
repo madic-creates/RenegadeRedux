@@ -138,10 +138,11 @@ inline void Impact_Dust_Color(int surface, float rgb[3])
 inline void Impact_Chip_Color(int surface, float rgb[3])
 {
 	Impact_Dust_Color(surface, rgb);
-	const float shade = surface == IMPACT_SURFACE_WOOD ? 0.85f : (surface == IMPACT_SURFACE_SNOW || surface == IMPACT_SURFACE_ICE ? 0.95f : 0.38f);
+	const float shade = surface == IMPACT_SURFACE_WOOD ? 0.85f : (surface == IMPACT_SURFACE_SNOW || surface == IMPACT_SURFACE_ICE ? 0.95f : 0.3f);
+	// (a touch warmer than the dust: dark grey lit by an orange sun and a blue sky came out lavender)
 	rgb[0] *= shade;
-	rgb[1] *= shade;
-	rgb[2] *= shade;
+	rgb[1] *= shade * 0.97f;
+	rgb[2] *= shade * 0.85f;
 }
 
 // How many particles one hit of scale 1 throws, by package.
@@ -173,7 +174,7 @@ inline ImpactCounts Impact_Counts(ImpactPackage package, float scale)
 
 // Sizes (m) and lives (s) at scale 1. Every part ends by IMPACT_MAX_LIFE (the option's rule: a burst lasts at most 1.2 s).
 constexpr float IMPACT_DUST_SIZE_START = 0.30f;		// the burst's puffs when born ...
-constexpr float IMPACT_DUST_SIZE_END = 0.95f;		// ... and when they fade
+constexpr float IMPACT_DUST_SIZE_END = 1.1f;		// ... and when they fade
 constexpr float IMPACT_DUST_LIFE = 1.0f;
 constexpr float IMPACT_DUST_SPEED = 1.6f;			// m/s off the surface
 constexpr float IMPACT_CHIP_SIZE = 0.10f;
@@ -188,7 +189,7 @@ constexpr float IMPACT_MIST_LIFE = 0.9f;
 constexpr float IMPACT_RING_LIFE = 1.1f;
 constexpr float IMPACT_RING_RADIUS_START = 0.08f;
 constexpr float IMPACT_RING_RADIUS_END = 0.9f;
-constexpr float IMPACT_RING_WIDTH = 0.07f;
+constexpr float IMPACT_RING_WIDTH = 0.09f;
 constexpr float IMPACT_MAX_LIFE = 1.2f;
 
 // Limits: big fights do not fill the screen with dust.
