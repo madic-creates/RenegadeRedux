@@ -3108,6 +3108,16 @@ Follow-up of the RT verification above: `rd_night_soldier_shade` unit contrast f
 - **Not closed:** no single share passes both views (the soldier is darker than his wall, the tank brighter than its wall; a share between moves both towards failing). The tank number was 0.13 / 0.19 / 0.16 across three Relit-world-off baselines of different builds, the soldier's 0.30 in each, so the tank's surround region (260x120 well left of the hull) is a weak measure. Follow-up issue for the remaining gap and that region.
 - **Cost:** none (one multiply-add per relit pixel).
 
+## Relit world: night unit readability, tank surround and averted share (2026-12-29)
+
+Follow-up of the two sections above (the averted share 0 and the night sky bound came in parallel). Captures, sweep, metrics, side-by-sides and the run script: `~/renegade-captures/td-6760c0/`.
+
+- **The tank's surround did not measure readability:** `rd_night_tank_shade` compared the hull with a 260x120 patch on the buttress well left of the tank (higher up, a different face). That face sees open sky, so it followed the night sky bound and the moon rather than the tank's backdrop: on/off 0.77 before the sky bound, 2.19 after, while the wall right behind the hull did not change between those two runs. `tests/render/relit_regions.json` now takes the wall the hull stands against: three patches left of the hull, behind the turret and right of the hull (averaged; `test_relit_metrics.py` keeps them beside the hull on both sides). With them main read soldier 1.06, tank 0.89 of off: the tank failed, not passed.
+- **Sweep** (one launch per setting, `readability_night` only; unit contrast on/off): `OPENW3D_RELIT_NIGHT_AVERTED` 0: soldier 1.06, tank 0.89; 0.5: 0.95 / 1.23; 1: 0.83 / 1.59. The soldier is darker than his wall and the tank brighter than the wall behind it, so the share moves them in opposite directions, but with the sky bound there is now a window where both pass (about 0.16 to 0.26).
+- **Change:** `RELIT_NIGHT_AVERTED` 0 -> 0.2 (`vk_relit_world.h`; `RelitWorldTests` pins it in the window). Measured: soldier 1.02, tank 1.02 of off. Before (0) vs after: 0.2 to 0.25/255 mean, 0.004 % of pixels over 8/255; by eye the wall behind the units is a touch darker, between Relit world off and share 1. Field's moon-averted faces get a fifth of the averted contrast back by night (td-1e1122 measured +0..4 % frame means for the full step 1 -> 0).
+- **Left:** the window is narrow (soldier and tank both at 1.02); only these two views measure night readability, both on Field.
+- **Cost:** none.
+
 ## Relit world: CPU probe bake at level load (2026-12-29)
 
 Task 8 of `docs/plans/2026-12-29-relit-world.md` (spec decision 4): the irradiance probes for non-RT GPUs, baked on the player's PC. Nothing in the image changes yet (the device takes the probes through `RhiDevice::SetLightProbes`, which does nothing until Task 9).
