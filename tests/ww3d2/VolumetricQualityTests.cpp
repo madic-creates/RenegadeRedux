@@ -289,6 +289,20 @@ int main()
 		std::cerr << "Fog_History_Match: sky (negative depth) must match sky only\n";
 		++Failures;
 	}
+	// The history is reused only from the frame just before, with no camera cut since: sky texels match sky texels of any
+	// view, so after a cut the last view's fog (its lamp halos, its frustum edges as straight lines) came back.
+	if (!vkrhi::Fog_History_Reusable(true, 41u, 42u, 3u, 3u)) {
+		std::cerr << "Fog_History_Reusable: last frame's history, no cut since, must be reused\n";
+		++Failures;
+	}
+	if (vkrhi::Fog_History_Reusable(true, 41u, 42u, 3u, 4u)) {
+		std::cerr << "Fog_History_Reusable: a camera cut since the history must drop it\n";
+		++Failures;
+	}
+	if (vkrhi::Fog_History_Reusable(true, 40u, 42u, 3u, 3u) || vkrhi::Fog_History_Reusable(false, 41u, 42u, 3u, 3u)) {
+		std::cerr << "Fog_History_Reusable: an older or invalid history must be dropped\n";
+		++Failures;
+	}
 	// Upsample taps: the view distance from the tap's view depth (1 / inv_w, one dot product) times the centre pixel's distance
 	// per unit view depth, instead of a full inverse view-projection per tap. A D3D perspective (eye at the origin, looking down
 	// +z, 90 degree horizontal fov, 3440 x 1440): inverse gives h = (ndc_x / sx, ndc_y / sy, 1, (depth - a) / b), h.w = 1 / view z.

@@ -25,7 +25,8 @@
 ** shadow ray: light shafts) and one of the level's lights from the light grid (one shadow ray: halos
 ** around lamps), with a Henyey-Greenstein phase. The result (scene x transmittance + in-scatter) is
 ** written straight into SceneColor (Rt_In_Place), else to RtOutput and copied over it. Between the two a resolve run blends the march into a history
-** reprojected from the last frame (RtFogHistory, vk_volumetric_quality.h Fog_History_Weight): the one lamp picked per
+** reprojected from the last frame (RtFogHistory, vk_volumetric_quality.h Fog_History_Weight; dropped after a camera cut,
+** Fog_History_Reusable): the one lamp picked per
 ** stretch made halos noisy. With the history (default) or a temporal upscaler the march offset and the shadow ray noise
 ** change every frame; with neither they stay fixed (OPENW3D_VOLUMETRIC_TEMPORAL=0 turns the history off).
 **
@@ -187,7 +188,7 @@ void Device::Rt_Volumetric_Pass(VkCommandBuffer cmd)
 	if (history) {
 		const unsigned previous = RtFogHistoryIndex;
 		RtFogHistoryIndex ^= 1;
-		const bool reuse = RtFogHistoryValid && RtFogHistoryFrame + 1 == RtFrameCounter;
+		const bool reuse = Fog_History_Reusable(RtFogHistoryValid, RtFogHistoryFrame, RtFrameCounter, RtFogHistoryCuts, RtCameraCuts);
 		RtPassConstants resolve = constants;
 		const D3DMATRIX &inverse = constants.inverse_vp;
 		resolve.inverse_vp = Multiply(inverse, reuse ? RtFogPreviousVp : WorldViewProjection);
@@ -200,6 +201,7 @@ void Device::Rt_Volumetric_Pass(VkCommandBuffer cmd)
 		fog = &RtFogHistory[RtFogHistoryIndex];
 		RtFogHistoryValid = true;
 		RtFogHistoryFrame = RtFrameCounter;
+		RtFogHistoryCuts = RtCameraCuts;
 		RtFogPreviousVp = WorldViewProjection;
 		Rt_Mark(cmd, "fog resolve", true);
 	} else {

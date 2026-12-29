@@ -221,6 +221,14 @@ inline float Fog_History_Weight(float frames)
 	return average > FOG_HISTORY_ALPHA ? average : FOG_HISTORY_ALPHA;
 }
 
+// The whole history is reused only if it was written last frame and no camera cut (vk_rt_exposure.h Camera_Cut, counted in
+// RtCameraCuts) came since. Sky texels match sky texels of any view (Fog_History_Match), so a cut kept the last view's fog
+// in the sky: its lamp halos, and its frustum edges as straight lines across the sky (Field night sky after a respawn).
+inline bool Fog_History_Reusable(bool valid, unsigned history_frame, unsigned frame, unsigned history_cuts, unsigned cuts)
+{
+	return valid && history_frame + 1u == frame && history_cuts == cuts;
+}
+
 // A history texel is reused only where it saw the same surface: the view depth stored with it and the one this frame's
 // pixel had there within FOG_HISTORY_DEPTH_TOLERANCE (relative) + 0.1 m. Sky is stored as a negative depth: sky with sky.
 constexpr float FOG_HISTORY_DEPTH_TOLERANCE = 0.05f;

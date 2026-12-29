@@ -957,6 +957,7 @@ private:
 	unsigned RtFogHistoryIndex = 0;
 	bool RtFogHistoryValid = false;
 	uint32_t RtFogHistoryFrame = 0;		// RtFrameCounter of the frame that wrote it
+	unsigned RtFogHistoryCuts = 0;		// RtCameraCuts then (Fog_History_Reusable: no history across a camera cut)
 	D3DMATRIX RtFogPreviousVp = {};		// that frame's view-projection
 	bool Rt_Ensure_Fog_History(GpuImage &image);
 	bool Create_Volumetric_Pipeline(void);
