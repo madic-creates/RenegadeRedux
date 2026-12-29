@@ -310,14 +310,14 @@ struct RhiProbeBakeGlow
 // 2.5..8 m, linear fall-off. A flat horizontal panel whose face looks down is a ceiling lamp (the RT path asks that it is
 // above the eye; the bake has no eye, so the face direction tells it from a floor marker): moved under the panel, brighter,
 // reaching the floor, shining down. False when it is too dark to light anything, degenerate or a whole level chunk.
-inline bool Light_Probe_Bake_Glow_Light(const RhiProbeBakeGlow &glow, RhiProbeBakeLight &out)
+inline bool Light_Probe_Bake_Glow_Light(const RhiProbeBakeGlow &glow, RhiProbeBakeLight &out, float gain = LIGHT_PROBE_GLOW_GAIN)
 {
 	out = RhiProbeBakeLight{};
 	if (0.299f * glow.Glow[0] + 0.587f * glow.Glow[1] + 0.114f * glow.Glow[2] < 0.2f) return false;
 	const float size = 2.0f * std::sqrt(glow.Half[0] * glow.Half[0] + glow.Half[1] * glow.Half[1] + glow.Half[2] * glow.Half[2]);
 	if (!(size > 0.05f) || size > 30.0f) return false;
 	const float radius = std::min(std::max(2.5f + 1.5f * size, 2.5f), 8.0f);
-	const float intensity = LIGHT_PROBE_GLOW_STRENGTH * std::min(std::max(size, 0.4f), 1.5f) * 0.2f * LIGHT_PROBE_GLOW_GAIN;
+	const float intensity = LIGHT_PROBE_GLOW_STRENGTH * std::min(std::max(size, 0.4f), 1.5f) * 0.2f * gain;
 	for (int a = 0; a < 3; ++a) {
 		out.Position[a] = glow.Center[a];
 		out.Rgb[a] = glow.Glow[a] * intensity;

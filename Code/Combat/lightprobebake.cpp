@@ -28,6 +28,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
@@ -61,6 +62,15 @@ struct GlowSource
 	RhiProbeBakeGlow Shape = {};
 	int Kind = 0;					// 0 static, 1 static anim (screens, doors: a light only), 2 dynamic (OPENW3D_PROBE_GLOW_LOG only)
 };
+
+// OPENW3D_RELIT_PROBE_GLOW_GAIN overrides the glowing surfaces' gain in the bake (0..16).
+float Glow_Gain(void)
+{
+	const char *env = getenv("OPENW3D_RELIT_PROBE_GLOW_GAIN");
+	if (env == nullptr || env[0] == 0) return LIGHT_PROBE_GLOW_GAIN;
+	const float value = float(atof(env));
+	return std::isfinite(value) ? std::min(std::max(value, 0.0f), 16.0f) : LIGHT_PROBE_GLOW_GAIN;
+}
 
 bool Glow_Log(void)
 {
@@ -387,6 +397,8 @@ uint64_t Scene_Hash(const RhiProbeBakeScene &scene, const std::vector<GlowSource
 		const uint8_t down = g.Shape.FacesDown ? 1 : 0;
 		h = Light_Probe_Hash(&down, 1, h);
 	}
+	const float glow_gain = Glow_Gain();
+	h = Light_Probe_Hash(&glow_gain, sizeof(glow_gain), h);
 	h = Light_Probe_Hash(scene.Sky, sizeof(scene.Sky), h);
 	return h;
 }
@@ -541,7 +553,7 @@ void Wait_For_Textures(void)
 		bool used = false;
 		if (known) {
 			for (int c = 0; c < 3; ++c) g.Shape.Glow[c] = colour[c] * std::min(g.Tint[c], 1.0f);
-			used = g.Kind != 2 && Light_Probe_Bake_Glow_Light(g.Shape, light);
+			used = g.Kind != 2 && Light_Probe_Bake_Glow_Light(g.Shape, light, Glow_Gain());
 		} else {
 			++no_colour;
 		}
@@ -558,8 +570,8 @@ void Wait_For_Textures(void)
 		ceiling_lamps += light.DownLobe ? 1 : 0;
 		anim_lights += g.Kind == 1 ? 1 : 0;
 	}
-	Log("Relit probes: %s: %zu glowing surfaces, %d lights (%d ceiling lamps, %d on static anim objects), %d without a glow colour",
-		Job->Level.c_str(), Job->Glows.size(), glow_lights, ceiling_lamps, anim_lights, no_colour);
+	Log("Relit probes: %s: %zu glowing surfaces, %d lights (%d ceiling lamps, %d on static anim objects, gain %.2f), %d without a glow colour",
+		Job->Level.c_str(), Job->Glows.size(), glow_lights, ceiling_lamps, anim_lights, Glow_Gain(), no_colour);
 	Release_Sources(*Job);
 	Worker = std::thread(Run_Job, Job.get());
 	Current = State::BAKING;
