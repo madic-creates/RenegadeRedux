@@ -135,7 +135,7 @@
        "OPENW3D_CAPTURE_FIRE": "40 64 Weapon_Chaingun_Player 1",
        "OPENW3D_CAPTURE_SEQUENCE": "50 12 1 60"
      },
-     "note": "impacts on water: the chaingun fires at the sea off the Islands beach, every frame for 12 frames, then one frame 2 s later; as of 2026-12-29 no splash shows: the shots pass the water surface and hit the sea floor under it (aim z -1.7 in capture.txt)"},
+     "note": "impacts on water: the chaingun fires at the sea about 10 m off the Islands beach (the projectile-collision water mesh WATER1, Water Permeable, z -1.73), every frame for 12 frames, then one frame 2 s later; each hit spawns the e_water2 splash and the bullet goes on to the sea floor; before 2026-12-29 no splash showed (newly created surface effect emitters never started)"},
     {"key": "tiberium", "map": "C&C_Islands.mix", "views": "tiberium.views",
      "note": "the two Islands tiberium fields by the refineries at eye height, near (1-3 m) and mid (15 m), sunset light; Field's fields are at night, Hourglass has none in the open"},
     {"key": "effects_day", "map": "C&C_Hourglass.mix", "views": "effects_day.views",

@@ -104,6 +104,11 @@ RenderObjClass * RenderObjectRecyclerClass::Get_Render_Object(const char * name,
 		RenderObjClass * new_model = WW3DAssetManager::Get_Instance()->Create_Render_Obj(name);
 		if (new_model != nullptr) {
 			new_model->Set_Transform(tm);
+			// OpenW3D: a new particle emitter starts inactive (only Start or Reset activate it, and
+			// nothing else does on this path), so without the reset it never emitted: every surface
+			// effect that needed a new emitter (each hit of a short burst) showed nothing, only the
+			// recycled ones did.
+			Reset_Model(new_model);
 			return new_model;
 		}
 	}
