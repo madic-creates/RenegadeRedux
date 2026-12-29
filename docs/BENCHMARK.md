@@ -475,10 +475,47 @@ One row per part of the surface detail plan, against the baseline above (same se
 
 | Part | Toggle (default) | GPU ms worst / Islands / Field (RT, non-RT) | CPU ms | Setup time / disk | Date | Build |
 |---|---|---|---|---|---|---|
-| Generated normal maps (Task 3) | GeneratedNormalMaps (on) | deferred to the regression batch | deferred | 57 s CPU remake (with the material maps) / 317 MB `normals/` (td-1b2916) | 2026-12-29 | td/td-19e708 (exe of the issue branch) |
+| Generated normal maps (Task 3) | GeneratedNormalMaps (on) | 0 within the scatter: Field with Bump maps on RT 7.93 vs 7.94 ms frame (world raster 1.17 vs 1.18, relight rays 0.21 both), non-RT 6.02 vs 6.03; with Bump maps off (the default) no cost, see the bullet below (Field RT 7.45/7.43 vs 7.45/7.45, Islands 5.11 vs 5.12) | 0 (frame minus fence 1.15 vs 1.20 ms) | 57 s CPU remake (with the material maps) / 317 MB `normals/` (td-1b2916); 134 s incremental update of the game folder from version 22 to 24 (meshes 85 s, material maps 49 s; textures kept) | 2026-12-29 | main 1b782c5f (Regression batch 1 below) |
 | Parallax mapping (Task 4) | ParallaxMapping (on), ParallaxDepth 100 % | deferred to the regression batch | deferred | none (reads Task 2's maps) | 2026-12-29 | td/td-4186ef (exe of the issue branch) |
 
 - **Generated normal maps at the player defaults (Bump maps off), 2026-12-29:** no cost. With Bump maps off (`Generated normal maps: strength 0.00` in `vulkan.log`) the renderer never loads or looks up a generated map (`Prepare_Textures`: the raster bump and the RT relight's maps are both gated on `BumpStrength > 0`; parallax mapping, merged later, reads them whatever Bump maps). The regression batch (td-b11650) read +0.5-0.8 ms CPU and steady spikes into GeneratedNormalMaps on vs off; those runs were its 3rd to 6th in a row (`cur`, `relit`, 19:03-19:06) while the `gnmoff` runs of the same exe came last, so the spikes followed the time (other agents' builds), not the option. Re-run on the same exe (`renegade_td-b11650.exe`, main 1b782c5f, before parallax), Field spawn RT, `--upscaler dlss --render-scale 0.67 --visual-defaults --smooth-vehicles on`, `OPENW3D_HD_TEXTURES=1`, 30 s, interleaved on / off / on / off (`build/rrtest/td-434fbd_field_rt_*`): frame 7.44 / 7.43 / 7.43 / 7.45 ms, p99 7.7 in all four, CPU in draws 0.332 / 0.346 / 0.337 / 0.339 ms, frames over 9 ms 1 / 4 / 5 / 3 of about 3970. The cost with Bump maps on stays with the row above.
+
+## Regression batch 1 (2026-12-29)
+
+The first regression batch (orchestrator rule of 2026-12-29: issues skip benches, full sets and readability tables, a batch runs them for every ten merged issues). Covers td-e29814 (depth of field removed), td-a614e7 (lightmapped prelit draws as relight receivers), td-f2f56d (CPU probe bake at level load), td-1b2916 (generated normal maps in the HD generator), td-ef0c2a (Relit world night moonlight tint), td-1b5463 (Glacier AGT bevel shading, HD version 24), td-11b544 (Relit world interior light), td-4110f3 (non-RT shading from probes), td-19e708 (GeneratedNormalMaps in the game), td-c15b84 (vehicle dirt follow-ups). Baseline = main `d16ca3b4` (`renegade_b11650_base.exe`), current = main `1b782c5f` (`renegade_td-b11650.exe`). Settings for every run: `--upscaler dlss --render-scale 0.67 --visual-defaults --smooth-vehicles on` (DLSS 67 % of 3440x1440, render 2293x960) and `OPENW3D_HD_TEXTURES=1` with the game folder's HD set brought to version 24 first (both exes read the same files); non-RT = `OPENW3D_RT=0`. Benches `rrtest.py bench --seconds 30`, Islands at `islands_beach_n` (`--views tests/render/visual_set/islands.views`), Field at the spawn. Runs `td-b11650_b_*` (benches) and `td-b11650_s_*` (sets) under `build/rrtest/`; summaries, reports, side-by-sides and readability numbers in `~/renegade-captures/td-b11650/`.
+
+| place | path | baseline | current | Relit world on | GeneratedNormalMaps off | baseline, Relit world on |
+|---|---|---:|---:|---:|---:|---:|
+| Field spawn | RT | 7.39 (p99 7.9) | 7.45 / 7.43 (7.7) | 7.78 (8.1) | 7.45 / 7.45 (7.7) | 7.40 (8.0) |
+| Field spawn | non-RT | 5.94 (6.3) | 5.93 (6.3) | 6.16 (6.5) | 5.94 (6.4) | |
+| Islands `beach_n` | RT | 5.06 (5.5) | 5.11 (5.3) | 5.18 (7.2, a run in the loaded period) | 5.12 (5.4) | |
+| Islands `beach_n` | non-RT | 4.17 (4.3) | 4.18 (4.5) | 4.40 (4.6) | 4.19 (4.4) | |
+
+Frame average ms (p99 ms in brackets); two numbers are two runs.
+
+- **Current vs baseline, defaults (Relit world off):** +0.05 ms on both RT places, 0 on non-RT, i.e. inside the scatter. No pass moved by 0.05 ms or more; triangles and draws per frame unchanged (Field 11213 vs 11223 triangles, 226 draws).
+- **Relit world on:** RT +0.34 ms on Field (7.44 -> 7.78), almost all of it the glowing-surface pass (`lights` 0.06 -> 0.38 ms: Relit world runs it with adaptive shadow rays also when `EmissiveLights` is off, td-11b544); the baseline build's Relit world cost nothing on Field (7.40). Islands RT +0.07. Non-RT +0.22 ms on both places: the probe shading in `ffp.frag` (td-4110f3). The CPU probe bake at level load (td-f2f56d) takes 0.2 to 0.9 s per map (Islands 69632 probes, Hourglass and M13 127936), then comes from the cache (`Data/Cache/relit/`).
+- **GeneratedNormalMaps:** no cost at the player defaults (Bump maps off; the bullet below the "Surface detail" table, td-434fbd); Bump maps themselves cost +0.49 ms RT on Field (7.44 -> 7.93) and +0.09 ms non-RT.
+- **Vehicle dirt** (td-c15b84), the lightmap receivers (td-a614e7), the night tint (td-ef0c2a): no measurable frame cost at the two places (inside the current vs baseline delta).
+- **Machine load:** the first run of each pair on Field and Islands RT (19:03 to 19:08) had 80 to 480 frames over 9 ms spread over the whole run and 0.5 to 2 ms more CPU time per frame (frame minus fence); runs of the same exe a few minutes earlier and later had 2 to 12 and no CPU excess. Other agents were compiling at that time (load average about 9). A CPU-side jump in a single run is no regression until a back-to-back rerun shows it (td-434fbd was filed from such a run; its interleaved re-run, bullet below the "Surface detail" table, found no cost). Those runs are replaced by the reruns in the table.
+- **Full sets** (all 33 entries, every entry `result OK`, exit code 0, no validation or device-lost lines in any `vulkan.log`): baseline vs current, Relit world off, RT and non-RT, against a second current RT set as noise reference (bit-identical to the first): every view within mean error 0.1/255 (the grain between two binaries) except the moving-vehicle and parked-tank views (`dolly_vehicle` 0.36 to 0.55, `impacts_metal` 0.36 to 0.42, `dolly_grass` 0.27 to 0.35, 0.6 to 1.4 % of pixels over 8/255), which are the lighter dust band of the vehicle dirt change (td-c15b84, intended). `snow`, `geo_snow` and `surface_close_snow` 0.00: the Glacier bevel fix (td-1b5463) is in the HD set both exes read. Relit world on vs off: large changes as designed; outliers are tracked: Field at night washed out bright outdoors (waterfall entry mean 59/255, `sd_fld_hon_wall` 62, td-adb613), Field rooms (td-5d798a, td-a4e495), power plants dark on the probe path (td-5463f9, `int_gpwr_mct` 31.6), Islands building shadows (td-68a1c3).
+- **Readability** (`tests/render/relit_metrics.py`, unit contrast or ratio):
+
+| view | measure | baseline RT | current RT | Relit RT | baseline non-RT | current non-RT | Relit non-RT |
+|---|---|---:|---:|---:|---:|---:|---:|
+| rd_day_soldier_shade | unit contrast | 0.26 | 0.26 | 0.28 | 0.63 | 0.63 | 0.67 |
+| rd_day_tank_shade | unit contrast | 0.67 | 0.67 | 0.70 | 0.57 | 0.57 | 0.68 |
+| rd_night_soldier_shade | unit contrast | 0.33 | 0.33 | 0.30 | 0.21 | 0.21 | 0.04 |
+| rd_night_tank_shade | unit contrast | 0.13 | 0.13 | 0.08 | 0.11 | 0.11 | 0.11 |
+| rd_nfar_soldier_near | unit contrast | 0.82 | 0.82 | 0.83 | 0.80 | 0.80 | 0.82 |
+| rd_nfar_tank_near | unit contrast | 0.69 | 0.69 | 0.70 | 0.75 | 0.75 | 0.74 |
+| islands_nod_ref | shade/sun | 0.60 | 0.60 | 0.69 | 0.50 | 0.50 | 0.50 |
+| islands_wf_exterior | shade/sun | 0.97 | 0.97 | 0.97 | 0.93 | 0.93 | 0.92 |
+| int_ref_mct | band/band_ref | 0.31 | 0.31 | 0.30 | 0.47 | 0.47 | 0.42 |
+| int_hon_mct | band/band_ref | 1.15 | 1.15 | 1.16 | 1.14 | 1.14 | 1.17 |
+
+- With Relit world off nothing moved. With it on, the night soldier on the non-RT path nearly disappears (0.21 -> 0.04, td-24bfe5) and the RT night tank loses contrast (0.13 -> 0.08, td-6760c0); Relit world stays off by default until those are fixed (td-40b89e).
+- Parallax mapping (td-4186ef) and later merges are not in this batch.
 
 ## Volumetric smoke against particle count (2026-12-25)
 
