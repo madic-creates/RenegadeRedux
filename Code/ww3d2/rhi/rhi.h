@@ -231,6 +231,8 @@ struct RhiApplyResult
 	float ms;
 };
 
+struct RhiLightProbes;	// rhi_light_probes.h
+
 class RhiDevice : public RhiUnknown
 {
 public:
@@ -378,6 +380,9 @@ public:
 	virtual int WantsWeather() const { return 0; }
 	virtual void SetWeather(const RhiWeather & /*weather*/) {}
 	virtual float GetSunThroughClouds(const float * /*eye*/) const { return 1.0f; }
+	// Relit world on non-RT GPUs (docs/specs/relit-world.md decision 4): the level's baked irradiance probes, nullptr = none
+	// (level change, bake not done yet: the world keeps its bake). The device copies what it needs during the call.
+	virtual void SetLightProbes(const RhiLightProbes * /*probes*/) {}
 
 	// The same for fire (additive fireballs and flames; AddVolumeParticles takes them too).
 	virtual bool WantsFireParticles(const D3DMATRIX & /*view*/) const { return false; }
