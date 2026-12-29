@@ -113,6 +113,7 @@ set(COMBAT_SRC
     staticnetworkobject.cpp
     surfaceeffects.cpp
     ambientlife.cpp
+    lightprobebake.cpp
     systeminfolog.cpp
     teampurchasesettings.cpp
     textwindow.cpp

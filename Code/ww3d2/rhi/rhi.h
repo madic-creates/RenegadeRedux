@@ -100,6 +100,9 @@ public:
 	virtual HRESULT GetSurfaceLevel(UINT level, RhiSurface **surface) = 0;
 	virtual HRESULT LockRect(UINT level, D3DLOCKED_RECT *locked, const RECT *rect, DWORD flags) = 0;
 	virtual HRESULT UnlockRect(UINT level) = 0;
+	// Mean colour of the picture (0..1 rgb), from a small mip of its CPU copy; false when there is none (render targets,
+	// backends without CPU copies). The Relit world probe bake takes it as a mesh's average albedo.
+	virtual bool GetMeanColor(float /*rgb*/[3]) { return false; }
 };
 
 class RhiVertexBuffer : public RhiUnknown

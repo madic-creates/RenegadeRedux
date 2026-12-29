@@ -1,0 +1,368 @@
+// Relit world light probe bake at level load (lightprobebake.h, docs/specs/relit-world.md decision 4).
+//
+// Why a copy and not PhysicsSceneClass::Cast_Ray from the job: the engine's ray casts are not thread safe (static scratch
+// normals in meshgeometry.cpp, transforms of doors and elevators the game thread moves, objects freed at level unload), and
+// the bake must never block the game thread. The copy is taken once on the game thread (a few ms) and the job works on it alone.
+
+#include "lightprobebake.h"
+
+#include "rhi/rhi.h"
+#include "rhi/rhi_enhancements.h"
+#include "rhi/rhi_light_probe_bake.h"
+#include "rhi/rhi_live_options.h"
+#include "dx8wrapper.h"
+#include "combat.h"
+#include "pscene.h"
+#include "phys.h"
+#include "staticphys.h"
+#include "lightphys.h"
+#include "light.h"
+#include "mesh.h"
+#include "meshmdl.h"
+#include "texture.h"
+#include "wwdebug.h"
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cstdarg>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <memory>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace {
+
+constexpr float NO_FALLOFF_RANGE = 100.0f;	// metres a light without far attenuation reaches in the bake
+
+struct BakeJob
+{
+	RhiProbeBakeScene Scene;
+	std::string Level;
+	std::string Path;
+	uint64_t Hash = 0;
+	RhiLightProbes Probes;
+	std::atomic<bool> Cancel{ false };
+	std::atomic<bool> Done{ false };
+	bool Ok = false;
+	bool FromCache = false;
+	double Seconds = 0.0;
+	int Threads = 0;
+};
+
+enum class State { IDLE, BAKING, HANDED, NONE };
+
+State Current = State::IDLE;
+std::string CurrentLevel;
+std::unique_ptr<BakeJob> Job;
+std::thread Worker;
+
+void Log(const char *format, ...)
+{
+	static FILE *file = fopen("_relit_probes.log", "a");
+	if (file == nullptr) return;
+	va_list args;
+	va_start(args, format);
+	vfprintf(file, format, args);
+	va_end(args);
+	fputc('\n', file);
+	fflush(file);
+}
+
+bool Bake_Wanted(void)
+{
+	const char *force = getenv("OPENW3D_PROBE_BAKE");
+	if (force != nullptr && force[0] != 0) return Env_Switch_On(force, false);
+	const char *env = getenv(Rhi_Enhancement_Info(RhiEnhancement::RELIT_WORLD).env);
+	return Env_Switch_On(env != nullptr && env[0] != 0 ? env : nullptr, Rhi_Get_Enhancement(RhiEnhancement::RELIT_WORLD));
+}
+
+bool Texture_Mean(TextureClass *texture, float rgb[3])
+{
+	if (texture == nullptr) return false;
+	RhiTexture *rhi = texture->Peek_DX8_Texture();
+	return rhi != nullptr && rhi->GetMeanColor(rgb);
+}
+
+// Mean of the packed 0xAARRGGBB colours.
+bool Colour_Mean(const unsigned *colours, int count, float rgb[3])
+{
+	if (colours == nullptr || count <= 0) return false;
+	double sum[3] = {};
+	for (int i = 0; i < count; ++i) {
+		sum[0] += (colours[i] >> 16) & 0xff;
+		sum[1] += (colours[i] >> 8) & 0xff;
+		sum[2] += colours[i] & 0xff;
+	}
+	for (int c = 0; c < 3; ++c) rgb[c] = float(sum[c] / (255.0 * count));
+	return true;
+}
+
+struct CopyStats
+{
+	int Meshes = 0;
+	int TexturedMeans = 0;
+};
+
+void Copy_Mesh(MeshClass *mesh, RhiProbeBakeScene &scene, CopyStats &stats)
+{
+	MeshModelClass *model = mesh->Peek_Model();
+	if (model == nullptr || mesh->Is_Translucent() || !mesh->Is_Not_Hidden_At_All()) return;
+	const int polys = model->Get_Polygon_Count();
+	const int verts = model->Get_Vertex_Count();
+	if (polys <= 0 || verts <= 0) return;
+	const Vector3 *vertex = model->Get_Vertex_Array();
+	const TriIndex *poly = static_cast<MeshGeometryClass *>(model)->Get_Polygon_Array();
+	if (vertex == nullptr || poly == nullptr) return;
+
+	// What the prelit draw shows, on average: texture x bake (vertex colours, or the lightmap of the multi-texture or
+	// multi-pass modes). Unknown parts count as mid grey (albedo) and white (bake).
+	float albedo[3] = { 0.5f, 0.5f, 0.5f }, bake[3] = { 1.0f, 1.0f, 1.0f };
+	if (Texture_Mean(model->Peek_Texture(0, 0, 0), albedo)) ++stats.TexturedMeans;
+	if (!Colour_Mean(model->Get_DCG_Array(0), verts, bake)) {
+		if (!Texture_Mean(model->Peek_Texture(0, 0, 1), bake) && model->Get_Pass_Count() > 1) {
+			Texture_Mean(model->Peek_Texture(0, 1, 0), bake);
+		}
+	}
+	const uint32_t material = uint32_t(scene.Colors.size() / 3);
+	for (int c = 0; c < 3; ++c) scene.Colors.push_back(albedo[c] * bake[c]);
+
+	const Matrix3D &tm = mesh->Get_Transform();
+	const uint32_t two_sided = model->Get_Flag(MeshGeometryClass::TWO_SIDED) ? 1u : 0u;
+	for (int p = 0; p < polys; ++p) {
+		RhiProbeBakeTriangle tri;
+		bool ok = true;
+		for (int v = 0; v < 3; ++v) {
+			const int index = poly[p][v];
+			if (index < 0 || index >= verts) { ok = false; break; }
+			const Vector3 world = tm * vertex[index];
+			tri.V[v][0] = world.X;
+			tri.V[v][1] = world.Y;
+			tri.V[v][2] = world.Z;
+		}
+		if (!ok) continue;
+		tri.Material = material;
+		tri.TwoSided = two_sided;
+		scene.Triangles.push_back(tri);
+	}
+	++stats.Meshes;
+}
+
+void Copy_Render_Object(RenderObjClass *obj, RhiProbeBakeScene &scene, CopyStats &stats, int depth)
+{
+	if (obj == nullptr || depth > 16) return;
+	if (obj->Class_ID() == RenderObjClass::CLASSID_MESH) {
+		Copy_Mesh(static_cast<MeshClass *>(obj), scene, stats);
+		return;
+	}
+	const int count = obj->Get_Num_Sub_Objects();
+	for (int i = 0; i < count; ++i) {
+		RenderObjClass *sub = obj->Get_Sub_Object(i);
+		Copy_Render_Object(sub, scene, stats, depth + 1);
+		if (sub != nullptr) sub->Release_Ref();
+	}
+}
+
+void Copy_Light(LightClass *light, RhiProbeBakeScene &scene)
+{
+	if (light == nullptr || light->Get_Type() == LightClass::DIRECTIONAL) return;
+	Vector3 diffuse;
+	light->Get_Diffuse(&diffuse);
+	const float intensity = light->Get_Intensity();
+	RhiProbeBakeLight out = {};
+	const Matrix3D &tm = light->Get_Transform();
+	const Vector3 pos = tm.Get_Translation();
+	out.Position[0] = pos.X;
+	out.Position[1] = pos.Y;
+	out.Position[2] = pos.Z;
+	out.Rgb[0] = diffuse.X * intensity;
+	out.Rgb[1] = diffuse.Y * intensity;
+	out.Rgb[2] = diffuse.Z * intensity;
+	if (!(out.Rgb[0] + out.Rgb[1] + out.Rgb[2] > 0.0f)) return;
+	if (light->Get_Flag(LightClass::FAR_ATTENUATION)) {
+		light->Get_Far_Attenuation_Range(out.FarStart, out.FarEnd);
+	} else {
+		out.FarStart = out.FarEnd = NO_FALLOFF_RANGE;
+	}
+	if (light->Get_Type() == LightClass::SPOT) {
+		Vector3 local, world;
+		light->Get_Spot_Direction(local);
+		Matrix3D::Rotate_Vector(tm, local, &world);
+		world.Normalize();
+		out.Spot = true;
+		out.SpotDir[0] = world.X;
+		out.SpotDir[1] = world.Y;
+		out.SpotDir[2] = world.Z;
+		out.SpotCos = light->Get_Spot_Angle_Cos();
+	}
+	scene.Lights.push_back(out);
+}
+
+// The level's identity for the cache: its geometry, lights and ambient (not the colours: textures may still be streaming in
+// on the first frame, and a colour change alone is no reason to bake again).
+uint64_t Scene_Hash(const RhiProbeBakeScene &scene, const std::string &level)
+{
+	uint64_t h = Light_Probe_Hash(level.data(), level.size());
+	for (const RhiProbeBakeTriangle &t : scene.Triangles) {
+		h = Light_Probe_Hash(t.V, sizeof(t.V), h);
+		h = Light_Probe_Hash(&t.TwoSided, sizeof(t.TwoSided), h);
+	}
+	for (const RhiProbeBakeLight &l : scene.Lights) {
+		h = Light_Probe_Hash(l.Position, sizeof(l.Position), h);
+		h = Light_Probe_Hash(l.Rgb, sizeof(l.Rgb), h);
+		h = Light_Probe_Hash(&l.FarStart, sizeof(float) * 2, h);
+	}
+	h = Light_Probe_Hash(scene.Sky, sizeof(scene.Sky), h);
+	return h;
+}
+
+void Run_Job(BakeJob *job)
+{
+	const auto start = std::chrono::steady_clock::now();
+	if (Light_Probes_Read_File(job->Path.c_str(), LIGHT_PROBE_BAKE_VERSION, job->Hash, job->Probes)) {
+		job->Ok = true;
+		job->FromCache = true;
+	} else if (Light_Probe_Bake_Place(job->Scene, job->Probes)) {
+		Light_Probe_Bake_Build(job->Scene);
+		const unsigned hw = std::max(1u, std::thread::hardware_concurrency());
+		job->Threads = int(std::max(1u, std::min(8u, hw / 2)));	// leave the game its share of the CPU
+		const size_t total = job->Probes.Probes.size();
+		std::atomic<size_t> next{ 0 };
+		std::atomic<bool> cancelled{ false };
+		auto work = [&]() {
+			const size_t chunk = LIGHT_PROBE_BRICK_PROBES * 4;
+			for (size_t first; (first = next.fetch_add(chunk)) < total;) {
+				if (!Light_Probe_Bake_Range(job->Scene, job->Probes, first, first + chunk, &job->Cancel)) {
+					cancelled = true;
+					return;
+				}
+			}
+		};
+		std::vector<std::thread> helpers;
+		for (int i = 1; i < job->Threads; ++i) helpers.emplace_back(work);
+		work();
+		for (std::thread &t : helpers) t.join();
+		if (!cancelled && !job->Cancel) {
+			std::error_code error;
+			std::filesystem::create_directories(std::filesystem::path(job->Path).parent_path(), error);
+			if (!Light_Probes_Write_File(job->Path.c_str(), job->Probes, LIGHT_PROBE_BAKE_VERSION, job->Hash)) {
+				Log("Relit probes: could not write %s", job->Path.c_str());
+			}
+			job->Ok = true;
+		}
+	}
+	job->Seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+	job->Done = true;
+}
+
+void Start(const std::string &level)
+{
+	PhysicsSceneClass *scene = COMBAT_SCENE;
+	if (scene == nullptr) return;
+	const auto start = std::chrono::steady_clock::now();
+	std::unique_ptr<BakeJob> job(new BakeJob);
+	job->Level = level;
+	CopyStats stats;
+	int objects = 0;
+	RefPhysListIterator it = scene->Get_Static_Object_Iterator();
+	for (; !it.Is_Done(); it.Next()) {
+		PhysClass *obj = it.Peek_Obj();
+		// Doors and elevators move: no light is baked against them.
+		if (obj == nullptr || obj->As_StaticAnimPhysClass() != nullptr) continue;
+		Copy_Render_Object(obj->Peek_Model(), job->Scene, stats, 0);
+		++objects;
+	}
+	RefPhysListIterator lights = scene->Get_Static_Light_Iterator();
+	for (; !lights.Is_Done(); lights.Next()) {
+		PhysClass *obj = lights.Peek_Obj();
+		RenderObjClass *model = obj != nullptr ? obj->Peek_Model() : nullptr;
+		if (model != nullptr && model->Class_ID() == RenderObjClass::CLASSID_LIGHT) {
+			Copy_Light(static_cast<LightClass *>(model), job->Scene);
+		}
+	}
+	const Vector3 &ambient = scene->Get_Ambient_Light();
+	job->Scene.Sky[0] = ambient.X;
+	job->Scene.Sky[1] = ambient.Y;
+	job->Scene.Sky[2] = ambient.Z;
+	job->Hash = Scene_Hash(job->Scene, level);
+	job->Path = std::string("Data/Cache/relit/") + Light_Probe_Cache_Name(level.c_str(), job->Hash);
+	const double copy_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+	Log("Relit probes: %s: copied %d static objects, %d meshes (%d with a texture mean), %zu triangles, %zu lights, ambient %.3f %.3f %.3f in %.1f ms (game thread)",
+		level.c_str(), objects, stats.Meshes, stats.TexturedMeans, job->Scene.Triangles.size(), job->Scene.Lights.size(),
+		ambient.X, ambient.Y, ambient.Z, copy_ms);
+	if (job->Scene.Triangles.empty()) {
+		Current = State::NONE;
+		return;
+	}
+	Job = std::move(job);
+	Worker = std::thread(Run_Job, Job.get());
+	Current = State::BAKING;
+}
+
+RhiDevice *Device(void)
+{
+	return DX8Wrapper::_Get_D3D_Device8();
+}
+
+void Cancel_And_Join(void)
+{
+	if (!Job) return;
+	Job->Cancel = true;
+	if (Worker.joinable()) {
+		if (!Job->Done) Log("Relit probes: %s: bake cancelled (level unload or exit), nothing written", Job->Level.c_str());
+		Worker.join();
+	}
+}
+
+// At exit the job is joined before the process ends (a joinable std::thread must not be destroyed); the device is gone by then.
+struct ExitJoin
+{
+	~ExitJoin() { Cancel_And_Join(); }
+} Exit_Join;
+
+} // namespace
+
+void LightProbeBake::Update(void)
+{
+	const char *level = Rhi_Get_Level_Name();
+	if (level == nullptr || level[0] == 0) return;
+	if (CurrentLevel != level) {
+		Reset();
+		CurrentLevel = level;
+	}
+	if (Current == State::IDLE) {
+		if (Bake_Wanted()) Start(CurrentLevel);
+		return;
+	}
+	if (Current == State::BAKING && Job && Job->Done) {
+		Worker.join();
+		if (Job->Ok) {
+			size_t valid = 0;
+			for (const RhiLightProbe &p : Job->Probes.Probes) valid += Light_Probe_Half_To_Float(p.Validity) > 0.0f ? 1 : 0;
+			Log("Relit probes: %s: %s %zu probes (%zu valid, %zu bricks, spacing %.0f m) in %.2f s%s%s", Job->Level.c_str(),
+				Job->FromCache ? "read" : "baked", Job->Probes.Probes.size(), valid,
+				Job->Probes.Probes.size() / LIGHT_PROBE_BRICK_PROBES, Job->Probes.Spacing, Job->Seconds,
+				Job->FromCache ? " from " : (Job->Threads > 0 ? ", cache " : ""), Job->Path.c_str());
+			if (RhiDevice *device = Device()) device->SetLightProbes(&Job->Probes);
+			Current = State::HANDED;
+		} else {
+			Log("Relit probes: %s: no probes (no geometry near or bake failed)", Job->Level.c_str());
+			Current = State::NONE;
+		}
+		Job->Scene = RhiProbeBakeScene();	// the device copied what it needs; the copy of the level is no longer needed
+	}
+}
+
+void LightProbeBake::Reset(void)
+{
+	Cancel_And_Join();
+	if (Current == State::HANDED) {
+		if (RhiDevice *device = Device()) device->SetLightProbes(nullptr);
+	}
+	Job.reset();
+	Current = State::IDLE;
+	CurrentLevel.clear();
+}

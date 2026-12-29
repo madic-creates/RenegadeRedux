@@ -74,6 +74,7 @@
 #include "hudinfo.h"
 #include "WeatherMgr.h"
 #include "ambientlife.h"
+#include "lightprobebake.h"
 #include "thread.h"
 #include "savegame.h"
 #include "assetdep.h"
@@ -588,6 +589,7 @@ void	Draw_Wait_Message( const WideStringClass &text )
 void	CombatManager::Unload_Level( void )
 {
 	TransientLights::Reset();
+	LightProbeBake::Reset();
 	DebrisManager::Reset();
 	BlastEffects::Reset();
 	if (DX8Wrapper::_Get_D3D_Device8() != nullptr) {
@@ -911,6 +913,7 @@ void 	CombatManager::Think()
 	WeatherMgrClass::Update (COMBAT_SCENE, MainCamera);
 	SkyWeather::Update (COMBAT_SCENE, MainCamera);
 	AmbientLife::Update (MainCamera);
+	LightProbeBake::Update();
 }
 
 {	WWPROFILE( "Audio Environment" );

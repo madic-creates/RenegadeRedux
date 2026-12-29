@@ -179,6 +179,7 @@ public:
 	// Mean colour of the texels (vehicle dirt: the map's ground colour, rhi_vehicle_dirt.h), from a small mip level, made
 	// once; false if unknown.
 	bool Get_Mean_Color(float rgb[3]);
+	bool GetMeanColor(float rgb[3]) override { return Get_Mean_Color(rgb); }
 	// Average colour of the brightest quarter of the texels (emissive light colour); false if unknown.
 	bool Get_Glow_Color(float rgb[3]);
 	// Share of texels brighter than 3/4 white and their average colour (a lamp's lit part on a larger picture);
