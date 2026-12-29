@@ -343,13 +343,14 @@ inline bool Light_Probe_Bake_Glow_Light(const RhiProbeBakeGlow &glow, RhiProbeBa
 
 // ---- placement
 
-// Lays the grid over the triangles and adds a brick wherever its probes' cells lie within LIGHT_PROBE_NEAR_GEOMETRY of a
-// triangle's bounds. The spacing starts at LIGHT_PROBE_SPACING and doubles until the bricks fit LIGHT_PROBE_MAX (large
-// outdoor maps) and the grid LIGHT_PROBE_MAX_DIM. False when there is no geometry.
-inline bool Light_Probe_Bake_Place(const RhiProbeBakeScene &scene, RhiLightProbes &probes)
+// Lays a grid of the given spacings (x and y, z) over the triangles and adds a brick wherever its probes' cells lie within
+// LIGHT_PROBE_NEAR_GEOMETRY of a triangle's bounds. False when there is no geometry or the bricks do not fit max_bricks, the
+// grid LIGHT_PROBE_MAX_DIM or the placement mask LIGHT_PROBE_BAKE_MAX_CELLS (probes is then empty).
+inline bool Light_Probe_Bake_Place_At(const RhiProbeBakeScene &scene, RhiLightProbes &probes, float spacing, float spacing_z,
+	size_t max_bricks = size_t(LIGHT_PROBE_MAX_BRICKS))
 {
 	probes = RhiLightProbes();
-	if (scene.Triangles.empty()) return false;
+	if (scene.Triangles.empty() || !(spacing > 0.0f) || !(spacing_z > 0.0f)) return false;
 	float lo[3] = { 1e30f, 1e30f, 1e30f }, hi[3] = { -1e30f, -1e30f, -1e30f };
 	for (const RhiProbeBakeTriangle &t : scene.Triangles) {
 		float mn[3], mx[3];
@@ -363,47 +364,62 @@ inline bool Light_Probe_Bake_Place(const RhiProbeBakeScene &scene, RhiLightProbe
 		if (!(std::fabs(lo[a]) < 1e7f) || !(std::fabs(hi[a]) < 1e7f)) return false;
 	}
 	const float reach = LIGHT_PROBE_NEAR_GEOMETRY;
-	for (float spacing = LIGHT_PROBE_SPACING; spacing <= 1024.0f; spacing *= 2.0f) {
-		const float brick = spacing * LIGHT_PROBE_BRICK;
-		float origin[3];
-		int dims[3];
-		bool fits = true;
+	const float step[3] = { spacing, spacing, spacing_z };
+	float brick[3], origin[3];
+	int dims[3];
+	for (int a = 0; a < 3; ++a) {
+		brick[a] = step[a] * LIGHT_PROBE_BRICK;
+		origin[a] = std::floor((lo[a] - reach) / step[a]) * step[a];
+		const float count = std::floor((hi[a] + reach - origin[a]) / brick[a]) + 1.0f;
+		if (!(count <= float(LIGHT_PROBE_MAX_DIM))) return false;
+		dims[a] = int(count);
+	}
+	if (size_t(dims[0]) * dims[1] * dims[2] > LIGHT_PROBE_BAKE_MAX_CELLS) return false;
+	std::vector<uint8_t> mark(size_t(dims[0]) * dims[1] * dims[2], 0);
+	size_t marked = 0;
+	for (const RhiProbeBakeTriangle &t : scene.Triangles) {
+		float mn[3], mx[3];
+		Light_Probe_Bake_Tri_Bounds(t, mn, mx);
+		int b0[3], b1[3];
 		for (int a = 0; a < 3; ++a) {
-			origin[a] = std::floor((lo[a] - reach) / spacing) * spacing;
-			dims[a] = int(std::floor((hi[a] + reach - origin[a]) / brick)) + 1;
-			if (dims[a] > LIGHT_PROBE_MAX_DIM) fits = false;
+			// A brick's probes cover [start, start + brick) of the trilinear lookup.
+			b0[a] = std::max(0, int(std::floor((mn[a] - reach - origin[a]) / brick[a])));
+			b1[a] = std::min(dims[a] - 1, int(std::floor((mx[a] + reach - origin[a]) / brick[a])));
 		}
-		if (!fits || size_t(dims[0]) * dims[1] * dims[2] > LIGHT_PROBE_BAKE_MAX_CELLS) continue;
-		std::vector<uint8_t> mark(size_t(dims[0]) * dims[1] * dims[2], 0);
-		size_t marked = 0;
-		for (const RhiProbeBakeTriangle &t : scene.Triangles) {
-			float mn[3], mx[3];
-			Light_Probe_Bake_Tri_Bounds(t, mn, mx);
-			int b0[3], b1[3];
-			for (int a = 0; a < 3; ++a) {
-				// A brick's probes cover [start, start + brick) of the trilinear lookup.
-				b0[a] = std::max(0, int(std::floor((mn[a] - reach - origin[a]) / brick)));
-				b1[a] = std::min(dims[a] - 1, int(std::floor((mx[a] + reach - origin[a]) / brick)));
-			}
-			for (int z = b0[2]; z <= b1[2]; ++z) {
-				for (int y = b0[1]; y <= b1[1]; ++y) {
-					for (int x = b0[0]; x <= b1[0]; ++x) {
-						uint8_t &m = mark[(size_t(z) * dims[1] + y) * dims[0] + x];
-						if (!m) { m = 1; ++marked; }
-					}
+		for (int z = b0[2]; z <= b1[2]; ++z) {
+			for (int y = b0[1]; y <= b1[1]; ++y) {
+				for (int x = b0[0]; x <= b1[0]; ++x) {
+					uint8_t &m = mark[(size_t(z) * dims[1] + y) * dims[0] + x];
+					if (!m) { m = 1; ++marked; }
 				}
 			}
 		}
-		if (marked > size_t(LIGHT_PROBE_MAX_BRICKS)) continue;
-		Light_Probes_Init(probes, origin, spacing, dims[0], dims[1], dims[2]);
-		for (int z = 0; z < dims[2]; ++z) {
-			for (int y = 0; y < dims[1]; ++y) {
-				for (int x = 0; x < dims[0]; ++x) {
-					if (mark[(size_t(z) * dims[1] + y) * dims[0] + x]) Light_Probes_Add_Brick(probes, x, y, z);
-				}
+		if (marked > max_bricks || marked > size_t(LIGHT_PROBE_MAX_BRICKS)) return false;
+	}
+	Light_Probes_Init(probes, origin, spacing, dims[0], dims[1], dims[2], spacing_z);
+	for (int z = 0; z < dims[2]; ++z) {
+		for (int y = 0; y < dims[1]; ++y) {
+			for (int x = 0; x < dims[0]; ++x) {
+				if (mark[(size_t(z) * dims[1] + y) * dims[0] + x]) Light_Probes_Add_Brick(probes, x, y, z);
 			}
 		}
-		return true;
+	}
+	return true;
+}
+
+// Places the level's grid: LIGHT_PROBE_SPACING every way if the bricks fit max_bricks (LIGHT_PROBE_MAX), else the horizontal
+// spacing doubles and, at each, the vertical one goes from LIGHT_PROBE_SPACING up to it (4 x 2 m, 4 x 4 m, 8 x 2 m, ...), so
+// a large level gets coarser across before it gets coarser between layers: interiors are 3.5..4 m tall (the Hourglass power
+// plants at 4 m every way had their layers inside the floor and under the ceiling, the floors stayed dark). False when there
+// is no geometry.
+inline bool Light_Probe_Bake_Place(const RhiProbeBakeScene &scene, RhiLightProbes &probes, size_t max_bricks = size_t(LIGHT_PROBE_MAX_BRICKS))
+{
+	probes = RhiLightProbes();
+	if (scene.Triangles.empty()) return false;
+	for (float spacing = LIGHT_PROBE_SPACING; spacing <= 1024.0f; spacing *= 2.0f) {
+		for (float spacing_z = LIGHT_PROBE_SPACING; spacing_z <= spacing; spacing_z *= 2.0f) {
+			if (Light_Probe_Bake_Place_At(scene, probes, spacing, spacing_z, max_bricks)) return true;
+		}
 	}
 	return false;
 }

@@ -38,12 +38,12 @@ bool Light_Probes_Irradiance(vec3 pos, vec3 n, out vec3 rgb)
 		return false;
 	}
 	vec3 origin = vec3(uintBitsToFloat(probe_words[0]), uintBitsToFloat(probe_words[1]), uintBitsToFloat(probe_words[2]));
-	float spacing = uintBitsToFloat(probe_words[3]);
+	vec3 spacing = vec3(vec2(uintBitsToFloat(probe_words[3])), uintBitsToFloat(probe_words[10]));
 	ivec3 dims = ivec3(int(probe_words[4]), int(probe_words[5]), int(probe_words[6]));
 	uint brick_at = probe_words[8];
 	uint probe_at = probe_words[9];
 	vec3 g = (pos - origin) / spacing;
-	if (!(spacing > 0.0) || any(greaterThanEqual(abs(g), vec3(1e8)))) {
+	if (!all(greaterThan(spacing, vec3(0.0))) || any(greaterThanEqual(abs(g), vec3(1e8)))) {
 		return false;
 	}
 	vec3 f = floor(g);

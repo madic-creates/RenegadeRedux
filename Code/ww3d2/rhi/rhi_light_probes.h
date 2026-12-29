@@ -30,9 +30,9 @@ constexpr float LIGHT_PROBE_NEAR_GEOMETRY = 4.0f;			// metres: bricks only where
 constexpr float LIGHT_PROBE_INVALID_BACKFACE_SHARE = 0.3f;	// a probe whose rays hit more back faces than this is inside geometry
 constexpr float LIGHT_PROBE_NORMAL_WEIGHT_FLOOR = 0.05f;	// weight left to a probe straight behind the surface
 constexpr int LIGHT_PROBE_MAX_DIM = 4096;					// bricks per grid axis (8 km at 2 m spacing): sanity bound for caches
-constexpr uint32_t LIGHT_PROBE_BAKE_VERSION = 3;			// bump when the bake changes: old caches are then rebaked (2: mesh colours wait for their textures, 3: glowing surfaces are lights)
+constexpr uint32_t LIGHT_PROBE_BAKE_VERSION = 4;			// bump when the bake changes: old caches are then rebaked (2: mesh colours wait for their textures, 3: glowing surfaces are lights, 4: 2 m between layers when x and y get coarser)
 constexpr uint32_t LIGHT_PROBE_MAGIC = 0x42505252u;			// "RRPB" little endian
-constexpr uint32_t LIGHT_PROBE_FORMAT = 1;					// layout of the file itself
+constexpr uint32_t LIGHT_PROBE_FORMAT = 2;					// layout of the file itself (2: vertical spacing in the header)
 
 // L1 SH accumulator of one probe (float, while baking).
 struct RhiProbeSh
@@ -49,13 +49,15 @@ struct RhiLightProbe
 };
 static_assert(sizeof(RhiLightProbe) == 28, "RhiLightProbe layout");
 
-// The probes of a level. Probe (i, j, k) sits at Origin + (i, j, k) x Spacing, in brick (i, j, k) / 4; Bricks maps a brick
-// (x fastest, then y, then z) to its index in the brick list (-1: no probes there), Probes holds 64 probes per brick (local
-// x fastest, then y, then z).
+// The probes of a level. Probe (i, j, k) sits at Origin + (i x Spacing, j x Spacing, k x SpacingZ), in brick (i, j, k) / 4;
+// Bricks maps a brick (x fastest, then y, then z) to its index in the brick list (-1: no probes there), Probes holds 64 probes
+// per brick (local x fastest, then y, then z). SpacingZ may be finer than Spacing: when the cap makes a large level coarser,
+// the layers stay 2 m apart so a 3.5 m room still has one standing in it (Light_Probe_Bake_Place).
 struct RhiLightProbes
 {
 	float Origin[3] = {};
-	float Spacing = LIGHT_PROBE_SPACING;
+	float Spacing = LIGHT_PROBE_SPACING;	// x and y
+	float SpacingZ = LIGHT_PROBE_SPACING;
 	int Dims[3] = {};				// bricks per axis
 	std::vector<int32_t> Bricks;
 	std::vector<RhiLightProbe> Probes;
@@ -158,10 +160,13 @@ inline RhiProbeSh Light_Probe_Unpack(const RhiLightProbe &probe)
 
 // ---- grid
 
-inline void Light_Probes_Init(RhiLightProbes &probes, const float origin[3], float spacing, int bricks_x, int bricks_y, int bricks_z)
+// spacing_z <= 0: the same as spacing.
+inline void Light_Probes_Init(RhiLightProbes &probes, const float origin[3], float spacing, int bricks_x, int bricks_y, int bricks_z,
+	float spacing_z = 0.0f)
 {
 	for (int a = 0; a < 3; ++a) probes.Origin[a] = origin[a];
 	probes.Spacing = spacing;
+	probes.SpacingZ = spacing_z > 0.0f ? spacing_z : spacing;
 	probes.Dims[0] = bricks_x;
 	probes.Dims[1] = bricks_y;
 	probes.Dims[2] = bricks_z;
@@ -213,7 +218,7 @@ inline RhiLightProbe *Light_Probes_At(RhiLightProbes &probes, int i, int j, int 
 inline void Light_Probe_Position(const RhiLightProbes &probes, int i, int j, int k, float pos[3])
 {
 	const int index[3] = { i, j, k };
-	for (int a = 0; a < 3; ++a) pos[a] = probes.Origin[a] + float(index[a]) * probes.Spacing;
+	for (int a = 0; a < 3; ++a) pos[a] = probes.Origin[a] + float(index[a]) * (a == 2 ? probes.SpacingZ : probes.Spacing);
 }
 
 // Irradiance at world position pos on a surface with unit normal n: trilinear over the 8 surrounding probes, each weighted by
@@ -223,11 +228,11 @@ inline void Light_Probe_Position(const RhiLightProbes &probes, int i, int j, int
 inline bool Light_Probes_Irradiance(const RhiLightProbes &probes, const float pos[3], const float n[3], float rgb[3])
 {
 	rgb[0] = rgb[1] = rgb[2] = 0.0f;
-	if (probes.Probes.empty() || !(probes.Spacing > 0.0f)) return false;
+	if (probes.Probes.empty() || !(probes.Spacing > 0.0f) || !(probes.SpacingZ > 0.0f)) return false;
 	int base[3];
 	float frac[3];
 	for (int a = 0; a < 3; ++a) {
-		const float g = (pos[a] - probes.Origin[a]) / probes.Spacing;
+		const float g = (pos[a] - probes.Origin[a]) / (a == 2 ? probes.SpacingZ : probes.Spacing);
 		if (!(std::fabs(g) < 1e8f)) return false;
 		const float f = std::floor(g);
 		base[a] = int(f);
@@ -267,7 +272,8 @@ inline bool Light_Probes_Irradiance(const RhiLightProbes &probes, const float po
 // ---- GPU layout (vk_light_probes.cpp uploads it, light_probes.glsl reads it)
 
 // One storage buffer of 32-bit words: LIGHT_PROBE_GPU_HEADER words of header (0..2 origin as float bits, 3 spacing, 4..6
-// bricks per axis, 7 brick count, 8 word offset of the brick map, 9 word offset of the probes, rest 0), the brick map (one
+// bricks per axis, 7 brick count, 8 word offset of the brick map, 9 word offset of the probes, 10 vertical spacing as float
+// bits, rest 0), the brick map (one
 // int32 per brick slot, -1 empty), then the probes, 7 words each: RhiLightProbe as it is (the halves in pairs, low half
 // first: unpackHalf2x16), so words 0..5 are the 12 SH coefficients and word 6's low half the validity.
 constexpr int LIGHT_PROBE_GPU_HEADER = 16;
@@ -286,6 +292,7 @@ inline std::vector<uint32_t> Light_Probes_Gpu_Pack(const RhiLightProbes &probes)
 		out[4 + a] = uint32_t(probes.Dims[a]);
 	}
 	std::memcpy(&out[3], &probes.Spacing, 4);
+	std::memcpy(&out[10], &probes.SpacingZ, 4);
 	out[7] = uint32_t(probes.Probes.size() / LIGHT_PROBE_BRICK_PROBES);
 	out[8] = uint32_t(LIGHT_PROBE_GPU_HEADER);
 	out[9] = uint32_t(LIGHT_PROBE_GPU_HEADER + bricks);
@@ -300,21 +307,22 @@ inline bool Light_Probes_Gpu_Irradiance(const uint32_t *buffer, size_t size, con
 {
 	rgb[0] = rgb[1] = rgb[2] = 0.0f;
 	if (!buffer || size < size_t(LIGHT_PROBE_GPU_HEADER) || buffer[7] == 0) return false;
-	float origin[3], spacing;
+	float origin[3], spacing, spacing_z;
 	int dims[3];
 	for (int a = 0; a < 3; ++a) {
 		std::memcpy(&origin[a], &buffer[a], 4);
 		dims[a] = int(buffer[4 + a]);
 	}
 	std::memcpy(&spacing, &buffer[3], 4);
+	std::memcpy(&spacing_z, &buffer[10], 4);
 	const uint32_t brick_at = buffer[8], probe_at = buffer[9];
 	const size_t slots = size_t(dims[0]) * dims[1] * dims[2];
-	if (!(spacing > 0.0f) || brick_at + slots > size || probe_at + size_t(buffer[7]) * LIGHT_PROBE_BRICK_PROBES * LIGHT_PROBE_GPU_WORDS > size) return false;
+	if (!(spacing > 0.0f) || !(spacing_z > 0.0f) || brick_at + slots > size || probe_at + size_t(buffer[7]) * LIGHT_PROBE_BRICK_PROBES * LIGHT_PROBE_GPU_WORDS > size) return false;
 	const auto half = [&](uint32_t word, int high) { return Light_Probe_Half_To_Float(uint16_t(high ? word >> 16 : word & 0xffffu)); };
 	int base[3];
 	float frac[3];
 	for (int a = 0; a < 3; ++a) {
-		const float g = (pos[a] - origin[a]) / spacing;
+		const float g = (pos[a] - origin[a]) / (a == 2 ? spacing_z : spacing);
 		if (!(std::fabs(g) < 1e8f)) return false;
 		const float f = std::floor(g);
 		base[a] = int(f);
@@ -338,7 +346,7 @@ inline bool Light_Probes_Gpu_Irradiance(const uint32_t *buffer, size_t size, con
 		const float validity = half(probe[6], 0);
 		if (validity <= 0.0f) continue;
 		const float d[3] = { origin[0] + float(idx[0]) * spacing - pos[0], origin[1] + float(idx[1]) * spacing - pos[1],
-			origin[2] + float(idx[2]) * spacing - pos[2] };
+			origin[2] + float(idx[2]) * spacing_z - pos[2] };
 		const float len = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
 		float facing = 1.0f;
 		if (len > 1e-4f) {
@@ -388,7 +396,7 @@ struct RhiLightProbeCacheHeader
 	uint32_t Magic;
 	uint32_t Format;
 	uint32_t BakeVersion;
-	uint32_t Pad;
+	float SpacingZ;			// format 2 (was padding)
 	uint64_t LevelHash;
 	float Origin[3];
 	float Spacing;
@@ -409,6 +417,7 @@ inline std::vector<uint8_t> Light_Probes_Serialize(const RhiLightProbes &probes,
 		header.Dims[a] = probes.Dims[a];
 	}
 	header.Spacing = probes.Spacing;
+	header.SpacingZ = probes.SpacingZ;
 	header.ProbeCount = uint32_t(probes.Probes.size());
 	const size_t bricks = probes.Bricks.size() * sizeof(int32_t);
 	const size_t probe_bytes = probes.Probes.size() * sizeof(RhiLightProbe);
@@ -433,7 +442,7 @@ inline bool Light_Probes_Deserialize(const uint8_t *data, size_t size, uint32_t 
 		|| header.LevelHash != level_hash) {
 		return false;
 	}
-	if (!(header.Spacing > 0.0f) || !(header.Spacing < 1e6f)) return false;
+	if (!(header.Spacing > 0.0f) || !(header.Spacing < 1e6f) || !(header.SpacingZ > 0.0f) || !(header.SpacingZ < 1e6f)) return false;
 	for (int a = 0; a < 3; ++a) {
 		if (header.Dims[a] <= 0 || header.Dims[a] > LIGHT_PROBE_MAX_DIM || !(std::fabs(header.Origin[a]) < 1e8f)) return false;
 	}
@@ -452,6 +461,7 @@ inline bool Light_Probes_Deserialize(const uint8_t *data, size_t size, uint32_t 
 		probes.Dims[a] = header.Dims[a];
 	}
 	probes.Spacing = header.Spacing;
+	probes.SpacingZ = header.SpacingZ;
 	probes.Bricks.resize(slots);
 	std::memcpy(probes.Bricks.data(), data + sizeof(header), bricks);
 	const int32_t brick_count = int32_t(header.ProbeCount / LIGHT_PROBE_BRICK_PROBES);

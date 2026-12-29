@@ -621,9 +621,9 @@ void LightProbeBake::Update(void)
 		if (Job->Ok) {
 			size_t valid = 0;
 			for (const RhiLightProbe &p : Job->Probes.Probes) valid += Light_Probe_Half_To_Float(p.Validity) > 0.0f ? 1 : 0;
-			Log("Relit probes: %s: %s %zu probes (%zu valid, %zu bricks, spacing %.0f m) in %.2f s%s%s", Job->Level.c_str(),
+			Log("Relit probes: %s: %s %zu probes (%zu valid, %zu bricks, spacing %.0f m, %.0f m between layers) in %.2f s%s%s", Job->Level.c_str(),
 				Job->FromCache ? "read" : "baked", Job->Probes.Probes.size(), valid,
-				Job->Probes.Probes.size() / LIGHT_PROBE_BRICK_PROBES, Job->Probes.Spacing, Job->Seconds,
+				Job->Probes.Probes.size() / LIGHT_PROBE_BRICK_PROBES, Job->Probes.Spacing, Job->Probes.SpacingZ, Job->Seconds,
 				Job->FromCache ? " from " : (Job->Threads > 0 ? ", cache " : ""), Job->Path.c_str());
 			if (RhiDevice *device = Device()) device->SetLightProbes(&Job->Probes);
 			Current = State::HANDED;

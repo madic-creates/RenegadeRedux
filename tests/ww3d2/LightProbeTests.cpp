@@ -219,6 +219,22 @@ int main()
 		float pos[3];
 		Light_Probe_Position(probes, 5, 3, 2, pos);
 		Check(pos[0] == 10.0f && pos[1] == 6.0f && pos[2] == 4.0f, "probe position = origin + index x spacing");
+		Check(probes.SpacingZ == LIGHT_PROBE_SPACING, "without a vertical spacing it is the horizontal one");
+
+		// A grid finer vertically than horizontally (interiors keep 2 m between layers when the cap makes x and y coarser).
+		RhiLightProbes tall;
+		const float origin[3] = { 0.0f, 0.0f, -8.0f };
+		Light_Probes_Init(tall, origin, 4.0f, 2, 1, 1, 2.0f);
+		Check(tall.Spacing == 4.0f && tall.SpacingZ == 2.0f, "grid keeps both spacings");
+		Light_Probe_Position(tall, 5, 3, 2, pos);
+		Check(pos[0] == 20.0f && pos[1] == 12.0f && pos[2] == -4.0f, "probe position: x, y by the spacing, z by the vertical spacing");
+		Light_Probes_Add_Brick(tall, 0, 0, 0);
+		*Light_Probes_At(tall, 0, 0, 1) = Uniform_Probe(1.0f, 1.0f);	// z = -6
+		*Light_Probes_At(tall, 0, 0, 2) = Uniform_Probe(3.0f, 1.0f);	// z = -4
+		const float side[3] = { 1.0f, 0.0f, 0.0f };
+		const float at[3] = { 0.0f, 0.0f, -5.5f };	// a quarter of the way from -6 to -4
+		float e[3];
+		Check(Light_Probes_Irradiance(tall, at, side, e) && Near(e[0], 1.5f, 1e-3f), "lookup interpolates z over the vertical spacing");
 	}
 
 	// The cap is enforced: 4096 bricks of 64 probes, no more.
@@ -288,6 +304,19 @@ int main()
 		Check(back.Probes.size() == probes.Probes.size()
 			&& std::memcmp(back.Probes.data(), probes.Probes.data(), probes.Probes.size() * sizeof(RhiLightProbe)) == 0, "round trip probes");
 		Check(back.Origin[0] == probes.Origin[0] && back.Spacing == probes.Spacing && back.Dims[0] == 2, "round trip grid");
+		Check(back.SpacingZ == probes.SpacingZ, "round trip vertical spacing");
+		{
+			RhiLightProbes tall = probes;
+			tall.Spacing = 4.0f;
+			tall.SpacingZ = 2.0f;
+			const std::vector<uint8_t> tall_data = Light_Probes_Serialize(tall, LIGHT_PROBE_BAKE_VERSION, hash);
+			RhiLightProbes tall_back;
+			Check(Light_Probes_Deserialize(tall_data.data(), tall_data.size(), LIGHT_PROBE_BAKE_VERSION, hash, tall_back) &&
+				tall_back.Spacing == 4.0f && tall_back.SpacingZ == 2.0f, "round trip of a grid finer vertically");
+			tall.SpacingZ = 0.0f;
+			const std::vector<uint8_t> flat_data = Light_Probes_Serialize(tall, LIGHT_PROBE_BAKE_VERSION, hash);
+			Check(!Light_Probes_Deserialize(flat_data.data(), flat_data.size(), LIGHT_PROBE_BAKE_VERSION, hash, tall_back), "zero vertical spacing rejected");
+		}
 
 		RhiLightProbes reject;
 		Check(!Light_Probes_Deserialize(data.data(), data.size(), LIGHT_PROBE_BAKE_VERSION, hash + 1, reject), "other level hash rejected");
@@ -503,8 +532,47 @@ int main()
 		Check(Light_Probe_Bake_Place(huge, huge_probes), "placement over a huge map");
 		Check(huge_probes.Spacing > LIGHT_PROBE_SPACING, "huge map: coarser spacing");
 		Check(huge_probes.Probes.size() <= size_t(LIGHT_PROBE_MAX), "huge map: within the cap");
+		Check(huge_probes.SpacingZ <= huge_probes.Spacing, "huge map: never coarser vertically than horizontally");
 		RhiProbeBakeScene empty;
 		Check(!Light_Probe_Bake_Place(empty, huge_probes), "no geometry: no grid");
+
+		// A 4 m tall interior like the Hourglass power plants (floor z -3.5): at 4 m spacing the layers sit inside the floor
+		// (-4) and just under the ceiling (0), so the floor reads a probe that sees the ceiling lamp from the side; with the
+		// vertical spacing kept at 2 m a layer (-2) stands in the room under the lamp.
+		RhiProbeBakeScene plant;
+		plant.Colors = { 0.0f, 0.0f, 0.0f };	// no bounce, no sky: only the lamp
+		const float plo[3] = { -6.0f, -6.0f, -3.5f }, phi[3] = { 6.0f, 6.0f, 0.5f };
+		Add_Box(plant, plo, phi, true, 0);
+		RhiProbeBakeLight lamp = {};
+		lamp.Position[0] = 1.0f; lamp.Position[1] = 1.0f; lamp.Position[2] = 0.0f;
+		lamp.Rgb[0] = lamp.Rgb[1] = lamp.Rgb[2] = 1.0f;
+		lamp.FarStart = 0.0f;
+		lamp.FarEnd = 9.0f;
+		lamp.DownLobe = true;
+		plant.Lights.push_back(lamp);
+		Light_Probe_Bake_Build(plant);
+		const float n_up_plant[3] = { 0.0f, 0.0f, 1.0f };
+		const float floor_pt[3] = { 1.5f, 1.5f, -3.45f };
+		float floor_coarse[3] = {}, floor_tall[3] = {};
+		RhiLightProbes coarse, tall;
+		Check(Light_Probe_Bake_Place_At(plant, coarse, 4.0f, 4.0f), "plant: 4 m grid placed");
+		Check(Light_Probe_Bake_Place_At(plant, tall, 4.0f, 2.0f), "plant: 4 m x 2 m grid placed");
+		Check(tall.Spacing == 4.0f && tall.SpacingZ == 2.0f, "plant: grid spacings as asked");
+		Light_Probe_Bake_Range(plant, coarse, 0, coarse.Probes.size());
+		Light_Probe_Bake_Range(plant, tall, 0, tall.Probes.size());
+		Check(Light_Probes_Irradiance(coarse, floor_pt, n_up_plant, floor_coarse) && floor_coarse[0] > 0.0f,
+			"plant: 4 m grid: the floor reads the layer under the ceiling");
+		Check(Light_Probes_Irradiance(tall, floor_pt, n_up_plant, floor_tall), "plant: floor finds probes");
+		Check(floor_tall[0] > 2.0f * floor_coarse[0], "plant: the floor under the lamp is lit with 2 m between layers");
+		// Placement picks the finer vertical spacing before it makes the vertical coarser: with a cap that 2 m x 2 m misses
+		// and 4 m x 2 m fits, it takes 4 m x 2 m.
+		const size_t tall_bricks = tall.Probes.size() / LIGHT_PROBE_BRICK_PROBES;
+		RhiLightProbes capped;
+		Check(Light_Probe_Bake_Place(plant, capped, tall_bricks), "plant: capped placement");
+		Check(capped.Spacing == 4.0f && capped.SpacingZ == 2.0f, "cap: coarser horizontally, 2 m vertically kept");
+		RhiLightProbes free_grid;
+		Check(Light_Probe_Bake_Place(plant, free_grid) && free_grid.Spacing == LIGHT_PROBE_SPACING && free_grid.SpacingZ == LIGHT_PROBE_SPACING,
+			"no cap pressure: 2 m every way");
 
 		// A whole bake of the room: interior probes valid and lit by the walls, probes in the solid block invalid;
 		// a cancelled bake reports it.
@@ -622,6 +690,7 @@ int main()
 		probes.Origin[0] = -3.0f;
 		probes.Origin[1] = 1.5f;
 		probes.Origin[2] = -0.25f;
+		probes.SpacingZ = 1.5f;
 		Light_Probes_Add_Brick(probes, 1, 0, 0);
 		Light_Probes_Add_Brick(probes, 0, 0, 0);
 		const float tint[3] = { 0.9f, 0.4f, 0.2f };
@@ -643,6 +712,9 @@ int main()
 		float origin_x;
 		std::memcpy(&origin_x, &gpu[0], 4);
 		Check(origin_x == -3.0f && gpu[4] == 2u && gpu[5] == 1u && gpu[6] == 1u, "gpu: header origin and dims");
+		float spacing_z;
+		std::memcpy(&spacing_z, &gpu[10], 4);
+		Check(spacing_z == 1.5f, "gpu: vertical spacing in word 10");
 		Check(gpu[8] == uint32_t(LIGHT_PROBE_GPU_HEADER) && gpu[9] == uint32_t(LIGHT_PROBE_GPU_HEADER) + 2, "gpu: offsets of bricks and probes");
 		Check(int32_t(gpu[LIGHT_PROBE_GPU_HEADER]) == 1 && int32_t(gpu[LIGHT_PROBE_GPU_HEADER + 1]) == 0, "gpu: brick map as is");
 		const float points[][3] = { { -2.0f, 2.5f, 0.75f }, { 3.3f, 4.1f, 3.9f }, { 9.0f, 7.0f, 5.5f }, { 4.0f, 1.5f, -0.25f }, { 30.0f, 2.0f, 2.0f } };
