@@ -2977,6 +2977,20 @@ Follow-up of "Relit world: non-RT shading from probes": the Hourglass power plan
 - **Left:** the power plant floors stay dark (floor regions 0.2..0.5 of off) while their walls are lit: on Hourglass the probes are 4 m apart (grid cap) and the 3.5 m rooms have few valid probes near the floor (td issue filed). The Field rooms are brighter than on RT (1.5x there); the probe path's roll-off is for plan Task 10.
 - **Captures** (`~/renegade-captures/td-550cbc/`: before = td-4110f3's Task 9 sets of the same code without glowing surfaces, after = this build at gains 4, 2, 1; side-by-sides, rendiff and `relit_metrics.py` tables). Cost: the copy takes the same 2..3 ms on the game thread, bakes 0.24 s (Field) and 0.41 s (Hourglass) with the extra lights; full timing in the regression batch.
 
+## Relit world: non-RT verification (2026-12-29)
+
+Task 10 of `docs/plans/2026-12-29-relit-world.md`: the spec's checks on the probe path, which decide the non-RT default (Task 11). Whole visual set, same exe (main `7ff25400`), non-RT reference flags plus `--shadow-maps on`, player INI, Relit world off vs on; side-by-sides, rendiff, `relit_metrics.py` tables and the live check in `~/renegade-captures/td-93e783/` (`README.md`).
+
+- **Bands:** `int_ref_mct` band / wall 0.91 -> 0.93 (within 15 %). `int_hon_mct` 0.50 -> 0.53; without RT that band is SSAO and contact shadows (table above), not the bake. Pass.
+- **Interior floor (80 % of off):** fails on Hourglass: `int_npwr_door` frame 0.51; `int_gpwr_mct` 0.82 by frame but its floor regions 0.21..0.23, `int_npwr_mct` floors 0.31..0.49 (probe grid, td-5463f9). Every other interior 1.01..2.49.
+- **Islands shade / sun:** `islands_nod_ref` 0.48 -> 0.51, `islands_wf_exterior` 0.65 -> 0.61, about today. Pass.
+- **Readability (unit contrast at least today's):** day soldier 1.04x, day tank 1.36x, night-far soldier 1.03x and tank 1.07x pass; `rd_night_soldier_shade` 0.32 -> 0.24 and `rd_night_tank_shade` 0.64 -> 0.15 fail: the shaded wall behind the units brightens (31 -> 45) while the units keep their light (td-24bfe5).
+- **By eye:** the C&C_Field rooms (a night map) come out 1.4..2.5x brighter (no roll-off on the probe path, td-a4e495) and the `int_ref_corridor` walls take a pink and a blue cast where RT keeps them neutral (td-c52bd1); Field outdoors at night the lamp pools lose their contrast against the moonlit shade (`field_shadow_wall`, `dolly_wire`). No light through walls, no probe-grid blotches. C&C_Glacier_Flying unchanged (not relit, td-9f3bf7). Day maps (Islands, Hourglass outside) look as intended: roads and walls in shade take the sky.
+- **No constant fixes this:** the failures come from the probe grid's density, the night sky term in the probes and the missing roll-off, each a code change with its own issue; a per-level gain would trade the failing views against the RT path, which shares the table. No blend entries for non-RT.
+- **Live toggle without RT** (`rrtest live-check RelitWorld 1 --from 0` with the same flags, Islands `beach_n`): apply 2.3 ms, 0 validation errors, after the toggle vs a fresh start 0.03/255 mean, off vs on visible (8.6/255). Pass.
+- **Result:** non-RT does not pass. Per the spec's default rule, Task 11 keeps the bake on GPUs without the RT relight.
+- **Cost:** no budget applies (user decision 2026-12-29) and the cost decides no default, so the non-RT bench rows are deferred to the regression batch; bake times per level are in "CPU probe bake at level load" and above (0.24..0.56 s).
+
 ## Vehicle dirt (2026-12-29)
 
 Vehicles looked factory-clean: hull camo, wheels and track skirts carried the same clean paint from roof to ground, the tyres and hubs were spotless although they stood on red sand (Hourglass `geo_vehicles_day`). Now the lower hull, wheels and tracks carry dust and mud in the colour of the map's ground, strongest at the ground and gone towards the upper hull.

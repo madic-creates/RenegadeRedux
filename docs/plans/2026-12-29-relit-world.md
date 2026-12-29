@@ -168,10 +168,10 @@ Make rooms take their light from their visible sources at a usable brightness.
 **Files:**
 - Modify: `docs/BENCHMARK.md` ("Relit world", non-RT rows and bake times), `docs/RHI_DESIGN.md`, `vk_relit_world.h`
 
-- [ ] **Step 1:** Whole visual set, non-RT, off vs on, side-by-sides.
-- [ ] **Step 2:** The spec's checks on non-RT; fix constants or log a blocker with numbers.
-- [ ] **Step 3:** Cost: bench non-RT at the same places as Task 6, plus the bake time per level.
-- [ ] **Step 4:** Live toggle check without RT. Commit.
+- [x] **Step 1:** Whole visual set, non-RT, off vs on, side-by-sides.
+- [x] **Step 2:** The spec's checks on non-RT; fix constants or log a blocker with numbers. (Fails: Hourglass power plant floor, night readability; no constant fixes it, issues td-5463f9, td-24bfe5, td-a4e495, td-c52bd1. RHI_DESIGN "Relit world: non-RT verification".)
+- [ ] **Step 3:** Cost: bench non-RT at the same places as Task 6, plus the bake time per level. (Bench deferred to the regression batch: no budget, decides no default. Bake times 0.24..0.56 s in RHI_DESIGN.)
+- [x] **Step 4:** Live toggle check without RT. Commit.
 
 ### Task 11: Defaults and final captures
 
