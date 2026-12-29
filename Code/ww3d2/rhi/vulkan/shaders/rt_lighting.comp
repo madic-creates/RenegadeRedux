@@ -165,8 +165,7 @@ void main()
 			found = (rt_materials[material_index].flags & RT_MATERIAL_CONTAINS_EYE) == 0u;
 			sun_ratio = rt_materials[material_index].sun_ratio;
 			// Level relighting computes this pixel's light (shadows included): no mask here.
-			if (rt_sun_color.w > 0.0 && (rt_materials[material_index].flags & RT_MATERIAL_RELIGHT) != 0u &&
-				(rt_materials[material_index].flags & RT_MATERIAL_COLOR) != 0u && pc.params.y < 0.5) {
+			if (rt_sun_color.w > 0.0 && rt_relit(rt_materials[material_index].flags) && pc.params.y < 0.5) {
 				found = false;
 			}
 		}

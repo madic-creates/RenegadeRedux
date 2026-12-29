@@ -7,7 +7,8 @@
 #include "skin.glsl"
 
 // Ray traced lighting of the prelit level geometry (OPENW3D_RT_RELIGHT, --rt-relight). The level's
-// light is baked into its vertex colours: colour = texture x vertex colour. Here the light at each such
+// light is baked into its vertex colours: colour = texture x vertex colour (in Relit world also into lightmaps: colour =
+// lightmap x lit material x texture on a second UV set, rt_bake). Here the light at each such
 // pixel is recomputed in the units the engine lights its dynamic objects with (W3D lights: diffuse x
 // linear fall-off x spot cone x N.L; the sun's diffuse x N.L; an ambient-like term), now with ray traced
 // visibility:
@@ -19,7 +20,7 @@
 //     the sky (the engine's global ambient).
 // Output:
 //   result          rgb = new light, a = view distance (-1: pixel not relit)
-//   baked (extra)   rgb = baked light (interpolated vertex colour), a = surface detail factor (Relit world: packed
+//   baked (extra)   rgb = baked light (interpolated vertex colour or lightmap, rt_bake), a = surface detail factor (Relit world: packed
 //                   with the texture's saturation, RELIT_WORLD)
 // Surface detail (generated material map): the texture's luminance as a height map gives a bumped normal
 // (central differences at the pixel's mip level, tangents from the triangle's UVs). The factor is the
@@ -155,9 +156,11 @@ CellLights cell_lights(ivec2 p, vec3 world, vec3 n, vec3 relief, uint first, uin
 
 // The texture's luminance as a height map: the normal bent by its gradient (see the header). e1, e2: the
 // triangle's edges from its first corner (world).
+// The picture is the albedo (rt_albedo_texture: a lightmapped receiver's second stage).
 vec3 bumped_normal(RtMaterial m, uvec3 tri, vec3 w, vec3 e1, vec3 e2, vec3 n, vec3 world, float depth, vec2 p)
 {
-	RtUvRef uvs = RtUvRef(m.uvs);
+	RtUvRef uvs = RtUvRef(rt_albedo_uvs(m));
+	uint picture = rt_albedo_texture(m);
 	vec2 uv0 = uvs.v[tri.x], uv1 = uvs.v[tri.y], uv2 = uvs.v[tri.z];
 	vec2 d1 = uv1 - uv0, d2 = uv2 - uv0;
 	float det = d1.x * d2.y - d2.x * d1.y;
@@ -171,16 +174,16 @@ vec3 bumped_normal(RtMaterial m, uvec3 tri, vec3 w, vec3 e1, vec3 e2, vec3 n, ve
 		return n;
 	}
 	// Mip level: texels under one screen pixel.
-	ivec2 size = textureSize(rt_textures[nonuniformEXT(m.texture)], 0);
+	ivec2 size = textureSize(rt_textures[nonuniformEXT(picture)], 0);
 	float footprint = length(world_at(p + vec2(1.0, 0.0), depth) - world);
 	float texels = footprint * max(float(size.x) / lu, float(size.y) / lv);
 	float lod = log2(max(texels, 1.0));
 	vec2 uv = uv0 * w.x + uv1 * w.y + uv2 * w.z;
 	vec2 step_uv = exp2(lod) / vec2(size);
-	float hu = luma(textureLod(rt_textures[nonuniformEXT(m.texture)], uv + vec2(step_uv.x, 0.0), lod).rgb) -
-		luma(textureLod(rt_textures[nonuniformEXT(m.texture)], uv - vec2(step_uv.x, 0.0), lod).rgb);
-	float hv = luma(textureLod(rt_textures[nonuniformEXT(m.texture)], uv + vec2(0.0, step_uv.y), lod).rgb) -
-		luma(textureLod(rt_textures[nonuniformEXT(m.texture)], uv - vec2(0.0, step_uv.y), lod).rgb);
+	float hu = luma(textureLod(rt_textures[nonuniformEXT(picture)], uv + vec2(step_uv.x, 0.0), lod).rgb) -
+		luma(textureLod(rt_textures[nonuniformEXT(picture)], uv - vec2(step_uv.x, 0.0), lod).rgb);
+	float hv = luma(textureLod(rt_textures[nonuniformEXT(picture)], uv + vec2(0.0, step_uv.y), lod).rgb) -
+		luma(textureLod(rt_textures[nonuniformEXT(picture)], uv - vec2(0.0, step_uv.y), lod).rgb);
 	vec3 t = dp_du / lu, b = dp_dv / lv;
 	t = normalize(t - n * dot(n, t));
 	b = normalize(b - n * dot(n, b));
@@ -207,19 +210,20 @@ float rock_detail(vec4 rock, vec3 n, float sun, float ambient, CellLights lights
 	return isnan(f) ? 1.0 : f;
 }
 
-// The texture's saturation ((max - min) / max) at the pixel, at its mip level (as bumped_normal picks it); 1 (unknown: no
-// chroma limit) without UVs. Relit world only.
+// The texture's (the albedo's) saturation ((max - min) / max) at the pixel, at its mip level (as bumped_normal picks it); 1
+// (unknown: no chroma limit) without UVs. Relit world only.
 float texture_saturation(RtMaterial m, uvec3 tri, vec3 w, vec3 e1, vec3 e2, vec3 world, float depth, vec2 p)
 {
 	if ((m.flags & RT_MATERIAL_UV) == 0u) {
 		return 1.0;
 	}
-	RtUvRef uvs = RtUvRef(m.uvs);
+	RtUvRef uvs = RtUvRef(rt_albedo_uvs(m));
+	uint picture = rt_albedo_texture(m);
 	vec2 uv0 = uvs.v[tri.x], uv1 = uvs.v[tri.y], uv2 = uvs.v[tri.z];
 	vec2 d1 = uv1 - uv0, d2 = uv2 - uv0;
 	float det = d1.x * d2.y - d2.x * d1.y;
 	float lod = 0.0;
-	ivec2 size = textureSize(rt_textures[nonuniformEXT(m.texture)], 0);
+	ivec2 size = textureSize(rt_textures[nonuniformEXT(picture)], 0);
 	if (abs(det) >= 1e-10) {
 		float lu = length((e1 * d2.y - e2 * d1.y) / det), lv = length((e2 * d1.x - e1 * d2.x) / det);
 		if (lu >= 1e-6 && lv >= 1e-6) {
@@ -227,7 +231,7 @@ float texture_saturation(RtMaterial m, uvec3 tri, vec3 w, vec3 e1, vec3 e2, vec3
 			lod = log2(max(footprint * max(float(size.x) / lu, float(size.y) / lv), 1.0));
 		}
 	}
-	vec3 c = textureLod(rt_textures[nonuniformEXT(m.texture)], uv0 * w.x + uv1 * w.y + uv2 * w.z, lod).rgb;
+	vec3 c = textureLod(rt_textures[nonuniformEXT(picture)], uv0 * w.x + uv1 * w.y + uv2 * w.z, lod).rgb;
 	float high = max(max(c.r, c.g), c.b), low = min(min(c.r, c.g), c.b);
 	return high > 1e-6 ? (high - low) / high : 0.0;
 }
@@ -274,7 +278,7 @@ void main()
 	}
 	float t_primary = grass ? distance : here.t;
 	RtMaterial m = rt_materials[material_index];
-	if ((m.flags & RT_MATERIAL_RELIGHT) == 0u || (m.flags & RT_MATERIAL_COLOR) == 0u) {
+	if (!rt_relit(m.flags)) {
 		none(p);
 		return;
 	}
@@ -307,7 +311,7 @@ void main()
 		}
 	}
 	// (surface detail only: just rock reads the bake)
-	vec3 baked = DETAIL_ONLY == 0 || is_rock ? rt_color(m, tri, w).rgb : vec3(0.0);
+	vec3 baked = DETAIL_ONLY == 0 || is_rock ? rt_bake(m, tri, w) : vec3(0.0);
 	vec3 hit_point = pc.eye.xyz + view_dir * t_primary;
 	vec3 origin = hit_point + geometric * (0.02 + distance * 0.001);
 	vec3 sky = unpackUnorm4x8(floatBitsToUint(pc.params.z)).zyx;
@@ -405,10 +409,17 @@ void main()
 		uvec3 htri = rt_triangle(h, rayQueryGetIntersectionPrimitiveIndexEXT(q, true));
 		vec3 hw = rt_weights(rayQueryGetIntersectionBarycentricsEXT(q, true));
 		float lod = log2(max(t * 100.0 / pc.render.y, 1.0)) + 1.0;
-		vec3 albedo = ((h.flags & RT_MATERIAL_UV) != 0u ?
-			textureLod(rt_textures[nonuniformEXT(h.texture)], rt_uv(h, htri, hw), lod) :
-			textureLod(rt_textures[nonuniformEXT(h.texture)], vec2(0.5), 16.0)).rgb;
-		vec3 hit_color = (h.flags & RT_MATERIAL_COLOR) != 0u ? rt_color(h, htri, hw).rgb : vec3(1.0);
+		vec3 albedo, hit_color;
+		if ((h.flags & RT_MATERIAL_LIGHTMAP) != 0u) {	// (Relit world) texture x lightmap, as the raster draws it
+			RtUvRef huvs = RtUvRef(h.albedo_uvs);
+			albedo = textureLod(rt_textures[nonuniformEXT(h.albedo)], huvs.v[htri.x] * hw.x + huvs.v[htri.y] * hw.y + huvs.v[htri.z] * hw.z, lod).rgb;
+			hit_color = rt_bake(h, htri, hw);
+		} else {
+			albedo = ((h.flags & RT_MATERIAL_UV) != 0u ?
+				textureLod(rt_textures[nonuniformEXT(h.texture)], rt_uv(h, htri, hw), lod) :
+				textureLod(rt_textures[nonuniformEXT(h.texture)], vec2(0.5), 16.0)).rgb;
+			hit_color = (h.flags & RT_MATERIAL_COLOR) != 0u ? rt_color(h, htri, hw).rgb : vec3(1.0);
+		}
 		if ((h.flags & RT_MATERIAL_DYNAMIC) == 0u) {
 			radiance += albedo * hit_color;
 		} else {

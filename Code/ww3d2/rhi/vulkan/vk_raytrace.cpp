@@ -287,12 +287,14 @@ struct RtMaterial
 	float to_world[12];		// the instance's transform
 	uint32_t glass_map;		// slot in rt_textures[] of the material map whose alpha flags glass texels (0: none; vk_glass.h)
 	float glass_strength;	// their reflection's strength
-	uint32_t pad[2];
+	uint32_t albedo_uvs[2];	// RT_MATERIAL_LIGHTMAP: float2 UVs of the albedo (stage 1) per vertex
+	uint32_t albedo;		// RT_MATERIAL_LIGHTMAP: slot in rt_textures[] of the albedo (stage 1); 'texture' is the lightmap
+	float bake_scale[3];	// RT_MATERIAL_LIGHTMAP: the lit material's colour the lightmap is multiplied with (Relit_Lit_Bake_Scale)
 };
-static_assert(sizeof(RtMaterial) == 160, "std430 layout of rt_common.glsl");
+static_assert(sizeof(RtMaterial) == 176, "std430 layout of rt_common.glsl");
 const uint32_t RT_MATERIAL_ALPHA = 1, RT_MATERIAL_UV = 2, RT_MATERIAL_COLOR = 4, RT_MATERIAL_DYNAMIC = 8, RT_MATERIAL_NORMAL = 16,
 	RT_MATERIAL_GI = 32, RT_MATERIAL_DIFFUSE_VERTEX = 64, RT_MATERIAL_AMBIENT_VERTEX = 128, RT_MATERIAL_CONTAINS_EYE = 256,
-	RT_MATERIAL_RELIGHT = 512, RT_MATERIAL_VIEW_MODEL = 1024;
+	RT_MATERIAL_RELIGHT = 512, RT_MATERIAL_VIEW_MODEL = 1024, RT_MATERIAL_LIGHTMAP = 2048;
 const uint32_t RT_TEXTURES = 1024;
 const uint32_t RT_MAX_MATERIALS = (1u << 21) - 2;		// (rt_pack_surface has 23 bits for the custom index)
 const size_t RT_MAX_LIGHTS = 2048;			// local lights per frame (indices go through RGBA16F reservoirs)
@@ -850,14 +852,32 @@ void Device::Destroy_Rt_Resources(void)
 	RtEnabled = false;
 }
 
-// Stage 0 of a prelit draw that the level relight can rescale: texture x vertex colour (the baked light), or the
-// vertex colour alone (record.Relight; also what OPENW3D_RELIT_LOG reports).
-static bool Rt_Stage0_Is_Bake(DWORD op, DWORD arg1, DWORD arg2)
+// Which bake a prelit draw multiplies (vk_relit_world.h Relit_Bake_Source): record.Relight / record.Bake and what
+// OPENW3D_RELIT_LOG reports, so the two cannot disagree. Stage 0's picture is the albedo of an unlit draw; a lit draw's may
+// sit on either stage.
+RelitBakeSource Device::Rt_Bake_Source(bool has_color)
 {
-	arg1 &= D3DTA_SELECTMASK;
-	arg2 &= D3DTA_SELECTMASK;
-	return (op == D3DTOP_MODULATE && ((arg1 == D3DTA_TEXTURE && arg2 == D3DTA_DIFFUSE) || (arg1 == D3DTA_DIFFUSE && arg2 == D3DTA_TEXTURE))) ||
-		(op == D3DTOP_SELECTARG2 && arg2 == D3DTA_DIFFUSE) || (op == D3DTOP_SELECTARG1 && arg1 == D3DTA_DIFFUSE);
+	const auto tex_of = [&](int stage) {
+		return Textures[stage] != nullptr && Textures[stage]->GetType() == D3DRTYPE_TEXTURE ? static_cast<Texture *>(Textures[stage]) : nullptr;
+	};
+	const Texture *t0 = tex_of(0), *t1 = tex_of(1);
+	RelitDrawStages stages = {};
+	for (int i = 0; i < 2; ++i) {
+		stages.op[i] = StageStates[i][D3DTSS_COLOROP];
+		stages.arg1[i] = StageStates[i][D3DTSS_COLORARG1];
+		stages.arg2[i] = StageStates[i][D3DTSS_COLORARG2];
+		stages.texcoord[i] = StageStates[i][D3DTSS_TEXCOORDINDEX];
+	}
+	stages.texture[0] = t0 != nullptr;
+	stages.texture[1] = t1 != nullptr;
+	stages.lighting = RenderStates[D3DRS_LIGHTING] != 0;
+	stages.vertex_color = has_color;
+	stages.dynamic = (Stream != nullptr && (Stream->Desc.Usage & D3DUSAGE_DYNAMIC) != 0) || DrawLighting == RhiDrawLighting::DYNAMIC;
+	stages.self_lit = (t0 != nullptr && t0->SelfLit) || (stages.lighting && t1 != nullptr && t1->SelfLit);
+	stages.material_from_vertex = stages.lighting && has_color && RenderStates[D3DRS_COLORVERTEX] != 0 &&
+		(RenderStates[D3DRS_DIFFUSEMATERIALSOURCE] == D3DMCS_COLOR1 || RenderStates[D3DRS_AMBIENTMATERIALSOURCE] == D3DMCS_COLOR1 ||
+		 RenderStates[D3DRS_EMISSIVEMATERIALSOURCE] == D3DMCS_COLOR1);
+	return Relit_Bake_Source(stages);
 }
 
 /*
@@ -962,6 +982,20 @@ bool Device::Rt_Record_Draw(D3DPRIMITIVETYPE type, INT base_vertex, UINT min_ind
 	}
 	const bool transient = (Stream->Desc.Usage & D3DUSAGE_DYNAMIC) != 0;	// skins: new vertices every frame
 
+	// Which bake the draw multiplies (Relit world). A lightmapped draw (PrelitMode 2: stage 0 the lightmap, stage 1 the albedo)
+	// also keeps its albedo's UVs for the relight; the BLAS key says so (the same vertices without them are another BLAS).
+	const RelitBakeSource bake = Rt_Bake_Source(has_color);
+	Texture *albedo_texture = nullptr;
+	GpuImage *albedo_image = nullptr;
+	uint32_t uv1_offset = 0;
+	bool has_uv1 = false;
+	if (bake.kind == RelitBake::LIGHTMAP && has_uv && StageStates[0][D3DTSS_TEXTURETRANSFORMFLAGS] == 0 && StageStates[1][D3DTSS_TEXTURETRANSFORMFLAGS] == 0) {
+		albedo_texture = static_cast<Texture *>(Textures[1]);	// (a 2D texture: Rt_Bake_Source)
+		albedo_image = albedo_texture->Get_Gpu_Image();
+		has_uv1 = albedo_image != nullptr && albedo_image->View != VK_NULL_HANDLE && Rt_Texcoord_Offset(FVF, bake.albedo_uv, uv1_offset) &&
+			uv1_offset + 8 <= StreamStride;
+	}
+
 	// What stays is named by its contents, not by where it lies in the buffers (vk_geometry.cpp). A skin by its index
 	// range: every skinned mesh instance has its own in its container's index buffer, while its place in the dynamic
 	// vertex buffer moves with what else is visible.
@@ -982,6 +1016,9 @@ bool Device::Rt_Record_Draw(D3DPRIMITIVETYPE type, INT base_vertex, UINT min_ind
 		}
 		if (alpha) {
 			k = Mix(k, 0xA1);
+		}
+		if (has_uv1) {
+			k = Mix(k, 0x1A00000000ull | uv1_offset);
 		}
 		return k;
 	};
@@ -1041,6 +1078,12 @@ bool Device::Rt_Record_Draw(D3DPRIMITIVETYPE type, INT base_vertex, UINT min_ind
 				memcpy(&build.Uvs[size_t(v) * 2], src + size_t(v) * StreamStride + uv_offset, 8);
 			}
 		}
+		if (has_uv1 && !skin_pose) {
+			build.Uvs1.resize(size_t(num_vertices) * 2);
+			for (UINT v = 0; v < num_vertices; ++v) {
+				memcpy(&build.Uvs1[size_t(v) * 2], src + size_t(v) * StreamStride + uv1_offset, 8);
+			}
+		}
 		if (has_normal) {
 			build.Normals.resize(size_t(num_vertices) * 3);
 			for (UINT v = 0; v < num_vertices; ++v) {
@@ -1065,6 +1108,7 @@ bool Device::Rt_Record_Draw(D3DPRIMITIVETYPE type, INT base_vertex, UINT min_ind
 			fresh.Skin = skin;
 			fresh.Alpha = alpha;
 			fresh.HasUv = has_uv;
+			fresh.HasUv1 = has_uv1;
 			fresh.HasColor = has_color;
 			fresh.HasNormal = has_normal;
 			found = RtBlases.emplace(key, std::move(fresh)).first;
@@ -1200,8 +1244,27 @@ bool Device::Rt_Record_Draw(D3DPRIMITIVETYPE type, INT base_vertex, UINT min_ind
 	// Level relighting: prelit draws whose colour is texture x vertex colour (the baked light), or the
 	// vertex colour alone.
 	// Not lamps, screens and lit windows: they shine by themselves.
-	if (!dynamic_lit && RenderStates[D3DRS_LIGHTING] == 0 && has_color && !(texture != nullptr && texture->SelfLit)) {
-		record.Relight = Rt_Stage0_Is_Bake(StageStates[0][D3DTSS_COLOROP], StageStates[0][D3DTSS_COLORARG1], StageStates[0][D3DTSS_COLORARG2]);
+	// Lightmapped prelit draws (stage 0 the lightmap x the lit material, stage 1 the albedo) are receivers in Relit world only
+	// (RT_MATERIAL_LIGHTMAP, set where the materials are made): the bake is the lightmap texel x the material's colour.
+	record.Relight = bake.kind == RelitBake::VERTEX;
+	if (has_uv1) {
+		record.Bake = RelitBake::LIGHTMAP;
+		record.Albedo = albedo_image->View;
+		const DWORD g = RenderStates[D3DRS_AMBIENT];
+		RelitRgb lights_ambient = { 0.0f, 0.0f, 0.0f };
+		for (int i = 0; i < 8; ++i) {
+			if (LightEnabled[i]) {
+				lights_ambient.r += Lights[i].Ambient.r;
+				lights_ambient.g += Lights[i].Ambient.g;
+				lights_ambient.b += Lights[i].Ambient.b;
+			}
+		}
+		const RelitRgb scale = Relit_Lit_Bake_Scale({ Material.Emissive.r, Material.Emissive.g, Material.Emissive.b },
+			{ float((g >> 16) & 255) / 255.0f, float((g >> 8) & 255) / 255.0f, float(g & 255) / 255.0f },
+			{ Material.Ambient.r, Material.Ambient.g, Material.Ambient.b }, lights_ambient);
+		record.BakeScale[0] = scale.r;
+		record.BakeScale[1] = scale.g;
+		record.BakeScale[2] = scale.b;
 	}
 	if (alpha) {
 		record.Alpha = true;
@@ -1227,7 +1290,7 @@ bool Device::Rt_Record_Draw(D3DPRIMITIVETYPE type, INT base_vertex, UINT min_ind
 			++RtStats.Water;
 		}
 	}
-	record.BumpScale = texture != nullptr ? texture->BumpScale : 1.0f;
+	record.BumpScale = record.Bake == RelitBake::LIGHTMAP ? albedo_texture->BumpScale : texture != nullptr ? texture->BumpScale : 1.0f;
 	record.Skin = texture != nullptr && Skin_Active(SkinOn, texture->Skin) ? texture->Skin : 0.0f;
 	// Material pass: shiny surfaces by texture name get glossy reflections.
 	if (record.Reflect == 0 && RtGlossy && texture != nullptr && texture->SurfaceClass != 0 && !alpha) {
@@ -1529,6 +1592,8 @@ void Device::Rt_End_World(VkCommandBuffer cmd)
 			const VkDeviceSize normal_bytes = pending.Normals.size() * sizeof(float);
 			const VkDeviceSize color_offset = (uv_offset + uv_bytes + 15) & ~VkDeviceSize(15);
 			const VkDeviceSize normal_offset = (color_offset + color_bytes + 15) & ~VkDeviceSize(15);
+			const VkDeviceSize uv1_bytes = pending.Uvs1.size() * sizeof(float);
+			const VkDeviceSize uv1_offset = (normal_offset + normal_bytes + 15) & ~VkDeviceSize(15);
 
 			// Sizes first (the query ignores the device addresses): a build over the budget waits without allocating.
 			VkAccelerationStructureGeometryKHR &geometry = geometries[built];
@@ -1565,7 +1630,7 @@ void Device::Rt_End_World(VkCommandBuffer cmd)
 
 			// Static geometry is counted as write-once data (Log_Static_Placement); skinned meshes, new every frame, are not.
 			RtBuffer input;
-			const VkDeviceSize input_bytes = normal_offset + normal_bytes + 16;
+			const VkDeviceSize input_bytes = uv1_offset + uv1_bytes + 16;
 			const VkBufferUsageFlags input_usage = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
 			if (!(blas.Transient ? Rt_Create_Buffer(input_bytes, input_usage, true, 16, input) : Rt_Create_Static_Buffer(input_bytes, input_usage, 16, input))) {
 				failed(pending.Key);
@@ -1581,6 +1646,9 @@ void Device::Rt_End_World(VkCommandBuffer cmd)
 			}
 			if (normal_bytes > 0) {
 				memcpy(input.Mapped + normal_offset, pending.Normals.data(), size_t(normal_bytes));
+			}
+			if (uv1_bytes > 0) {
+				memcpy(input.Mapped + uv1_offset, pending.Uvs1.data(), size_t(uv1_bytes));
 			}
 			vmaFlushAllocation(Allocator, input.Allocation, 0, VK_WHOLE_SIZE);
 			triangles.vertexData.deviceAddress = input.Address;
@@ -1611,6 +1679,7 @@ void Device::Rt_End_World(VkCommandBuffer cmd)
 			blas.UvOffset = uv_offset;
 			blas.ColorOffset = color_offset;
 			blas.NormalOffset = normal_offset;
+			blas.Uv1Offset = uv1_offset;
 			if (blas.Skin) {
 				// The other frame slot's storage, AS and inputs (indices, UVs, colours stay; poses are written per frame).
 				bool ok = Rt_Create_Buffer(input_bytes, input_usage, true, 16, blas.SkinOtherAttributes) &&
@@ -1982,9 +2051,9 @@ void Device::Rt_End_World(VkCommandBuffer cmd)
 		} else {
 			++logged;
 		}
-		Log("RT: frame %u instances %u (%u prelit kept, %u sunlit draws, %u alpha-tested, %u textures) triangles %u, built %u BLAS (%u tris, %u dynamic, %u refits, %.2f MB scratch, %u deferred, budget %.2f MB), %zu cached, skipped alpha-test %u other-camera %u bad-transform %u, bad vertices %u; reflective %u (water draws %u, env passes %u marked %u skipped %u), indirect-lit %u, local lights %u, emissive lights %u (of %zu candidates)%c",
+		Log("RT: frame %u instances %u (%u prelit kept, %u sunlit draws, %u alpha-tested, %u textures) triangles %u, built %u BLAS (%u tris, %u dynamic, %u refits, %.2f MB scratch, %u deferred, budget %.2f MB), %zu cached, skipped alpha-test %u other-camera %u bad-transform %u, bad vertices %u; reflective %u (water draws %u, env passes %u marked %u skipped %u), indirect-lit %u, lightmap receivers %u, local lights %u, emissive lights %u (of %zu candidates)%c",
 			RtFrameCounter, RtStats.Instances, RtStats.Persistent, RtStats.Sunlit, RtStats.AlphaInstances, RtStats.Textures, RtStats.Triangles, RtStats.BuiltBlases, RtStats.BuiltTriangles, RtStats.Dynamic, RtStats.Refits, RtStats.BuiltScratch / 1048576.0, RtStats.DeferredBlases, RtScratchBudget / 1048576.0, RtBlases.size(),
-			RtStats.AlphaTested, RtStats.OtherCamera, RtStats.BadTransforms, RtStats.BadVertices, RtStats.Reflective, RtStats.Water, RtStats.EnvDraws, RtStats.EnvMarked, RtStats.EnvSkipped, RtStats.GiInstances, RtStats.Lights, RtStats.Emissive, RtEmissive.size(), 10);
+			RtStats.AlphaTested, RtStats.OtherCamera, RtStats.BadTransforms, RtStats.BadVertices, RtStats.Reflective, RtStats.Water, RtStats.EnvDraws, RtStats.EnvMarked, RtStats.EnvSkipped, RtStats.GiInstances, RtStats.LightmapReceivers, RtStats.Lights, RtStats.Emissive, RtEmissive.size(), 10);
 	}
 
 	// 5. Passes that trace rays.
@@ -2361,13 +2430,17 @@ void Device::Rt_Log_Relit_Draw(size_t vertex_begin, UINT num_vertices, uint64_t 
 	const int pass = ++passes[reflect_key];
 	const bool zwrite = RenderStates[D3DRS_ZWRITEENABLE] != 0;
 	const bool self_lit = t0 != nullptr && t0->SelfLit;
-	const bool stage0_bake = Rt_Stage0_Is_Bake(op0, StageStates[0][D3DTSS_COLORARG1], StageStates[0][D3DTSS_COLORARG2]);
+	const bool stage0_bake = Relit_Stage0_Is_Bake(op0, StageStates[0][D3DTSS_COLORARG1], StageStates[0][D3DTSS_COLORARG2]);
 	const bool lightmap_stage = t1 != nullptr && op1 != D3DTOP_DISABLE;
+	const RelitBakeSource bake = Rt_Bake_Source(has_color);
 	const char *relit = "yes";
 	if (blend || !zwrite) {
 		relit = "no: blended or no depth write (not in the RT scene; a multi-pass lightmap is this)";
+	} else if (lit && bake.kind == RelitBake::LIGHTMAP) {
+		relit = RelitWorldOn ? "yes: lightmap (stage 0) x lit material, albedo stage 1 (Relit world)" :
+			"no: lightmap (stage 0) x lit material, a receiver in Relit world only";
 	} else if (lit) {
-		relit = "no: prelit but drawn with lighting on (record.Relight needs lighting off)";
+		relit = "no: prelit but drawn with lighting on and not stage 0 lightmap x stage 1 albedo";
 	} else if (DrawLighting == RhiDrawLighting::DYNAMIC) {
 		relit = "no: dynamically lit";
 	} else if (!has_color) {
@@ -2380,13 +2453,15 @@ void Device::Rt_Log_Relit_Draw(size_t vertex_begin, UINT num_vertices, uint64_t 
 		relit = "yes, but stage 1 multiplies a lightmap the relight keeps";
 	}
 	Log("Relit log: relit %s | pass %d lighting %d d3d-lighting %d | tex0 %s op0 %u arg %u/%u | tex1 %s op1 %u arg %u/%u tci1 %u | blend %d src %u dst %u zwrite %d "
-		"| vcol %d mean %.2f %.2f %.2f luma %.2f..%.2f | centre %.1f %.1f %.1f size %.1f dist %.1f verts %u%c",
+		"| vcol %d mean %.2f %.2f %.2f luma %.2f..%.2f | centre %.1f %.1f %.1f size %.1f dist %.1f verts %u | mat emissive %.2f %.2f %.2f ambient %.2f %.2f %.2f "
+		"global ambient %08x lights %d%c",
 		relit, pass, int(DrawLighting), int(lit), t0 != nullptr ? t0->Name.c_str() : "-", unsigned(op0), unsigned(StageStates[0][D3DTSS_COLORARG1]),
 		unsigned(StageStates[0][D3DTSS_COLORARG2]), t1 != nullptr ? t1->Name.c_str() : "-", unsigned(op1), unsigned(StageStates[1][D3DTSS_COLORARG1]),
 		unsigned(StageStates[1][D3DTSS_COLORARG2]), unsigned(StageStates[1][D3DTSS_TEXCOORDINDEX]), int(blend), unsigned(RenderStates[D3DRS_SRCBLEND]),
 		unsigned(RenderStates[D3DRS_DESTBLEND]), int(zwrite), int(has_color), num_vertices > 0 ? sum[0] / num_vertices : 0.0,
 		num_vertices > 0 ? sum[1] / num_vertices : 0.0, num_vertices > 0 ? sum[2] / num_vertices : 0.0, has_color ? cmin : 0.0f, has_color ? cmax : 0.0f,
-		wc[0], wc[1], wc[2], size, distance, num_vertices, 10);
+		wc[0], wc[1], wc[2], size, distance, num_vertices, Material.Emissive.r, Material.Emissive.g, Material.Emissive.b, Material.Ambient.r,
+		Material.Ambient.g, Material.Ambient.b, unsigned(RenderStates[D3DRS_AMBIENT]), int(std::count_if(LightEnabled, LightEnabled + 8, [](BOOL on) { return on != 0; })), 10);
 }
 
 void Device::SetDynamicLights(UINT count, const RhiLightSource *lights)
@@ -2656,8 +2731,27 @@ void Device::Rt_Write_Materials(std::vector<RtInstanceRecord> &records, std::vec
 		// A console's casing keeps its painted light like its panels (small meshes only, not a room's walls).
 		const RtBlas &shape = blas->second;
 		const float sx = shape.Hi[0] - shape.Lo[0], sy = shape.Hi[1] - shape.Lo[1], sz = shape.Hi[2] - shape.Lo[2];
-		if (record.Relight && !(sx * sx + sy * sy + sz * sz < 100.0f && lit_objects.count(record.Object) != 0)) {
+		const bool console = sx * sx + sy * sy + sz * sz < 100.0f && lit_objects.count(record.Object) != 0;
+		if (record.Relight && !console) {
 			material.flags |= RT_MATERIAL_RELIGHT;
+		}
+		// Relit world: a lightmapped prelit draw is a receiver too, its bake the lightmap texel x the lit material's colour
+		// (rt_common.glsl rt_bake). Off, its material stays as it was (no flag, the extra fields unread).
+		if (RelitWorldOn && record.Bake == RelitBake::LIGHTMAP && b.HasUv && b.HasUv1 && slot_index != 0 && !console) {
+			auto slot = texture_slot.find(record.Albedo);
+			if (slot != texture_slot.end()) {
+				material.albedo = slot->second;
+			} else if (textures.size() < RT_TEXTURES) {
+				material.albedo = uint32_t(textures.size());
+				texture_slot.emplace(record.Albedo, material.albedo);
+				textures.push_back(record.Albedo);
+			}
+			if (material.albedo != 0) {
+				split(base + b.Uv1Offset, material.albedo_uvs);
+				memcpy(material.bake_scale, record.BakeScale, sizeof(material.bake_scale));
+				material.flags |= RT_MATERIAL_LIGHTMAP | RT_MATERIAL_RELIGHT;
+				++RtStats.LightmapReceivers;
+			}
 		}
 		material.sun_ratio = record.SunRatio;
 		material.bump_scale = record.BumpScale;

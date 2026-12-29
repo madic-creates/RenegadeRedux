@@ -27,6 +27,9 @@ const uint RT_MATERIAL_AMBIENT_VERTEX = 128u;	// FFP ambient material = vertex c
 const uint RT_MATERIAL_CONTAINS_EYE = 256u;	// dynamic instance around the camera (own body in first person): not a primary hit
 const uint RT_MATERIAL_RELIGHT = 512u;		// prelit, colour = texture x vertex colour: level relighting receiver
 const uint RT_MATERIAL_VIEW_MODEL = 1024u;	// the weapon in first person: not shaded by the player's own body
+// Relit world only: a lightmapped prelit receiver (with RT_MATERIAL_RELIGHT). 'texture' / 'uvs' are its lightmap (stage 0),
+// 'albedo' / 'albedo_uvs' its picture (stage 1); the bake is the lightmap texel x bake_scale (rt_bake).
+const uint RT_MATERIAL_LIGHTMAP = 2048u;
 // Instance masks: 1 level, 2 dynamic, 4 the player's body in first person (not drawn), 8 the weapon held then.
 const uint RT_SEEN = 0xFBu;		// what is on screen: rays from the eye
 const uint RT_CASTS = 0xF7u;	// what casts shadows and shows in reflections
@@ -70,7 +73,9 @@ struct RtMaterial	// vk_raytrace.cpp RtMaterial
 	vec4 to_world[3];	// the instance's transform, by rows
 	uint glass_map;		// slot in rt_textures[] of the material map whose alpha flags glass texels (0: none; vk_glass.h)
 	float glass_strength;	// their reflection's strength (rt_reflect.comp)
-	uint pad0, pad1;
+	uvec2 albedo_uvs;	// RT_MATERIAL_LIGHTMAP: float2 UV of the albedo (stage 1) per vertex
+	uint albedo;		// RT_MATERIAL_LIGHTMAP: slot in rt_textures[] of the albedo (stage 1)
+	float bake_r, bake_g, bake_b;	// RT_MATERIAL_LIGHTMAP: the lit material's colour the lightmap is multiplied with
 };
 
 // Grass blades (vk_grass.cpp) are not in the scene: their pixels are lit like the ground below them.
@@ -244,6 +249,34 @@ vec4 rt_color(RtMaterial m, uvec3 tri, vec3 w)
 	RtColorRef colors = RtColorRef(m.colors);
 	vec4 c = unpackUnorm4x8(colors.v[tri.x]) * w.x + unpackUnorm4x8(colors.v[tri.y]) * w.y + unpackUnorm4x8(colors.v[tri.z]) * w.z;
 	return c.zyxw;
+}
+
+// A level relighting receiver: prelit with its bake known, vertex colours (RT_MATERIAL_COLOR) or, in Relit world, a
+// lightmap (RT_MATERIAL_LIGHTMAP).
+bool rt_relit(uint flags)
+{
+	return (flags & RT_MATERIAL_RELIGHT) != 0u && (flags & (RT_MATERIAL_COLOR | RT_MATERIAL_LIGHTMAP)) != 0u;
+}
+
+// The picture the bake multiplies (the albedo) and its UVs: stage 1's for a lightmapped receiver, else stage 0's.
+uint rt_albedo_texture(RtMaterial m)
+{
+	return (m.flags & RT_MATERIAL_LIGHTMAP) != 0u ? m.albedo : m.texture;
+}
+
+uvec2 rt_albedo_uvs(RtMaterial m)
+{
+	return (m.flags & RT_MATERIAL_LIGHTMAP) != 0u ? m.albedo_uvs : m.uvs;
+}
+
+// The baked light a prelit receiver's colour was multiplied with: the lightmap texel (its own UVs, finest mip: lightmaps
+// are small and smooth) x the lit material's colour, or the interpolated vertex colour.
+vec3 rt_bake(RtMaterial m, uvec3 tri, vec3 w)
+{
+	if ((m.flags & RT_MATERIAL_LIGHTMAP) != 0u) {
+		return textureLod(rt_textures[nonuniformEXT(m.texture)], rt_uv(m, tri, w), 0.0).rgb * vec3(m.bake_r, m.bake_g, m.bake_b);
+	}
+	return rt_color(m, tri, w).rgb;
 }
 
 vec3 rt_position(RtMaterial m, uint index)

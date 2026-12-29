@@ -88,7 +88,7 @@ uint find_surface(ivec2 p)
 	int index = rt_material_index(custom);
 	uint flags = index >= 0 ? rt_materials[index].flags : 0u;
 	uint reflect = index >= 0 && !grass ? rt_materials[index].reflect : 0u;
-	bool relit = rt_sun_color.w > 0.0 && (flags & RT_MATERIAL_RELIGHT) != 0u && (flags & RT_MATERIAL_COLOR) != 0u;
+	bool relit = rt_sun_color.w > 0.0 && rt_relit(flags);
 	bool own_body = (flags & RT_MATERIAL_CONTAINS_EYE) != 0u;
 	if ((!own_body && !relit) || pc.params.y > 0.5) {
 		bits |= 1u << RT_TILES_LIGHT;

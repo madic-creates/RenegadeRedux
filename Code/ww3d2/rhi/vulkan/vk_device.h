@@ -858,8 +858,9 @@ private:
 		bool Transient = false;		// dynamic vertex buffer: built for one frame only
 		bool Alpha = false;			// alpha-tested: not opaque (the any-hit test reads its UVs)
 		RtBuffer Attributes;		// positions, indices (uint32), UVs (float2), colours (D3DCOLOR): hit shading
-		VkDeviceSize IndexOffset = 0, UvOffset = 0, ColorOffset = 0, NormalOffset = 0;
+		VkDeviceSize IndexOffset = 0, UvOffset = 0, ColorOffset = 0, NormalOffset = 0, Uv1Offset = 0;
 		bool HasUv = false, HasColor = false, HasNormal = false;
+		bool HasUv1 = false;		// the albedo's UVs of a lightmapped prelit draw (Relit world; RtInstanceRecord.Bake)
 		float Lo[3] = {}, Hi[3] = {};	// object-space bounds
 		// Skinned mesh kept across frames and refitted (Transient too; vk_raytrace.cpp "skin refit"). As/Storage/Attributes
 		// are the slot of the frame that last built it, the Skin* ones the other slot: two frames in flight never share one.
@@ -877,6 +878,7 @@ private:
 		std::vector<float> Uvs;		// stage 0 texture coordinates (if the draw has plain ones)
 		std::vector<uint32_t> Colors;	// diffuse vertex colours (if the vertices have them)
 		std::vector<float> Normals;		// object-space vertex normals (if the vertices have them)
+		std::vector<float> Uvs1;		// a lightmapped prelit draw's albedo (stage 1) texture coordinates (Relit world)
 		bool Update = false;			// a built skin's new pose: Positions and Normals only
 	};
 	struct RtInstanceRecord
@@ -898,6 +900,9 @@ private:
 		VkImageView GlassMap = VK_NULL_HANDLE;	// material map whose alpha flags glass texels (vk_glass.h Glass_Rt_Traced)
 		float GlassStrength = 0.0f;	// their reflection's strength (OPENW3D_GLASS)
 		bool Relight = false;		// prelit, colour = texture x vertex colour (baked light): level relighting receiver
+		RelitBake Bake = RelitBake::NONE;	// LIGHTMAP: a lightmapped prelit draw (receiver in Relit world; Relight is for VERTEX)
+		VkImageView Albedo = VK_NULL_HANDLE;	// LIGHTMAP: stage 1's picture (Texture is stage 0's, the lightmap)
+		float BakeScale[3] = { 1.0f, 1.0f, 1.0f };	// LIGHTMAP: the lit material's colour the lightmap is multiplied with
 		bool Gi = false;			// dynamically lit with the FFP ambient term ray traced indirect lighting replaces
 		uint32_t GiFlags = 0;		// RT_MATERIAL_*_VERTEX: material colours taken from the vertex colour
 		float BumpScale = 1.0f;
@@ -925,7 +930,7 @@ private:
 	};
 	struct RtFrameStats
 	{
-		uint32_t Instances = 0, Triangles = 0, BuiltBlases = 0, Refits = 0, BuiltTriangles = 0, DeferredBlases = 0, AlphaTested = 0, Dynamic = 0, BadTransforms = 0, BadVertices = 0, OtherCamera = 0, Transient = 0, Persistent = 0, Sunlit = 0, AlphaInstances = 0, AlphaTextures = 0, EnvDraws = 0, EnvMarked = 0, EnvSkipped = 0, Water = 0, Reflective = 0, Textures = 0, GiInstances = 0, Lights = 0, Emissive = 0;
+		uint32_t Instances = 0, Triangles = 0, BuiltBlases = 0, Refits = 0, BuiltTriangles = 0, DeferredBlases = 0, AlphaTested = 0, Dynamic = 0, BadTransforms = 0, BadVertices = 0, OtherCamera = 0, Transient = 0, Persistent = 0, Sunlit = 0, AlphaInstances = 0, AlphaTextures = 0, EnvDraws = 0, EnvMarked = 0, EnvSkipped = 0, Water = 0, Reflective = 0, Textures = 0, GiInstances = 0, LightmapReceivers = 0, Lights = 0, Emissive = 0;
 		uint64_t BuiltScratch = 0;		// scratch bytes of this frame's BLAS batch
 	};
 	bool RtEnabled = false;
@@ -1398,6 +1403,7 @@ private:
 	void Rt_Log_Emissive_Candidate(size_t vertex_begin, UINT num_vertices, uint64_t reflect_key);
 	// OPENW3D_RELIT_LOG=1: once per unlit surface and pass setup near the camera, its stages, bake and whether it is relit.
 	void Rt_Log_Relit_Draw(size_t vertex_begin, UINT num_vertices, uint64_t reflect_key);
+	RelitBakeSource Rt_Bake_Source(bool has_color);	// which bake the current draw multiplies (vk_relit_world.h)
 	// Water (vk_water.cpp, --water / OPENW3D_WATER).
 	VkPipeline RtWaterPipeline = VK_NULL_HANDLE;
 	bool WaterOn = false;
