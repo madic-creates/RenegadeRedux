@@ -2061,7 +2061,8 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 	}
 	if (particle_kind != 0 || particle_raster_lit) {
 		static const float fade = getenv("OPENW3D_SOFT_FADE") ? float(atof(getenv("OPENW3D_SOFT_FADE"))) : 0.75f;
-		c.inverse_view = Rigid_Inverse(view);
+		// (point groups draw in camera space with an identity view: their camera is the world camera, Particle_Camera_View)
+		c.inverse_view = Rigid_Inverse(*reinterpret_cast<const D3DMATRIX *>(Particle_Camera_View(&view._11, &WorldView._11, HaveWorldCamera)));
 		c.particle_sun = { SunDirection[0], SunDirection[1], SunDirection[2], SunValid ? 1.0f : 0.0f };
 		c.particle_params = { particle_kind != 0 ? fade : 0.0f, float(particle_kind), particle_lit ? float(PARTICLE_LIGHT_RT) : particle_raster_lit ? float(PARTICLE_LIGHT_RASTER) : 0.0f, 0.0f };
 		c.particle_ambient = To_Vec4(D3DCOLOR(RtGlobalAmbient));

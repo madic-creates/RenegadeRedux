@@ -177,4 +177,23 @@ inline ParticleLightMode Particle_Light_Mode(bool soft_particles, bool has_ray_q
 	return has_ray_query ? PARTICLE_LIGHT_RT : PARTICLE_LIGHT_RASTER;
 }
 
+// The view matrix (D3D, 16 floats) whose camera space a particle draw's vertices end up in, for the lit particles'
+// camera -> world (ffp_particle.vert: the sun's shadow ray, the light grid; ffp.frag: the sun in view space). W3D's
+// point groups (pointgr.cpp: every particle emitter) move their points to camera space themselves and draw with an
+// identity view: their camera is the frame's world camera. With the draw's identity view taken as the camera, the
+// shadow rays started at camera-space coordinates read as world ones (under the map: impact dust black on a sunlit
+// wall) and the raster light took the world sun direction for a view-space one. Any other view is a camera of its own.
+inline const float *Particle_Camera_View(const float view[16], const float world_view[16], bool have_world_camera)
+{
+	if (!have_world_camera) {
+		return view;
+	}
+	for (int i = 0; i < 16; ++i) {
+		if (view[i] != ((i % 5) == 0 ? 1.0f : 0.0f)) {
+			return view;
+		}
+	}
+	return world_view;
+}
+
 } // namespace vkrhi

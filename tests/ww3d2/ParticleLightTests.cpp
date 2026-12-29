@@ -138,6 +138,24 @@ int main()
 	Expect(Particle_Shared_Glow(Particle_Rt_Pixel_Share(0.52f, 1.0f, 1.0f), Particle_Sun_Term(-1.0f, 0.2f)) > 0.25f, "RT pixel: soot rim glows");
 	Expect(Particle_Shared_Glow(Particle_Rt_Pixel_Share(0.52f, 0.0f, 1.0f), Particle_Sun_Term(-1.0f, 0.2f)) == 0.0f, "RT pixel: shadowed soot: no glow");
 
+	// The camera a particle draw's vertices are in: W3D's point groups (pointgr.cpp) move their points to camera space
+	// and draw with an identity view, so their camera is the frame's world camera, not the draw's view.
+	{
+		const float identity[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
+		const float world[16] = { 0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 81.5f, -59.5f, -1.7f, 1 };		// a C&C_Islands camera
+		const float other[16] = { 1, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 5, 6, 7, 1 };		// another camera (a scope's)
+		Expect(Particle_Camera_View(identity, world, true) == world, "identity view (point group): the world camera");
+		Expect(Particle_Camera_View(world, world, true) == world, "world view: itself");
+		Expect(Particle_Camera_View(other, world, true) == other, "another camera keeps its own view");
+		Expect(Particle_Camera_View(identity, world, false) == identity, "no world camera: the draw's view");
+		float near_identity[16];
+		for (int i = 0; i < 16; ++i) {
+			near_identity[i] = identity[i];
+		}
+		near_identity[12] = 0.5f;		// a translated view is a real camera
+		Expect(Particle_Camera_View(near_identity, world, true) == near_identity, "translated view is no identity");
+	}
+
 	if (Failures == 0) {
 		std::cout << "particle light tests passed\n";
 	}
