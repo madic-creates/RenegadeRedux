@@ -322,7 +322,7 @@ void Device::SetRenderPhase(RhiRenderPhase phase)
 		Rt_End_World(cmd);		// acceleration structures for this frame + ray traced passes
 		Hdr_Resolve(cmd);		// HDR: bloom + tone map back into 0..1
 		if (!Run_Temporal_Upscaler(cmd)) {
-			Copy_Image(cmd, Post_Process(cmd, SceneColor, false), *back);	// motion blur / depth of field
+			Copy_Image(cmd, Post_Process(cmd, SceneColor, false), *back);	// motion blur, sharpening, lens
 		}
 		if (depth && SceneDepth.Image) {
 			if (Boundary_Clears()) {

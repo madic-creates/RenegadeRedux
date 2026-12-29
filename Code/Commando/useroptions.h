@@ -169,7 +169,6 @@ class cUserOptions
 		static cRegistryInt DrawDistance;
 		static cRegistryInt MaxLodDetail;
 		static cRegistryInt MotionBlur;
-		static cRegistryInt DepthOfField;
 		static cRegistryInt HDTexturesOption;
 		static cRegistryFloat ClientHintFactor;
 		static cRegistryFloat MaxFacingPenalty;

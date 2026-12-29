@@ -166,7 +166,6 @@ cRegistryInt cUserOptions::ClarityStrength(						APPLICATION_SUB_KEY_NAME_OPTION
 cRegistryInt cUserOptions::FieldOfView(							APPLICATION_SUB_KEY_NAME_OPTIONS,	"FieldOfView",							0);
 cRegistryInt cUserOptions::HudScale(								APPLICATION_SUB_KEY_NAME_OPTIONS,	"HudScale",								0);		// automatic: 100% up to 720 lines, 200% at 1440
 cRegistryInt cUserOptions::MotionBlur(							APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(MOTION_BLUR));
-cRegistryInt cUserOptions::DepthOfField(							APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(DEPTH_OF_FIELD));
 cRegistryInt cUserOptions::DrawDistance(							APPLICATION_SUB_KEY_NAME_OPTIONS,	"DrawDistance",							100);
 cRegistryInt cUserOptions::MaxLodDetail(							APPLICATION_SUB_KEY_NAME_OPTIONS,	"MaxLodDetail",							0);
 cRegistryInt cUserOptions::Reflex(									APPLICATION_SUB_KEY_NAME_OPTIONS,	"Reflex",								0);
@@ -192,7 +191,7 @@ cRegistryInt &cUserOptions::Enhancement_Option(RhiEnhancement which)
 {
 	static cRegistryInt *const options[] = {
 		&BumpMaps, &SmoothSilhouettes, &SoftParticles, &VolumetricFog, &DynamicLights, &Hdr, &EmissiveLights, &Water,
-		&MotionBlur, &DepthOfField, &VolumetricSmoke, &Grass,
+		&MotionBlur, &VolumetricSmoke, &Grass,
 		&Filmic, &Clouds, &AerialHaze, &ShadowMaps, &ScreenSpaceAO, &Materials, &DetailTextures, &Lens,
 		&Sharpen, &GroundClutter, &SmoothVehicles, &RockDisplacement, &SharpHudText, &TerrainMapping, &SmoothCharacters,
 		&ContactShadows, &HdMovies, &SkinShading, &Headlights, &ImpactCraters,
@@ -772,7 +771,7 @@ void cUserOptions::Print_Command_Line_Help(bool error)
 	fprintf(file, "    [--rt-shadows|--rt-ao|--rt-reflections|--rt-gi|--rt-relight on|off]\n");
 	fprintf(file, "    [--bump-maps|--smooth-silhouettes|--soft-particles|--volumetric-fog on|off]\n");
 	fprintf(file, "    [--dynamic-lights|--emissive-lights|--water|--hdr|--lit-decals on|off]\n");
-	fprintf(file, "    [--motion-blur|--depth-of-field|--volumetric-smoke|--grass on|off]\n");
+	fprintf(file, "    [--motion-blur|--volumetric-smoke|--grass on|off]\n");
 	fprintf(file, "    [--filmic|--clouds|--aerial-haze|--shadow-maps|--ssao|--contact-shadows|--headlights|--materials|--detail-textures|--lens|--impact-craters|--ambient-life|--metal-glint|--viewmodel-sun-fade|--sun-shafts|--viewmodel-shadows|--eye-adaptation|--level-grades|--vehicle-dirt|--relit-world on|off]\n");
 	fprintf(file, "    [--visual-defaults (code defaults instead of the saved video options)]\n");
 	fprintf(file, "    [--draw-distance PERCENT (100..300)] [--max-lod on|off] [--reflex off|on|boost]\n");

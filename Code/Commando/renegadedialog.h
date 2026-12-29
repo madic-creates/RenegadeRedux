@@ -895,7 +895,6 @@ enum class RenegadeDialogID {
 #define IDC_HUD_SCALE_COMBO             1718
 #define IDC_MAX_FPS_COMBO               1719
 #define IDC_MOTION_BLUR_CHECK           1720
-#define IDC_DEPTH_OF_FIELD_CHECK        1721
 #define IDC_MAX_LOD_CHECK               1722
 #define IDC_DRAW_DISTANCE_COMBO         1723
 #define IDC_REFLEX_CHECK                1724

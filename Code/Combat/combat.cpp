@@ -1040,9 +1040,6 @@ void CombatManager::Render()
 			// scene renders: the first-person weapon is drawn with its own camera inside it.
 			MainCamera->Apply();
 			DX8Wrapper::Set_World_Camera_From_Current();
-			// Scope or cutscene: depth of field runs only then (vk_post.h).
-			Rhi_Set_View_Mode( Rhi_View_Mode_For( COMBAT_CAMERA != nullptr && COMBAT_CAMERA->Draw_Sniper(),
-				COMBAT_CAMERA != nullptr && COMBAT_CAMERA->Is_In_Cinematic() ) );
 			// The sun light's vector is the direction its light travels; shadows need the way to the sun.
 			Vector3 sun;
 			COMBAT_SCENE->Get_Sun_Light_Vector(&sun);

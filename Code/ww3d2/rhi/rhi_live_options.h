@@ -58,7 +58,7 @@ enum RhiRebuild : uint32_t {
 };
 
 // Groups an enhancement rebuilds when it flips (REBUILD_FLAGS is added by Live_Rebuild_Set). 0: read every frame
-// (motion blur, depth of field) or not wired yet.
+// (motion blur) or not wired yet.
 constexpr uint32_t Live_Enhancement_Rebuild(RhiEnhancement which)
 {
 	switch (which) {

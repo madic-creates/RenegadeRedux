@@ -597,7 +597,7 @@ bool Device::Run_Temporal_Upscaler(VkCommandBuffer cmd)
 		vkCmdDispatch(cmd, (back->Width + 7) / 8, (back->Height + 7) / 8, 1);
 		Barrier_All(cmd);
 	}
-	// 3. Motion blur / depth of field at the output resolution (the history stays unblurred), then
+	// 3. Motion blur, sharpening and lens at the output resolution (the history stays unblurred), then
 	// into the back buffer (format conversion only).
 	Copy_Image(cmd, Post_Process(cmd, current, true), *back);
 	if (getenv("OPENW3D_TAAU_DEBUG") != nullptr) {

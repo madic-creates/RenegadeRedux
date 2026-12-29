@@ -17,32 +17,25 @@
 */
 
 /*
-** Motion blur and depth of field (--motion-blur / --depth-of-field, both off by default).
+** Motion blur (--motion-blur, off by default). Depth of field was removed on 2026-12-29 (RHI_DESIGN.md).
 **
 ** Post_Process runs on the finished world image at the output resolution: after the HDR resolve and
 ** after the upscaler (DLSS / FSR / TAAU want an unblurred input), before the HUD is drawn, so the HUD
-** stays sharp. Order: depth of field, then motion blur. vk_post.h has the decisions and formulas.
-**   depth of field: only through a scope and in in-engine cutscenes (Rhi_Get_View_Mode, set by the game
-**          every frame); never in plain play, so far targets stay readable. Autofocus on what the
-**          crosshair / screen centre points at (post_focus.comp, eased over ~0.25 s), then a disk blur
-**          outside the focus band, in front and behind (post_dof.comp). OPENW3D_DOF_CONTEXT=play|scoped|
-**          cinematic forces a mode (captures), =always keeps the far-field blur in play too.
+** stays sharp. vk_post.h has the decisions and formulas.
 **   motion blur: per object (post_mblur.comp). Moving objects blur by their own screen motion from the
 **          temporal upscaler's motion vectors (TAAU, DLSS, FSR) and smear over what is behind them; the
 **          still world blurs with OPENW3D_MOTION_BLUR_CAMERA (0..1, default 0) of the camera motion.
 **          A 1/60 s shutter (half to three frames of motion), so high frame rates keep the blur.
 **          Without an upscaler there are no object vectors: only that camera share. A camera cut
 **          (teleport, respawn, cinematic cut) is not blurred.
-** Both read the enhancement flags every frame, so the options apply at once. Strength overrides:
-** OPENW3D_MOTION_BLUR / OPENW3D_DOF (0..2; 0 turns the effect off, any value turns it on).
+** It reads the enhancement flag every frame, so the option applies at once. Strength override:
+** OPENW3D_MOTION_BLUR (0..2; 0 turns the effect off, any value turns it on).
 ** Compute passes on the upscaler's push-descriptor layout (ComputeLayout); no ray tracing needed.
-** The sharpening (vk_sharpen.cpp) runs last, on what these two produce.
+** The sharpening (vk_sharpen.cpp) runs next, on what the motion blur produces.
 */
 
 #include "vk_device.h"
 #include "vk_post.h"
-#include "post_focus_comp.h"
-#include "post_dof_comp.h"
 #include "post_mblur_comp.h"
 
 #include <algorithm>
@@ -63,8 +56,8 @@ struct PostConstants
 {
 	D3DMATRIX reproject;
 	float size[4];		// output width, height, render width, height
-	float params[4];	// strength, motion vectors valid / focus blend, proj _33, proj _43
-	float extra[4];		// max blur radius (output pixels), reset
+	float params[4];	// strength, motion vectors valid, proj _33, proj _43
+	float extra[4];		// camera share, exposure (frames), debug
 };
 static_assert(sizeof(PostConstants) == 112, "push constant layout");
 
@@ -89,14 +82,12 @@ bool Device::Create_Post_Resources(void)
 	const VkFormatFeatureFlags needed = VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT |
 		VK_FORMAT_FEATURE_BLIT_SRC_BIT;
 	if ((props.optimalTilingFeatures & needed) != needed) {
-		Log("Motion blur / depth of field: not supported (RGBA16F storage / blit missing)%c", 10);
+		Log("Motion blur: not supported (RGBA16F storage / blit missing)%c", 10);
 		return true;
 	}
-	PostFocusPipeline = Rt_Compute_Pipeline(Dev, ComputeLayout, post_focus_comp_spv, sizeof(post_focus_comp_spv));
-	PostDofPipeline = Rt_Compute_Pipeline(Dev, ComputeLayout, post_dof_comp_spv, sizeof(post_dof_comp_spv));
 	PostBlurPipeline = Rt_Compute_Pipeline(Dev, ComputeLayout, post_mblur_comp_spv, sizeof(post_mblur_comp_spv));
-	if (PostFocusPipeline == VK_NULL_HANDLE || PostDofPipeline == VK_NULL_HANDLE || PostBlurPipeline == VK_NULL_HANDLE) {
-		Log("Motion blur / depth of field: pipeline creation failed%c", 10);
+	if (PostBlurPipeline == VK_NULL_HANDLE) {
+		Log("Motion blur: pipeline creation failed%c", 10);
 		Destroy_Post_Resources();
 	}
 	Create_Sharpen_Resources();
@@ -106,19 +97,13 @@ bool Device::Create_Post_Resources(void)
 
 void Device::Destroy_Post_Resources(void)
 {
-	for (VkPipeline *pipeline : { &PostFocusPipeline, &PostDofPipeline, &PostBlurPipeline }) {
-		if (*pipeline != VK_NULL_HANDLE) {
-			vkDestroyPipeline(Dev, *pipeline, nullptr);
-			*pipeline = VK_NULL_HANDLE;
-		}
+	if (PostBlurPipeline != VK_NULL_HANDLE) {
+		vkDestroyPipeline(Dev, PostBlurPipeline, nullptr);
+		PostBlurPipeline = VK_NULL_HANDLE;
 	}
-	for (GpuImage &image : PostColor) {
-		Destroy_Image_Deferred(image);
-	}
-	Destroy_Image_Deferred(PostFocus);
+	Destroy_Image_Deferred(PostColor);
 	Destroy_Sharpen_Resources();
 	Destroy_Lens_Resources();
-	PostFocusValid = false;
 	PostHavePrevious = false;
 }
 
@@ -128,7 +113,6 @@ void Device::Post_Dispatch(VkCommandBuffer cmd, VkPipeline pipeline, GpuImage &i
 	Init_Layout(cmd, input);
 	Init_Layout(cmd, SceneDepth);
 	Init_Layout(cmd, output);
-	Init_Layout(cmd, PostFocus);
 	if (motion != nullptr) {
 		Init_Layout(cmd, *motion);
 	}
@@ -137,16 +121,14 @@ void Device::Post_Dispatch(VkCommandBuffer cmd, VkPipeline pipeline, GpuImage &i
 	const VkDescriptorImageInfo output_info = { VK_NULL_HANDLE, output.View, VK_IMAGE_LAYOUT_GENERAL };
 	// Every binding a shader declares gets a valid image (an unused motion binding sees the input).
 	const VkDescriptorImageInfo motion_info = { PointClamp, motion != nullptr ? motion->View : input.View, VK_IMAGE_LAYOUT_GENERAL };
-	const VkDescriptorImageInfo focus_info = { PointClamp, PostFocus.View, VK_IMAGE_LAYOUT_GENERAL };
-	const VkWriteDescriptorSet writes[5] = {
+	const VkWriteDescriptorSet writes[4] = {
 		{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 0, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &input_info, nullptr, nullptr },
 		{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 1, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &depth_info, nullptr, nullptr },
 		{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 2, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &output_info, nullptr, nullptr },
 		{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 3, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &motion_info, nullptr, nullptr },
-		{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 4, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &focus_info, nullptr, nullptr },
 	};
 	vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
-	vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, ComputeLayout, 0, 5, writes);
+	vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, ComputeLayout, 0, 4, writes);
 	vkCmdPushConstants(cmd, ComputeLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(PostConstants), constants);
 	vkCmdDispatch(cmd, (width + 7) / 8, (height + 7) / 8, 1);
 	output.WrittenByGpu = true;
@@ -156,10 +138,10 @@ void Device::Post_Dispatch(VkCommandBuffer cmd, VkPipeline pipeline, GpuImage &i
 
 GpuImage &Device::Post_Process(VkCommandBuffer cmd, GpuImage &input, bool motion_valid)
 {
-	return Lens_Pass(cmd, Sharpen_Pass(cmd, Post_Blur_Dof(cmd, input, motion_valid), motion_valid));
+	return Lens_Pass(cmd, Sharpen_Pass(cmd, Post_Motion_Blur(cmd, input, motion_valid), motion_valid));
 }
 
-GpuImage &Device::Post_Blur_Dof(VkCommandBuffer cmd, GpuImage &input, bool motion_valid)
+GpuImage &Device::Post_Motion_Blur(VkCommandBuffer cmd, GpuImage &input, bool motion_valid)
 {
 	// Camera bookkeeping runs every frame, so turning motion blur on mid-game has a previous camera.
 	D3DMATRIX inverse;
@@ -200,38 +182,22 @@ GpuImage &Device::Post_Blur_Dof(VkCommandBuffer cmd, GpuImage &input, bool motio
 	PostHaveTime = true;
 
 	const float blur = PostBlurPipeline != VK_NULL_HANDLE ? Strength(RhiEnhancement::MOTION_BLUR, "OPENW3D_MOTION_BLUR") : 0.0f;
-	const DofMode dof_mode = Dof_Mode_For(Rhi_Get_View_Mode(), Dof_Parse_Context(getenv("OPENW3D_DOF_CONTEXT")));
-	const float dof = PostDofPipeline != VK_NULL_HANDLE && dof_mode != DofMode::OFF ?
-		Strength(RhiEnhancement::DEPTH_OF_FIELD, "OPENW3D_DOF") : 0.0f;
 	const bool fake_turn = getenv("OPENW3D_POST_FAKE_TURN") != nullptr;
 	// The fake turn hook checks camera blur in still captures: it gets the full camera share.
 	const float camera_share = fake_turn ? 1.0f : Mblur_Camera_Share(getenv("OPENW3D_MOTION_BLUR_CAMERA"));
-	if (dof <= 0.0f) {
-		PostFocusValid = false;		// focus starts fresh when it is turned on again
-	}
-	static DofMode logged_mode = DofMode::OFF;
-	if (dof_mode != logged_mode && Rhi_Get_Enhancement(RhiEnhancement::DEPTH_OF_FIELD)) {
-		logged_mode = dof_mode;
-		Log("post: depth of field mode %d (-1 off in play, 0 far only, 1 scope, 2 cutscene)%c", int(dof_mode), 10);
-	}
-	if (blur > 0.0f || dof > 0.0f) {
+	if (blur > 0.0f) {
 		static unsigned logged = 0;
 		if (logged < 2) {	// first frames only: which path runs
 			++logged;
-			Log("post: blur %.2f (camera share %.2f) dof %.2f mode %d camera %d (have %d, _34 %.3f) cut %d depth %d input %ux%u%c", blur, camera_share, dof, int(dof_mode), int(camera_ok),
+			Log("post: blur %.2f (camera share %.2f) camera %d (have %d, _34 %.3f) cut %d depth %d input %ux%u%c", blur, camera_share, int(camera_ok),
 				int(HaveWorldCamera), WorldProjection._34, int(cut), int(SceneDepth.Image != VK_NULL_HANDLE), input.Width, input.Height, 10);
 		}
 	}
-	if ((blur <= 0.0f && dof <= 0.0f) || !camera_ok || SceneDepth.Image == VK_NULL_HANDLE || input.Image == VK_NULL_HANDLE) {
+	if (blur <= 0.0f || cut || !camera_ok || SceneDepth.Image == VK_NULL_HANDLE || input.Image == VK_NULL_HANDLE) {
 		return input;
 	}
 	const unsigned width = input.Width, height = input.Height;
-	for (GpuImage &image : PostColor) {
-		if (!Hdr_Ensure(image, width, height)) {
-			return input;
-		}
-	}
-	if (!Hdr_Ensure(PostFocus, 1, 1)) {
+	if (!Hdr_Ensure(PostColor, width, height)) {
 		return input;
 	}
 	constants.size[0] = float(width);
@@ -242,36 +208,16 @@ GpuImage &Device::Post_Blur_Dof(VkCommandBuffer cmd, GpuImage &input, bool motio
 	constants.params[3] = WorldProjection._43;
 	Barrier_All(cmd);
 
-	GpuImage *current = &input;
-	int next = 0;
-	if (dof > 0.0f) {
-		// Autofocus, eased with a ~0.25 s time constant (instant on the first frame and after a cut).
-		const bool reset = !PostFocusValid || cut;
-		constants.params[0] = dof;
-		constants.params[1] = float(1.0 - std::exp(-std::min(dt, 0.5) / 0.25));
-		constants.extra[0] = float(height) * Dof_Shape(dof_mode).radius;	// far only: ~8.6 px at 1080p
-		constants.extra[1] = reset ? 1.0f : 0.0f;
-		constants.extra[2] = getenv("OPENW3D_DOF_DEBUG") != nullptr ? 1.0f : 0.0f;
-		constants.extra[3] = float(int(dof_mode));
-		Post_Dispatch(cmd, PostFocusPipeline, *current, nullptr, PostFocus, &constants, 1, 1);
-		PostFocusValid = true;
-		Post_Dispatch(cmd, PostDofPipeline, *current, nullptr, PostColor[next], &constants, width, height);
-		current = &PostColor[next];
-		next ^= 1;
-	}
-	if (blur > 0.0f && !cut) {
-		const bool use_vectors = motion_valid && !fake_turn && MotionVectors.Image != VK_NULL_HANDLE &&
-			MotionVectors.Width == SceneColor.Width && MotionVectors.Height == SceneColor.Height;
-		constants.params[0] = blur;
-		constants.params[1] = use_vectors ? 1.0f : 0.0f;
-		constants.extra[0] = camera_share;
-		constants.extra[1] = Mblur_Exposure(dt);
-		constants.extra[2] = getenv("OPENW3D_MOTION_BLUR_DEBUG") != nullptr ? 1.0f : 0.0f;
-		constants.extra[3] = 0.0f;
-		Post_Dispatch(cmd, PostBlurPipeline, *current, use_vectors ? &MotionVectors : nullptr, PostColor[next], &constants, width, height);
-		current = &PostColor[next];
-	}
-	return *current;
+	const bool use_vectors = motion_valid && !fake_turn && MotionVectors.Image != VK_NULL_HANDLE &&
+		MotionVectors.Width == SceneColor.Width && MotionVectors.Height == SceneColor.Height;
+	constants.params[0] = blur;
+	constants.params[1] = use_vectors ? 1.0f : 0.0f;
+	constants.extra[0] = camera_share;
+	constants.extra[1] = Mblur_Exposure(dt);
+	constants.extra[2] = getenv("OPENW3D_MOTION_BLUR_DEBUG") != nullptr ? 1.0f : 0.0f;
+	constants.extra[3] = 0.0f;
+	Post_Dispatch(cmd, PostBlurPipeline, input, use_vectors ? &MotionVectors : nullptr, PostColor, &constants, width, height);
+	return PostColor;
 }
 
 } // namespace vkrhi

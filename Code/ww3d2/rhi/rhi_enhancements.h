@@ -9,7 +9,7 @@
 // Every value applies live when the options screen closes (docs/specs/live-graphics-options.md).
 enum class RhiEnhancement {
 	BUMP_MAPS, SMOOTH_SILHOUETTES, SOFT_PARTICLES, VOLUMETRIC_FOG, DYNAMIC_LIGHTS, HDR, EMISSIVE_LIGHTS, WATER,
-	MOTION_BLUR, DEPTH_OF_FIELD, VOLUMETRIC_SMOKE, GRASS,
+	MOTION_BLUR, VOLUMETRIC_SMOKE, GRASS,
 	// Visual upgrade phase 2 (docs/plans/2026-12-25-visual-upgrade-phase2.md); each task wires its own value.
 	FILMIC, CLOUDS, AERIAL_HAZE, SHADOW_MAPS, SCREEN_SPACE_AO, MATERIALS, DETAIL_TEXTURES, LENS,
 	// Clarity + CAS on the world image after the upscaler (vk_sharpen.h, vk_post.cpp).
@@ -117,7 +117,6 @@ inline constexpr RhiEnhancementInfo RhiEnhancementTable[] = {
 	{ RhiEnhancement::EMISSIVE_LIGHTS,     "EmissiveLights",    "--emissive-lights",    "OPENW3D_EMISSIVE_LIGHTS", false, true,  false },
 	{ RhiEnhancement::WATER,               "Water",             "--water",              "OPENW3D_WATER",           true,  false, false },
 	{ RhiEnhancement::MOTION_BLUR,         "MotionBlur",        "--motion-blur",        "OPENW3D_MOTION_BLUR",     false, false, false },
-	{ RhiEnhancement::DEPTH_OF_FIELD,      "DepthOfField",      "--depth-of-field",     "OPENW3D_DOF",             false, false, false },
 	{ RhiEnhancement::VOLUMETRIC_SMOKE,    "VolumetricSmoke",   "--volumetric-smoke",   "OPENW3D_SMOKE",           true,  true,  false },
 	{ RhiEnhancement::GRASS,               "Grass",             "--grass",              "OPENW3D_GRASS",           true,  false, false },
 	{ RhiEnhancement::FILMIC,              "Filmic",            "--filmic",             "OPENW3D_FILMIC",          true,  false, false },

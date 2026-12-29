@@ -1,5 +1,4 @@
-// Depth of field and motion blur (vk_post.h): when depth of field runs (scope, cutscene, never in play unless forced),
-// its blur shape per mode, and the per-object motion blur decisions and reconstruction weights of post_mblur.comp.
+// Motion blur (vk_post.h): the per-object motion blur decisions and reconstruction weights of post_mblur.comp.
 
 #include "vk_post.h"
 
@@ -28,56 +27,6 @@ bool Near(float a, float b, float eps = 1e-4f)
 int main()
 {
 	using namespace vkrhi;
-
-	// The game's camera state -> view mode: the scope wins over a cutscene.
-	Check(Rhi_View_Mode_For(false, false) == RhiViewMode::PLAY, "play");
-	Check(Rhi_View_Mode_For(true, false) == RhiViewMode::SCOPED, "scoped");
-	Check(Rhi_View_Mode_For(false, true) == RhiViewMode::CINEMATIC, "cinematic");
-	Check(Rhi_View_Mode_For(true, true) == RhiViewMode::SCOPED, "scripted scope in a cutscene");
-
-	// Depth of field runs through a scope and in cutscenes, never in plain play.
-	const DofContextOverride none = Dof_Parse_Context(nullptr);
-	Check(Dof_Mode_For(RhiViewMode::PLAY, none) == DofMode::OFF, "no depth of field in play");
-	Check(Dof_Mode_For(RhiViewMode::SCOPED, none) == DofMode::SCOPED, "scope");
-	Check(Dof_Mode_For(RhiViewMode::CINEMATIC, none) == DofMode::CINEMATIC, "cutscene");
-	Check(Dof_Mode_For(RhiViewMode::PLAY, Dof_Parse_Context("")) == DofMode::OFF, "empty override follows the game");
-	Check(Dof_Mode_For(RhiViewMode::SCOPED, Dof_Parse_Context("bogus")) == DofMode::SCOPED, "unknown override follows the game");
-	// OPENW3D_DOF_CONTEXT forces a mode (captures) or keeps the far blur in play.
-	Check(Dof_Mode_For(RhiViewMode::PLAY, Dof_Parse_Context("scoped")) == DofMode::SCOPED, "forced scope");
-	Check(Dof_Mode_For(RhiViewMode::PLAY, Dof_Parse_Context("cinematic")) == DofMode::CINEMATIC, "forced cutscene");
-	Check(Dof_Mode_For(RhiViewMode::SCOPED, Dof_Parse_Context("play")) == DofMode::OFF, "forced play");
-	Check(Dof_Mode_For(RhiViewMode::PLAY, Dof_Parse_Context("always")) == DofMode::FAR_ONLY, "always: far blur in play");
-	Check(Dof_Mode_For(RhiViewMode::SCOPED, Dof_Parse_Context("always")) == DofMode::SCOPED, "always keeps the scope look");
-
-	// Autofocus: the weapon is skipped in play only; a wall right in front of the scope is a target.
-	Check(Near(Dof_Focus_Min_Distance(DofMode::FAR_ONLY), 1.5f), "play focus skips the weapon");
-	Check(Dof_Focus_Min_Distance(DofMode::SCOPED) < 0.1f && Dof_Focus_Min_Distance(DofMode::CINEMATIC) < 0.1f, "scope focuses close");
-
-	// Blur shapes. Play (always): behind the focus only, weapon sharp, the old numbers.
-	const float max_px = 1080.0f * Dof_Shape(DofMode::FAR_ONLY).radius;
-	Check(Near(max_px, 8.64f), "far-only radius ~8.6 px at 1080p");
-	Check(Dof_Blur_Radius(DofMode::FAR_ONLY, 1.0f, 20.0f, max_px, 1.0f) == 0.0f, "weapon sharp");
-	Check(Dof_Blur_Radius(DofMode::FAR_ONLY, 5.0f, 20.0f, max_px, 1.0f) == 0.0f, "in front never blurs in play");
-	Check(Dof_Blur_Radius(DofMode::FAR_ONLY, 25.0f, 20.0f, max_px, 1.0f) == 0.0f, "just behind the focus sharp");
-	Check(Near(Dof_Blur_Radius(DofMode::FAR_ONLY, 500.0f, 20.0f, max_px, 1.0f), max_px), "far away full");
-
-	// Scope: a tight band. At 100 m focus: sharp 75..111 m, full blur in front at 35 m and behind at 166 m.
-	const float scope_px = 1080.0f * Dof_Shape(DofMode::SCOPED).radius;
-	Check(scope_px > max_px, "scope blurs more than the play look");
-	Check(Dof_Blur_Radius(DofMode::SCOPED, 100.0f, 100.0f, scope_px, 1.0f) == 0.0f, "focus sharp");
-	Check(Dof_Blur_Radius(DofMode::SCOPED, 80.0f, 100.0f, scope_px, 1.0f) == 0.0f, "inside the band sharp");
-	Check(Near(Dof_Blur_Radius(DofMode::SCOPED, 30.0f, 100.0f, scope_px, 1.0f), scope_px), "in front full");
-	Check(Near(Dof_Blur_Radius(DofMode::SCOPED, 1.0f, 100.0f, scope_px, 1.0f), scope_px), "no weapon in the scope: near blurs");
-	Check(Near(Dof_Blur_Radius(DofMode::SCOPED, 170.0f, 100.0f, scope_px, 1.0f), scope_px), "behind full");
-	const float mid = Dof_Blur_Radius(DofMode::SCOPED, 55.0f, 100.0f, scope_px, 1.0f);
-	Check(mid > 0.0f && mid < scope_px, "ramp in front");
-	Check(Near(Dof_Blur_Radius(DofMode::SCOPED, 30.0f, 100.0f, scope_px, 2.0f), 2.0f * scope_px), "strength scales");
-
-	// Cutscene: wider band than the scope, both sides blur.
-	const float cine_px = 1080.0f * Dof_Shape(DofMode::CINEMATIC).radius;
-	Check(Dof_Blur_Radius(DofMode::CINEMATIC, 8.0f, 10.0f, cine_px, 1.0f) == 0.0f, "cutscene focus band");
-	Check(Dof_Blur_Radius(DofMode::CINEMATIC, 2.0f, 10.0f, cine_px, 1.0f) > 0.0f, "cutscene near blur");
-	Check(Near(Dof_Blur_Radius(DofMode::CINEMATIC, 100.0f, 10.0f, cine_px, 1.0f), cine_px), "cutscene far blur");
 
 	// Motion blur: per object. Camera share default 0, env clamps to 0..1.
 	Check(Mblur_Camera_Share(nullptr) == 0.0f, "camera share default 0");

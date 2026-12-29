@@ -45,7 +45,6 @@ const LocalTextEntry Entries[] =
 	{ U_CHAR("Lit decals"),				U_CHAR("Beleuchtete Decals"),			U_CHAR("Impacts \u00E9clair\u00E9s") },
 	{ U_CHAR("Grass"),					U_CHAR("Gras"),						U_CHAR("Herbe") },
 	{ U_CHAR("Motion blur"),				U_CHAR("Bewegungsunsch\u00E4rfe"),		U_CHAR("Flou de mouvement") },
-	{ U_CHAR("Depth of field"),				U_CHAR("Tiefensch\u00E4rfe"),			U_CHAR("Profondeur de champ") },
 	{ U_CHAR("Max detail LOD"),				U_CHAR("Maximale Details"),				U_CHAR("D\u00E9tails maximum") },
 	{ U_CHAR("Explosion debris"),			U_CHAR("Explosionstr\u00FCmmer"),		U_CHAR("D\u00E9bris d'explosion") },
 	{ U_CHAR("Headphone 3D audio"),			U_CHAR("3D-Ton f\u00FCr Kopfh\u00F6rer"),	U_CHAR("Audio 3D au casque") },

@@ -785,19 +785,19 @@ private:
 	// The sun among the draw's enabled lights: its D3D light index (-1 none), slot among the enabled lights (ffp.frag's
 	// lights[]) and its share of the draw's light (diffuse over ambient + half the others').
 	int Draw_Sun_Light(int *slot, float *ratio) const;
-	// Motion blur and depth of field (vk_post.cpp, --motion-blur / --depth-of-field).
-	VkPipeline PostFocusPipeline = VK_NULL_HANDLE, PostDofPipeline = VK_NULL_HANDLE, PostBlurPipeline = VK_NULL_HANDLE;
-	GpuImage PostColor[2], PostFocus;	// output size RGBA16F ping-pong; 1x1 focus distance
+	// Motion blur (vk_post.cpp, --motion-blur).
+	VkPipeline PostBlurPipeline = VK_NULL_HANDLE;
+	GpuImage PostColor;	// output size RGBA16F
 	D3DMATRIX PostPreviousViewProjection = {}, PostPreviousView = {};
-	bool PostHavePrevious = false, PostFocusValid = false, PostHaveTime = false;
+	bool PostHavePrevious = false, PostHaveTime = false;
 	std::chrono::steady_clock::time_point PostLastTime;
 	bool Create_Post_Resources(void);
 	void Destroy_Post_Resources(void);
 	void Post_Dispatch(VkCommandBuffer cmd, VkPipeline pipeline, GpuImage &input, GpuImage *motion, GpuImage &output,
 		const void *constants, unsigned width, unsigned height);
-	// Depth of field + motion blur, then the sharpening; returns the image to copy into the back buffer.
+	// Motion blur, then the sharpening and the lens pass; returns the image to copy into the back buffer.
 	GpuImage &Post_Process(VkCommandBuffer cmd, GpuImage &input, bool motion_valid);
-	GpuImage &Post_Blur_Dof(VkCommandBuffer cmd, GpuImage &input, bool motion_valid);
+	GpuImage &Post_Motion_Blur(VkCommandBuffer cmd, GpuImage &input, bool motion_valid);
 	// Sharpening (vk_sharpen.cpp, RhiEnhancement::SHARPEN, OPENW3D_SHARPEN): Clarity + CAS, the last step of Post_Process.
 	VkPipeline SharpenBlurPipeline = VK_NULL_HANDLE, SharpenPipeline = VK_NULL_HANDLE;
 	GpuImage SharpenBlur[2], SharpenOutput;	// half-size blurred luma (horizontal, vertical); output size result

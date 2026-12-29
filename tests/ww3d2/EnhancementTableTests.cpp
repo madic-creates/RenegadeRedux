@@ -54,7 +54,13 @@ int main()
 	Check_Row(RhiEnhancement::EMISSIVE_LIGHTS, "EmissiveLights", "--emissive-lights", false);
 	Check_Row(RhiEnhancement::WATER, "Water", "--water", true);	// on by default since 2026-12-26 (VU-09 ray traced; VU-12 raster without ray queries)
 	Check_Row(RhiEnhancement::MOTION_BLUR, "MotionBlur", "--motion-blur", false);
-	Check_Row(RhiEnhancement::DEPTH_OF_FIELD, "DepthOfField", "--depth-of-field", false);
+	// Depth of field was removed on 2026-12-29 (docs/RHI_DESIGN.md): no option, flag or variable is left for it, so a
+	// DepthOfField key still in a player's INI is never read.
+	for (const RhiEnhancementInfo &info : RhiEnhancementTable) {
+		CHECK(std::strcmp(info.ini_key, "DepthOfField") != 0);
+		CHECK(std::strcmp(info.flag, "--depth-of-field") != 0);
+		CHECK(info.env == nullptr || std::strncmp(info.env, "OPENW3D_DOF", 11) != 0);
+	}
 	Check_Row(RhiEnhancement::VOLUMETRIC_SMOKE, "VolumetricSmoke", "--volumetric-smoke", true);
 	Check_Row(RhiEnhancement::GRASS, "Grass", "--grass", true);
 
@@ -80,7 +86,6 @@ int main()
 	CHECK(Rhi_Enhancement_Info(RhiEnhancement::SCREEN_SPACE_AO).env != nullptr && std::strcmp(Rhi_Enhancement_Info(RhiEnhancement::SCREEN_SPACE_AO).env, "OPENW3D_SSAO") == 0);
 	CHECK(Rhi_Enhancement_Info(RhiEnhancement::MATERIALS).env != nullptr && std::strcmp(Rhi_Enhancement_Info(RhiEnhancement::MATERIALS).env, "OPENW3D_MATERIALS") == 0);
 	CHECK(Rhi_Enhancement_Info(RhiEnhancement::DETAIL_TEXTURES).env != nullptr && std::strcmp(Rhi_Enhancement_Info(RhiEnhancement::DETAIL_TEXTURES).env, "OPENW3D_DETAIL_TEXTURES") == 0);
-	CHECK(Rhi_Enhancement_Info(RhiEnhancement::DEPTH_OF_FIELD).env != nullptr && std::strcmp(Rhi_Enhancement_Info(RhiEnhancement::DEPTH_OF_FIELD).env, "OPENW3D_DOF") == 0);
 	{
 		std::set<std::string> envs;
 		int with_env = 0;
@@ -91,7 +96,7 @@ int main()
 				CHECK(envs.insert(info.env).second);
 			}
 		}
-		CHECK(with_env == 44);
+		CHECK(with_env == 43);
 	}
 
 	// New rows of the visual upgrade, appended in this order.

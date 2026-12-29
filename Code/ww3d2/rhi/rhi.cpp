@@ -149,9 +149,6 @@ void Rhi_Set_Level_Name(const char *map_name)
 	LevelName[sizeof(LevelName) - 1] = '\0';
 }
 const char *Rhi_Get_Level_Name(void) { return LevelName; }
-static RhiViewMode ViewMode = RhiViewMode::PLAY;
-void Rhi_Set_View_Mode(RhiViewMode mode) { ViewMode = mode; }
-RhiViewMode Rhi_Get_View_Mode(void) { return ViewMode; }
 
 void Rhi_Set_Upscaler(RhiUpscaler upscaler)
 {

@@ -1,12 +1,10 @@
-// Shared by the depth of field and motion blur passes (vk_post.cpp).
+// Used by the motion blur pass (vk_post.cpp).
 //
 // Push constants (PostConstants in vk_post.cpp):
 //   reproject: current clip -> previous clip (inverse(VP) * VP_prev, D3D layout), camera motion
 //   size:      x, y = output size (this pass), z, w = render size (depth / motion vectors)
-//   params:    x = strength, y = motion vector image valid (1) / focus blend, z = proj _33 / _34, w = proj _43
-//   extra:     depth of field: x = max blur radius in output pixels, y = reset (focus), z = debug, w = mode
-//              (vk_post.h DofMode: 0 far only, 1 scope, 2 cutscene)
-//              motion blur: x = camera share (OPENW3D_MOTION_BLUR_CAMERA), y = exposure in frames, z = debug
+//   params:    x = strength, y = motion vector image valid (1), z = proj _33 / _34, w = proj _43
+//   extra:     x = camera share (OPENW3D_MOTION_BLUR_CAMERA), y = exposure in frames, z = debug
 layout(push_constant) uniform Constants
 {
 	mat4 reproject;
