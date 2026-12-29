@@ -1834,3 +1834,7 @@ Do static BLASes churn when the player looks around at high frame rates? Cross b
 ## Ambient life (AmbientLife) (2026-12-28)
 
 C&C_Islands, 30 s `--capture-play`, 3440x1440 output, same build with `OPENW3D_AMBIENT_LIFE=0` and `1` (`OPENW3D_AMBIENT_FLOCK_DELAY=1`), two runs each: off 8.34 / 8.34 ms average (p99 8.7 / 9.7), on 8.32 / 8.32 ms (p99 8.6 / 8.7). Within noise: a few hundred particles at most (90 per moving vehicle, 180 leaves or 40 dust wisps, a flock, short spark bursts) drawn as ordinary sprites. Summaries in `~/renegade-captures/td-ab5121/bench/`.
+
+## First-person weapon sun fade (ViewModelSunFade) (2026-12-29)
+
+C&C_Islands, 30 s `--capture-play`, 3440x1440 output (2293x960 render), RT off (`OPENW3D_RT=0`), the player strafing in and out of the hangar shade four times (`OPENW3D_CAPTURE_PLAYER_AT="-106 35 135"`, `OPENW3D_PLAY_INPUT` left/right 2 s each), same build with `OPENW3D_VIEWMODEL_SUN_FADE=0` and `1`: off 5.46 ms average (p50 5.50, p99 5.80), on 5.43 ms (p50 5.40, p99 5.70); CPU in draws 0.22 / 0.23 ms. Within noise: the fade recomputes one light environment per frame for a quarter second after each change of the sun verdict. Runs `td-85c481_bench_fade<0|1>`, copies in `~/renegade-captures/td-85c481/bench/`.

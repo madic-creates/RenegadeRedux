@@ -1703,7 +1703,7 @@ static const DialogResource dialog_IDD_CONFIG_ENHANCEMENTS = {
 // and its note under it (row 112): "Needs Bump maps" while Bump maps is off. Terrain mapping (row 124), Contact shadows
 // beside it (middle column), HD movies (right column). Skin shading (row 136), Impact craters beside it (middle column),
 // Vehicle headlights (right column). HD HUD (row 148), Ambient life beside it (middle column), Metal glint (right column).
-// Sun-averted contrast of RT level lighting (row 160). Last row bottom 160 + 10 = 170, forced note 172..182, i.e. dialog
+// Sun-averted contrast of RT level lighting (row 160), Weapon sun fade beside it (middle column). Last row bottom 160 + 10 = 170, forced note 172..182, i.e. dialog
 // y 59 + 182 = 241, inside the 400x300 options screen and the tab control (59..255).
 static const DialogResourceControl controls_IDD_CONFIG_VISUAL_UPGRADE[] = {
 	{ CONTROL_BUTTON,     4,   0,  84,  10, IDC_FILMIC_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Filmic look") },
@@ -1761,6 +1761,8 @@ static const DialogResourceControl controls_IDD_CONFIG_VISUAL_UPGRADE[] = {
 	// Sun-averted contrast (RayTracedSunContrast, vk_rt_defaults.h): faces turned away from the sun read darker under RT level
 	// lighting. Not an enhancement row: the dialog handles it beside the table (dlgconfigvideotab.cpp).
 	{ CONTROL_BUTTON,     4, 160,  84,  10, IDC_RT_SUN_CONTRAST_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Sun-averted contrast") },
+	// Weapon sun fade (ViewModelSunFade, wwphys sun_test.h): the gun's sun fades in and out at a shadow edge instead of snapping.
+	{ CONTROL_BUTTON,    92, 160,  84,  10, IDC_VIEWMODEL_SUN_FADE_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Weapon sun fade") },
 	{ CONTROL_STATIC,     0, 172, 265,  10, IDC_FORCED_NOTE, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("Greyed out: set by the command line or an environment variable.") },
 };
 static const DialogResource dialog_IDD_CONFIG_VISUAL_UPGRADE = {

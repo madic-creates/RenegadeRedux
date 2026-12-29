@@ -91,6 +91,8 @@ public:
 	*/
 	void					Reset(const Vector3 & object_center,const Vector3 & scene_ambient);
 	void					Add_Light(const LightClass & light);
+	// The light with its ambient and diffuse share scaled by scale (0..1): the view model's sun fade (wwphys sun_test.h).
+	void					Add_Light(const LightClass & light,float scale);
 	void					Pre_Render_Update(const Matrix3D & camera_tm);
 
 	/*

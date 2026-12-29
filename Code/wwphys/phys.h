@@ -531,6 +531,13 @@ public:
 	bool								Is_Sun_Centre_Only(void) const							{ return Get_Flag(SUN_CENTRE_ONLY); }
 
 	/*
+	** Sun-Fade.  Fade the sun's light in and out over a test interval when the sun status changes instead of switching it
+	** in one frame (sun_test.h Sun_Fade_Step), while the ViewModelSunFade option is on. For the first-person weapon.
+	*/
+	void								Enable_Sun_Fade(bool onoff)								{ Set_Flag(SUN_FADE,onoff); }
+	bool								Is_Sun_Fade(void) const										{ return Get_Flag(SUN_FADE); }
+
+	/*
 	** Is_State_Dirty.  This flag indicates that the physics code has changed the state of
 	** this object.  It will be set whenever an object changes but it is only cleared by the
 	** external user.
@@ -660,6 +667,7 @@ protected:
 		FRICTION_DISABLED =			0x00200000,		// Friction is disabled for this object (vehicles disable body-friction when their wheels are in contact)
 		SIMULATION_DISABLED =		0x00400000,		// Turn on/off simulation for this object
 		SUN_CENTRE_ONLY =				0x00800000,		// Sun status from the centre only, even with ray traced shadows
+		SUN_FADE =						0x01000000,		// Fade the sun's light over a test interval when the sun status changes
 
 		IGNORE_SHIFT =					28,				// shift count for the 'ignore-me' counter
 		IGNORE_MASK =					0xF0000000,		// mask for the 'ignore-me' counter
@@ -718,6 +726,13 @@ protected:
 	** Frame time at which the sun status was last updated. The sun status is cached and only updated few times per second.
 	*/
 	unsigned	SunStatusLastUpdated;
+
+	/*
+	** Sun fade (SUN_FADE): the share of the sun's light (0..1) in the lighting cache and the frame time it was advanced at,
+	** 0 until the first lighting update (which starts at the test's verdict, no fade).
+	*/
+	float		SunShare;
+	unsigned	SunShareLastUpdated;
 
 	/*
 	**	The pscene uses this to figure out if the mesh is visible, to do some physics optimizations.

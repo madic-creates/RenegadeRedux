@@ -88,7 +88,7 @@ int main()
 				CHECK(envs.insert(info.env).second);
 			}
 		}
-		CHECK(with_env == 36);
+		CHECK(with_env == 37);
 	}
 
 	// New rows of the visual upgrade, appended in this order.
@@ -109,7 +109,8 @@ int main()
 	CHECK(int(RhiEnhancement::HD_HUD) == int(RhiEnhancement::SMOOTH_BUILDINGS) + 1);
 	CHECK(int(RhiEnhancement::AMBIENT_LIFE) == int(RhiEnhancement::HD_HUD) + 1);
 	CHECK(int(RhiEnhancement::METAL_GLINT) == int(RhiEnhancement::AMBIENT_LIFE) + 1);
-	CHECK(int(RhiEnhancement::METAL_GLINT) + 1 == int(RhiEnhancement::COUNT));
+	CHECK(int(RhiEnhancement::VIEWMODEL_SUN_FADE) == int(RhiEnhancement::METAL_GLINT) + 1);
+	CHECK(int(RhiEnhancement::VIEWMODEL_SUN_FADE) + 1 == int(RhiEnhancement::COUNT));
 	Check_Row(RhiEnhancement::FILMIC, "Filmic", "--filmic", true);
 	Check_Row(RhiEnhancement::CLOUDS, "Clouds", "--clouds", true);
 	Check_Row(RhiEnhancement::AERIAL_HAZE, "AerialHaze", "--aerial-haze", true);
@@ -205,6 +206,12 @@ int main()
 		std::strcmp(Rhi_Enhancement_Info(RhiEnhancement::METAL_GLINT).env, "OPENW3D_METAL_GLINT") == 0);
 	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::METAL_GLINT).needs_ray_query);
 	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::METAL_GLINT).restart);
+	// Weapon sun fade (wwphys sun_test.h, 2026-12-29): on by default, the game reads it at each lighting update of the gun.
+	Check_Row(RhiEnhancement::VIEWMODEL_SUN_FADE, "ViewModelSunFade", "--viewmodel-sun-fade", true);
+	CHECK(Rhi_Enhancement_Info(RhiEnhancement::VIEWMODEL_SUN_FADE).env != nullptr &&
+		std::strcmp(Rhi_Enhancement_Info(RhiEnhancement::VIEWMODEL_SUN_FADE).env, "OPENW3D_VIEWMODEL_SUN_FADE") == 0);
+	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::VIEWMODEL_SUN_FADE).needs_ray_query);
+	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::VIEWMODEL_SUN_FADE).restart);
 
 	// Flag lookup.
 	CHECK(Rhi_Enhancement_By_Flag("--ssao") != nullptr && Rhi_Enhancement_By_Flag("--ssao")->which == RhiEnhancement::SCREEN_SPACE_AO);

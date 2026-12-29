@@ -277,11 +277,21 @@ void LightEnvironmentClass::Reset(const Vector3 & object_center,const Vector3 & 
 
 void LightEnvironmentClass::Add_Light(const LightClass & light)
 {
+	Add_Light(light,1.0f);
+}
+
+void LightEnvironmentClass::Add_Light(const LightClass & light,float scale)
+{
 	/*
 	** Compute the equivalent directional + ambient light
 	*/
 	InputLightStruct new_light;
 	new_light.Init(light,ObjectCenter);
+	if (scale != 1.0f) {
+		new_light.Ambient *= scale;
+		new_light.Diffuse *= scale;
+		new_light.SourceDiffuse *= scale;
+	}
 
 	/*
 	** Add in the ambient component

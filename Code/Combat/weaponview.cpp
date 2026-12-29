@@ -832,6 +832,9 @@ static void	Aquire_Hands_Assets( void )
 		// The ray traced lighting pass cannot shade the first-person weapon (own projection), so it must not keep the
 		// sun while only a corner of its box sees it: in a building's shade nothing would remove that sun again.
 		HandsPhysObj->Enable_Sun_Centre_Only( true );
+		// One centre ray decides for the whole gun, so crossing a shadow edge would switch it in one frame: fade instead
+		// (ViewModelSunFade, sun_test.h).
+		HandsPhysObj->Enable_Sun_Fade( true );
 
 		RenderObjClass * model = ::Create_Render_Obj_From_Filename( name );
 		if ( model != nullptr ) {

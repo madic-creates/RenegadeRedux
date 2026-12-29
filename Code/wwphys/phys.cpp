@@ -56,6 +56,10 @@
 #endif
 
 #include "dx8wrapper.h"
+#include "rhi/rhi.h"
+#include "rhi/rhi_enhancements.h"
+#include "rhi/rhi_live_options.h"
+#include <cstdlib>
 #include "dx8vertexbuffer.h"
 #include "dx8indexbuffer.h"
 
@@ -120,6 +124,8 @@ PhysClass::PhysClass(void) :
 	LastVisibleFrame(0),	// JANI TEMP TEST
 	LastRenderFrame(0),
 	SunStatusLastUpdated(0),
+	SunShare(0.0f),
+	SunShareLastUpdated(0),
 	StaticLightingCache(nullptr)
 #if (UMBRASUPPORT)
 	,UmbraObject(nullptr)
@@ -260,6 +266,13 @@ void PhysClass::Invalidate_Static_Lighting_Cache(void)
 	Set_Flag(STATIC_LIGHTING_DIRTY,true);
 }
 
+// ViewModelSunFade, or OPENW3D_VIEWMODEL_SUN_FADE over it; read at each lighting update of a SUN_FADE object (one per frame).
+static bool View_Model_Sun_Fade_On(void)
+{
+	const char * env = getenv(Rhi_Enhancement_Info(RhiEnhancement::VIEWMODEL_SUN_FADE).env);
+	return Env_Switch_On(env != nullptr && env[0] != 0 ? env : nullptr, Rhi_Get_Enhancement(RhiEnhancement::VIEWMODEL_SUN_FADE));
+}
+
 LightEnvironmentClass * PhysClass::Get_Static_Lighting_Environment(void)
 {
 	if (Is_Pre_Lit()) {
@@ -273,7 +286,7 @@ LightEnvironmentClass * PhysClass::Get_Static_Lighting_Environment(void)
 			StaticLightingCache = nullptr;
 		}
 
-	} else if (Get_Flag(STATIC_LIGHTING_DIRTY)) {
+	} else if (Get_Flag(STATIC_LIGHTING_DIRTY) || (Is_Sun_Fade() && SunShare != (Get_Flag(IS_IN_THE_SUN) ? 1.0f : 0.0f))) {
 
 		/*
 		** First, ensure that we have an allocated lighting cache
@@ -288,11 +301,21 @@ LightEnvironmentClass * PhysClass::Get_Static_Lighting_Environment(void)
 		Update_Sun_Status();
 
 		/*
+		** Sun fade: move the share of the sun toward the verdict instead of switching it (sun_test.h). Without the flag or
+		** with the option off the fade time is 0 and the share snaps like the original test.
+		*/
+		const unsigned now = WW3D::Get_Sync_Time();
+		const unsigned fade_ms = (Is_Sun_Fade() && View_Model_Sun_Fade_On()) ? VIEW_MODEL_SUN_FADE_MS : 0;
+		SunShare = Sun_Fade_Step(SunShare, Get_Flag(IS_IN_THE_SUN), SunShareLastUpdated != 0 ? now - SunShareLastUpdated : 0,
+			SunShareLastUpdated != 0 ? fade_ms : 0);
+		SunShareLastUpdated = now != 0 ? now : 1;
+
+		/*
 		** Finally, ask the physics scene to re-compute our lighting cache
 		*/
 		PhysicsSceneClass::Get_Instance()->Compute_Static_Lighting(	StaticLightingCache,
 																						Model->Get_Bounding_Sphere().Center,
-																						Get_Flag(IS_IN_THE_SUN),
+																						Sun_Fade_Light(SunShare),
 																						Get_Vis_Object_ID() );
 
 		Set_Flag(STATIC_LIGHTING_DIRTY,false);

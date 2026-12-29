@@ -60,6 +60,10 @@ enum class RhiEnhancement {
 	// the bare ring of metal hole pictures with a sheen and a sun highlight; read by the device every frame, so it applies
 	// to holes already made. Needs traces, i.e. Bump maps on.
 	METAL_GLINT,
+	// First-person weapon sun fade (wwphys sun_test.h, PhysClass SUN_FADE): the view model's sun fades in and out over a
+	// quarter second when its centre ray changes its verdict, instead of the whole gun snapping between sunlit and unlit.
+	// Read by the game at each lighting update of the weapon; nothing for the device.
+	VIEWMODEL_SUN_FADE,
 	COUNT
 };
 
@@ -110,6 +114,7 @@ inline constexpr RhiEnhancementInfo RhiEnhancementTable[] = {
 	{ RhiEnhancement::HD_HUD,              "HdHud",             "--hd-hud",             "OPENW3D_HD_HUD",          true,  false, false },
 	{ RhiEnhancement::AMBIENT_LIFE,        "AmbientLife",       "--ambient-life",       "OPENW3D_AMBIENT_LIFE",    true,  false, false },
 	{ RhiEnhancement::METAL_GLINT,         "MetalGlint",        "--metal-glint",        "OPENW3D_METAL_GLINT",     true,  false, false },
+	{ RhiEnhancement::VIEWMODEL_SUN_FADE,  "ViewModelSunFade",  "--viewmodel-sun-fade", "OPENW3D_VIEWMODEL_SUN_FADE", true, false, false },
 };
 
 static_assert(sizeof(RhiEnhancementTable) / sizeof(RhiEnhancementTable[0]) == size_t(RhiEnhancement::COUNT),

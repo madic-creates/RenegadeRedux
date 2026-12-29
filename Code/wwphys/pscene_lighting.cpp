@@ -262,7 +262,7 @@ void PhysicsSceneClass::Compute_Static_Lighting
 (
 	LightEnvironmentClass * light_env,
 	const Vector3 & obj_center,
-	bool use_sun,
+	float sun_light,
 	int vis_object_id
 )
 {
@@ -272,8 +272,8 @@ void PhysicsSceneClass::Compute_Static_Lighting
 	/*
 	** Add in the sun
 	*/
-	if (use_sun) {
-		light_env->Add_Light(*SunLight);
+	if (sun_light > 0.0f) {
+		light_env->Add_Light(*SunLight,sun_light);
 	}
 
 	/*

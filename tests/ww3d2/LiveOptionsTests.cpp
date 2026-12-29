@@ -143,6 +143,8 @@ int main()
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::AMBIENT_LIFE), true) == 0);
 	// Metal glint: the trace pass reads the switch every frame; nothing rebuilt.
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::METAL_GLINT), true) == 0);
+	// Weapon sun fade: the game reads the switch at each lighting update of the gun; nothing rebuilt.
+	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::VIEWMODEL_SUN_FADE), true) == 0);
 	{
 		RhiOptionState high = a;
 		high.rock_displacement_height = 100;
