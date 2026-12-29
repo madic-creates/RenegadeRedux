@@ -45,6 +45,7 @@ layout(push_constant) uniform Constants
 const float RELIT_RATIO_MAX = 8.0;
 const float RELIT_BAKE_FLOOR = 0.04;
 const float RELIT_CHROMA_MAX = 2.0;
+const float RELIT_KNEE = 0.8;		// vk_relit_world.h RELIT_KNEE: where the roll-off of rt_relight_finish.glsl starts at the earliest
 
 vec3 finite_or(vec3 v, float fallback)
 {
@@ -141,7 +142,9 @@ void main()
 	vec3 lit = color.rgb * mix(vec3(1.0), ratio, pc.params.x) * detail;
 	if (relit_world && found && pc.sun.y > 0.0) {
 		lit = mix(lit, mix(color.rgb, relit_lit, pc.params.x) * detail, pc.sun.y);
+		color.rgb = rt_relight_finish_knee(p, color.rgb, lit, mix(0.5, RELIT_KNEE, pc.sun.y));
+	} else {
+		color.rgb = rt_relight_finish(p, color.rgb, lit);
 	}
-	color.rgb = rt_relight_finish(p, color.rgb, lit);
 	imageStore(result, p, color);
 }

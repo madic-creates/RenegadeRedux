@@ -20,6 +20,9 @@ namespace vkrhi {
 constexpr float RELIT_RATIO_MAX = 8.0f;
 constexpr float RELIT_BAKE_FLOOR = 0.04f;
 constexpr float RELIT_CHROMA_MAX = 2.0f;
+// The relight's roll-off of brightened pixels (rt_relight_finish.glsl) starts at max(the old brightness, this) in Relit world
+// (0.5 off): measured on islands_nod_ref (docs/RHI_DESIGN.md "Relit world: RT colour and absolute exposure").
+constexpr float RELIT_KNEE = 0.8f;
 // Gain of the glowing-surface and ceiling-fixture lights in Relit world (spec decision 2). 1 until the plan's interior task
 // sets it by measurement.
 constexpr float RELIT_EMISSIVE_GAIN = 1.0f;
