@@ -27,6 +27,7 @@
 #include "rhi/rhi.h"
 #include "dx8wrapper.h"
 #include "rhi/rhi_ambient_life.h"
+#include "rhi/rhi_impact_effects.h"
 #include "rhi/rhi_enhancements.h"
 #include "rhi/rhi_live_options.h"
 #include "combat.h"
@@ -43,6 +44,8 @@
 #include "crandom.h"
 #include "part_emt.h"
 #include "part_buf.h"
+#include "segline.h"
+#include "ww3d.h"
 #include "texture.h"
 #include "surfaceclass.h"
 #include "v3_rnd.h"
@@ -71,6 +74,32 @@ AMBIENT_SAME_SURFACE( TIBERIUM_FIELD );
 AMBIENT_SAME_SURFACE( FOLIAGE_PERMEABLE );
 #undef AMBIENT_SAME_SURFACE
 
+// rhi_impact_effects.h mirrors w3d_file.h W3D_SURFACE_TYPES and the SurfaceEffectsManager hitter types.
+#define IMPACT_SAME_SURFACE( name ) static_assert( int( IMPACT_SURFACE_##name ) == int( SURFACE_TYPE_##name ), #name )
+IMPACT_SAME_SURFACE( LIGHT_METAL );
+IMPACT_SAME_SURFACE( HEAVY_METAL );
+IMPACT_SAME_SURFACE( WATER );
+IMPACT_SAME_SURFACE( SAND );
+IMPACT_SAME_SURFACE( DIRT );
+IMPACT_SAME_SURFACE( MUD );
+IMPACT_SAME_SURFACE( GRASS );
+IMPACT_SAME_SURFACE( WOOD );
+IMPACT_SAME_SURFACE( CONCRETE );
+IMPACT_SAME_SURFACE( FLESH );
+IMPACT_SAME_SURFACE( ROCK );
+IMPACT_SAME_SURFACE( SNOW );
+IMPACT_SAME_SURFACE( ICE );
+IMPACT_SAME_SURFACE( DEFAULT );
+IMPACT_SAME_SURFACE( GLASS );
+IMPACT_SAME_SURFACE( CLOTH );
+IMPACT_SAME_SURFACE( TIBERIUM_FIELD );
+IMPACT_SAME_SURFACE( FOLIAGE_PERMEABLE );
+#undef IMPACT_SAME_SURFACE
+static_assert( int( IMPACT_HITTER_BULLET ) == int( SurfaceEffectsManager::HITTER_TYPE_BULLET ), "bullet" );
+static_assert( int( IMPACT_HITTER_BULLET_SHOTGUN ) == int( SurfaceEffectsManager::HITTER_TYPE_BULLET_SHOTGUN ), "shotgun" );
+static_assert( int( IMPACT_HITTER_BULLET_SILENCED ) == int( SurfaceEffectsManager::HITTER_TYPE_BULLET_SILENCED ), "silenced" );
+static_assert( int( IMPACT_HITTER_BULLET_SNIPER ) == int( SurfaceEffectsManager::HITTER_TYPE_BULLET_SNIPER ), "sniper" );
+
 namespace {
 
 /*
@@ -83,6 +112,8 @@ TextureClass * PuffTexture = nullptr;		// soft round puff (dust), white
 TextureClass * SparkTexture = nullptr;		// hot point with a glow, white
 TextureClass * LeafTexture = nullptr;		// 2x2: four leaves of different shape and colour
 TextureClass * BirdTexture = nullptr;		// 2x2: a bird's silhouette, wings up, level, down, level
+TextureClass * ChipTexture = nullptr;		// 2x2: four small angular shards (impact chips, clods, splinters), white
+TextureClass * RingTexture = nullptr;		// a strip, soft across its width: the ring on water (a line loop, u across the line)
 
 float Smooth( float a, float b, float x )
 {
@@ -231,6 +262,33 @@ void Make_Textures( void )
 		c[2] = 0.11f;
 		c[3] = 1.0f - Smooth( -0.015f, 0.02f, shape );
 	} );
+	// Shards: irregular polygons (five corners at uneven radii), a lighter face and a darker one so they glint as they spin.
+	ChipTexture = Make_Texture( 128, []( float u, float v, float * c ) {
+		float x, y;
+		int cell;
+		Tri_Picture( u, v, 2, x, y, cell );
+		const float r = std::sqrt( x * x + y * y );
+		const int corners = 5;
+		const float step = 2.0f * WWMATH_PI / float( corners );
+		float a = std::atan2( y, x ) + float( cell ) * 1.3f;
+		while ( a < 0.0f ) {
+			a += 2.0f * WWMATH_PI;
+		}
+		const int k = int( a / step ) % corners;
+		const float ra = 0.55f + 0.4f * Hash( cell, k ), rb = 0.55f + 0.4f * Hash( cell, ( k + 1 ) % corners );
+		const float t = std::min( std::max( a / step - std::floor( a / step ), 0.0f ), 1.0f );
+		const float edge = ra + ( rb - ra ) * t;
+		const float inside = 1.0f - Smooth( edge - 0.06f, edge, r );
+		const float face = x * 0.7f - y * 0.7f + float( cell ) * 0.3f > 0.0f ? 1.0f : 0.72f;
+		c[0] = c[1] = c[2] = face;
+		c[3] = inside;
+	} );
+	// Ring: bright in the middle of the line's width, soft to both edges.
+	RingTexture = Make_Texture( 64, []( float u, float, float * c ) {
+		const float d = std::fabs( u - 0.5f ) * 2.0f;
+		c[0] = c[1] = c[2] = 1.0f;
+		c[3] = 1.0f - Smooth( 0.2f, 1.0f, d );
+	} );
 }
 
 void Release_Textures( void )
@@ -239,6 +297,8 @@ void Release_Textures( void )
 	REF_PTR_RELEASE( SparkTexture );
 	REF_PTR_RELEASE( LeafTexture );
 	REF_PTR_RELEASE( BirdTexture );
+	REF_PTR_RELEASE( ChipTexture );
+	REF_PTR_RELEASE( RingTexture );
 }
 
 /*
@@ -388,6 +448,21 @@ struct OneShots
 
 OneShots Sparks;
 OneShots Flocks;
+OneShots ImpactLeads;		// the longest-lived emitter of each impact package (its count is the packages alive)
+OneShots ImpactParts;		// the other emitters of the packages
+
+// The ring of a hit on water: a closed line loop on the surface that grows and fades (rhi_impact_effects.h).
+struct ImpactRing
+{
+	SegmentedLineClass * Line = nullptr;
+	Vector3 Centre = Vector3( 0, 0, 0 );
+	float Age = 0.0f;
+	float Scale = 1.0f;
+};
+std::vector<ImpactRing> Rings;
+bool ImpactsWereOn = false;
+int ImpactsThisFrame = 0;
+const int RING_POINTS = 32;
 
 // The dust trail of one vehicle.
 struct VehicleDust
@@ -493,7 +568,21 @@ void Retire_Dust( VehicleDust & dust )
 	}
 }
 
-void Clear_All( void )
+void Clear_Impacts( void )
+{
+	ImpactLeads.Clear();
+	ImpactParts.Clear();
+	for ( ImpactRing & ring : Rings ) {
+		if ( ring.Line->Peek_Scene() != nullptr ) {
+			PhysicsSceneClass::Get_Instance()->Remove_Render_Object( ring.Line );
+		}
+		REF_PTR_RELEASE( ring.Line );
+	}
+	Rings.clear();
+}
+
+// The ambient life parts (everything but the impact packages, which have their own option).
+void Clear_Ambient( void )
 {
 	for ( VehicleDust & dust : Dusts ) {
 		Remove_From_Scene( dust.Emitter );
@@ -717,6 +806,211 @@ void Send_Flock( CameraClass * camera, const Vector3 & eye, bool in_view )
 	Flocks.Add( Make_Emitter( s ), tm );
 }
 
+/*
+** Impact effects (rhi_impact_effects.h): the package of a bullet hit's surface next to the game's own emitter.
+*/
+
+// OPENW3D_IMPACT_EFFECTS_SIZE: a multiplier on every package's size and speed (0.25..3, default 1), for tuning and
+// for players who want them smaller.
+float Impact_Size( void )
+{
+	static const float size = std::min( std::max( Env_Float( "OPENW3D_IMPACT_EFFECTS_SIZE", 1.0f ), 0.25f ), 3.0f );
+	return size;
+}
+
+int Render_Height( void )
+{
+	int w = 0, h = 0, bits = 0;
+	bool windowed = false;
+	WW3D::Get_Render_Target_Resolution( w, h, bits, windowed );
+	return h;
+}
+
+Vector3 Color_Of( void ( *rule )( int, float[3] ), int surface )
+{
+	float rgb[3];
+	rule( surface, rgb );
+	return Vector3( rgb[0], rgb[1], rgb[2] );
+}
+
+// The ring's points: a closed loop of RING_POINTS segments, 3 cm over the water.
+void Place_Ring( ImpactRing & ring )
+{
+	Vector3 points[RING_POINTS + 1];
+	const float radius = Impact_Ring_Radius( ring.Age ) * ring.Scale;
+	for ( int i = 0; i <= RING_POINTS; i++ ) {
+		const float a = 2.0f * WWMATH_PI * float( i % RING_POINTS ) / float( RING_POINTS );
+		points[i] = ring.Centre + Vector3( std::cos( a ) * radius, std::sin( a ) * radius, 0.03f );
+	}
+	ring.Line->Set_Points( RING_POINTS + 1, points );
+	ring.Line->Set_Opacity( Impact_Ring_Opacity( ring.Age ) );
+	ring.Line->Set_Width( IMPACT_RING_WIDTH * ring.Scale * ( 1.0f + 0.6f * ring.Age / IMPACT_RING_LIFE ) );
+}
+
+void Update_Rings( float frame )
+{
+	for ( size_t i = 0; i < Rings.size(); ) {
+		ImpactRing & ring = Rings[i];
+		ring.Age += frame;
+		if ( ring.Age >= IMPACT_RING_LIFE ) {
+			if ( ring.Line->Peek_Scene() != nullptr ) {
+				PhysicsSceneClass::Get_Instance()->Remove_Render_Object( ring.Line );
+			}
+			REF_PTR_RELEASE( ring.Line );
+			Rings[i] = Rings.back();
+			Rings.pop_back();
+		} else {
+			Place_Ring( ring );
+			++i;
+		}
+	}
+}
+
+void Add_Ring( const Vector3 & centre, float scale )
+{
+	ImpactRing ring;
+	ring.Line = NEW_REF( SegmentedLineClass, () );
+	ring.Centre = centre;
+	ring.Scale = scale;
+	ring.Line->Set_Texture( RingTexture );
+	ring.Line->Set_Texture_Mapping_Mode( SegLineRendererClass::UNIFORM_WIDTH_TEXTURE_MAP );
+	ring.Line->Set_Shader( Sprite_Shader( false ) );
+	ring.Line->Set_Color( Color_Of( Impact_Dust_Color, IMPACT_SURFACE_WATER ) );
+	ring.Line->Set_Noise_Amplitude( 0.0f );
+	ring.Line->Set_Subdivision_Levels( 0 );
+	ring.Line->Set_Merge_Intersections( false );
+	ring.Line->Set_End_Caps( false );
+	Place_Ring( ring );
+	PhysicsSceneClass::Get_Instance()->Add_Render_Object( ring.Line );
+	Rings.push_back( ring );		// keeps the reference
+}
+
+// A one-shot burst of 'count' particles.
+void Burst_Setup( EmitterSetup & s, int count, float life )
+{
+	s.Rate = 50.0f;
+	s.Burst = count;
+	s.MaxParticles = count;
+	s.BufferSize = count;
+	s.Life = life;
+}
+
+void Impact_Hit( int surface_type, int hitter_type, const Matrix3D & tm )
+{
+	const ImpactPackage package = Impact_Package( surface_type );
+	const float weapon = Impact_Weapon_Scale( hitter_type );
+	const Vector3 point = tm.Get_Translation();
+	float distance = 0.0f;
+	float pixels_per_metre = 0.0f;
+	if ( COMBAT_CAMERA != nullptr ) {
+		distance = ( COMBAT_CAMERA->Get_Position() - point ).Length();
+		const float tan_half = std::tan( 0.5f * COMBAT_CAMERA->Get_Vertical_FOV() );
+		if ( tan_half > 0.0f ) {
+			pixels_per_metre = float( Render_Height() ) / ( 2.0f * tan_half );
+		}
+	}
+	if ( !Impact_Wanted( true, package, weapon, distance, ImpactLeads.Alive(), ImpactsThisFrame ) ) {
+		return;
+	}
+	ImpactsThisFrame++;
+	const ImpactCounts counts = Impact_Counts( package, weapon );
+	const float base = weapon * Impact_Size();
+	const float width = ( package == ImpactPackage::WATER ? IMPACT_MIST_SIZE_END : IMPACT_DUST_SIZE_END ) * base;
+	const float size = base * Impact_Distance_Growth( distance, width, pixels_per_metre );
+	const Vector3 up( 0.0f, 0.0f, 1.0f );
+	// The hit's tm looks into the surface: its Z axis is the surface normal (bullet.cpp Look_At).
+	const Vector3 normal = package == ImpactPackage::WATER ? up : tm.Get_Z_Vector();
+	const Vector3 dust_color = Color_Of( Impact_Dust_Color, surface_type );
+	const Vector3 chip_color = Color_Of( Impact_Chip_Color, surface_type );
+
+	if ( package == ImpactPackage::WATER ) {
+		// The column: droplets thrown up, falling back under gravity, and soft white mist rising a little and spreading.
+		EmitterSetup spray;
+		Burst_Setup( spray, counts.Spray, IMPACT_SPRAY_LIFE );
+		spray.BaseVelocity = up * ( IMPACT_SPRAY_SPEED * std::sqrt( size ) );
+		spray.PositionRandom = new Vector3SolidSphereRandomizer( 0.06f * size );
+		spray.VelocityRandom = new Vector3SolidBoxRandomizer( Vector3( 0.7f, 0.7f, 1.6f ) * std::sqrt( size ) );
+		spray.Acceleration.Set( 0.0f, 0.0f, -9.8f );
+		spray.Color = dust_color;
+		spray.ColorEnd = dust_color;
+		spray.OpacityPeak = 1.0f;
+		spray.SizeStart = IMPACT_SPRAY_SIZE * size;
+		spray.SizeEnd = IMPACT_SPRAY_SIZE * 0.6f * size;
+		spray.SizeRandom = 0.03f * size;
+		spray.Texture = SparkTexture;		// a soft round point (alpha-blended here)
+		EmitterSetup mist;
+		Burst_Setup( mist, counts.Mist, IMPACT_MIST_LIFE );
+		mist.BaseVelocity = up * ( 1.4f * std::sqrt( size ) );
+		mist.PositionRandom = new Vector3SolidBoxRandomizer( Vector3( 0.08f, 0.08f, 0.2f ) * size );
+		mist.VelocityRandom = new Vector3SolidBoxRandomizer( Vector3( 0.5f, 0.5f, 0.9f ) * std::sqrt( size ) );
+		mist.Acceleration.Set( 0.0f, 0.0f, -1.5f );
+		mist.Color = dust_color;
+		mist.ColorEnd = dust_color;
+		mist.OpacityPeak = 0.75f;
+		mist.OpacityRise = 0.06f;
+		mist.SizeStart = IMPACT_MIST_SIZE_START * size;
+		mist.SizeEnd = IMPACT_MIST_SIZE_END * size;
+		mist.SizeRandom = 0.15f * size;
+		mist.Spin = 0.2f;
+		mist.Texture = PuffTexture;
+		Matrix3D place( true );
+		place.Set_Translation( point + up * ( 0.1f * size ) );
+		ImpactLeads.Add( Make_Emitter( mist ), place );
+		ImpactParts.Add( Make_Emitter( spray ), place );
+		if ( counts.Ring ) {
+			Add_Ring( point, size );
+		}
+		return;
+	}
+
+	// Dust: a fast burst off the surface that slows (rises a little) and spreads, then fades; born half a puff off the
+	// surface so the RT particle light's corner rays do not start inside it (see Vehicle_Moved).
+	const bool ground = package == ImpactPackage::GROUND;
+	const bool snow = package == ImpactPackage::SNOW;
+	EmitterSetup dust;
+	Burst_Setup( dust, counts.Dust, IMPACT_DUST_LIFE );
+	dust.BaseVelocity = ( normal * ( ground ? 0.7f : 1.0f ) + up * ( ground ? 1.1f : 0.35f ) ) * ( IMPACT_DUST_SPEED * std::sqrt( size ) );
+	dust.PositionRandom = new Vector3SolidSphereRandomizer( 0.08f * size );
+	dust.VelocityRandom = new Vector3SolidSphereRandomizer( 0.7f * std::sqrt( size ) );
+	dust.Acceleration.Set( 0.0f, 0.0f, snow ? -0.6f : 0.25f );
+	dust.Color = dust_color;
+	dust.ColorEnd = dust_color;
+	dust.ColorRandom.Set( 0.04f, 0.04f, 0.04f );
+	dust.OpacityPeak = package == ImpactPackage::WOOD ? 0.55f : 0.8f;
+	dust.OpacityRise = 0.05f;
+	dust.SizeStart = IMPACT_DUST_SIZE_START * size;
+	dust.SizeEnd = IMPACT_DUST_SIZE_END * size;
+	dust.SizeRandom = 0.15f * size;
+	dust.Spin = 0.25f;
+	dust.Texture = PuffTexture;
+
+	// Chips, clods or splinters on ballistic paths, spinning.
+	EmitterSetup chips;
+	Burst_Setup( chips, counts.Chips, IMPACT_CHIP_LIFE );
+	chips.BaseVelocity = ( normal * 0.6f + up * ( ground ? 0.8f : 0.3f ) ) * ( IMPACT_CHIP_SPEED * std::sqrt( size ) );
+	chips.PositionRandom = new Vector3SolidSphereRandomizer( 0.04f * size );
+	chips.VelocityRandom = new Vector3SolidSphereRandomizer( 0.6f * IMPACT_CHIP_SPEED * std::sqrt( size ) );
+	chips.Acceleration.Set( 0.0f, 0.0f, -9.8f );
+	chips.Color = chip_color;
+	chips.ColorEnd = chip_color;
+	chips.ColorRandom.Set( 0.05f, 0.05f, 0.05f );
+	chips.OpacityPeak = 1.0f;
+	chips.SizeStart = IMPACT_CHIP_SIZE * ( ground ? 1.3f : 1.0f ) * ( package == ImpactPackage::WOOD ? 1.4f : 1.0f ) * size;
+	chips.SizeEnd = chips.SizeStart;
+	chips.SizeRandom = 0.4f * chips.SizeStart;
+	chips.Spin = 3.0f;
+	chips.FrameRandom = 4.0f;
+	chips.FrameMode = W3D_EMITTER_FRAME_MODE_2x2;
+	chips.Texture = ChipTexture;
+
+	Matrix3D dust_place( true );
+	dust_place.Set_Translation( point + normal * ( 0.5f * IMPACT_DUST_SIZE_START * size ) );
+	Matrix3D chip_place( true );
+	chip_place.Set_Translation( point + normal * 0.04f );
+	ImpactLeads.Add( Make_Emitter( dust ), dust_place );
+	ImpactParts.Add( Make_Emitter( chips ), chip_place );
+}
+
 } // namespace
 
 bool AmbientLife::On( void )
@@ -725,14 +1019,45 @@ bool AmbientLife::On( void )
 	return Env_Switch_On( env != nullptr && env[0] != 0 ? env : nullptr, Rhi_Get_Enhancement( RhiEnhancement::AMBIENT_LIFE ) );
 }
 
+bool AmbientLife::Impacts_On( void )
+{
+	const char * env = getenv( Rhi_Enhancement_Info( RhiEnhancement::IMPACT_EFFECTS ).env );
+	return Env_Switch_On( env != nullptr && env[0] != 0 ? env : nullptr, Rhi_Get_Enhancement( RhiEnhancement::IMPACT_EFFECTS ) );
+}
+
 void AmbientLife::Update( CameraClass * camera )
 {
-	const bool on = On() && camera != nullptr && PhysicsSceneClass::Get_Instance() != nullptr;
+	const bool can = camera != nullptr && PhysicsSceneClass::Get_Instance() != nullptr;
+	const bool on = can && On();
+	const bool impacts = can && Impacts_On();
+	if ( !impacts && ImpactsWereOn ) {
+		Clear_Impacts();
+	}
+	ImpactsWereOn = impacts;
+	ImpactsThisFrame = 0;
 	if ( !on ) {
 		if ( WasOn ) {
-			Clear_All();
+			Clear_Ambient();
 		}
 		WasOn = false;
+	}
+	if ( !on && !impacts ) {
+		return;
+	}
+	Make_Textures();
+	if ( PuffTexture == nullptr || SparkTexture == nullptr || LeafTexture == nullptr || BirdTexture == nullptr ||
+		ChipTexture == nullptr || RingTexture == nullptr ) {
+		WasOn = false;
+		ImpactsWereOn = false;
+		return;
+	}
+	const float frame = TimeManager::Get_Frame_Seconds();
+	if ( impacts ) {
+		Update_Rings( frame );
+		ImpactLeads.Alive();
+		ImpactParts.Alive();
+	}
+	if ( !on ) {
 		return;
 	}
 	if ( !WasOn ) {
@@ -740,11 +1065,6 @@ void AmbientLife::Update( CameraClass * camera )
 		FlockDelay = Env_Float( "OPENW3D_AMBIENT_FLOCK_DELAY", AMBIENT_FLOCK_FIRST_DELAY );
 	}
 	WasOn = true;
-	Make_Textures();
-	if ( PuffTexture == nullptr || SparkTexture == nullptr || LeafTexture == nullptr || BirdTexture == nullptr ) {
-		return;
-	}
-	const float frame = TimeManager::Get_Frame_Seconds();
 	AmbientTime += frame;
 
 	// Dust of vehicles that no longer report (gone, or not drawn): stop it, drop it when its last puff has faded.
@@ -886,6 +1206,9 @@ void AmbientLife::Vehicle_Moved( VehicleGameObj * vehicle )
 
 void AmbientLife::Surface_Hit( int surface_type, int hitter_type, const Matrix3D & tm )
 {
+	if ( ImpactsWereOn && ChipTexture != nullptr ) {
+		Impact_Hit( surface_type, hitter_type, tm );
+	}
 	if ( !WasOn || SparkTexture == nullptr ) {
 		return;
 	}
@@ -925,8 +1248,10 @@ void AmbientLife::Surface_Hit( int surface_type, int hitter_type, const Matrix3D
 
 void AmbientLife::Shutdown( void )
 {
-	Clear_All();
+	Clear_Ambient();
+	Clear_Impacts();
 	Release_Textures();
 	WasOn = false;
+	ImpactsWereOn = false;
 	AmbientTime = 0.0f;
 }

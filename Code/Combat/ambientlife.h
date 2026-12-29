@@ -20,6 +20,8 @@
 ** Ambient life (AmbientLife option, rules in ww3d2/rhi/rhi_ambient_life.h): dust behind driving vehicles, sparks on
 ** bullet hits against metal, leaves and dust blown by the wind around the camera, birds over outdoor maps. Render
 ** only: W3D particle emitters with pictures made in code, added to the physics scene like the surface effects.
+** The impact packages of bullet hits (ImpactEffects, rhi_impact_effects.h) live here too and share the pictures and
+** emitters, under their own option; Update runs them whichever of the two is on.
 */
 
 #pragma once
@@ -40,7 +42,11 @@ namespace AmbientLife
 	// From VehicleGameObj::Update_Wheel_Effects: the dust its wheels kick up.
 	void Vehicle_Moved( VehicleGameObj * vehicle );
 
-	// From SurfaceEffectsManager::Apply_Effect for an effect that is near and in view: sparks on metal.
+	// The ImpactEffects option, or OPENW3D_IMPACT_EFFECTS over it; read every frame.
+	bool Impacts_On( void );
+
+	// From SurfaceEffectsManager::Apply_Effect for an effect that is near and in view: sparks on metal (ambient life)
+	// and the impact package of the surface (impact effects, rhi_impact_effects.h).
 	void Surface_Hit( int surface_type, int hitter_type, const Matrix3D & tm );
 
 	// Level end: drops every emitter and picture.
