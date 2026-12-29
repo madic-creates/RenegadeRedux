@@ -287,8 +287,10 @@ constexpr RelitRgb RELIT_NIGHT_TINT = { 1.0f, 1.07f, 1.4f };
 // moon-averted walls of C&C_Field's Nod base came out darker than the bake behind the units in their shade
 // (rd_night_soldier_shade: unit contrast 0.30 -> 0.22; without the averted term 0.29). In Relit world at night the averted
 // contrast keeps this share of its effect (0 = none); by day and with Relit world off it is unchanged. OPENW3D_RELIT_NIGHT_AVERTED
-// (0..1) overrides it.
-constexpr float RELIT_NIGHT_AVERTED = 0.0f;
+// (0..1) overrides it. The soldier is darker than his wall and the tank brighter than the wall behind its hull, so the share
+// moves them in opposite directions (td-6760c0, unit contrast against off with the night sky bound: share 0 soldier 1.06 /
+// tank 0.89, 0.5 0.95 / 1.23, 1 0.83 / 1.59); 0.2 lies in the window where both read at least as today.
+constexpr float RELIT_NIGHT_AVERTED = 0.2f;
 
 namespace relit_detail {
 

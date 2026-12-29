@@ -327,6 +327,8 @@ int main()
 	{
 		Check(Relit_Night_Averted(true, true, nullptr) == RELIT_NIGHT_AVERTED, "Relit world at night: the night share");
 		Check(RELIT_NIGHT_AVERTED >= 0.0f && RELIT_NIGHT_AVERTED < 1.0f, "night share weakens the averted contrast");
+		// Measured window (td-6760c0, rd_night_* unit contrast against off): share 0 left the tank at 0.89, 0.5 the soldier at 0.95.
+		Check(RELIT_NIGHT_AVERTED >= 0.16f && RELIT_NIGHT_AVERTED <= 0.26f, "night share inside the window where soldier and tank both read");
 		Check(Relit_Night_Averted(true, false, nullptr) == 1.0f, "day: full averted contrast");
 		Check(Relit_Night_Averted(false, true, nullptr) == 1.0f, "Relit world off: full averted contrast (off renders as the parent)");
 		Check(Near(Relit_Night_Averted(true, true, "0.5"), 0.5f), "env override at night");
