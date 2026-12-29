@@ -861,6 +861,10 @@ BEVEL_KINK_COS = float(np.cos(np.radians(30.0)))
 # A corner held on a line (open rim, concave edge) is put back onto it when the two-edge solve drifted off by less than
 # this share of the bevel width (a sector bending softly between its triangles); more is a rough surface, left as solved.
 BEVEL_HELD_DRIFT = 0.25
+# A bottom rim: an open edge within this slope of level (rise over length) whose triangle rises from it by more than this
+# share of the distance to its third corner (a wall or a buttress standing on the ground).
+BEVEL_GROUND_SLOPE = 0.05
+BEVEL_GROUND_RISE = 0.3
 
 
 def is_building(name):
@@ -1410,6 +1414,17 @@ def bevel(pos, nrm, tris, width, min_deg=BEVEL_DEG, max_share=BEVEL_MAX_SHARE, p
     pinned[corner_a[loose]] = True
     pinned[corner_b[loose]] = True
     rim = np.where(count[wid] == 1)[0]                              # rows of open edges
+    # A bottom rim (a level open edge whose triangle rises from it: a building standing on the ground) pins its
+    # corners, so the bevel tapers to nothing there. Run down to it at full width, the strips cut the footprint's
+    # corners away and showed the bare ground the building covered (a light wedge at the Islands refinery buttress
+    # foot, td-1b5463). Other open rims hold their corners on their line (below).
+    rz = pos[b[rim], 2] - pos[a[rim], 2]
+    rlen = np.linalg.norm(pos[b[rim]] - pos[a[rim]], axis=1)
+    rise = pos[tris.reshape(-1)[(face[rim] * 3 + (rim % 3 + 2) % 3)], 2] - pos[a[rim], 2]
+    third_d = np.linalg.norm(pos[tris.reshape(-1)[(face[rim] * 3 + (rim % 3 + 2) % 3)]] - pos[a[rim]], axis=1)
+    ground = (np.abs(rz) < BEVEL_GROUND_SLOPE * np.maximum(rlen, 1e-30)) & (rise > BEVEL_GROUND_RISE * third_d)
+    pinned[corner_a[rim[ground]]] = True
+    pinned[corner_b[rim[ground]]] = True
     bad2 = ~consistent | (t1 == t2)                                 # two triangles, but no clean surface
     for cc in (c1a, c1b, c2a, c2b):
         pinned[cc[bad2]] = True

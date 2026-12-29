@@ -1417,6 +1417,25 @@ class BevelTests(unittest.TestCase):
         rim_pts = rp[np.unique(u[c == 1])]
         np.testing.assert_allclose(rim_pts[:, 0], 1, atol=1e-5, err_msg="an open edge left the rim plane")
 
+    def test_bottom_rim_keeps_the_footprint(self):
+        # A building's open bottom on the ground (the Islands GDI refinery buttress, td-1b5463): a strip running down to
+        # the rim at full width cut the footprint's corner away and showed the bare ground under it (a light wedge at the
+        # foot). At a bottom rim the bevel tapers to nothing: every footprint corner stays, the walls stand on the
+        # original outline, and the vertical edges are still bevelled higher up.
+        pos, nrm, tris = cube(shared_normals=False)
+        keep = [i for i in range(len(tris)) if not np.all(np.abs(pos[tris[i]][:, 2]) < 1e-9)]
+        m, info = self.bevelled(pos, nrm, tris[keep], width=0.1)
+        self.assertIsNone(info["skipped"])
+        p = m["pos"]
+        foot = p[np.abs(p[:, 2]) < 1e-6]
+        for c in ([0, 0], [1, 0], [1, 1], [0, 1]):
+            self.assertLess(np.linalg.norm(foot[:, :2] - c, axis=1).min(), 1e-6, f"footprint corner {c} cut away")
+        on_outline = np.isclose(foot[:, 0], 0, atol=1e-6) | np.isclose(foot[:, 0], 1, atol=1e-6) | \
+            np.isclose(foot[:, 1], 0, atol=1e-6) | np.isclose(foot[:, 1], 1, atol=1e-6)
+        self.assertTrue(on_outline.all(), "a vertex at the foot left the outline")
+        top = p[np.abs(p[:, 2] - 1) < 1e-6]
+        self.assertGreater(np.linalg.norm(top[:, :2] - [0, 0], axis=1).min(), 0.02)    # the top corners are still cut
+
     def test_collision_flags_kept_hidden_and_blended_skipped(self):
         pos, nrm, tris = cube(shared_normals=False)
         out, info = self.hm.bevel_w3d(mesh_bytes("B", pos, nrm, tris, attr=0x30), 0.1)
