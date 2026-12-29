@@ -36,7 +36,7 @@ World surfaces are lit by the renderer's own sun, sky, bounce and local lights i
 - **Sun / moon:** one ray to the disc (as today), in the engine's light units (`rt_sun_color`, the units dynamic objects are lit with), so world and units match.
 - **Sky:** the bounce rays' misses take the level's sky / global ambient colour (as today); in Relit world it is the only ambient term on relit pixels (no constant ambient on top).
 - **Level lights:** the W3D level light list (`rt_lights`, light grid), one picked light with a shadow ray (as today).
-- **Glowing surfaces and ceiling fixtures:** `rt_dynlight.comp` lights, also in the relight's light pick (they already are for dynamic objects). Their gain is raised in Relit world where a room otherwise has too little light (`RELIT_EMISSIVE_GAIN`, set by measurement in the plan's interior task).
+- **Glowing surfaces and ceiling fixtures:** `rt_dynlight.comp` lights, also in the relight's light pick (they already are for dynamic objects). Their gain is raised in Relit world where a room otherwise has too little light (`RELIT_EMISSIVE_GAIN`, set by measurement in the plan's interior task); a pixel's summed glowing-surface light rolls off towards `RELIT_EMISSIVE_CAP` so rooms full of fixtures do not wash out, never below today's light).
 - **Bounce:** one bounce (as today); a hit off screen takes texture x bake (prelit) or texture x (ambient + sun) (dynamic), on screen the frame's colour. More bounce rays per pixel where noise demands it; the cost is reported.
 
 ### 3. Exposure: absolute, per level

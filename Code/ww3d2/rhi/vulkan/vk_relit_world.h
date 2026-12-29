@@ -32,8 +32,9 @@ constexpr float RELIT_EMISSIVE_GAIN = 4.0f;
 // The light a pixel gets from all glowing surfaces together eases towards this cap (light units, gain applied; half of it
 // is kept as is) and never falls below today's: vk_ceiling_fixture.h Relit_Glow_Roll_Off. OPENW3D_RELIT_EMISSIVE_CAP
 // overrides (0 none, up to 16). Measured on the C&C_Field rooms and the Hourglass power plants (docs/RHI_DESIGN.md
-// "Relit world: interior light").
-constexpr float RELIT_EMISSIVE_CAP = 1.0f;
+// "Relit world: glowing-surface roll-off"): 1 and 0.5 barely tame the refinery (2.07, 1.81 of today), 0.25 brings it to
+// 1.57 with every power plant view kept, 0.12 adds little on Field and drops int_npwr_mct to 0.83.
+constexpr float RELIT_EMISSIVE_CAP = 0.25f;
 
 // Per-level gain (spec decision 3): the new light in absolute engine units times this. OPENW3D_RELIT_WORLD_GAIN overrides it
 // for every level, clamped to this range.

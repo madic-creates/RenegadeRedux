@@ -34,6 +34,7 @@ int main()
 	Check(RELIT_BAKE_FLOOR == 0.04f, "bake floor 0.04");
 	Check(RELIT_CHROMA_MAX == 2.0f, "chroma max 2");
 	Check(RELIT_EMISSIVE_GAIN == 4.0f, "emissive gain 4 (measured, plan Task 5)");
+	Check(RELIT_EMISSIVE_CAP == 0.25f, "glowing-surface roll-off cap 0.25 (measured on the Field rooms and Hourglass power plants)");
 	Check(RELIT_KNEE >= 0.5f && RELIT_KNEE <= 1.0f, "Relit world roll-off knee at or above today's 0.5");
 
 	// Unknown levels (and no level) get blend 1 and gain 1.

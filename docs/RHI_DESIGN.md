@@ -3075,7 +3075,30 @@ Follow-up of "Screen-space contact shadows". Without RT every wall-mounted MCT p
 
 Before = main with td-1e1122 (sun-averted contrast off at night); the same pair on the parent without it gave nearly the same frame means and soldier 0.89 -> 1.01, tank 0.93 -> 2.43 (`*_pre_td-1e1122/` in the captures folder).
 
-- **Left:** `sd_fld_int_ref_wall` 2.20 and the other refinery rooms (1.43..1.60) are interiors lit by the glowing-surface lights (`RELIT_EMISSIVE_GAIN` 4), not by the moon or sky; separate issue. Only Field was measured; other night maps get the same constants (no other night map is in the visual set). The rock face in `geo_fld_rock_close` ends darker than today (0.87): its bake is dark and it sees little sky.
+- **Left:** `sd_fld_int_ref_wall` 2.20 and the other refinery rooms (1.43..1.60) are interiors lit by the glowing-surface lights (`RELIT_EMISSIVE_GAIN` 4), not by the moon or sky; see "Relit world: glowing-surface roll-off" below. Only Field was measured; other night maps get the same constants (no other night map is in the visual set). The rock face in `geo_fld_rock_close` ends darker than today (0.87): its bake is dark and it sees little sky.
+
+## Relit world: glowing-surface roll-off (2026-12-29)
+
+At `RELIT_EMISSIVE_GAIN` 4 the C&C_Field refinery rooms washed out (Relit world on over off, frame means: `sd_fld_int_ref_wall` 2.20, `int_ref_corridor` 1.49, `int_ref_mct` 1.43, `int_nodref_mct` 1.34). `OPENW3D_RT_LIGHTS_DUMP=2` shows the culprit: the ceiling fixtures (glowing panel colour x `RT_CEILING_FIXTURE_GAIN` 8 x gain 4, luminance about 3.3, range 9 m) light the walls next to them, and a console's panels (stacked half a metre apart, each its own light) add up. The Hourglass power plants are lit by the very same fixture, so no per-light cap or gain can tell the rooms apart; what differs is how much light a pixel ends up with.
+
+- **Roll-off** (`vk_ceiling_fixture.h` `Relit_Glow_Roll_Off`, mirrored in `rt_dynlight.comp` `glow_roll_off`; `CeilingFixtureTests`): in Relit world (`Relit_Rooms_Lit`) the luminance of a pixel's summed glowing-surface light (gain applied) is kept up to half of `RELIT_EMISSIVE_CAP`, eases exponentially towards the cap above that (continuous, rising), and never falls below today's light (the sum over the gain). Weapon lights and headlights are not summed in. The gain and cap ride in the pass's unused `sun` push constants. `OPENW3D_RELIT_EMISSIVE_CAP` overrides (0 = no roll-off, up to 16). Cost: a few ALU per pixel, no rays.
+- **Cap** `RELIT_EMISSIVE_CAP` 0.25. Frame means on/off, reference RT flags, Field against td-adb613's off set, Hourglass against its own off run (`~/renegade-captures/td-5d798a/`, `sweep_field2.txt`, `sweep_hg2.txt`):
+
+| View | no cap | 1.0 | 0.5 | 0.25 | 0.12 | gain 1 |
+|---|---|---|---|---|---|---|
+| `sd_fld_int_ref_wall` | 2.20 | 2.07 | 1.81 | 1.57 | 1.45 | 1.41 |
+| `int_ref_corridor` | 1.49 | 1.46 | 1.38 | 1.32 | 1.28 | 1.23 |
+| `int_ref_mct` | 1.43 | 1.41 | 1.33 | 1.27 | 1.23 | 1.18 |
+| `int_nodref_mct` | 1.34 | 1.33 | 1.34 | 1.29 | 1.14 | 1.06 |
+| `int_barracks_n` | 1.38 | 1.32 | 1.21 | 1.23 | 1.21 | 1.14 |
+| `int_hon_mct` | 0.85 | 0.85 | 0.85 | 0.89 | 0.89 | 0.83 |
+| `int_npwr_door` | 1.48 | 1.38 | 1.29 | 1.34 | 1.38 | |
+| `int_npwr_mct` | 1.09 | 1.09 | 1.06 | 0.97 | 0.83 | (0.60, Task 5) |
+| `int_gpwr_door` | 1.24 | 1.23 | 1.17 | 1.08 | 1.01 | |
+| `int_gpwr_mct` | 0.56 | 0.56 | 0.56 | 0.61 | 0.61 | |
+
+  Run-to-run grain is about 0.05 on these views. At 0.25 the refinery keeps its green screen glow and strip-light pools but loses the white flood; what is left over 1 is the rest of the relight (gain 1 still gives 1.41 on the wall). The spec's 80 % interior floor holds everywhere it held before; `int_gpwr_mct` stays the known exception (0.56 on main, no light reaches its wall).
+- **Not the glowing surfaces:** `int_wf_mct` 1.61 at gain 4 and 1.59 at gain 1: the weapons factory's brightening comes from elsewhere (td-770ed1).
 
 ## Relit world: RT verification of the whole set (2026-12-29)
 
