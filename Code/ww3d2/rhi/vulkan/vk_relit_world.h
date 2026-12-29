@@ -262,6 +262,81 @@ inline RelitRgb Relit_World_Light(RelitRgb scene, RelitRgb bake, RelitRgb light,
 	return { albedo.r * floored.r * ratio.r, albedo.g * floored.g * ratio.g, albedo.b * floored.b * ratio.b };
 }
 
+// Night tint (docs/RHI_DESIGN.md "Relit world: the night's moonlight tint"): night levels keep their blue in the bake's
+// chroma, which the full-colour albedo recovery divides out, while the moon (rt_sun_color) and the sky (global ambient) of
+// the new light are nearly neutral, so a night level came out warm and day-lit. In Relit world at night (Weather.night) the
+// relight multiplies its moon and sky terms (direct and as seen by bounce rays) by this colour; the level lights keep theirs
+// (warm lamps against blue moonlight) and dynamic objects keep the engine's moon colour (as with the bake, where the world was
+// blue and the units neutral). Measured on C&C_Field at night (td-12f591 captures, ground regions): bake over new light per
+// channel R 0.21, G 0.234, B 0.353 (linear), i.e. blue 1.68x red. Normalised to luminance 1 (Relit_Luma), so the tint moves
+// the colour and leaves the brightness to the level gain. OPENW3D_RELIT_NIGHT_TINT=r,g,b overrides it (normalised the same way).
+constexpr RelitRgb RELIT_NIGHT_TINT = { 0.21f, 0.234f, 0.353f };
+
+namespace relit_detail {
+
+// "r,g,b" (spaces allowed): three finite numbers >= 0 with a positive luminance; false otherwise.
+inline bool Env_Rgb(const char *env, RelitRgb &rgb)
+{
+	if (env == nullptr) {
+		return false;
+	}
+	float c[3];
+	const char *p = env;
+	for (int i = 0; i < 3; ++i) {
+		char *end = nullptr;
+		const double parsed = std::strtod(p, &end);
+		if (end == p || !std::isfinite(parsed) || parsed < 0.0) {
+			return false;
+		}
+		c[i] = float(parsed);
+		while (*end == ' ' || *end == '\t') {
+			++end;
+		}
+		if (i < 2) {
+			if (*end != ',') {
+				return false;
+			}
+			++end;
+		} else if (*end != '\0') {
+			return false;
+		}
+		p = end;
+	}
+	if (Relit_Luma({ c[0], c[1], c[2] }) <= 1e-6f) {
+		return false;
+	}
+	rgb = { c[0], c[1], c[2] };
+	return true;
+}
+
+} // namespace relit_detail
+
+// The tint of the moon and sky terms: 1 unless Relit world is on and the level is at night; then RELIT_NIGHT_TINT or env
+// (OPENW3D_RELIT_NIGHT_TINT, nullptr = not set; garbage ignored), normalised to luminance 1.
+inline RelitRgb Relit_Night_Tint(bool relit_world, bool night, const char *env)
+{
+	if (!relit_world || !night) {
+		return { 1.0f, 1.0f, 1.0f };
+	}
+	RelitRgb tint = RELIT_NIGHT_TINT;
+	relit_detail::Env_Rgb(env, tint);
+	const float luma = Relit_Luma(tint);
+	return { tint.r / luma, tint.g / luma, tint.b / luma };
+}
+
+// The tint for the relight's push constant (rt_relight.comp unpackUnorm4x8): bytes r, g, b = tint / 2 (0..2), a = 255 when
+// it applies; 0 for a neutral tint, which the shader leaves untouched (the light then is bit-identical to no tint).
+inline uint32_t Relit_Pack_Night_Tint(RelitRgb tint)
+{
+	if (tint.r == 1.0f && tint.g == 1.0f && tint.b == 1.0f) {
+		return 0u;
+	}
+	const auto byte = [](float c) {
+		return uint32_t(std::lround(std::min(std::max(relit_detail::Finite_Or(c, 1.0f) * 0.5f, 0.0f), 1.0f) * 255.0f));
+	};
+	return byte(tint.r) | byte(tint.g) << 8 | byte(tint.b) << 16 | 255u << 24;
+}
+
 // In Relit world the baked light image's alpha carries the surface detail factor (0..2 in steps of 1/127, so 1 is exact) and the texture's
 // saturation (0..1, 7 steps of its square root, finer near grey where the limit is tight) as one integer up to 2047, exact in a half float (rt_relight.comp writes it,
 // rt_relight_apply.comp reads it). NaN detail packs as 1, NaN saturation as 1 (unknown: no chroma limit).

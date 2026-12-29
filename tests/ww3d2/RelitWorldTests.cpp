@@ -281,6 +281,38 @@ int main()
 		Check(Near(scale.r, 1.0f) && Near(scale.b, 1.0f), "NaN or black bake scale gives 1 (the lightmap alone)");
 	}
 
+	// Night tint (td night moonlight): the moon and sky of the new light take the bake's blue at night, in Relit world only.
+	{
+		RelitRgb tint = Relit_Night_Tint(true, true, nullptr);
+		Check(Near(Relit_Luma(tint), 1.0f), "night tint keeps luminance");
+		Check(tint.b > tint.g && tint.g > tint.r, "night tint is blue (moonlight)");
+		Check(tint.b / tint.r > 1.4f, "night tint clearly blue: blue over red above 1.4");
+		tint = Relit_Night_Tint(true, false, nullptr);
+		Check(tint.r == 1.0f && tint.g == 1.0f && tint.b == 1.0f, "day: no tint");
+		tint = Relit_Night_Tint(false, true, nullptr);
+		Check(tint.r == 1.0f && tint.g == 1.0f && tint.b == 1.0f, "Relit world off: no tint");
+		tint = Relit_Night_Tint(true, true, "1,1,2");
+		Check(Near(Relit_Luma(tint), 1.0f) && Near(tint.b / tint.r, 2.0f) && Near(tint.g, tint.r), "env override r,g,b, normalised");
+		tint = Relit_Night_Tint(true, false, "1,1,2");
+		Check(tint.r == 1.0f && tint.b == 1.0f, "env override only at night");
+		const RelitRgb fallback = Relit_Night_Tint(true, true, nullptr);
+		for (const char *bad : { "abc", "1,1", "1,1,2,3", "1,x,2", "", "-1,1,1", "0,0,0", "nan,1,1" }) {
+			tint = Relit_Night_Tint(true, true, bad);
+			Check(Near(tint.r, fallback.r) && Near(tint.g, fallback.g) && Near(tint.b, fallback.b), "night tint garbage ignored");
+		}
+		tint = Relit_Night_Tint(true, true, " 1 , 1 , 1 ");
+		Check(Near(tint.r, 1.0f) && Near(tint.g, 1.0f) && Near(tint.b, 1.0f), "night tint 1,1,1 with spaces: neutral");
+
+		// Packing for the relight's push constant (rgb / 2 as unorm bytes r, g, b, a = 255 applies; 0 = untouched).
+		Check(Relit_Pack_Night_Tint({ 1.0f, 1.0f, 1.0f }) == 0u, "neutral tint packs as 0 (shader leaves the light alone)");
+		const uint32_t packed = Relit_Pack_Night_Tint(fallback);
+		Check((packed >> 24) == 255u, "tint flag byte");
+		const float r = float(packed & 0xFF) / 255.0f * 2.0f, b = float((packed >> 16) & 0xFF) / 255.0f * 2.0f;
+		Check(std::fabs(r - fallback.r) < 0.005f && std::fabs(b - fallback.b) < 0.005f, "tint unpacks within a byte step");
+		Check(((Relit_Pack_Night_Tint({ 9.0f, 0.5f, -1.0f }) >> 0) & 0xFF) == 255u && ((Relit_Pack_Night_Tint({ 9.0f, 0.5f, -1.0f }) >> 16) & 0xFF) == 0u,
+			"tint packing clamps to 0..2");
+	}
+
 	if (Failures == 0) {
 		std::cout << "RelitWorldTests: all passed\n";
 	}
