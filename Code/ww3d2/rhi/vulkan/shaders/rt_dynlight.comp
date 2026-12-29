@@ -27,7 +27,8 @@ layout(push_constant) uniform Constants
 	mat4 inverse_vp;	// inverse of the current view-projection (D3D layout)
 	vec4 eye;			// camera position (world), w = noise seed
 	vec4 render;		// width, height, jitter x, jitter y (render pixels)
-	vec4 sun;			// unused
+	vec4 sun;			// x = Relit world gain of the glowing surfaces, y = their roll-off cap (0: none; vk_ceiling_fixture.h
+						// Relit_Glow_Roll_Off)
 	vec4 params;		// x = strength, y = shadow rays per glowing surface: 0 four, 1 adaptive, 2 one (surface_visible),
 						// z = 1: no shadow rays (OPENW3D_RT_DYNLIGHT_SHADOWS=0)
 } pc;
@@ -105,6 +106,19 @@ float surface_visible(vec3 origin, RtLight l, ivec2 p, uint seed)
 	seen += quarter_visible(origin, l, a, b, p, seed, 1u) ? 0.25 : 0.0;
 	seen += quarter_visible(origin, l, a, b, p, seed, 2u) ? 0.25 : 0.0;
 	return seen;
+}
+
+// Relit world: a pixel's summed glowing-surface light eases towards the cap above half of it, never below today's light
+// (the sum over the gain). The same as vk_ceiling_fixture.h Relit_Glow_Roll_Off, which the tests check.
+vec3 glow_roll_off(vec3 glow, float gain, float cap)
+{
+	float l = dot(glow, vec3(0.299, 0.587, 0.114));
+	if (cap <= 0.0 || l <= 0.0) {
+		return glow;
+	}
+	float knee = 0.5 * cap, span = cap - knee;
+	float eased = l <= knee ? l : knee + span * (1.0 - exp(-(l - knee) / span));
+	return glow * (max(eased, l / max(gain, 1.0)) / l);
 }
 
 float luma(vec3 c)
@@ -206,7 +220,7 @@ void main()
 		normal = rock.xyz;
 	}
 	vec3 origin = surface + geometric * (0.02 + distance * 0.001);
-	vec3 light = vec3(0.0);
+	vec3 light = vec3(0.0), glow = vec3(0.0);
 	for (int k = 0; k < count; ++k) {
 		RtLight l = rt_lights[first + k];
 		vec3 to_light = l.position.xyz - surface;
@@ -235,7 +249,7 @@ void main()
 		}
 		// Short of the light itself: the flash sits inside the gun or the explosion's own mesh.
 		if (l.spot.w < -2.5) {		// a glowing surface
-			light += c * surface_visible(origin, l, p, uint(k) * 8u);
+			glow += c * surface_visible(origin, l, p, uint(k) * 8u);
 			continue;
 		}
 		float range = d - 0.35;
@@ -244,6 +258,7 @@ void main()
 		}
 		light += c;
 	}
+	light += glow_roll_off(glow, pc.sun.x, pc.sun.y);
 	color.rgb += albedo * light * pc.params.x;
 	imageStore(result, p, color);
 }

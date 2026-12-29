@@ -73,6 +73,21 @@ int main()
 	Expect("option on, Relit world on, relighting off: gain 1", near(Rt_Emissive_Gain(Relit_Rooms_Lit(true, 0.0f), 4.0f), 1.0f), true);
 	Expect("option on, Relit world on, relighting on: Relit gain", near(Rt_Emissive_Gain(Relit_Rooms_Lit(true, 0.8f), 4.0f), 4.0f), true);
 
+	// Relit world: a pixel's summed glowing-surface light (gain applied) rolls off above the cap, never below today's light
+	// (the sum over the gain). Dim pools keep the full gain; a wall next to a console of stacked panels no longer floods.
+	using vkrhi::Relit_Glow_Roll_Off;
+	const float cap = 0.6f, gain = 4.0f;
+	Expect("roll-off: no cap keeps the light", near(Relit_Glow_Roll_Off(2.0f, gain, 0.0f), 2.0f), true);
+	Expect("roll-off: dim light (half the cap) unchanged", near(Relit_Glow_Roll_Off(0.3f, gain, cap), 0.3f), true);
+	Expect("roll-off: zero stays zero", near(Relit_Glow_Roll_Off(0.0f, gain, cap), 0.0f), true);
+	Expect("roll-off: above the knee lower", Relit_Glow_Roll_Off(0.5f, gain, cap) < 0.5f, true);
+	Expect("roll-off: bright light stays under the cap", Relit_Glow_Roll_Off(2.0f, gain, cap) < cap, true);
+	Expect("roll-off: rises with the light", Relit_Glow_Roll_Off(1.0f, gain, cap) < Relit_Glow_Roll_Off(1.5f, gain, cap), true);
+	Expect("roll-off: never below today's light", near(Relit_Glow_Roll_Off(8.0f, gain, cap), 2.0f), true);
+	Expect("roll-off: continuous at the knee", std::fabs(Relit_Glow_Roll_Off(0.3001f, gain, cap) - 0.3001f) < 1e-4f, true);
+	Expect("roll-off: gain 1 is today's light", near(Relit_Glow_Roll_Off(2.0f, 1.0f, cap), 2.0f), true);
+	Expect("roll-off: NaN light gives 0", near(Relit_Glow_Roll_Off(std::nanf(""), gain, cap), 0.0f), true);
+
 	if (Failures != 0) {
 		std::cerr << Failures << " failure(s)\n";
 		return 1;

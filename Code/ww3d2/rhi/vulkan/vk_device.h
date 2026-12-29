@@ -1439,6 +1439,7 @@ private:
 	float CeilingFixtureGain = RT_CEILING_FIXTURE_GAIN;		// OPENW3D_EMISSIVE_CEILING (vk_ceiling_fixture.h)
 	float CeilingFixtureDrop = RT_CEILING_FIXTURE_DROP;		// OPENW3D_EMISSIVE_CEILING_DROP
 	float RelitEmissiveGain = RELIT_EMISSIVE_GAIN;			// OPENW3D_RELIT_EMISSIVE_GAIN (Relit world only, Rt_Emissive_Gain)
+	float RelitEmissiveCap = RELIT_EMISSIVE_CAP;			// OPENW3D_RELIT_EMISSIVE_CAP (Relit world only, Relit_Glow_Roll_Off; 0 none)
 	std::vector<RtEmissiveCandidate> RtEmissive;	// this frame's
 	const void *DrawObject = nullptr;	// mesh being drawn (SetMotionObject)
 	void Rt_Add_Emissive(Texture *texture, const D3DMATRIX &world, const float lo[3], const float hi[3], const float tint[3]);

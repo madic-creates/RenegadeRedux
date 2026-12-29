@@ -29,6 +29,11 @@ constexpr float RELIT_KNEE = 0.8f;
 // world: interior light"): 1 leaves the Nod power plant at 0.60 of today's mean, 4 brings every interior view but one to
 // 0.80..1.56 with screens and strip lights casting visible pools, 8 overshoots the C&C_Field rooms (up to 1.53).
 constexpr float RELIT_EMISSIVE_GAIN = 4.0f;
+// The light a pixel gets from all glowing surfaces together eases towards this cap (light units, gain applied; half of it
+// is kept as is) and never falls below today's: vk_ceiling_fixture.h Relit_Glow_Roll_Off. OPENW3D_RELIT_EMISSIVE_CAP
+// overrides (0 none, up to 16). Measured on the C&C_Field rooms and the Hourglass power plants (docs/RHI_DESIGN.md
+// "Relit world: interior light").
+constexpr float RELIT_EMISSIVE_CAP = 1.0f;
 
 // Per-level gain (spec decision 3): the new light in absolute engine units times this. OPENW3D_RELIT_WORLD_GAIN overrides it
 // for every level, clamped to this range.

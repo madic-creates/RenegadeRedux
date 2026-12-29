@@ -73,4 +73,23 @@ inline float Rt_Emissive_Gain(bool relit_world, float relit_gain)
 	return std::min(std::max(relit_gain, 0.0f), RT_EMISSIVE_GAIN_MAX);
 }
 
+// Relit world: the roll-off of a pixel's summed glowing-surface light (rt_dynlight.comp glow_roll_off mirrors it). At
+// RELIT_EMISSIVE_GAIN the panels of a console (stacked a few decimetres apart, each its own light) and a room's many screens
+// add up on the walls next to them and wash them out (C&C_Field refinery 2.2x today's frame mean), while the dim lamps of
+// the power plants need the whole gain. 'glow' is the summed light's luminance with the gain applied: up to half of 'cap'
+// it is kept, above that it eases towards 'cap' (continuous, rising), and it never falls below today's light (glow / gain).
+// cap <= 0: no roll-off. A NaN light gives 0.
+inline float Relit_Glow_Roll_Off(float glow, float gain, float cap)
+{
+	if (!(glow > 0.0f)) {
+		return 0.0f;
+	}
+	if (!(cap > 0.0f)) {
+		return glow;
+	}
+	const float knee = 0.5f * cap, span = cap - knee;
+	const float eased = glow <= knee ? glow : knee + span * (1.0f - std::exp(-(glow - knee) / span));
+	return std::max(eased, glow / std::max(gain, 1.0f));
+}
+
 } // namespace vkrhi

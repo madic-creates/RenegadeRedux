@@ -81,6 +81,9 @@ void Device::Rt_Dynamic_Light_Pass(VkCommandBuffer cmd)
 	// OPENW3D_RT_DYNLIGHT_SHADOWS=0: no shadow rays for the dynamic lights (is a light lost to an occluder?).
 	static const char *const shadows = getenv("OPENW3D_RT_DYNLIGHT_SHADOWS");
 	constants.params[2] = shadows != nullptr && atoi(shadows) == 0 ? 1.0f : 0.0f;
+	// Relit world: the glowing surfaces' gain and the cap their summed light eases towards per pixel (Relit_Glow_Roll_Off).
+	constants.sun[0] = Rt_Emissive_Gain(RelitRoomsLit, RelitEmissiveGain);
+	constants.sun[1] = RelitRoomsLit ? RelitEmissiveCap : 0.0f;
 	GpuImage &relief = Rocks != nullptr && Object_Motion_Attached() ? ObjectMotion : DummyTexture;
 	if (Rt_In_Place()) {
 		Rt_Dispatch(cmd, RtDynLightInPlace, &constants, SceneColor, SceneColor, relief);
