@@ -293,8 +293,9 @@ struct RtMaterial
 	int32_t normal_texture;	// slot in rt_textures[] of the setup's normal map of the relit picture (Generated normal maps; -1 none)
 	float parallax_depth;	// its relief depth (m; 0 none)
 	uint32_t pad[2];		// (std430: the struct's stride is a multiple of its vec4 alignment)
+	float dirt[24];			// vehicle dirt (rhi_vehicle_dirt.h, Device::DrawRtDirt): dirt, dirt_ground, dirt_up, world -> noise (3 rows)
 };
-static_assert(sizeof(RtMaterial) == 192, "std430 layout of rt_common.glsl");
+static_assert(sizeof(RtMaterial) == 288, "std430 layout of rt_common.glsl");
 const uint32_t RT_MATERIAL_ALPHA = 1, RT_MATERIAL_UV = 2, RT_MATERIAL_COLOR = 4, RT_MATERIAL_DYNAMIC = 8, RT_MATERIAL_NORMAL = 16,
 	RT_MATERIAL_GI = 32, RT_MATERIAL_DIFFUSE_VERTEX = 64, RT_MATERIAL_AMBIENT_VERTEX = 128, RT_MATERIAL_CONTAINS_EYE = 256,
 	RT_MATERIAL_RELIGHT = 512, RT_MATERIAL_VIEW_MODEL = 1024, RT_MATERIAL_LIGHTMAP = 2048;
@@ -1321,6 +1322,10 @@ bool Device::Rt_Record_Draw(D3DPRIMITIVETYPE type, INT base_vertex, UINT min_ind
 		Glass_Rt_Traced(Rt_Reflections_On(), RtGlossy && Glass_Rt_Env_On(), Glass_Active(MaterialsOn, Glass_Env_Strength() > 0.0f, texture->Glass), alpha)) {
 		record.GlassMap = DrawMaterialMap->View;
 		record.GlassStrength = Glass_Env_Strength();
+	}
+	// Vehicle dirt (vk_draw.cpp DrawRtDirt): the reflection pass makes the dirty paint matte as the raster does.
+	if (DrawRtDirt[0] > 0.0f && !alpha) {
+		memcpy(record.Dirt, DrawRtDirt, sizeof(record.Dirt));
 	}
 	uint64_t instance_key = Mix(key, record.Flags | (record.Mask << 8));
 	if (alpha) {
@@ -2717,6 +2722,7 @@ void Device::Rt_Write_Materials(std::vector<RtInstanceRecord> &records, std::vec
 			}
 			material.glass_strength = record.GlassStrength;
 		}
+		memcpy(material.dirt, record.Dirt, sizeof(material.dirt));
 		material.flags = (b.HasUv ? RT_MATERIAL_UV : 0) | (b.HasColor ? RT_MATERIAL_COLOR : 0) | ((record.Custom & RT_CUSTOM_DYNAMIC) ? RT_MATERIAL_DYNAMIC : 0) |
 			(b.HasNormal ? RT_MATERIAL_NORMAL : 0);
 		if (have_eye && (record.Custom & RT_CUSTOM_DYNAMIC)) {

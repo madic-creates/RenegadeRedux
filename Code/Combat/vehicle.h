@@ -303,6 +303,9 @@ protected:
 	// OpenW3D: the ground contact for the vehicle dirt (vehicledirt.h), every frame; the model it was reported for.
 	void						Update_Dirt( RenderObjClass * model );
 	RenderObjClass *		DirtModel = nullptr;
+	float						DirtDistance = 0.0f;		// metres driven (Vehicle_Dirt_Buildup)
+	float						DirtLast[3] = { 0.0f, 0.0f, 0.0f };
+	bool						DirtLastValid = false;
 	bool						DriverIsGunner;
 
 	static bool				DefaultDriverIsGunner;

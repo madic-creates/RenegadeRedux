@@ -2240,6 +2240,7 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 		DirtCheckFrame = FrameNumber;
 		DirtOn = Enhancement_Wanted(RhiEnhancement::VEHICLE_DIRT);
 	}
+	DrawRtDirt[0] = 0.0f;
 	if (DirtDraw && DirtOn && World_Redirect() && c.fall[0].x == 0.0f && particle_kind == 0 && !particle_raster_lit && !rock &&
 		RenderStates[D3DRS_ALPHABLENDENABLE] == 0 && c.stage_color[0].x > 1 && Textures[0] != nullptr && Textures[0]->GetType() == D3DRTYPE_TEXTURE &&
 		(StageStates[0][D3DTSS_TEXCOORDINDEX] >> 16) == 0) {
@@ -2248,6 +2249,9 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 			float ground[3], color[3];
 			DirtGround.Mean(ground);
 			Vehicle_Dirt_Color(ground, color);
+			// Wet mud under rain: the ground's wetness (as the wet surfaces see it; none with that option off).
+			const float wet = WetOn && WeatherValid ? std::min(std::max(Weather.wetness, 0.0f), 1.0f) : 0.0f;
+			Vehicle_Dirt_Wet_Color(wet, color);
 			static bool dirt_logged = false;
 			if (!dirt_logged) {
 				dirt_logged = true;
@@ -2257,14 +2261,47 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 					DrawDirt.Ground[1], DrawDirt.Ground[2], DrawDirt.Up[0], DrawDirt.Up[1], DrawDirt.Up[2], world.m[3][0], world.m[3][1], world.m[3][2],
 					dirt_strength, color[0], color[1], color[2], unsigned(DirtGround.Count()), 10);
 			}
-			c.dirt = { dirt_strength, VEHICLE_DIRT_FULL, Vehicle_Dirt_Fade_End(DrawDirt.Height), VEHICLE_DIRT_ROUGHNESS };
-			c.dirt_ground = { DrawDirt.Ground[0], DrawDirt.Ground[1], DrawDirt.Ground[2], 0.0f };
+			// The strength times what the vehicle has gathered so far (Vehicle_Dirt_Buildup).
+			const float amount = std::min(std::max(DrawDirt.Amount, 0.0f), 1.0f);
+			c.dirt = { dirt_strength * std::max(amount, 0.01f), VEHICLE_DIRT_FULL, Vehicle_Dirt_Fade_End(DrawDirt.Height), Vehicle_Dirt_Wet_Roughness(wet) };
+			c.dirt_ground = { DrawDirt.Ground[0], DrawDirt.Ground[1], DrawDirt.Ground[2], wet };
 			c.dirt_up = { DrawDirt.Up[0], DrawDirt.Up[1], DrawDirt.Up[2], 0.0f };
 			// OPENW3D_VEHICLE_DIRT_DEBUG=1: the dirt's share painted red (ffp.frag Vehicle_Dirt).
 			static const bool dirt_debug = getenv("OPENW3D_VEHICLE_DIRT_DEBUG") != nullptr && atoi(getenv("OPENW3D_VEHICLE_DIRT_DEBUG")) != 0;
 			c.dirt_color = { color[0], color[1], color[2], dirt_debug ? 1.0f : 0.0f };
 			c.inverse_view = Rigid_Inverse(view);
-			c.dirt_object = Rigid_Inverse(c.world_view);
+			// The noise's space: a rigid sub-object's own (a wheel turns it), a CPU-skinned mesh's (identity world) the vehicle's
+			// frame, else the blotches would stay in the world while the hull drives through them.
+			if (Vehicle_Dirt_Skinned(&world.m[0][0])) {
+				D3DMATRIX frame = {};
+				for (int r = 0; r < 3; ++r) {
+					for (int k = 0; k < 3; ++k) {
+						frame.m[k][r] = DrawDirt.Frame[r * 4 + k];
+					}
+					frame.m[3][r] = DrawDirt.Frame[r * 4 + 3];
+				}
+				frame.m[3][3] = 1.0f;
+				c.dirt_object = Multiply(c.inverse_view, frame);
+			} else {
+				c.dirt_object = Rigid_Inverse(c.world_view);
+			}
+			// The same for the draw's RT instance (world -> the noise's space: the vehicle's frame or the mesh's own).
+			const D3DMATRIX to_noise = Multiply(view, c.dirt_object);		// (world -> camera -> noise)
+			memcpy(&DrawRtDirt[0], &c.dirt, sizeof(float) * 4);
+			memcpy(&DrawRtDirt[4], &c.dirt_ground, sizeof(float) * 4);
+			memcpy(&DrawRtDirt[8], &c.dirt_up, sizeof(float) * 4);
+			// dirt_up.w: the dirt colour packed RGBA8 (rt_reflect.comp unpackUnorm4x8), for vehicles seen in reflections
+			uint32_t packed = 0;
+			for (int k = 0; k < 3; ++k) {
+				packed |= uint32_t(std::lround(std::min(std::max(color[k], 0.0f), 1.0f) * 255.0f)) << (8 * k);
+			}
+			memcpy(&DrawRtDirt[11], &packed, 4);
+			for (int r = 0; r < 3; ++r) {
+				for (int k = 0; k < 3; ++k) {
+					DrawRtDirt[12 + r * 4 + k] = to_noise.m[k][r];
+				}
+				DrawRtDirt[12 + r * 4 + 3] = to_noise.m[3][r];
+			}
 		}
 	}
 	if (!Debug_Draw()) {

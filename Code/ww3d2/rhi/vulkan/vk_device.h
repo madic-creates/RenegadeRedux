@@ -913,6 +913,7 @@ private:
 		uint64_t ReflectKey = 0;	// geometry + transform: matches the surface's environment-map pass
 		VkImageView GlassMap = VK_NULL_HANDLE;	// material map whose alpha flags glass texels (vk_glass.h Glass_Rt_Traced)
 		float GlassStrength = 0.0f;	// their reflection's strength (OPENW3D_GLASS)
+		float Dirt[24] = {};		// vehicle dirt (DrawRtDirt; Dirt[0] 0 = none)
 		bool Relight = false;		// prelit, colour = texture x vertex colour (baked light): level relighting receiver
 		RelitBake Bake = RelitBake::NONE;	// LIGHTMAP: a lightmapped prelit draw (receiver in Relit world; Relight is for VERTEX)
 		VkImageView Albedo = VK_NULL_HANDLE;	// LIGHTMAP: stage 1's picture (Texture is stage 0's, the lightmap)
@@ -1684,6 +1685,9 @@ private:
 	VehicleDirtGround DirtGround;
 	std::unordered_set<uint64_t> DirtGroundShapes;
 	bool DirtOn = false;				// the option this frame (Enhancement_Wanted, read once per frame)
+	// The dirt of the draw being made, for its RT instance (Rt_Record_Draw, rt_reflect.comp): DrawConstants' dirt, dirt_ground,
+	// dirt_up and world -> the noise's space (3x4 by rows); DrawRtDirt[0] 0 = none.
+	float DrawRtDirt[24] = {};
 	uint64_t DirtCheckFrame = ~0ull;
 	bool SunValid = false;
 	float SunDirection[3] = { 0.0f, 0.0f, 1.0f };

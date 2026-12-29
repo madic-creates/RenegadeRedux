@@ -1541,7 +1541,8 @@ void	VehicleGameObj::Update_Headlight_Beam( RenderObjClass * model )
 /*
 ** OpenW3D: vehicle dirt (rhi_vehicle_dirt.h). The renderer puts dust and mud on the vehicle's lower part by the height above
 ** the lowest point of its visible meshes (wheels and tracks), along the vehicle's own up axis. Aircraft, gun turrets and harvesters
-** stay clean. The renderer reads the option (RhiEnhancement::VEHICLE_DIRT) itself.
+** stay clean. The renderer reads the option (RhiEnhancement::VEHICLE_DIRT) itself. A fresh vehicle carries part of it and
+** gathers the rest as it drives (Vehicle_Dirt_Buildup).
 */
 void	VehicleGameObj::Update_Dirt( RenderObjClass * model )
 {
@@ -1560,6 +1561,15 @@ void	VehicleGameObj::Update_Dirt( RenderObjClass * model )
 		VehicleDirtClass::Remove( model );
 		return;
 	}
+	// Build-up: the dirt gathers with the distance driven along the ground (not saved: a loaded vehicle starts again).
+	if ( DirtLastValid ) {
+		DirtDistance += Vehicle_Dirt_Step( DirtLast, dirt.Ground );
+	}
+	DirtLast[0] = dirt.Ground[0];
+	DirtLast[1] = dirt.Ground[1];
+	DirtLast[2] = dirt.Ground[2];
+	DirtLastValid = true;
+	dirt.Amount = Vehicle_Dirt_Buildup( DirtDistance );
 	VehicleDirtClass::Set( model, dirt );
 }
 

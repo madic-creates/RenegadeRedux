@@ -156,8 +156,8 @@ float Luma(vec3 c)
 }
 
 #ifndef LEAN
-// Vehicle dirt (rhi_vehicle_dirt.h, vk_draw.cpp dirt*): value noise in the mesh's own space, so the dirt sticks to the hull
-// and turns with a wheel.
+// Vehicle dirt (rhi_vehicle_dirt.h, vk_draw.cpp dirt*): value noise in the mesh's own space (CPU-skinned meshes: the
+// vehicle's frame), so the dirt sticks to the hull and turns with a wheel. rt_reflect.comp has a copy (Rt_Dirt_*).
 float Dirt_Hash(vec3 p)
 {
 	p = fract(p * 0.3183099 + vec3(0.71, 0.113, 0.419));
@@ -195,7 +195,8 @@ float Vehicle_Dirt(vec2 uv, out vec3 rgb)
 			share *= 1.0 - map.a;
 		}
 	}
-	float wet = 1.0 - smoothstep(0.05, 0.45, h + (speck - 0.5) * 0.3);
+	// the dark mud band climbs higher under rain (dirt_ground.w: the ground's wetness; VEHICLE_DIRT_MUD_BAND, _WET)
+	float wet = 1.0 - smoothstep(0.05, 0.45 + 0.5 * dirt_ground.w, h + (speck - 0.5) * 0.3);
 	rgb = dirt_color.w > 0.5 ? vec3(1.0, 0.0, 0.0) : dirt_color.rgb * mix(1.0, 0.55, wet) * mix(0.9, 1.1, blotch);
 	if (dirt_color.w > 0.5) {
 		share = max(share, 0.25);		// (debug: every dirt draw shows)

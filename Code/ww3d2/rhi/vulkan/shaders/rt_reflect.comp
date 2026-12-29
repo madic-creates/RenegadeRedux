@@ -85,6 +85,46 @@ bool sky_from_screen(mat4 vp, vec3 direction, out vec3 color)
 	return false;
 }
 
+// Vehicle dirt (ffp.frag Vehicle_Dirt, rhi_vehicle_dirt.h): the same share at a world point of a dirty instance, so the
+// reflection pass makes the dirty paint as matte as the raster does (soaked mud stays glossy) and a vehicle seen in a
+// reflection off screen carries its dirt. Without the material map's rubber/glass split (per instance only).
+float Rt_Dirt_Hash(vec3 p)
+{
+	p = fract(p * 0.3183099 + vec3(0.71, 0.113, 0.419));
+	p *= 17.0;
+	return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+}
+
+float Rt_Dirt_Noise(vec3 x)
+{
+	vec3 i = floor(x);
+	vec3 f = fract(x);
+	f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(mix(Rt_Dirt_Hash(i), Rt_Dirt_Hash(i + vec3(1, 0, 0)), f.x), mix(Rt_Dirt_Hash(i + vec3(0, 1, 0)), Rt_Dirt_Hash(i + vec3(1, 1, 0)), f.x), f.y),
+			   mix(mix(Rt_Dirt_Hash(i + vec3(0, 0, 1)), Rt_Dirt_Hash(i + vec3(1, 0, 1)), f.x), mix(Rt_Dirt_Hash(i + vec3(0, 1, 1)), Rt_Dirt_Hash(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+}
+
+// The dirt's share at 'world' and its colour (dirt_up.w: the colour, packed RGBA8).
+float Rt_Vehicle_Dirt(RtMaterial m, vec3 world, out vec3 rgb)
+{
+	vec3 local = vec3(dot(m.dirt_frame[0], vec4(world, 1.0)), dot(m.dirt_frame[1], vec4(world, 1.0)), dot(m.dirt_frame[2], vec4(world, 1.0)));
+	float h = dot(world - m.dirt_ground.xyz, m.dirt_up.xyz);
+	float g = 1.0 - smoothstep(m.dirt.y, m.dirt.z, h);
+	float blotch = Rt_Dirt_Noise(local * 2.6);
+	float speck = Rt_Dirt_Noise(local * 11.0 + 31.0);
+	float n = blotch * 0.65 + speck * 0.35;
+	float share = smoothstep(0.15, 0.75, g + (n - 0.5) * 0.8) * m.dirt.x;
+	float wet = 1.0 - smoothstep(0.05, 0.45 + 0.5 * m.dirt_ground.w, h + (speck - 0.5) * 0.3);
+	rgb = unpackUnorm4x8(floatBitsToUint(m.dirt_up.w)).rgb * mix(1.0, 0.55, wet) * mix(0.9, 1.1, blotch);
+	return (isnan(share) || isinf(share)) ? 0.0 : clamp(share, 0.0, 1.0);
+}
+
+// rhi_vehicle_dirt.h Vehicle_Dirt_Reflection_Keep: dry dust takes the reflection away, soaked mud keeps it.
+float Rt_Dirt_Reflection_Keep(float share, float roughness)
+{
+	return mix(1.0, 1.0 - smoothstep(0.5, 0.9, roughness), clamp(share, 0.0, 1.0));
+}
+
 void main()
 {
 	ivec2 p = rt_pixel();
@@ -115,6 +155,8 @@ void main()
 	vec3 geometric = normal;
 	// glass texel of the instance's material map (0: not glass), its roughness and strength
 	float glass = 0.0, glass_roughness = 0.0, glass_strength = 0.0;
+	// vehicle dirt here: its share and roughness
+	float dirt_share = 0.0, dirt_roughness = 1.0;
 	if (here.found && !rt_grass_to_ground(p, ground)) {
 		int material_index = rt_material_index(here.custom);
 		if (material_index >= 0) {
@@ -126,6 +168,11 @@ void main()
 			surface = m.surface;
 			have_material = rt_surface_material(surface, mat_roughness, mat_metalness, mat_ao);
 			surface &= RT_SURFACE_CLASS_MASK;
+			if (m.dirt.x > 0.0) {
+				vec3 unused;
+				dirt_share = Rt_Vehicle_Dirt(m, world, unused);
+				dirt_roughness = m.dirt.w;
+			}
 			uvec3 tri = rt_triangle(m, here.primitive);
 			vec3 w = rt_weights(here.barycentrics);
 			if (m.glass_map != 0u && (m.flags & RT_MATERIAL_UV) != 0u && reflect_kind != RT_REFLECT_WATER) {
@@ -138,6 +185,7 @@ void main()
 					reflect_kind = RT_REFLECT_GLOSSY;
 					surface = RT_SURFACE_GLASS;
 					have_material = false;
+					dirt_share = 0.0;		// (the raster dirt leaves glass texels clean too)
 				}
 			}
 			if (reflect_kind != 0u) {
@@ -177,7 +225,12 @@ void main()
 		// frame only matters with a temporal upscaler, which averages it).
 		float roughness = surface == RT_SURFACE_METAL ? 0.16 : (surface == RT_SURFACE_POLISHED ? 0.05 : 0.02);
 		if (have_material) {
+			// (the dirt is rough, as in ffp.frag: mix(texel roughness, dirt.w, share), metalness down by the share)
+			mat_roughness = mix(mat_roughness, dirt_roughness, dirt_share);
+			mat_metalness *= 1.0 - dirt_share;
 			roughness = 0.25 * mat_roughness * mat_roughness;	// cone radius: 0.3 -> 0.02, 0.6 -> 0.09
+		} else {
+			roughness = mix(roughness, 0.25 * dirt_roughness * dirt_roughness, dirt_share);
 		}
 		if (glass > 0.0) {
 			roughness = 0.25 * glass_roughness * glass_roughness;	// (GLASS_ROUGHNESS 0.05: a mirror)
@@ -233,6 +286,11 @@ void main()
 					textureLod(rt_textures[nonuniformEXT(m.texture)], rt_uv(m, tri, w), lod) :
 					textureLod(rt_textures[nonuniformEXT(m.texture)], vec2(0.5), 16.0);	// no UVs: its average
 				albedo = texel.rgb;
+				if (m.dirt.x > 0.0) {
+					vec3 dirt_rgb;
+					float share = Rt_Vehicle_Dirt(m, hit, dirt_rgb);
+					albedo = mix(albedo, dirt_rgb, share);
+				}
 				bool dynamic_lit = (m.flags & RT_MATERIAL_DYNAMIC) != 0u;
 				if ((m.flags & RT_MATERIAL_COLOR) != 0u && !dynamic_lit) {
 					albedo *= rt_color(m, tri, w).rgb;	// prelit: the vertex colour is the baked lighting
@@ -305,6 +363,7 @@ void main()
 		}
 		float f = f0 + (1.0 - f0) * pow(1.0 - cosine, 5.0);
 		float weight = occlusion * clamp(strength * f, 0.0, limit) / (1.0 + distance * 0.01);
+		weight *= Rt_Dirt_Reflection_Keep(dirt_share, dirt_roughness);
 		if (surface != RT_SURFACE_GLASS) {
 			weight *= dark / (1.0 + travelled * 0.12);	// brushed, worn: only what is close shows
 		} else {

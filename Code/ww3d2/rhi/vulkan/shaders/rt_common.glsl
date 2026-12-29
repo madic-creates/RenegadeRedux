@@ -79,6 +79,12 @@ struct RtMaterial	// vk_raytrace.cpp RtMaterial
 	int normal_texture;	// slot in rt_textures[] of the setup's normal map of the relit picture (Generated normal maps; -1 none)
 	float parallax_depth;	// its relief depth (m; 0 none)
 	uint pad0, pad1;
+	// Vehicle dirt (ffp_common.glsl's dirt, dirt_ground, dirt_up; vk_draw.cpp DrawRtDirt): dirt.x 0 = none; world -> the
+	// noise's space by rows
+	vec4 dirt;
+	vec4 dirt_ground;
+	vec4 dirt_up;
+	vec4 dirt_frame[3];
 };
 
 // Grass blades (vk_grass.cpp) are not in the scene: their pixels are lit like the ground below them.

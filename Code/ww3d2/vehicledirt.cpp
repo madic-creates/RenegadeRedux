@@ -62,6 +62,15 @@ bool VehicleDirtClass::Measure(RenderObjClass *model, RhiVehicleDirt &dirt)
 	dirt.Up[1] = up.Y;
 	dirt.Up[2] = up.Z;
 	dirt.Height = highest - lowest;
+	// World -> the vehicle's own space: the noise on its CPU-skinned meshes (identity world) stays on the hull.
+	float to_world[12];
+	for (int r = 0; r < 3; ++r) {
+		for (int c = 0; c < 4; ++c) {
+			to_world[r * 4 + c] = tm[r][c];
+		}
+	}
+	Vehicle_Dirt_Frame(to_world, dirt.Frame);
+	dirt.Amount = 1.0f;
 	return true;
 }
 

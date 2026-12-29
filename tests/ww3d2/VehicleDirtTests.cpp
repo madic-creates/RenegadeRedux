@@ -139,6 +139,74 @@ int main()
 	Check(row.env != nullptr && std::strcmp(row.env, "OPENW3D_VEHICLE_DIRT") == 0, "env");
 	Check(row.default_on && !row.needs_ray_query && !row.restart, "on by default, RT and raster, live");
 
+	// Build-up over drive distance: the start share when standing, rising, approaching all of it.
+	Check(Near(Vehicle_Dirt_Buildup(0.0f), VEHICLE_DIRT_BUILDUP_START), "fresh vehicle: the start share");
+	Check(Near(Vehicle_Dirt_Buildup(-5.0f), VEHICLE_DIRT_BUILDUP_START) && Near(Vehicle_Dirt_Buildup(NAN), VEHICLE_DIRT_BUILDUP_START), "broken distance: the start");
+	Check(VEHICLE_DIRT_BUILDUP_START > 0.0f && VEHICLE_DIRT_BUILDUP_START < 1.0f, "start between clean and full");
+	{
+		float last = Vehicle_Dirt_Buildup(0.0f);
+		bool rising = true;
+		for (float d = 10.0f; d <= 1000.0f; d += 10.0f) {
+			const float a = Vehicle_Dirt_Buildup(d);
+			rising = rising && a > last && a <= 1.0f;
+			last = a;
+		}
+		Check(rising, "build-up rises with the distance, at most 1");
+		Check(Vehicle_Dirt_Buildup(300.0f) > 0.9f, "most of it after 300 m");
+		Check(Vehicle_Dirt_Buildup(3000.0f) > 0.999f, "all of it after a long drive");
+	}
+	// Steps: horizontal distance, teleports and broken positions count nothing.
+	{
+		const float a[3] = { 0.0f, 0.0f, 0.0f }, b[3] = { 3.0f, 4.0f, 9.0f }, far[3] = { 100.0f, 0.0f, 0.0f }, nan[3] = { NAN, 0.0f, 0.0f };
+		Check(Near(Vehicle_Dirt_Step(a, b), 5.0f), "step: along the ground, height ignored");
+		Check(Vehicle_Dirt_Step(a, far) == 0.0f, "step: a teleport counts nothing");
+		Check(Vehicle_Dirt_Step(a, nan) == 0.0f, "step: a broken position counts nothing");
+	}
+	// Frame: world -> the vehicle's own space inverts its rigid transform.
+	{
+		// turned 90 degrees about z, standing at (10, 20, 3)
+		const float to_world[12] = { 0.0f, -1.0f, 0.0f, 10.0f, 1.0f, 0.0f, 0.0f, 20.0f, 0.0f, 0.0f, 1.0f, 3.0f };
+		float frame[12];
+		Vehicle_Dirt_Frame(to_world, frame);
+		const float local[3] = { 1.5f, -2.0f, 0.5f };
+		float world[3], back[3];
+		for (int r = 0; r < 3; ++r) {
+			world[r] = to_world[r * 4] * local[0] + to_world[r * 4 + 1] * local[1] + to_world[r * 4 + 2] * local[2] + to_world[r * 4 + 3];
+		}
+		for (int r = 0; r < 3; ++r) {
+			back[r] = frame[r * 4] * world[0] + frame[r * 4 + 1] * world[1] + frame[r * 4 + 2] * world[2] + frame[r * 4 + 3];
+		}
+		Check(Near(back[0], local[0]) && Near(back[1], local[1]) && Near(back[2], local[2]), "frame: a point on the hull comes back to its own place");
+		RhiVehicleDirt fresh;
+		Check(fresh.Amount == 1.0f && fresh.Frame[0] == 1.0f && fresh.Frame[5] == 1.0f && fresh.Frame[10] == 1.0f && fresh.Frame[3] == 0.0f, "defaults: all the dirt, identity frame");
+	}
+	// Skinned meshes: identity world.
+	{
+		float m[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
+		Check(Vehicle_Dirt_Skinned(m), "identity world: skinned");
+		m[12] = 4.0f;
+		Check(!Vehicle_Dirt_Skinned(m), "moved: a rigid sub-object");
+		m[12] = 0.0f;
+		m[0] = 0.0f; m[1] = 1.0f; m[4] = -1.0f; m[5] = 0.0f;
+		Check(!Vehicle_Dirt_Skinned(m), "turned: a rigid sub-object");
+	}
+	// Wet mud: rougher dry, glossy soaked, darker when wet, clamped.
+	Check(Near(Vehicle_Dirt_Wet_Roughness(0.0f), VEHICLE_DIRT_ROUGHNESS), "dry dirt: its roughness");
+	Check(Near(Vehicle_Dirt_Wet_Roughness(1.0f), VEHICLE_DIRT_WET_ROUGHNESS) && Near(Vehicle_Dirt_Wet_Roughness(3.0f), VEHICLE_DIRT_WET_ROUGHNESS), "soaked mud: glossy, clamped");
+	Check(Vehicle_Dirt_Wet_Roughness(0.5f) < VEHICLE_DIRT_ROUGHNESS && Vehicle_Dirt_Wet_Roughness(0.5f) > VEHICLE_DIRT_WET_ROUGHNESS, "half wet: between");
+	{
+		float dry[3] = { 0.5f, 0.4f, 0.3f }, wet[3] = { 0.5f, 0.4f, 0.3f };
+		Vehicle_Dirt_Wet_Color(0.0f, dry);
+		Vehicle_Dirt_Wet_Color(1.0f, wet);
+		Check(Near(dry[0], 0.5f) && Near(dry[2], 0.3f), "dry: colour unchanged");
+		Check(Near(wet[0], 0.5f * VEHICLE_DIRT_WET_DARKEN) && wet[1] < 0.4f, "soaked: darker");
+	}
+	// RT reflections: dry dust takes the reflection away where it covers the paint, soaked mud keeps it.
+	Check(Near(Vehicle_Dirt_Reflection_Keep(0.0f, VEHICLE_DIRT_ROUGHNESS), 1.0f), "no dirt: the reflection stays");
+	Check(Near(Vehicle_Dirt_Reflection_Keep(1.0f, VEHICLE_DIRT_ROUGHNESS), 0.0f), "dry dust everywhere: none");
+	Check(Near(Vehicle_Dirt_Reflection_Keep(0.5f, VEHICLE_DIRT_ROUGHNESS), 0.5f), "half covered: half");
+	Check(Near(Vehicle_Dirt_Reflection_Keep(1.0f, VEHICLE_DIRT_WET_ROUGHNESS), 1.0f), "soaked mud: reflects");
+
 	if (Failures == 0) {
 		std::cout << "vehicle dirt tests passed\n";
 	}
