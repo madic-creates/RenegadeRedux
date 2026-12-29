@@ -1080,6 +1080,7 @@ private:
 	bool GrassOn = false;
 	bool MaterialsOn = false;		// RhiEnhancement::MATERIALS / OPENW3D_MATERIALS: generated materials in shading (vk_materials.h)
 	unsigned MaterialTextures = 0;	// textures named so far that have a generated material (logged)
+	bool ViewModelShadowsOn = true;	// RhiEnhancement::VIEWMODEL_SHADOWS, read each frame (vk_rt_instance.h Rt_Contains_Eye, Shadow_Map_Casts)
 	bool SkinOn = false;			// RhiEnhancement::SKIN_SHADING / OPENW3D_SKIN_SHADING: subsurface scattering on skin (vk_skin.h)
 	unsigned SkinTextures = 0;		// textures named so far whose material map has skin (logged)
 	bool DetailOn = false;			// RhiEnhancement::DETAIL_TEXTURES / OPENW3D_DETAIL_TEXTURES: close-range detail tiles (vk_detail.h)

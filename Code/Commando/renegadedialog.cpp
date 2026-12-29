@@ -1703,8 +1703,8 @@ static const DialogResource dialog_IDD_CONFIG_ENHANCEMENTS = {
 // and its note under it (row 112): "Needs Bump maps" while Bump maps is off. Terrain mapping (row 124), Contact shadows
 // beside it (middle column), HD movies (right column). Skin shading (row 136), Impact craters beside it (middle column),
 // Vehicle headlights (right column). HD HUD (row 148), Ambient life beside it (middle column), Metal glint (right column).
-// Sun-averted contrast of RT level lighting (row 160), Weapon sun fade beside it (middle column), Sun shafts (right column). Last row bottom 160 + 10 = 170, forced note 172..182, i.e. dialog
-// y 59 + 182 = 241, inside the 400x300 options screen and the tab control (59..255).
+// Sun-averted contrast of RT level lighting (row 160), Weapon sun fade beside it (middle column), Sun shafts (right column). Weapon shadows (row 172). Last row bottom 172 + 10 = 182, forced note 184..194, i.e. dialog
+// y 59 + 194 = 253, inside the 400x300 options screen and the tab control (59..255).
 static const DialogResourceControl controls_IDD_CONFIG_VISUAL_UPGRADE[] = {
 	{ CONTROL_BUTTON,     4,   0,  84,  10, IDC_FILMIC_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Filmic look") },
 	{ CONTROL_BUTTON,     4,  12,  84,  10, IDC_CLOUDS_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Sunlit clouds") },
@@ -1765,11 +1765,13 @@ static const DialogResourceControl controls_IDD_CONFIG_VISUAL_UPGRADE[] = {
 	{ CONTROL_BUTTON,    92, 160,  84,  10, IDC_VIEWMODEL_SUN_FADE_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Weapon sun fade") },
 	// Sun shafts (SunShafts, vk_sun_shafts.h): screen-space rays past cliffs and buildings when looking toward the sun.
 	{ CONTROL_BUTTON,   180, 160,  84,  10, IDC_SUN_SHAFTS_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Sun shafts") },
-	{ CONTROL_STATIC,     0, 172, 265,  10, IDC_FORCED_NOTE, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("Greyed out: set by the command line or an environment variable.") },
+	// Weapon shadows (ViewModelShadows, wwphys sun_test.h, vk_rt_instance.h): the sun's shadow falls on the gun per pixel.
+	{ CONTROL_BUTTON,     4, 172,  84,  10, IDC_VIEWMODEL_SHADOWS_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Weapon shadows") },
+	{ CONTROL_STATIC,     0, 184, 265,  10, IDC_FORCED_NOTE, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("Greyed out: set by the command line or an environment variable.") },
 };
 static const DialogResource dialog_IDD_CONFIG_VISUAL_UPGRADE = {
 	(int)RenegadeDialogID::IDD_CONFIG_VISUAL_UPGRADE,
-	  0,   0, 265, 183,
+	  0,   0, 265, 195,
 	U_CHAR("Visual upgrade"),
 	controls_IDD_CONFIG_VISUAL_UPGRADE, ARRAYSIZE(controls_IDD_CONFIG_VISUAL_UPGRADE)
 };

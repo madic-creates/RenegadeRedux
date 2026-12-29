@@ -126,6 +126,8 @@ constexpr uint32_t Live_Enhancement_Rebuild(RhiEnhancement which)
 		case RhiEnhancement::VIEWMODEL_SUN_FADE: return 0;
 		// ShaftsOn and the shaft pipeline are made with the HDR resources (vk_sun_shafts.cpp, from Create_Hdr_Resources).
 		case RhiEnhancement::SUN_SHAFTS:         return REBUILD_HDR;
+		// The game's sun test and the device read it every frame (phys.cpp, vk_raytrace.cpp, vk_shadowmap.cpp).
+		case RhiEnhancement::VIEWMODEL_SHADOWS:  return 0;
 		default:                                 return 0;
 	}
 }

@@ -829,8 +829,8 @@ static void	Aquire_Hands_Assets( void )
 	HandsPhysObj = new DecorationPhysClass();
 	if ( HandsPhysObj != nullptr ) {
 		HandsPhysObj->Set_Collision_Group( UNCOLLIDEABLE_GROUP );
-		// The ray traced lighting pass cannot shade the first-person weapon (own projection), so it must not keep the
-		// sun while only a corner of its box sees it: in a building's shade nothing would remove that sun again.
+		// Without per-pixel weapon shadows (ViewModelShadows) nothing shades the gun and hands per pixel, so they must not
+		// keep the sun while only a corner of their box sees it; with them they use the corner test like a unit (sun_test.h).
 		HandsPhysObj->Enable_Sun_Centre_Only( true );
 		// One centre ray decides for the whole gun, so crossing a shadow edge would switch it in one frame: fade instead
 		// (ViewModelSunFade, sun_test.h).

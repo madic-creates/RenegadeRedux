@@ -2410,7 +2410,7 @@ void Device::Rt_Write_Materials(std::vector<RtInstanceRecord> &records, std::vec
 	std::vector<VkImageView> textures(1, DummyTexture.View);
 	std::unordered_map<VkImageView, uint32_t> texture_slot;
 	// The camera's position: dynamic instances around it (the player's own body in first person) are
-	// not what the pixels show (the first-person weapon is drawn there with its own camera).
+	// not what the pixels show (the first-person weapon, drawn there with the world camera, unless view model shadows are on).
 	D3DMATRIX inverse_view;
 	const bool have_eye = HaveWorldCamera && Rt_Invert(WorldView, inverse_view);
 	const float eye[3] = { have_eye ? inverse_view._41 : 0.0f, have_eye ? inverse_view._42 : 0.0f, have_eye ? inverse_view._43 : 0.0f };
@@ -2475,7 +2475,8 @@ void Device::Rt_Write_Materials(std::vector<RtInstanceRecord> &records, std::vec
 			for (int k = 0; k < 3 && inside; ++k) {
 				inside = eye[k] >= lo[k] - margin && eye[k] <= hi[k] + margin;
 			}
-			if (inside) {
+			// The weapon in first person and its hands reach back to the eye too: shaded with view model shadows on.
+			if (Rt_Contains_Eye(inside, record.Mask == RT_MASK_VIEW_MODEL, ViewModelShadowsOn)) {
 				material.flags |= RT_MATERIAL_CONTAINS_EYE;
 			}
 		}

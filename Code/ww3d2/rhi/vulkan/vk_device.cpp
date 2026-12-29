@@ -981,6 +981,7 @@ bool Device::Check_Lost(VkResult result, const char *where)
 void Device::Begin_Frame(void)
 {
 	Frame &frame = Frames[FrameIndex];
+	ViewModelShadowsOn = Enhancement_Wanted(RhiEnhancement::VIEWMODEL_SHADOWS);	// the weapon's per-pixel sun shadow, live
 	const double fence_start = PerfLog ? Perf_Now() : 0.0;
 	if (!DeviceLost) {
 		Check_Lost(vkWaitForFences(Dev, 1, &frame.Fence, VK_TRUE, UINT64_MAX), "vkWaitForFences");

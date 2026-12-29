@@ -154,6 +154,7 @@ cRegistryInt cUserOptions::AmbientLife(							APPLICATION_SUB_KEY_NAME_OPTIONS,	
 cRegistryInt cUserOptions::MetalGlint(							APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(METAL_GLINT));
 cRegistryInt cUserOptions::ViewModelSunFade(					APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(VIEWMODEL_SUN_FADE));
 cRegistryInt cUserOptions::SunShafts(								APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(SUN_SHAFTS));
+cRegistryInt cUserOptions::ViewModelShadows(					APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(VIEWMODEL_SHADOWS));
 cRegistryInt cUserOptions::RockDisplacementHeight(				APPLICATION_SUB_KEY_NAME_OPTIONS,	"RockDisplacementHeight",			DEFAULT_ROCK_DISPLACEMENT_HEIGHT);
 cRegistryInt cUserOptions::SharpenStrength(						APPLICATION_SUB_KEY_NAME_OPTIONS,	"SharpenStrength",					DEFAULT_SHARPEN_STRENGTH);
 cRegistryInt cUserOptions::ClarityStrength(						APPLICATION_SUB_KEY_NAME_OPTIONS,	"ClarityStrength",					DEFAULT_CLARITY_STRENGTH);
@@ -190,7 +191,7 @@ cRegistryInt &cUserOptions::Enhancement_Option(RhiEnhancement which)
 		&Filmic, &Clouds, &AerialHaze, &ShadowMaps, &ScreenSpaceAO, &Materials, &DetailTextures, &Lens,
 		&Sharpen, &GroundClutter, &SmoothVehicles, &RockDisplacement, &SharpHudText, &TerrainMapping, &SmoothCharacters,
 		&ContactShadows, &HdMovies, &SkinShading, &Headlights, &ImpactCraters,
-		&SmoothBuildings, &HdHud, &AmbientLife, &MetalGlint, &ViewModelSunFade, &SunShafts,
+		&SmoothBuildings, &HdHud, &AmbientLife, &MetalGlint, &ViewModelSunFade, &SunShafts, &ViewModelShadows,
 	};
 	static_assert(sizeof(options) / sizeof(options[0]) == size_t(RhiEnhancement::COUNT), "one option per enhancement");
 	return *options[int(which)];
@@ -766,7 +767,7 @@ void cUserOptions::Print_Command_Line_Help(bool error)
 	fprintf(file, "    [--bump-maps|--smooth-silhouettes|--soft-particles|--volumetric-fog on|off]\n");
 	fprintf(file, "    [--dynamic-lights|--emissive-lights|--water|--hdr|--lit-decals on|off]\n");
 	fprintf(file, "    [--motion-blur|--depth-of-field|--volumetric-smoke|--grass on|off]\n");
-	fprintf(file, "    [--filmic|--clouds|--aerial-haze|--shadow-maps|--ssao|--contact-shadows|--headlights|--materials|--detail-textures|--lens|--impact-craters|--ambient-life|--metal-glint|--viewmodel-sun-fade|--sun-shafts on|off]\n");
+	fprintf(file, "    [--filmic|--clouds|--aerial-haze|--shadow-maps|--ssao|--contact-shadows|--headlights|--materials|--detail-textures|--lens|--impact-craters|--ambient-life|--metal-glint|--viewmodel-sun-fade|--sun-shafts|--viewmodel-shadows on|off]\n");
 	fprintf(file, "    [--visual-defaults (code defaults instead of the saved video options)]\n");
 	fprintf(file, "    [--draw-distance PERCENT (100..300)] [--max-lod on|off] [--reflex off|on|boost]\n");
 	fprintf(file, "    [--raw-mouse|--headphone-audio|--reverb|--debris|--lock-mouse on|off]\n");

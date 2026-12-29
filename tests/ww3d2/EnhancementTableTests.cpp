@@ -88,7 +88,7 @@ int main()
 				CHECK(envs.insert(info.env).second);
 			}
 		}
-		CHECK(with_env == 38);
+		CHECK(with_env == 39);
 	}
 
 	// New rows of the visual upgrade, appended in this order.
@@ -111,7 +111,8 @@ int main()
 	CHECK(int(RhiEnhancement::METAL_GLINT) == int(RhiEnhancement::AMBIENT_LIFE) + 1);
 	CHECK(int(RhiEnhancement::VIEWMODEL_SUN_FADE) == int(RhiEnhancement::METAL_GLINT) + 1);
 	CHECK(int(RhiEnhancement::SUN_SHAFTS) == int(RhiEnhancement::VIEWMODEL_SUN_FADE) + 1);
-	CHECK(int(RhiEnhancement::SUN_SHAFTS) + 1 == int(RhiEnhancement::COUNT));
+	CHECK(int(RhiEnhancement::VIEWMODEL_SHADOWS) == int(RhiEnhancement::SUN_SHAFTS) + 1);
+	CHECK(int(RhiEnhancement::VIEWMODEL_SHADOWS) + 1 == int(RhiEnhancement::COUNT));
 	Check_Row(RhiEnhancement::FILMIC, "Filmic", "--filmic", true);
 	Check_Row(RhiEnhancement::CLOUDS, "Clouds", "--clouds", true);
 	Check_Row(RhiEnhancement::AERIAL_HAZE, "AerialHaze", "--aerial-haze", true);
@@ -219,6 +220,12 @@ int main()
 		std::strcmp(Rhi_Enhancement_Info(RhiEnhancement::SUN_SHAFTS).env, "OPENW3D_SUN_SHAFTS") == 0);
 	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::SUN_SHAFTS).needs_ray_query);
 	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::SUN_SHAFTS).restart);
+	// Weapon shadows (2026-12-29): on by default; the game's sun test and the device read it every frame.
+	Check_Row(RhiEnhancement::VIEWMODEL_SHADOWS, "ViewModelShadows", "--viewmodel-shadows", true);
+	CHECK(Rhi_Enhancement_Info(RhiEnhancement::VIEWMODEL_SHADOWS).env != nullptr &&
+		std::strcmp(Rhi_Enhancement_Info(RhiEnhancement::VIEWMODEL_SHADOWS).env, "OPENW3D_VIEWMODEL_SHADOWS") == 0);
+	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::VIEWMODEL_SHADOWS).needs_ray_query);
+	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::VIEWMODEL_SHADOWS).restart);
 
 	// Flag lookup.
 	CHECK(Rhi_Enhancement_By_Flag("--ssao") != nullptr && Rhi_Enhancement_By_Flag("--ssao")->which == RhiEnhancement::SCREEN_SPACE_AO);

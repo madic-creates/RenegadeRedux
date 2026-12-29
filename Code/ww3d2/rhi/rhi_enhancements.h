@@ -68,6 +68,10 @@ enum class RhiEnhancement {
 	// toward the sun, a radial blur over the sky near the sun at half render resolution, added before bloom. RT and raster
 	// alike; needs HDR; skipped in frames where the volumetric fog runs (it draws the real shafts).
 	SUN_SHAFTS,
+	// First-person weapon shadows (2026-12-29): the sun's shadow falls on the gun and hands per pixel, with ray traced shadows
+	// and with the shadow maps; without, the weapon keeps the one centre ray. Read every frame by the game's sun test
+	// (wwphys sun_test.h) and the device (vk_rt_instance.h Rt_Contains_Eye, Shadow_Map_Casts); nothing to rebuild.
+	VIEWMODEL_SHADOWS,
 	COUNT
 };
 
@@ -120,6 +124,7 @@ inline constexpr RhiEnhancementInfo RhiEnhancementTable[] = {
 	{ RhiEnhancement::METAL_GLINT,         "MetalGlint",        "--metal-glint",        "OPENW3D_METAL_GLINT",     true,  false, false },
 	{ RhiEnhancement::VIEWMODEL_SUN_FADE,  "ViewModelSunFade",  "--viewmodel-sun-fade", "OPENW3D_VIEWMODEL_SUN_FADE", true, false, false },
 	{ RhiEnhancement::SUN_SHAFTS,          "SunShafts",         "--sun-shafts",         "OPENW3D_SUN_SHAFTS",      true,  false, false },
+	{ RhiEnhancement::VIEWMODEL_SHADOWS,   "ViewModelShadows",  "--viewmodel-shadows",  "OPENW3D_VIEWMODEL_SHADOWS", true, false, false },
 };
 
 static_assert(sizeof(RhiEnhancementTable) / sizeof(RhiEnhancementTable[0]) == size_t(RhiEnhancement::COUNT),

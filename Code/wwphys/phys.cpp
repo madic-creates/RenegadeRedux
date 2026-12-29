@@ -273,6 +273,13 @@ static bool View_Model_Sun_Fade_On(void)
 	return Env_Switch_On(env != nullptr && env[0] != 0 ? env : nullptr, Rhi_Get_Enhancement(RhiEnhancement::VIEWMODEL_SUN_FADE));
 }
 
+// ViewModelShadows, or OPENW3D_VIEWMODEL_SHADOWS over it; read at each sun test of a SUN_CENTRE_ONLY object (the weapon).
+static bool View_Model_Shadows_On(void)
+{
+	const char * env = getenv(Rhi_Enhancement_Info(RhiEnhancement::VIEWMODEL_SHADOWS).env);
+	return Env_Switch_On(env != nullptr && env[0] != 0 ? env : nullptr, Rhi_Get_Enhancement(RhiEnhancement::VIEWMODEL_SHADOWS));
+}
+
 LightEnvironmentClass * PhysClass::Get_Static_Lighting_Environment(void)
 {
 	if (Is_Pre_Lit()) {
@@ -366,11 +373,12 @@ void PhysClass::Update_Sun_Status(void)
 
 	Inc_Ignore_Counter();
 	bool in_sun = sees_sun(Model->Get_Bounding_Sphere().Center);
-	if (!in_sun && Sun_Test_For(DX8Wrapper::Has_Ray_Traced_Shadows(),Is_Sun_Centre_Only()) == SunTest::CENTRE_OR_CORNERS) {
+	if (!in_sun && Sun_Test_For(DX8Wrapper::Has_Ray_Traced_Shadows(),Is_Sun_Centre_Only(),
+			Is_Sun_Centre_Only() && View_Model_Shadows_On()) == SunTest::CENTRE_OR_CORNERS) {
 		// Ray traced shadows remove the sun per pixel. One ray from the centre would switch the whole
 		// object between sunlit and unlit as it crosses a shadow edge (a vehicle half in a building's
 		// shadow flickers while it moves), so it keeps the sun while any corner of its box sees it.
-		// Objects the RT pass cannot shade (the first-person weapon) stay with the centre test.
+		// The first-person weapon stays with the centre test unless view model shadows shade it per pixel (sun_test.h).
 		const AABoxClass &box = Model->Get_Bounding_Box();
 		for (int corner = 0; corner < 8 && !in_sun; ++corner) {
 			const Vector3 point(box.Center.X + ((corner & 1) ? 0.8f : -0.8f) * box.Extent.X,

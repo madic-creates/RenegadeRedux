@@ -1894,3 +1894,13 @@ C&C_Islands, cross build of branch `td/td-0e2ed5`, 3440x1440 output, reference s
 - The first version (blur sampling depth and colour at full resolution, 40 samples) cost 0.25 ms in the sun view (RT 5.82 -> 6.06 ms); a separate half-resolution mask brought the pass to 0.16 ms, 32 samples instead of 40 to 0.15 ms, with no visible change.
 - With the sun behind the camera, far off screen, below the horizon or at night the pass is not dispatched: no cost. In frames where the volumetric fog runs it is skipped too.
 - Runs `td-0e2ed5_bench_*` (first version and the off rows), `td-0e2ed5_bench2_*` (mask, 40 samples), `td-0e2ed5_bench3_*` (final) under `build/rrtest/`, copies of the summaries in `~/renegade-captures/td-0e2ed5/bench/`.
+## First-person weapon shadows (ViewModelShadows) (2026-12-29)
+
+`docs/RHI_DESIGN.md` "First-person weapon: per-pixel sun shadow". C&C_Islands, 30 s `--capture-play`, 3440x1440 output (2293x960 render), the player strafing in and out of the hangar shade four times (`OPENW3D_CAPTURE_PLAYER_AT="-106 35 135"`, `OPENW3D_PLAY_INPUT` left/right 2 s each, as for ViewModelSunFade), same build with `OPENW3D_VIEWMODEL_SHADOWS=0` and `1`:
+
+| run | frame avg ms | p50 | p99 | RT total ms |
+|---|---:|---:|---:|---:|
+| RT off (`OPENW3D_RT=0`, shadow maps), option off / on | 5.48 / 5.49 | 5.50 / 5.50 | 5.80 / 5.90 | - |
+| RT on, option off / on | 7.19 / 7.20 | 7.10 / 7.10 | 8.80 / 7.70 | 5.35 / 5.39 |
+
+Within noise: no new pass or ray. With RT the weapon's pixels (about 10 to 15 % of the screen) now take the existing sun shadow rays of the lighting pass and skip its AO rays; without RT the weapon's few draws leave the shadow map and are read as receivers. Runs `td-96654a_bench_rt<0|1>_vms<0|1>`, copies in `~/renegade-captures/td-96654a/bench/`.

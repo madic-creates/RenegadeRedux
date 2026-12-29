@@ -151,6 +151,8 @@ int main()
 	// Sun shafts: made with the HDR resources (vk_sun_shafts.cpp), as the aerial haze.
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::SUN_SHAFTS), true) == (REBUILD_FLAGS | REBUILD_HDR));
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::SUN_SHAFTS), false) == (REBUILD_FLAGS | REBUILD_HDR));
+	// Weapon shadows: read every frame by the game and the device; nothing rebuilt.
+	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::VIEWMODEL_SHADOWS), true) == 0);
 	{
 		RhiOptionState high = a;
 		high.rock_displacement_height = 100;

@@ -372,8 +372,11 @@ void main()
 	shadow = min(shadow, 1.0 - SHADOW_FLOOR);	// Shadow_Apply: deep shade keeps SHADOW_FLOOR of the colour
 
 	// Ambient occlusion: cosine-weighted rays; a hit at distance t occludes by 1 - t / radius.
+	// Not on the weapon in first person (ViewModelShadows lets the pass find it): the walls around the player would darken it
+	// as a whole, which the screen-space AO avoids too (Ssao_Near_Fade).
+	bool held = own_material >= 0 && (rt_materials[own_material].flags & RT_MATERIAL_VIEW_MODEL) != 0u;
 	float ao = 1.0;
-	if (pc.params.z > 0.0) {
+	if (pc.params.z > 0.0 && !held) {
 		vec3 t, b;
 		basis(normal, t, b);
 		float radius = pc.params.w;

@@ -48,6 +48,27 @@ int main()
 			++Failures;
 		}
 	}
+	// The camera inside a dynamic instance's box marks the player's own body: the RT lighting pass leaves its pixels alone. The
+	// first-person weapon and its hands reach back to the eye too; with view model shadows on (ViewModelShadows) they are shaded.
+	struct { const char *what; bool inside, view_model, view_model_shadows, contains; } eye[] = {
+		{ "own body", true, false, true, true },
+		{ "own body, option off", true, false, false, true },
+		{ "view model around the eye, option on", true, true, true, false },
+		{ "view model around the eye, option off", true, true, false, true },
+		{ "view model in front", false, true, true, false },
+		{ "unit away from the eye", false, false, false, false },
+	};
+	for (const auto &c : eye) {
+		if (Rt_Contains_Eye(c.inside, c.view_model, c.view_model_shadows) != c.contains) {
+			std::cerr << c.what << ": contains eye " << !c.contains << ", expected " << c.contains << "\n";
+			++Failures;
+		}
+	}
+	// Shadow map casters: the weapon casts nothing with the option on (as in the RT scene), as before with it off.
+	if (!Shadow_Map_Casts(false, false) || !Shadow_Map_Casts(false, true) || !Shadow_Map_Casts(true, false) || Shadow_Map_Casts(true, true)) {
+		std::cerr << "Shadow_Map_Casts: the view model must cast only with view model shadows off\n";
+		++Failures;
+	}
 	if (Failures == 0) {
 		std::cout << "RtInstanceMaskTests: all passed\n";
 	}

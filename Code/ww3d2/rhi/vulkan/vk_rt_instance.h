@@ -69,4 +69,19 @@ inline bool Rt_Instance_Persists(bool transient, bool alpha, bool baked, bool le
 	return !transient && !alpha && (baked || level);
 }
 
+// Whether a dynamic instance whose box holds the camera counts as the player's own body (RT_MATERIAL_CONTAINS_EYE): the RT
+// lighting pass then leaves its pixels alone. The first-person weapon and its hands reach back to the eye as well; with view
+// model shadows on (RhiEnhancement::VIEWMODEL_SHADOWS) they are shaded like any unit, so the sun's shadow sweeps across them.
+inline bool Rt_Contains_Eye(bool inside, bool view_model, bool view_model_shadows)
+{
+	return inside && !(view_model && view_model_shadows);
+}
+
+// Whether a draw goes into the sun shadow map (vk_shadowmap.cpp Shadow_Record_Caster). The weapon in first person casts nothing
+// in the RT scene; with view model shadows on it receives the map per pixel, so it must not cast onto itself there either.
+inline bool Shadow_Map_Casts(bool view_model, bool view_model_shadows)
+{
+	return !(view_model && view_model_shadows);
+}
+
 } // namespace vkrhi

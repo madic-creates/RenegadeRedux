@@ -31,6 +31,14 @@ int main()
 	// again: it must use the centre test even with RT shadows, or it lights up in a building's shade.
 	Check(Sun_Test_For(true, true) == SunTest::CENTRE, "RT shadows, centre only (view model): centre test");
 
+	// View model shadows (ViewModelShadows, 2026-12-29): the RT pass and the shadow maps shade the weapon per pixel, so it keeps
+	// the sun while any corner of its box sees it, like a vehicle. Without per-pixel shadows (RT shadows and shadow maps off)
+	// nothing would remove the sun, so the centre test stays.
+	Check(Sun_Test_For(true, true, true) == SunTest::CENTRE_OR_CORNERS, "view model shadows: centre or corners");
+	Check(Sun_Test_For(false, true, true) == SunTest::CENTRE, "view model shadows without per-pixel shadows: centre test");
+	Check(Sun_Test_For(true, true, false) == SunTest::CENTRE, "view model shadows off: centre test");
+	Check(Sun_Test_For(true, false, true) == SunTest::CENTRE_OR_CORNERS, "world object: unchanged by the option");
+
 	// View model sun fade: the share of the sun moves linearly toward the test's verdict over the fade time.
 	Check(Sun_Fade_Step(0.0f, true, 125, 250) == 0.5f, "half the fade time: half the sun");
 	Check(Sun_Fade_Step(1.0f, false, 125, 250) == 0.5f, "half the fade time out: half the sun");

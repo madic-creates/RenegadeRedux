@@ -34,6 +34,7 @@
 */
 
 #include "vk_device.h"
+#include "vk_rt_instance.h"
 #include "vk_shadowmap.h"
 
 #include "shadow_vert.h"
@@ -468,8 +469,8 @@ VkResult Device::Build_Shadow_Pipeline(const std::vector<uint32_t> &params, VkPi
 
 /*
 ** Called by DrawIndexedPrimitive after the draw's vertices and indices are in the ring: keeps the draws that cast. The same
-** surfaces as the RT scene: opaque, depth-writing, transformed triangle lists of the world camera (not the first-person
-** weapon); shadow-only objects too. Alpha-tested ones keep their alpha test (shadow.frag).
+** surfaces as the RT scene: opaque, depth-writing, transformed triangle lists of the world camera (the first-person weapon
+** too, unless view model shadows are on: it receives the map then and must not shade itself); shadow-only objects too. Alpha-tested ones keep their alpha test (shadow.frag).
 */
 void Device::Shadow_Record_Caster(VkDeviceSize vertex_offset, uint32_t first_index, uint32_t index_count, int32_t vertex_base, VkIndexType index_type,
 	size_t vertex_begin, UINT num_vertices, UINT min_index, UINT start_index)
@@ -477,7 +478,8 @@ void Device::Shadow_Record_Caster(VkDeviceSize vertex_offset, uint32_t first_ind
 	if (!ShadowMapsActive || !World_Redirect() || !HaveWorldCamera || DepthStencil == nullptr || StreamStride < 12 ||
 		(FVF & D3DFVF_POSITION_MASK) == D3DFVF_XYZRHW || RenderStates[D3DRS_ZWRITEENABLE] == 0 || RenderStates[D3DRS_ALPHABLENDENABLE] != 0 ||
 		(TraceMode != RhiTraceMode::SHADOW_ONLY && (RenderStates[D3DRS_COLORWRITEENABLE] & 0xF) == 0) ||
-		memcmp(&Transforms[D3DTS_VIEW], &WorldView, sizeof(D3DMATRIX)) != 0) {
+		memcmp(&Transforms[D3DTS_VIEW], &WorldView, sizeof(D3DMATRIX)) != 0 ||
+		!Shadow_Map_Casts(TraceMode == RhiTraceMode::VIEW_MODEL, ViewModelShadowsOn)) {
 		return;
 	}
 	ShadowCaster caster = {};
