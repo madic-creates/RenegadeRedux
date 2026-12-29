@@ -313,7 +313,7 @@ foreach(shader ${WW3D2_SHADERS})
         OUTPUT "${header}"
         COMMAND "${GLSLANG_VALIDATOR}" -V --target-env vulkan1.3 --vn ${symbol}_spv
             -I"${WW3D2_SHADER_DIR}" -o "${header}" "${WW3D2_SHADER_DIR}/${shader}"
-        DEPENDS "${WW3D2_SHADER_DIR}/${shader}" "${WW3D2_SHADER_DIR}/ffp_common.glsl" "${WW3D2_SHADER_DIR}/rt_common.glsl" "${WW3D2_SHADER_DIR}/rt_tiles.glsl" "${WW3D2_SHADER_DIR}/rt_relight_finish.glsl" "${WW3D2_SHADER_DIR}/post_common.glsl" "${WW3D2_SHADER_DIR}/ffp_vert_body.glsl" "${WW3D2_SHADER_DIR}/clouds.glsl" "${WW3D2_SHADER_DIR}/sky_clouds.glsl" "${WW3D2_SHADER_DIR}/fire.glsl" "${WW3D2_SHADER_DIR}/shadow_map.glsl" "${WW3D2_SHADER_DIR}/ssao_common.glsl" "${WW3D2_SHADER_DIR}/contact_common.glsl" "${WW3D2_SHADER_DIR}/rock_relief.glsl" "${WW3D2_SHADER_DIR}/skin.glsl"
+        DEPENDS "${WW3D2_SHADER_DIR}/${shader}" "${WW3D2_SHADER_DIR}/ffp_common.glsl" "${WW3D2_SHADER_DIR}/rt_common.glsl" "${WW3D2_SHADER_DIR}/rt_tiles.glsl" "${WW3D2_SHADER_DIR}/rt_relight_finish.glsl" "${WW3D2_SHADER_DIR}/post_common.glsl" "${WW3D2_SHADER_DIR}/ffp_vert_body.glsl" "${WW3D2_SHADER_DIR}/clouds.glsl" "${WW3D2_SHADER_DIR}/sky_clouds.glsl" "${WW3D2_SHADER_DIR}/fire.glsl" "${WW3D2_SHADER_DIR}/shadow_map.glsl" "${WW3D2_SHADER_DIR}/ssao_common.glsl" "${WW3D2_SHADER_DIR}/contact_common.glsl" "${WW3D2_SHADER_DIR}/volumetric_composite.glsl" "${WW3D2_SHADER_DIR}/rock_relief.glsl" "${WW3D2_SHADER_DIR}/skin.glsl"
         COMMENT "Compiling ${shader}"
         VERBATIM)
     list(APPEND WW3D2_SHADER_HEADERS "${header}")
@@ -339,7 +339,7 @@ add_custom_command(
     COMMENT "Compiling ffp.frag without special materials"
     VERBATIM)
 list(APPEND WW3D2_SHADER_HEADERS "${header}")
-list(APPEND WW3D2_VULKAN_SRC ${WW3D2_SHADER_HEADERS} rhi/vulkan/shaders/ffp_common.glsl rhi/vulkan/shaders/shadow_map.glsl rhi/vulkan/shaders/ssao_common.glsl rhi/vulkan/shaders/contact_common.glsl rhi/vulkan/shaders/rt_common.glsl rhi/vulkan/shaders/rt_relight_finish.glsl rhi/vulkan/shaders/post_common.glsl rhi/vulkan/shaders/rock_relief.glsl)
+list(APPEND WW3D2_VULKAN_SRC ${WW3D2_SHADER_HEADERS} rhi/vulkan/shaders/ffp_common.glsl rhi/vulkan/shaders/shadow_map.glsl rhi/vulkan/shaders/ssao_common.glsl rhi/vulkan/shaders/contact_common.glsl rhi/vulkan/shaders/volumetric_composite.glsl rhi/vulkan/shaders/rt_common.glsl rhi/vulkan/shaders/rt_relight_finish.glsl rhi/vulkan/shaders/post_common.glsl rhi/vulkan/shaders/rock_relief.glsl)
 target_include_directories(ww3d2 PRIVATE "${WW3D2_SHADER_OUT}")
 target_sources(ww3d2 PRIVATE ${WW3D2_VULKAN_SRC})
 target_link_libraries(ww3d2 PRIVATE volk::volk_headers GPUOpen::VulkanMemoryAllocator)
