@@ -158,10 +158,10 @@ Make rooms take their light from their visible sources at a usable brightness.
 - Modify: `Code/ww3d2/rhi/vulkan/vk_device.h`, `vk_shadowmap.h` (`Shadow_Prelit_Strength` not applied when Relit world shades the pixel), the ffp pipeline layout, `Code/ww3d2/CMakeLists.txt`
 - Test: `tests/ww3d2/ShadowMapTests.cpp` (shares unchanged with Relit world off), `LightProbeTests.cpp`
 
-- [ ] **Step 1: Tests first** for the shadow share switch; implement; expect pass.
-- [ ] **Step 2: Shader and upload**; with Relit world off or no probes, `ffp.frag` takes today's path (captures at run noise against Task 1 non-RT baseline).
-- [ ] **Step 3: Standard verification**, non-RT, `<only>` = interior, interior_more, interior_power, islands, field, snow, readability_*. Look for light leaks through walls and probe-grid blotches; fix with weighting before tuning brightness.
-- [ ] **Step 4:** RHI_DESIGN section, commit.
+- [x] **Step 1: Tests first** for the shadow share switch; implement; expect pass.
+- [x] **Step 2: Shader and upload**; with Relit world off or no probes, `ffp.frag` takes today's path (captures at run noise against Task 1 non-RT baseline).
+- [x] **Step 3: Standard verification**, non-RT, `<only>` = interior, interior_more, interior_power, islands, field, snow, readability_*. Look for light leaks through walls and probe-grid blotches; fix with weighting before tuning brightness.
+- [x] **Step 4:** RHI_DESIGN section, commit.
 
 ### Task 10: Non-RT verification, readability and cost
 
