@@ -253,6 +253,7 @@ static const struct { int Id; RhiEnhancement Which; } VisualUpgradeChecks[] = {
 	{ IDC_RELIT_WORLD_CHECK, RhiEnhancement::RELIT_WORLD },
 	{ IDC_GENERATED_NORMAL_MAPS_CHECK, RhiEnhancement::GENERATED_NORMAL_MAPS },
 	{ IDC_PARALLAX_CHECK, RhiEnhancement::PARALLAX_MAPPING },
+	{ IDC_SURFACE_WEAR_CHECK, RhiEnhancement::SURFACE_WEAR },
 };
 
 // Rock displacement height slider (RockDisplacementHeight): cm, 35..100. The device reads it per draw, so it applies live
@@ -282,6 +283,14 @@ static int Clamp_Parallax_Depth (int percent)
 
 // Level colour look strength slider (LevelGradesStrength): percent of the authored look, 0..200, 0 = neutral. Read every
 // frame by the device (vk_hdr.cpp Update_Level_Look): applies live without a rebuild.
+
+// Surface wear strength slider (SurfaceWearStrength): percent, 0..200. Read per draw by the device: applies live.
+static const int SURFACE_WEAR_MIN = 0, SURFACE_WEAR_MAX = 200;
+
+static int Clamp_Surface_Wear (int percent)
+{
+	return std::min (std::max (percent, SURFACE_WEAR_MIN), SURFACE_WEAR_MAX);
+}
 
 // FOV (0 = original in its right proportions, 1 = original stretched from 4:3), HUD scale (percent, 0 = automatic) and frame limit (0 = off) choices.
 static const struct { int Value; const unichar_t *Name; } FovChoices[] = {
@@ -1276,12 +1285,34 @@ DlgConfigVisualUpgradeTabClass::On_Init_Dialog (void)
 			if (normals_made) {
 				note->Set_Text (Local_Text (U_CHAR("Needs normal maps.")));		// (Generated normal maps off)
 			}
-			for (int id : { IDC_PARALLAX_CHECK, IDC_PARALLAX_DEPTH_SLIDER }) {
+			if (DialogControlClass *ctrl = Get_Dlg_Item (IDC_PARALLAX_CHECK)) {
+				ctrl->Enable (false);
+			}
+			// (the note stands in the depth slider's row: the slider and its value step aside, keeping the INI value)
+			for (int id : { IDC_PARALLAX_DEPTH_SLIDER, IDC_PARALLAX_DEPTH_SETTING }) {
 				if (DialogControlClass *ctrl = Get_Dlg_Item (id)) {
 					ctrl->Enable (false);
+					ctrl->Show (false);
 				}
 			}
 		}
+	}
+	// Surface wear strength. (The grime reads the setup's height and material maps where they exist; no note of its own: no
+	// room left on the tab.)
+	if (SliderCtrlClass *slider = (SliderCtrlClass *)Get_Dlg_Item (IDC_SURFACE_WEAR_SLIDER)) {
+		int percent = Clamp_Surface_Wear (cUserOptions::SurfaceWearStrength.Get ());
+		if (Grey_If_Forced (slider, cUserOptions::Is_Forced ("SurfaceWearStrength"))) {
+			percent = Rhi_Get_Surface_Wear_Strength ();		// as the device reads it (vk_options.cpp Surface_Wear_Strength)
+			if (const char *env = getenv ("OPENW3D_SURFACE_WEAR_STRENGTH")) {
+				if (env[0] != 0) {
+					percent = Clamp_Surface_Wear (atoi (env));
+				}
+			}
+			any_forced = true;
+		}
+		slider->Set_Range (SURFACE_WEAR_MIN, SURFACE_WEAR_MAX);
+		slider->Set_Pos (percent);
+		Show_Percent (this, IDC_SURFACE_WEAR_SETTING, percent);
 	}
 	Show_Forced_Note (Get_Dlg_Item (IDC_FORCED_NOTE), any_forced);
 	ChildDialogClass::On_Init_Dialog ();
@@ -1303,6 +1334,9 @@ DlgConfigVisualUpgradeTabClass::On_SliderCtrl_Pos_Changed (SliderCtrlClass *slid
 	}
 	if (ctrl_id == IDC_LEVEL_GRADES_STRENGTH_SLIDER && !cUserOptions::Is_Forced ("LevelGradesStrength")) {
 		Show_Percent (this, IDC_LEVEL_GRADES_STRENGTH_SETTING, slider_ctrl->Get_Pos ());
+	}
+	if (ctrl_id == IDC_SURFACE_WEAR_SLIDER && !cUserOptions::Is_Forced ("SurfaceWearStrength")) {
+		Show_Percent (this, IDC_SURFACE_WEAR_SETTING, slider_ctrl->Get_Pos ());
 	}
 	ChildDialogClass::On_SliderCtrl_Pos_Changed (slider_ctrl, ctrl_id, new_pos);
 }
@@ -1345,6 +1379,12 @@ DlgConfigVisualUpgradeTabClass::On_Destroy (void)
 		const SliderCtrlClass *slider = (const SliderCtrlClass *)Get_Dlg_Item (IDC_LEVEL_GRADES_STRENGTH_SLIDER);
 		if (slider != nullptr && !cUserOptions::Is_Forced ("LevelGradesStrength")) {
 			Set_Live_Option_If_Changed ("LevelGradesStrength", vkrhi::Look_Strength_Percent (slider->Get_Pos ()));
+		}
+	}
+	{
+		const SliderCtrlClass *slider = (const SliderCtrlClass *)Get_Dlg_Item (IDC_SURFACE_WEAR_SLIDER);
+		if (slider != nullptr && !cUserOptions::Is_Forced ("SurfaceWearStrength")) {
+			Set_Live_Option_If_Changed ("SurfaceWearStrength", Clamp_Surface_Wear (slider->Get_Pos ()));
 		}
 	}
 	if (!cUserOptions::Is_Forced ("RayTracedSunContrast")) {

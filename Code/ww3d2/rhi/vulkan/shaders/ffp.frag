@@ -58,6 +58,9 @@ layout(constant_id = 5) const bool RELIT_PROBES = false;
 // Parallax mapping (vk_parallax.h, parallax.glsl, vk_draw.cpp): stage 0's picture read where the eye ray meets the relief of
 // the setup's height map (normal_map's alpha, parallax.x the depth); pipelines without it leave the path out.
 layout(constant_id = 6) const bool PARALLAX = false;
+// Surface wear (vk_wear.h, wear.glsl, vk_draw.cpp): grime in the cavities of static prelit world draws (wear.x the strength);
+// pipelines without it leave the path out.
+layout(constant_id = 7) const bool WEAR = false;
 
 #include "light_probes.glsl"
 
@@ -217,6 +220,7 @@ float Vehicle_Dirt(vec2 uv, out vec3 rgb)
 vec2 g_parallax_dx = vec2(0.0), g_parallax_dy = vec2(0.0);
 #define PARALLAX_HEIGHT(at) textureGrad(normal_map, at, g_parallax_dx, g_parallax_dy).a
 #include "parallax.glsl"
+#include "wear.glsl"
 
 // Where the eye ray meets the relief of stage 0's picture (vk_parallax.h). The triangle's own plane from the screen
 // derivatives of the position (prelit meshes may carry no normals; the depth buffer keeps the flat triangle), the UV
@@ -1144,6 +1148,27 @@ void main()
 	if (parallax_on) {
 		parallax_uv = Parallax_Pixel(stage0_uv, parallax.y > 0.5 && parallax_sun.w > 0.5 && !bumped, parallax_normal, parallax_face, parallax_shadow);
 	}
+	// Surface wear (uniform per draw: the derivatives are valid): grime where the picture's height lies below its local mean
+	// and where the material map's AO lies below its own (both means a coarser mip level). Applied to the picture the bake
+	// multiplies (wear_info.x) in the stages.
+	bool wear_on = WEAR && wear.x > 0.0;
+	int wear_stage = int(wear_info.x + 0.5);
+	float wear_grime = 0.0;
+	if (wear_on) {
+		vec2 wuv = wear_stage == 0 ? (parallax_on ? parallax_uv : stage0_uv) : Projected(in_tex1, tex_gen[1].z);
+		vec2 wdx = dFdx(wear_stage == 0 ? stage0_uv : wuv), wdy = dFdy(wear_stage == 0 ? stage0_uv : wuv);
+		vec2 mdx = wdx * WEAR_GRIME_MEAN_SCALE, mdy = wdy * WEAR_GRIME_MEAN_SCALE;
+		float depth_below = 0.0;
+		if (wear.y > 0.5) {
+			depth_below = textureGrad(normal_map, wuv, mdx, mdy).a - textureGrad(normal_map, wuv, wdx, wdy).a;
+		}
+		float ao = 1.0, ao_mean = 1.0;
+		if (MATERIALS && wear.z > 0.5) {
+			ao = textureGrad(material_map, wuv, wdx, wdy).b;
+			ao_mean = textureGrad(material_map, wuv, mdx, mdy).b;
+		}
+		wear_grime = Wear_Grime(depth_below, ao, ao_mean);
+	}
 	vec3 bumped_normal = vec3(0.0);
 	float bump = bumped ? Bump_Factor(stage0_uv, parallax_uv, parallax_on, bumped_normal) : 1.0;
 	vec3 material_face = MATERIALS ? cross(dFdx(in_view_position), dFdy(in_view_position)) : vec3(0.0);
@@ -1210,6 +1235,12 @@ void main()
 		vec2 uv = (stage == 0 && parallax_on ? parallax_uv : Projected(coords, tex_gen[stage].z)) + bump_offset;
 		if (stage_misc[stage].y != 0) {
 			g_texture = stage == 0 ? (parallax_on ? textureGrad(tex0, uv, g_parallax_dx, g_parallax_dy) : texture(tex0, uv)) : texture(tex1, uv);
+			if (wear_on && stage == wear_stage) {
+				g_texture.rgb = Wear_Albedo(g_texture.rgb, wear_grime, wear.x);
+				if (wear.w > 0.5) {		// OPENW3D_WEAR_DEBUG: the grime green
+					g_texture.rgb = mix(g_texture.rgb * 0.5, vec3(0.0, 1.0, 0.0), wear_grime);
+				}
+			}
 			if (stage == 0) {
 				g_texture.rgb = mix(g_texture.rgb, dirt_rgb, dirt_share);
 				albedo = g_texture.rgb;
@@ -1322,6 +1353,9 @@ void main()
 		float not_glass = material.y < 0.0 ? 1.0 - texel_map.a : 1.0;
 		float roughness = mix(texel_material.r * material.x, dirt.w, dirt_share);		// (the dirt is matte)
 		float metalness = texel_material.g * (1.0 - dirt_share);
+		if (wear_on && wear_stage == 0) {
+			roughness = clamp(roughness + WEAR_GRIME_ROUGHEN * wear_grime * wear.x, 0.0, 1.0);		// (surface wear: grime is matte)
+		}
 		vec3 v = normalize(-in_view_position);
 		vec3 n = dot(bumped_normal, bumped_normal) > 0.5 ? bumped_normal :
 			dot(in_view_normal, in_view_normal) > 1e-8 ? normalize(in_view_normal) : normalize(material_face);

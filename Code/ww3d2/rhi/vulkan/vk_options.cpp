@@ -30,6 +30,7 @@
 #include "vk_shadowmap.h"
 #include "vk_tessellation.h"
 #include "vk_parallax.h"
+#include "vk_wear.h"
 
 #include <algorithm>
 #include <chrono>
@@ -386,6 +387,12 @@ void Device::Read_Surface_Flags(void)
 		ParallaxOn = atoi(env) != 0;
 	}
 	ParallaxOn = ParallaxOn && GeneratedNormalMapsOn;
+	// Surface wear (vk_wear.h): pipelines keyed by FFP_WEAR. The grime reads the height of the setup's maps where Generated
+	// normal maps is on (Prepare_Textures) and the material maps' AO where Surface materials is.
+	SurfaceWearOn = Rhi_Get_Enhancement(RhiEnhancement::SURFACE_WEAR);
+	if (const char *env = getenv("OPENW3D_SURFACE_WEAR")) {
+		SurfaceWearOn = atoi(env) != 0;
+	}
 	GroundDetail = BumpStrength > 0.0f ? 1.0f : 0.0f;		// part of the "Bump maps" option
 	if (const char *detail = getenv("OPENW3D_GROUND_DETAIL")) {
 		GroundDetail = float(atof(detail));
@@ -423,6 +430,13 @@ float Device::Parallax_Depth_Scale(void)
 	static const float gain = getenv("OPENW3D_PARALLAX_GAIN") ? float(atof(getenv("OPENW3D_PARALLAX_GAIN"))) : vkrhi::PARALLAX_RELIEF_GAIN;
 	const int percent = env != nullptr && env[0] != 0 ? atoi(env) : Rhi_Get_Parallax_Depth();
 	return vkrhi::Parallax_Depth_Metres(1.0f, gain, percent);
+}
+
+float Device::Surface_Wear_Strength(void)
+{
+	// Read per draw: the slider applies on Apply without a rebuild (Live_Rebuild_Set ignores the strength).
+	static const char *env = getenv("OPENW3D_SURFACE_WEAR_STRENGTH");
+	return vkrhi::Wear_Strength(env != nullptr && env[0] != 0 ? atoi(env) : Rhi_Get_Surface_Wear_Strength());
 }
 
 void Device::Read_Option_Flags(void)

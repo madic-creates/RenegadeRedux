@@ -151,6 +151,8 @@ class cUserOptions
 		static cRegistryInt ParallaxMapping;		// rhi_enhancements.h PARALLAX_MAPPING (vk_parallax.h)
 		static cRegistryInt LevelGradesStrength;	// percent of the level colour look, 0..200 (default 100, 0 = neutral)
 		static cRegistryInt ParallaxDepth;			// percent of the setup's relief, 50..200 (default 100)
+		static cRegistryInt SurfaceWear;			// rhi_enhancements.h SURFACE_WEAR (vk_wear.h)
+		static cRegistryInt SurfaceWearStrength;	// percent, 0..200 (default 100)
 		static cRegistryInt ContactShadows;			// rhi_enhancements.h CONTACT_SHADOWS, vk_contact_shadows.h
 		static cRegistryInt Headlights;				// rhi_enhancements.h HEADLIGHTS, vk_headlights.h
 		static cRegistryInt SharpenStrength;		// percent, CAS sharpness (0 = CAS off)

@@ -21,7 +21,8 @@
 // Vertex normals of a mesh's draws (docs/RHI_DESIGN.md "Prelit meshes keep their vertex normals"). Lit meshes carry them
 // for the lighting. Prelit meshes (PRELIT_MASK) did not: their light is baked, so DX8FVFCategoryContainer::Define_FVF left
 // D3DFVF_NORMAL out unless an environment mapper read it. The W3D files store them all the same (smooth per smoothing
-// group), and surface detail (SurfaceWear's edge mask: vertex normal against face normal) needs them. Prelit meshes now
+// group), and surface detail wanted them (SurfaceWear's planned edge mask, dropped: the shells are smooth-shaded; SurfaceWear
+// keeps the DETAIL mark as its "static prelit mesh" test). Prelit meshes now
 // carry them as DETAIL normals: the draw tells the backend (RhiDevice::SetDrawDetailNormal), which keeps them out of the
 // lighting, ray tracing and grass placement, so the baked look stays as it was. No ww3d2 types: the tests use it.
 

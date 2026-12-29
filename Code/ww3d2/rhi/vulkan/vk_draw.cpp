@@ -38,6 +38,7 @@
 #include "vk_particle_light.h"
 #include "vk_tessellation.h"
 #include "vk_tib_shadow.h"
+#include "vk_wear.h"
 
 #include "ffp_vert.h"
 #include "ffp_frag.h"
@@ -159,8 +160,12 @@ struct DrawConstants
 	// self-shadow), z sun strength, w ambient | camera-space direction towards the sun, w 1 valid
 	Vec4 parallax;
 	Vec4 parallax_sun;
+	// Surface wear (vk_wear.h, ffp.frag WEAR): x strength (0..2; 0 none), y 1 = the picture's height map is in normal_map, z 1 =
+	// the material map's AO applies, w 1 = debug paint (OPENW3D_WEAR_DEBUG) | x the stage of the picture (0, 1 lightmapped)
+	Vec4 wear;
+	Vec4 wear_info;
 };
-static_assert(sizeof(DrawConstants) == 64 * 5 + 16 * 13 + 16 * 11 + 112 * 4 + 64 + 16 + 64 + 48 + 48 + 48 + 16 + 16 + 16 * 10 + 16 * 4 + 64 + 16 * 4 + 16 * 2, "DrawConstants must match the std140 layout");
+static_assert(sizeof(DrawConstants) == 64 * 5 + 16 * 13 + 16 * 11 + 112 * 4 + 64 + 16 + 64 + 48 + 48 + 48 + 16 + 16 + 16 * 10 + 16 * 4 + 64 + 16 * 4 + 16 * 2 + 16 * 2, "DrawConstants must match the std140 layout");
 
 // Inverse of a rigid (rotation + translation) D3D row-vector matrix.
 D3DMATRIX Rigid_Inverse(const D3DMATRIX &m)
@@ -1164,7 +1169,7 @@ VkPipeline Device::Get_Pipeline(D3DPRIMITIVETYPE type)
 		| (PnDraw ? vkrhi::FFP_PN : 0) | (ParticleLitDraw ? vkrhi::FFP_PARTICLE_LIT : 0) | (RockDrawOn ? vkrhi::FFP_ROCK : 0)
 		| (lean ? vkrhi::FFP_LEAN : 0) | (ShadowMapsActive ? vkrhi::FFP_SHADOW_MAPS : 0)
 		| (MaterialsOn || SkinOn ? vkrhi::FFP_MATERIALS : 0) | (DetailOn ? vkrhi::FFP_DETAIL : 0) | (DisplaceDraw ? vkrhi::FFP_DISPLACE : 0)
-		| (RelitProbePath && ShadowMapsActive ? vkrhi::FFP_RELIT_PROBES : 0) | (ParallaxDraw ? vkrhi::FFP_PARALLAX : 0);
+		| (RelitProbePath && ShadowMapsActive ? vkrhi::FFP_RELIT_PROBES : 0) | (ParallaxDraw ? vkrhi::FFP_PARALLAX : 0) | (WearDraw ? vkrhi::FFP_WEAR : 0);
 	const uint64_t key = vkrhi::Ffp_Pipeline_Key(desc);
 
 	auto found = Pipelines.find(key);
@@ -1223,6 +1228,7 @@ VkResult Device::Build_Ffp_Pipeline(const vkrhi::FfpPipelineDesc &desc, VkPipeli
 	const bool displace = (desc.Flags & vkrhi::FFP_DISPLACE) != 0;
 	const bool relit_probes = (desc.Flags & vkrhi::FFP_RELIT_PROBES) != 0 && shadow_maps_on;
 	const bool parallax = (desc.Flags & vkrhi::FFP_PARALLAX) != 0 && !rock;		// (rock.glsl has its own relief)
+	const bool wear = (desc.Flags & vkrhi::FFP_WEAR) != 0 && !rock;
 	if ((pn && PnControlShader == VK_NULL_HANDLE) || (displace && DispControlShader == VK_NULL_HANDLE)) {
 		return VK_ERROR_FEATURE_NOT_PRESENT;		// no tessellation (or no probe) this session (e.g. a manifest entry from a run with it)
 	}
@@ -1367,15 +1373,16 @@ VkResult Device::Build_Ffp_Pipeline(const vkrhi::FfpPipelineDesc &desc, VkPipeli
 	// Sun shadow maps (shadow_map.glsl), generated materials and detail tiles (ffp.frag): specialization constants 0, 1 and 2,
 	// so pipelines without them stay as they were (the lean variant keeps its registers while they are off). 3: the emissive
 	// share in the world image's alpha (AO_SHARE). 4: additive overlays and that share (ADD_SHARE, an int). 5: Relit world from
-	// the light probes (RELIT_PROBES, non-RT, only with the shadow maps). 6: parallax mapping (PARALLAX, vk_parallax.h).
-	const uint32_t fragment_constants[7] = { shadow_maps_on ? VK_TRUE : VK_FALSE, materials_on ? VK_TRUE : VK_FALSE, detail_on ? VK_TRUE : VK_FALSE,
-		ao_share ? VK_TRUE : VK_FALSE, uint32_t(add_share), relit_probes ? VK_TRUE : VK_FALSE, parallax ? VK_TRUE : VK_FALSE };
-	const VkSpecializationMapEntry fragment_entries[7] = { { 0, 0, sizeof(VkBool32) }, { 1, sizeof(VkBool32), sizeof(VkBool32) },
+	// the light probes (RELIT_PROBES, non-RT, only with the shadow maps). 6: parallax mapping (PARALLAX, vk_parallax.h). 7: surface
+	// wear (WEAR, vk_wear.h).
+	const uint32_t fragment_constants[8] = { shadow_maps_on ? VK_TRUE : VK_FALSE, materials_on ? VK_TRUE : VK_FALSE, detail_on ? VK_TRUE : VK_FALSE,
+		ao_share ? VK_TRUE : VK_FALSE, uint32_t(add_share), relit_probes ? VK_TRUE : VK_FALSE, parallax ? VK_TRUE : VK_FALSE, wear ? VK_TRUE : VK_FALSE };
+	const VkSpecializationMapEntry fragment_entries[8] = { { 0, 0, sizeof(VkBool32) }, { 1, sizeof(VkBool32), sizeof(VkBool32) },
 		{ 2, 2 * sizeof(VkBool32), sizeof(VkBool32) }, { 3, 3 * sizeof(VkBool32), sizeof(VkBool32) }, { 4, 4 * sizeof(VkBool32), sizeof(int32_t) },
-		{ 5, 5 * sizeof(VkBool32), sizeof(VkBool32) }, { 6, 6 * sizeof(VkBool32), sizeof(VkBool32) } };
-	const VkSpecializationInfo fragment_specialization = { 7, fragment_entries, sizeof(fragment_constants), fragment_constants };
+		{ 5, 5 * sizeof(VkBool32), sizeof(VkBool32) }, { 6, 6 * sizeof(VkBool32), sizeof(VkBool32) }, { 7, 7 * sizeof(VkBool32), sizeof(VkBool32) } };
+	const VkSpecializationInfo fragment_specialization = { 8, fragment_entries, sizeof(fragment_constants), fragment_constants };
 	stages[1] = { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT,
-		fragment_shader, "main", (shadow_maps_on || materials_on || detail_on || ao_share || add_share != 0 || relit_probes || parallax) ? &fragment_specialization : nullptr };
+		fragment_shader, "main", (shadow_maps_on || materials_on || detail_on || ao_share || add_share != 0 || relit_probes || parallax || wear) ? &fragment_specialization : nullptr };
 	stages[2] = { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT, PnControlShader, "main", nullptr };
 	stages[3] = { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT, PnEvalShader, "main", nullptr };
 	// Displaced rock (vk_displace.h): its constants as specialization constants (ffp_disp.tesc 0-2, ffp_disp.tese 0-1); the
@@ -1552,6 +1559,27 @@ void Device::Prepare_Textures(void)
 			if (map != nullptr && map->View != VK_NULL_HANDLE && picture->Normal_Depth_Cm() > 0.0f) {
 				DrawParallaxMap = map;
 				DrawParallaxDepth = picture->Normal_Depth_Cm() * Parallax_Depth_Scale();
+			}
+		}
+	}
+	// Surface wear (vk_wear.h): opaque static prelit mesh draws (their normals are detail only: SetDrawDetailNormal) whose bake
+	// multiplies a picture (stage 0, or stage 1 of a lightmapped draw: Rt_Bake_Source); DrawIndexedPrimitive narrows it down.
+	// The grime reads the height of that picture's setup map (Generated normal maps on) and stage 0's material map AO.
+	DrawWearStage = -1;
+	DrawWearMap = nullptr;
+	if (SurfaceWearOn && DrawDetailNormal && World_Redirect() && RenderStates[D3DRS_LIGHTING] == 0 && DrawLighting == RhiDrawLighting::BAKED &&
+		RenderStates[D3DRS_ALPHABLENDENABLE] == 0) {
+		const RelitBakeSource bake = Rt_Bake_Source((FVF & D3DFVF_DIFFUSE) != 0);
+		const int stage = bake.kind == RelitBake::VERTEX ? 0 : bake.kind == RelitBake::LIGHTMAP ? 1 : -1;
+		const Texture *picture = stage >= 0 && Textures[stage] != nullptr && Textures[stage]->GetType() == D3DRTYPE_TEXTURE ?
+			static_cast<Texture *>(Textures[stage]) : nullptr;
+		if (picture != nullptr && StageStates[stage][D3DTSS_TEXTURETRANSFORMFLAGS] == 0 && (StageStates[stage][D3DTSS_TEXCOORDINDEX] >> 16) == 0 &&
+			picture->Tree <= 0 && !picture->Water && !picture->Fall && picture->Sky == 0 && !picture->Halo && !picture->Glow &&
+			!picture->SelfLit && !picture->Crystal && !picture->Cracked && !picture->Tiberium) {
+			DrawWearStage = stage;
+			if (GeneratedNormalMapsOn) {
+				GpuImage *map = static_cast<Texture *>(Textures[stage])->Get_Generated_Normal_Map(BumpStrength > 0.0f ? BumpStrength : 1.0f);
+				DrawWearMap = map != nullptr && map->View != VK_NULL_HANDLE ? map : nullptr;
 			}
 		}
 	}
@@ -2548,6 +2576,30 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 				sun_luma, ambient_luma, 10);
 		}
 	}
+	// Surface wear (vk_wear.h, ffp.frag WEAR): the static prelit draws Prepare_Textures picked, not the special materials (falls,
+	// sky, crystals, water, particles), rock, terrain or tiberium. The height of the picture's setup map only where nothing else
+	// uses the normal slot (no raster bump; parallax reads the same map of stage 0); the material map's AO only for stage 0's
+	// picture with a material draw (it is that picture's map).
+	DrawWearActive = false;
+	if (DrawWearStage >= 0 && World_Redirect() && HaveWorldCamera && !Debug_Draw() && particle_kind == 0 && !particle_raster_lit &&
+		fall == nullptr && sky_draw == 0 && c.fall[0].x == 0.0f && !rock && !terrain && !tib_map && c.dirt.x <= 0.0f && c.stage_color[DrawWearStage].x > 1) {
+		const float strength = Surface_Wear_Strength();
+		const bool height = DrawWearMap != nullptr && DrawNormalMap == nullptr && (!DrawParallaxActive || DrawWearStage == 0);
+		const bool material_ao = material_draw && DrawWearStage == 0;
+		if (strength > 0.0f && (height || material_ao)) {		// (with neither there is nothing to read the cavities from)
+			DrawWearActive = true;
+			static const bool debug = getenv("OPENW3D_WEAR_DEBUG") != nullptr && atoi(getenv("OPENW3D_WEAR_DEBUG")) != 0;
+			c.wear = { strength, height ? 1.0f : 0.0f, material_ao ? 1.0f : 0.0f, debug ? 1.0f : 0.0f };
+			c.wear_info = { float(DrawWearStage), 0.0f, 0.0f, 0.0f };
+			static bool logged = false;
+			if (!logged) {
+				logged = true;
+				Log("Surface wear: first draw (%s, stage %d, height %s, material AO %s, strength %.2f)%c",
+					static_cast<Texture *>(Textures[DrawWearStage])->Name.c_str(), DrawWearStage, height ? "yes" : "no",
+					c.wear.z > 0.5f ? "yes" : "no", strength, 10);
+			}
+		}
+	}
 	memcpy(constants_ptr, &c, sizeof(c));
 
 	/*
@@ -2589,6 +2641,7 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 	RockDrawOn = rock || terrain;
 	DisplaceDraw = displaced;
 	ParallaxDraw = DrawParallaxActive;
+	WearDraw = DrawWearActive;
 	LeanDraw = c.fall[0].x == 0.0f && c.particle_params.x <= 0.0f && c.particle_params.z <= 0.0f && c.dirt.x <= 0.0f;		// none of ffp.frag's special paths (LEAN)
 	VkPipeline pipeline = Get_Pipeline(type);
 	LeanDraw = false;
@@ -2598,6 +2651,7 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 	RockDrawOn = false;
 	DisplaceDraw = false;
 	ParallaxDraw = false;
+	WearDraw = false;
 	if (pipeline == VK_NULL_HANDLE) {
 		++DrawSkips[2];
 		return D3D_OK;
@@ -2669,6 +2723,9 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 	VkDescriptorImageInfo normal_info = { Get_Sampler(0), DrawNormalMap != nullptr && DrawNormalMap->View != VK_NULL_HANDLE ? DrawNormalMap->View : FlatNormal.View, VK_IMAGE_LAYOUT_GENERAL };
 	if (DrawParallaxActive && DrawNormalMap == nullptr) {
 		normal_info.imageView = DrawParallaxMap->View;		// (the height for the march; stage_misc[0].z stays 0: no raster bump)
+	}
+	if (DrawWearActive && DrawNormalMap == nullptr && DrawWearMap != nullptr && !DrawParallaxActive) {
+		normal_info.imageView = DrawWearMap->View;		// (the height for the grime, wear.y)
 	}
 	if (tib_map) {
 		normal_info = { PointClamp, TibMap.View, VK_IMAGE_LAYOUT_GENERAL };

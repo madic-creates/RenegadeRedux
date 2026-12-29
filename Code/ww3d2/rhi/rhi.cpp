@@ -148,6 +148,9 @@ int Rhi_Get_Parallax_Depth(void) { return ParallaxDepth; }
 static int LevelGradesStrength = 100;	// vk_level_look.h LOOK_STRENGTH_DEFAULT
 void Rhi_Set_Level_Grades_Strength(int percent) { LevelGradesStrength = percent < 0 ? 0 : percent > 200 ? 200 : percent; }
 int Rhi_Get_Level_Grades_Strength(void) { return LevelGradesStrength; }
+static int SurfaceWearStrength = 100;	// vk_wear.h WEAR_STRENGTH_DEFAULT
+void Rhi_Set_Surface_Wear_Strength(int percent) { SurfaceWearStrength = percent < 0 ? 0 : percent > 200 ? 200 : percent; }
+int Rhi_Get_Surface_Wear_Strength(void) { return SurfaceWearStrength; }
 static char LevelName[260] = "";
 void Rhi_Set_Level_Name(const char *map_name)
 {
@@ -180,6 +183,7 @@ RhiOptionState Rhi_Current_Option_State(void)
 	state.ground_clutter_density = Rhi_Get_Ground_Clutter_Density();
 	state.rock_displacement_height = Rhi_Get_Rock_Displacement_Height();
 	state.parallax_depth = Rhi_Get_Parallax_Depth();
+	state.surface_wear_strength = Rhi_Get_Surface_Wear_Strength();
 	state.rt_shadows = Rhi_Get_Ray_Traced_Shadows();
 	state.rt_ao = Rhi_Get_Ray_Traced_AO();
 	state.rt_reflections = Rhi_Get_Ray_Traced_Reflections();

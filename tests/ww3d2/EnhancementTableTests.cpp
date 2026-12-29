@@ -96,7 +96,7 @@ int main()
 				CHECK(envs.insert(info.env).second);
 			}
 		}
-		CHECK(with_env == 45);
+		CHECK(with_env == 46);
 	}
 
 	// New rows of the visual upgrade, appended in this order.
@@ -127,7 +127,8 @@ int main()
 	CHECK(int(RhiEnhancement::RELIT_WORLD) == int(RhiEnhancement::VEHICLE_DIRT) + 1);
 	CHECK(int(RhiEnhancement::GENERATED_NORMAL_MAPS) == int(RhiEnhancement::RELIT_WORLD) + 1);
 	CHECK(int(RhiEnhancement::PARALLAX_MAPPING) == int(RhiEnhancement::GENERATED_NORMAL_MAPS) + 1);
-	CHECK(int(RhiEnhancement::PARALLAX_MAPPING) + 1 == int(RhiEnhancement::COUNT));
+	CHECK(int(RhiEnhancement::SURFACE_WEAR) == int(RhiEnhancement::PARALLAX_MAPPING) + 1);
+	CHECK(int(RhiEnhancement::SURFACE_WEAR) + 1 == int(RhiEnhancement::COUNT));
 	Check_Row(RhiEnhancement::FILMIC, "Filmic", "--filmic", true);
 	Check_Row(RhiEnhancement::CLOUDS, "Clouds", "--clouds", true);
 	Check_Row(RhiEnhancement::AERIAL_HAZE, "AerialHaze", "--aerial-haze", true);
@@ -244,6 +245,13 @@ int main()
 		std::strcmp(Rhi_Enhancement_Info(RhiEnhancement::PARALLAX_MAPPING).env, "OPENW3D_PARALLAX_MAPPING") == 0);
 	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::PARALLAX_MAPPING).needs_ray_query);
 	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::PARALLAX_MAPPING).restart);
+	// Surface wear (vk_wear.h, docs/specs/surface-detail.md, 2026-12-29): grime in the cavities of static prelit world
+	// surfaces, a specialization constant of ffp.frag.
+	Check_Row(RhiEnhancement::SURFACE_WEAR, "SurfaceWear", "--surface-wear", Rhi_Enhancement_Info(RhiEnhancement::SURFACE_WEAR).default_on);
+	CHECK(Rhi_Enhancement_Info(RhiEnhancement::SURFACE_WEAR).env != nullptr &&
+		std::strcmp(Rhi_Enhancement_Info(RhiEnhancement::SURFACE_WEAR).env, "OPENW3D_SURFACE_WEAR") == 0);
+	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::SURFACE_WEAR).needs_ray_query);
+	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::SURFACE_WEAR).restart);
 	// Metal glint (rhi_metal_glint.h, 2026-12-28): on by default, the trace pass reads it every frame.
 	Check_Row(RhiEnhancement::METAL_GLINT, "MetalGlint", "--metal-glint", true);
 	CHECK(Rhi_Enhancement_Info(RhiEnhancement::METAL_GLINT).env != nullptr &&

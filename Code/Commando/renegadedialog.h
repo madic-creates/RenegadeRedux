@@ -965,6 +965,9 @@ enum class RenegadeDialogID {
 #define IDC_PARALLAX_NOTE               1790
 #define IDC_LEVEL_GRADES_STRENGTH_SLIDER  1791
 #define IDC_LEVEL_GRADES_STRENGTH_SETTING 1792
+#define IDC_SURFACE_WEAR_CHECK          1793
+#define IDC_SURFACE_WEAR_SLIDER         1794
+#define IDC_SURFACE_WEAR_SETTING        1795
 #define IDC_VISIT_WEB_BUTTON            11037
 #define IDC_EXIT_BUTTON                 11038
 

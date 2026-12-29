@@ -1907,6 +1907,13 @@ private:
 	float DrawParallaxDepth = 0.0f;
 	bool DrawParallaxActive = false;
 	bool ParallaxDraw = false;		// Get_Pipeline: this draw's pipeline has FFP_PARALLAX
+	// Surface wear (vk_wear.h): the stage whose picture the bake multiplies (0, or 1 of a lightmapped draw) and the setup's
+	// map of that picture (its height in alpha; null without, or with Generated normal maps off) where the draw's states
+	// allow wear (Prepare_Textures); DrawWearActive where the draw uses it (DrawIndexedPrimitive).
+	int DrawWearStage = -1;
+	GpuImage *DrawWearMap = nullptr;
+	bool DrawWearActive = false;
+	bool WearDraw = false;			// Get_Pipeline: this draw's pipeline has FFP_WEAR
 	// Close-range detail tiles (vk_detail.h, Data\HD\detail\<name>.png), read on first use (main thread, outside rendering);
 	// nullptr when the file is missing or cannot be read. Kept until the device goes (Destroy_Detail_Tiles).
 	GpuImage *Get_Detail_Tile(int tile);
@@ -1925,6 +1932,11 @@ private:
 	// Metres of march depth per cm of the setup's relief: PARALLAX_RELIEF_GAIN (OPENW3D_PARALLAX_GAIN) x ParallaxDepth
 	// (OPENW3D_PARALLAX_DEPTH, else the setting); read per draw, applies without a rebuild.
 	static float Parallax_Depth_Scale(void);
+	// SurfaceWear (OPENW3D_SURFACE_WEAR, vk_wear.h): grime on static prelit world mesh draws.
+	bool SurfaceWearOn = true;
+	// The wear's strength factor (0..2): OPENW3D_SURFACE_WEAR_STRENGTH, else the setting; read per draw, applies without a
+	// rebuild.
+	static float Surface_Wear_Strength(void);
 	void Drop_Normal_Maps(void);
 	VkDeviceSize UniformAlignment = 256;
 	VkPipeline BoundPipeline = VK_NULL_HANDLE;

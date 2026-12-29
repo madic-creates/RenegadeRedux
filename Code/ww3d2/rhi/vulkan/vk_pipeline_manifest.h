@@ -364,6 +364,7 @@ enum : uint32_t {
 	FFP_DISPLACE = 8192,		// tessellated and displaced rock (RockDisplacement, vk_displace.h)
 	FFP_RELIT_PROBES = 16384,	// Relit world from the light probes on non-RT GPUs (ffp.frag specialization constant 5)
 	FFP_PARALLAX = 32768,		// parallax mapping (ffp.frag specialization constant 6, vk_parallax.h)
+	FFP_WEAR = 65536,			// surface wear (ffp.frag specialization constant 7, vk_wear.h)
 };
 
 inline uint64_t Ffp_Pipeline_Key(const FfpPipelineDesc &desc)
@@ -440,7 +441,7 @@ inline PrebuildVariant Prebuild_Fragment_Variant(const PipelineManifestEntry &en
 		return PrebuildVariant(entry.Kind, entry.Params);
 	}
 	const uint32_t module = (desc.Flags & FFP_ROCK) ? 2u : ((desc.Flags & FFP_LEAN) ? 1u : 0u);
-	const uint32_t specialization = desc.Flags & (FFP_SHADOW_MAPS | FFP_MATERIALS | FFP_DETAIL | FFP_PARTICLE_LIT | FFP_RELIT_PROBES | FFP_PARALLAX);
+	const uint32_t specialization = desc.Flags & (FFP_SHADOW_MAPS | FFP_MATERIALS | FFP_DETAIL | FFP_PARTICLE_LIT | FFP_RELIT_PROBES | FFP_PARALLAX | FFP_WEAR);
 	const uint32_t outputs = desc.Flags & (FFP_OBJECT_MOTION | FFP_WRITES_MOTION | (7u << FFP_REACTIVE_SHIFT));
 	return PrebuildVariant("ffp", { module, specialization, outputs, desc.ColorFormat, desc.ColorWrite & 0xFu,
 		desc.Blend != 0 ? 1u : 0u, Ffp_Ao_Share(desc) ? 1u : 0u, uint32_t(Ffp_Add_Share(desc)) });

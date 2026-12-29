@@ -115,6 +115,11 @@ layout(set = 0, binding = 0, std140) uniform DrawState
 	// bump), z the sun's strength, w the ambient's | camera-space direction towards the sun, w 1 valid
 	vec4 parallax;
 	vec4 parallax_sun;
+
+	// Surface wear (vk_wear.h, wear.glsl, ffp.frag WEAR): x strength (0..2; 0 none), y 1 = the picture's height map is in
+	// normal_map, z 1 = the material map's AO applies, w 1 = debug paint | x the stage of the picture (0, 1 lightmapped)
+	vec4 wear;
+	vec4 wear_info;
 };
 
 // vs_flags.x bits

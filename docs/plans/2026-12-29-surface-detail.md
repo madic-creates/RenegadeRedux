@@ -191,6 +191,8 @@ git add Code/ww3d2 Code/Commando tests/ww3d2 docs/BENCHMARK.md docs/RHI_DESIGN.m
 git commit -m "Surface wear: worn bevelled edges and grime in cavities on static world surfaces, from the bevel normals and the generated height"
 ```
 
+- Built (2026-12-29), grime only (user decision 2026-12-29): the edge wear was dropped at step 1, because the 2002 building shells are smooth-shaded (no threshold on deviation or turn rate separates the bevels from walls and towers; the prelit vertex normals came first, td-0d4f45). `Wear_Grime(depth_below_mean, ao, ao_mean)`: the height and the material map's AO each against its local mean (the absolute AO darkened whole walls). Live flip = `REBUILD_FLAGS`. Default on (3 to 9 % of the close-up pixels over 8/255, grooves and seams clearly darker). Benches deferred to the regression batch; manifest pipelines td-5c532e. Captures `~/renegade-captures/td-4585cb/`, RHI_DESIGN "Surface wear: grime in cavities".
+
 ### Task 6: Roughness per material class
 
 **Files:**

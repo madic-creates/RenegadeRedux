@@ -101,6 +101,7 @@ namespace
 			{ "RockDisplacementHeight", &cUserOptions::RockDisplacementHeight },
 			{ "ParallaxDepth",        &cUserOptions::ParallaxDepth },
 			{ "LevelGradesStrength",  &cUserOptions::LevelGradesStrength },
+			{ "SurfaceWearStrength",  &cUserOptions::SurfaceWearStrength },
 			{ "Upscaler",             &cUserOptions::Upscaler },
 			{ "RenderScalePercent",   &cUserOptions::RenderScalePercent },
 			{ "HDTextures",           &cUserOptions::HDTexturesOption },
@@ -203,6 +204,13 @@ bool LiveOptions::Set_Option (const char *ini_key, int value)
 		const int percent = value < 0 ? 0 : value > 200 ? 200 : value;
 		cUserOptions::LevelGradesStrength.Set (percent);
 		Rhi_Set_Level_Grades_Strength (percent);
+		return true;
+	}
+	// Surface wear strength: read per draw by the device (vk_draw.cpp, the wear uniform), no rebuild.
+	if (_stricmp (ini_key, "SurfaceWearStrength") == 0) {
+		const int percent = value < 0 ? 0 : value > 200 ? 200 : value;
+		cUserOptions::SurfaceWearStrength.Set (percent);
+		Rhi_Set_Surface_Wear_Strength (percent);
 		return true;
 	}
 	if (_stricmp (ini_key, "VolumetricFogQuality") == 0) {

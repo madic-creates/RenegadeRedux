@@ -1698,8 +1698,9 @@ static const DialogResource dialog_IDD_CONFIG_ENHANCEMENTS = {
 // middle and right columns so the slider has room (rows 36 and 48).
 // Smooth vehicle shapes (row 64), smooth character shapes (row 76) and smooth building shapes (row 88), each with its
 // note beside it (middle column): "Not generated (setup)" or when a change applies. In the right column of these rows:
-// Parallax mapping (row 64), its depth slider and value (row 76) and its note (row 88): "Not generated (setup)" without
-// the setup's normal maps, "Needs normal maps" with Generated normal maps off.
+// Parallax mapping (row 64), its depth slider and value (row 76; its note in their place when it cannot run: "Not generated
+// (setup)" without the setup's normal maps, "Needs normal maps" with Generated normal maps off) and Surface wear (row 88:
+// a short "Wear" checkbox, its strength slider and value).
 // Rock displacement (row 100) with its height slider and value beside it (middle column, no label, like the parallax depth)
 // and Generated normal maps under it (row 112, left column) with their shared note beside it (middle column): "Needs Bump
 // maps" while Bump maps is off, otherwise "Not generated (setup)" without the setup's normal maps. Terrain mapping
@@ -1743,7 +1744,11 @@ static const DialogResourceControl controls_IDD_CONFIG_VISUAL_UPGRADE[] = {
 	{ CONTROL_BUTTON,   180,  64,  84,  10, IDC_PARALLAX_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Parallax mapping") },
 	{ CONTROL_SLIDER,   180,  76,  60,  10, IDC_PARALLAX_DEPTH_SLIDER, WS_VISIBLE|TBS_BOTTOM|WS_TABSTOP|TBS_HORZ|TBS_BOTH|WS_CHILD|TBS_RIGHT|TBS_NOTICKS, nullptr },
 	{ CONTROL_STATIC,   240,  76,  24,  10, IDC_PARALLAX_DEPTH_SETTING, WS_VISIBLE|WS_GROUP|SS_CENTERIMAGE|WS_CHILD|SS_RIGHT, U_CHAR("100%") },
-	{ CONTROL_STATIC,   180,  88,  84,  10, IDC_PARALLAX_NOTE, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("Not generated (setup)") },
+	{ CONTROL_STATIC,   180,  76,  84,  10, IDC_PARALLAX_NOTE, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("Not generated (setup)") },
+	// Surface wear (SurfaceWear, vk_wear.h) and its strength (SurfaceWearStrength, 0..200 %).
+	{ CONTROL_BUTTON,   180,  88,  32,  10, IDC_SURFACE_WEAR_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Wear") },
+	{ CONTROL_SLIDER,   212,  88,  28,  10, IDC_SURFACE_WEAR_SLIDER, WS_VISIBLE|TBS_BOTTOM|WS_TABSTOP|TBS_HORZ|TBS_BOTH|WS_CHILD|TBS_RIGHT|TBS_NOTICKS, nullptr },
+	{ CONTROL_STATIC,   240,  88,  24,  10, IDC_SURFACE_WEAR_SETTING, WS_VISIBLE|WS_GROUP|SS_CENTERIMAGE|WS_CHILD|SS_RIGHT, U_CHAR("100%") },
 	// Rock displacement (RockDisplacement, vk_displace.h) and its height (RockDisplacementHeight, 35..100 cm).
 	{ CONTROL_BUTTON,     4, 100,  84,  10, IDC_ROCK_DISPLACEMENT_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Rock displacement") },
 	{ CONTROL_SLIDER,    92, 100,  60,  10, IDC_ROCK_HEIGHT_SLIDER, WS_VISIBLE|TBS_BOTTOM|WS_TABSTOP|TBS_HORZ|TBS_BOTH|WS_CHILD|TBS_RIGHT|TBS_NOTICKS, nullptr },

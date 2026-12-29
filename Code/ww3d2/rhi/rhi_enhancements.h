@@ -108,6 +108,13 @@ enum class RhiEnhancement {
 	// height); independent of BUMP_MAPS. Depth: ParallaxDepth (50..200 % of the setup's relief, default 100). Pipelines are
 	// keyed by it (ffp.frag specialization constant 6, made on first use).
 	PARALLAX_MAPPING,
+	// Surface wear (docs/specs/surface-detail.md, vk_wear.h, wear.glsl): dark grime where the setup's height and the material
+	// map's AO lie below their local means (grooves, seams, pits), on static prelit world draws (not vehicles, characters, rock
+	// or grass); RT and non-RT (the RT relight multiplies the raster colour). Needs the setup's height maps (Generated normal
+	// maps) or material maps; no edge wear (the 2002 shells are smooth-shaded, user decision 2026-12-29). Strength:
+	// SurfaceWearStrength (0..200 %, default 100). Pipelines are keyed by it (ffp.frag specialization constant 7, made on
+	// first use).
+	SURFACE_WEAR,
 	COUNT
 };
 
@@ -167,6 +174,7 @@ inline constexpr RhiEnhancementInfo RhiEnhancementTable[] = {
 	{ RhiEnhancement::RELIT_WORLD,         "RelitWorld",        "--relit-world",        "OPENW3D_RELIT_WORLD",     false, false, false },
 	{ RhiEnhancement::GENERATED_NORMAL_MAPS, "GeneratedNormalMaps", "--generated-normal-maps", "OPENW3D_GENERATED_NORMAL_MAPS", true, false, false },
 	{ RhiEnhancement::PARALLAX_MAPPING,    "ParallaxMapping",   "--parallax-mapping",   "OPENW3D_PARALLAX_MAPPING", true,  false, false },
+	{ RhiEnhancement::SURFACE_WEAR,        "SurfaceWear",       "--surface-wear",       "OPENW3D_SURFACE_WEAR",    true,  false, false },
 };
 
 static_assert(sizeof(RhiEnhancementTable) / sizeof(RhiEnhancementTable[0]) == size_t(RhiEnhancement::COUNT),

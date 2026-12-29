@@ -353,7 +353,8 @@ public:
 	// run time, like Glacier's mountain and ice cave.
 	virtual void SetDrawLevel(bool) {}
 	// Whether the vertex normals of the draws that follow (until changed) are for surface detail only: prelit meshes carry
-	// their stored normals (meshvertexnormals.h) for SurfaceWear's edge mask, but their light is baked. The backend treats
+	// their stored normals (meshvertexnormals.h) for surface detail, but their light is baked (SurfaceWear also takes it as
+	// its "static prelit mesh" mark). The backend treats
 	// such a draw as one without normals for everything else (vertex lighting, ray tracing, bump maps, grass placement).
 	virtual void SetDrawDetailNormal(bool) {}
 	// The following draws (until called with nullptr) belong to a vehicle with this ground contact (rhi_vehicle_dirt.h): the
@@ -523,6 +524,10 @@ int Rhi_Get_Parallax_Depth(void);
 // 0 = neutral). Read every frame (vk_hdr.cpp Update_Level_Look), so it applies live; OPENW3D_LEVEL_GRADES_STRENGTH (0..2) overrides it.
 void Rhi_Set_Level_Grades_Strength(int percent);
 int Rhi_Get_Level_Grades_Strength(void);
+// Surface wear strength in percent, clamped 0..200 (RhiEnhancement::SURFACE_WEAR; INI SurfaceWearStrength). Read per draw
+// (vk_draw.cpp), so it applies on Apply without a rebuild; OPENW3D_SURFACE_WEAR_STRENGTH overrides it.
+void Rhi_Set_Surface_Wear_Strength(int percent);
+int Rhi_Get_Surface_Wear_Strength(void);
 // The map file of the level being loaded ("C&C_Islands.mix"): per-level colour grade (RhiEnhancement::FILMIC).
 // Read every frame; "" until a level is loaded.
 void Rhi_Set_Level_Name(const char *map_name);

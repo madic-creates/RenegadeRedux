@@ -30,6 +30,7 @@ struct RhiOptionState {
 	int ground_clutter_density;			// 1 low, 2 high (GroundClutterDensity)
 	int rock_displacement_height;		// cm, 35..100 (RockDisplacementHeight); read per draw, never rebuilds
 	int parallax_depth;					// percent, 50..200 (ParallaxDepth); read per draw, never rebuilds
+	int surface_wear_strength;			// percent, 0..200 (SurfaceWearStrength); read per draw, never rebuilds
 	bool rt_shadows, rt_ao, rt_reflections, rt_gi, rt_relight;
 	bool rt_sun_contrast;				// RayTracedSunContrast: a specialization constant of the relight pipelines
 	int rt_ao_strength;					// 0..100
@@ -144,6 +145,8 @@ constexpr uint32_t Live_Enhancement_Rebuild(RhiEnhancement which)
 		case RhiEnhancement::GENERATED_NORMAL_MAPS: return REBUILD_FLAGS;
 		// The draws read ParallaxOn (pipelines are keyed by it, ffp.frag PARALLAX, made on first use like the detail tiles').
 		case RhiEnhancement::PARALLAX_MAPPING:   return REBUILD_FLAGS;
+		// The draws read SurfaceWearOn (pipelines are keyed by it, ffp.frag WEAR, made on first use).
+		case RhiEnhancement::SURFACE_WEAR:       return REBUILD_FLAGS;
 		default:                                 return 0;
 	}
 }

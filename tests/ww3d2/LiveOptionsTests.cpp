@@ -25,6 +25,7 @@ static RhiOptionState Defaults()
 	s.ground_clutter_density = 2;
 	s.rock_displacement_height = 70;
 	s.parallax_depth = 100;
+	s.surface_wear_strength = 100;
 	s.rt_shadows = s.rt_ao = s.rt_reflections = s.rt_gi = s.rt_relight = true;
 	s.rt_sun_contrast = true;
 	s.rt_ao_strength = 100;
@@ -170,6 +171,15 @@ int main()
 	// the detail tiles'); the draws read the flag again. The depth is a uniform per draw: no rebuild.
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::PARALLAX_MAPPING), true) == REBUILD_FLAGS);
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::PARALLAX_MAPPING), false) == REBUILD_FLAGS);
+	// Surface wear: pipelines keyed by FFP_WEAR (ffp.frag specialization constant 7, made on first use); the strength is a
+	// uniform per draw: no rebuild.
+	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::SURFACE_WEAR), true) == REBUILD_FLAGS);
+	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::SURFACE_WEAR), false) == REBUILD_FLAGS);
+	{
+		RhiOptionState worn = a;
+		worn.surface_wear_strength = 200;
+		CHECK(Live_Rebuild_Set(a, worn, true) == 0);
+	}
 	{
 		RhiOptionState deep = a;
 		deep.parallax_depth = 200;
