@@ -191,6 +191,7 @@ public:
 	bool GetMeanColor(float rgb[3]) override { return Get_Mean_Color(rgb); }
 	// Average colour of the brightest quarter of the texels (emissive light colour); false if unknown.
 	bool Get_Glow_Color(float rgb[3]);
+	bool GetGlowColor(float rgb[3]) override { return Get_Glow_Color(rgb); }
 	// Share of texels brighter than 3/4 white and their average colour (a lamp's lit part on a larger picture);
 	// false if unknown. Made with the glow colour.
 	bool Get_Bright_Texels(float &share, float rgb[3]);

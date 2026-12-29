@@ -103,6 +103,9 @@ public:
 	// Mean colour of the picture (0..1 rgb), from a small mip of its CPU copy; false when there is none (render targets,
 	// backends without CPU copies). The Relit world probe bake takes it as a mesh's average albedo.
 	virtual bool GetMeanColor(float /*rgb*/[3]) { return false; }
+	// Mean colour of the brightest quarter of the texels (a lamp's or screen's lit part), as the RT glowing-surface lights take
+	// it; false when unknown. The probe bake takes it as a glowing surface's light colour.
+	virtual bool GetGlowColor(float /*rgb*/[3]) { return false; }
 };
 
 class RhiVertexBuffer : public RhiUnknown

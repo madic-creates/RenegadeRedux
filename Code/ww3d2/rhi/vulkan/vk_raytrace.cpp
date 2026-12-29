@@ -57,6 +57,7 @@
 #include "vk_skin.h"
 #include "vk_headlights.h"
 #include "vk_ceiling_fixture.h"
+#include "../rhi_glow.h"
 #include "../../hdtexture.h"
 #include "rt_debug_comp.h"
 #include "rt_lighting_comp.h"
@@ -176,24 +177,6 @@ static uint32_t Rt_Material_Surface(const char *name, uint32_t name_class, bool 
 	auto unorm = [](float v, float scale) { return uint32_t(std::min(std::max(v, 0.0f), 1.0f) * scale + 0.5f); };
 	return surface_class | RT_SURFACE_MATERIAL | (unorm(roughness, 255.0f) << 8) | (unorm(metalness, 255.0f) << 16) |
 		(unorm(ao, 127.0f) << 24);
-}
-
-// Texture names of light sources: lamps, light panels, screens, neon (drawn unlit and bright).
-static bool Rt_Is_Glow_Name(const char *name)
-{
-	if (name == nullptr) {
-		return false;
-	}
-	std::string n(name);
-	for (char &c : n) {
-		c = char(tolower((unsigned char)c));
-	}
-	auto has = [&n](const char *word) { return n.find(word) != std::string::npos; };
-	if (has("lightning") || has("highlight") || has("flight") || has("lighthouse") || has("dmg") || has("off")) {
-		return false;
-	}
-	return has("glow") || has("neon") || has("lamp") || has("lite") || has("light") || has("screen") || has("monitor") || has("bulb") ||
-		has("flour") || has("fluor") || has("led_");
 }
 
 uint64_t Mix(uint64_t h, uint64_t v)
@@ -2181,7 +2164,7 @@ void Device::SetTextureName(RhiBaseTexture *texture, const char *name)
 		if (material_texture->Material && (++MaterialTextures == 1 || MaterialTextures % 100 == 0)) {
 			Log("Materials: %u textures named with a generated material (sun highlight %s)%c", MaterialTextures, MaterialsOn ? "on" : "off", 10);
 		}
-		static_cast<Texture *>(texture)->Glow = Rt_Is_Glow_Name(name);
+		static_cast<Texture *>(texture)->Glow = Rhi_Is_Glow_Name(name);
 		std::string &lower = static_cast<Texture *>(texture)->Name;
 		lower = name != nullptr ? name : "";
 		for (char &c : lower) {

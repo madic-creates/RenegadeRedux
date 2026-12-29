@@ -9,6 +9,7 @@
 #include "rhi/rhi.h"
 #include "rhi/rhi_enhancements.h"
 #include "rhi/rhi_light_probe_bake.h"
+#include "rhi/rhi_glow.h"
 #include "rhi/rhi_live_options.h"
 #include "dx8wrapper.h"
 #include "combat.h"
@@ -20,6 +21,8 @@
 #include "mesh.h"
 #include "meshmdl.h"
 #include "texture.h"
+#include "vertmaterial.h"
+#include "shader.h"
 #include "wwdebug.h"
 
 #include <algorithm>
@@ -32,6 +35,7 @@
 #include <memory>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 namespace {
@@ -48,11 +52,21 @@ struct MaterialSource
 	bool BakeKnown = false;			// vertex colours
 };
 
+// A glowing surface (lamp, light panel, screen): the polygons of one mesh drawn with one glowing texture. Its light colour is the
+// texture's glow colour, known once the texture has loaded (Wait_For_Textures); then it becomes a bake light.
+struct GlowSource
+{
+	TextureClass *Texture = nullptr;	// referenced while waiting
+	float Tint[3] = { 1.0f, 1.0f, 1.0f };
+	RhiProbeBakeGlow Shape = {};
+};
+
 constexpr int TEXTURE_WAIT_FRAMES = 240;
 
 struct BakeJob
 {
 	std::vector<MaterialSource> Sources;
+	std::vector<GlowSource> Glows;
 	int WaitFrames = 0;
 	RhiProbeBakeScene Scene;
 	std::string Level;
@@ -101,6 +115,13 @@ bool Texture_Mean(TextureClass *texture, float rgb[3])
 	return rhi != nullptr && rhi->GetMeanColor(rgb);
 }
 
+bool Texture_Glow(TextureClass *texture, float rgb[3])
+{
+	if (texture == nullptr) return false;
+	RhiTexture *rhi = texture->Peek_DX8_Texture();
+	return rhi != nullptr && rhi->GetGlowColor(rgb);
+}
+
 // Mean of the packed 0xAARRGGBB colours.
 bool Colour_Mean(const unsigned *colours, int count, float rgb[3])
 {
@@ -117,12 +138,113 @@ bool Colour_Mean(const unsigned *colours, int count, float rgb[3])
 
 struct CopyStats
 {
+	std::unordered_map<TextureClass *, bool> GlowNames;	// texture -> its name is a light source's (Rhi_Is_Glow_Name)
 	int Meshes = 0;
 	int Hidden = 0, Translucent = 0, Empty = 0;	// skipped meshes (hidden: mostly the inactive LODs of an HLOD)
 	int NotInitialized = 0;						// textures asked to load
 };
 
-void Copy_Mesh(MeshClass *mesh, RhiProbeBakeScene &scene, std::vector<MaterialSource> &sources, CopyStats &stats)
+// Whether polygon p glows as the RT path decides it (vk_raytrace.cpp, before Rt_Add_Emissive): an opaque draw (no blending,
+// no alpha test) that is either unlit with a glowing texture name, or lit and self-lit (emissive vertex colours, or a material
+// emissive over 0.2, which is then the tint).
+bool Polygon_Glows(MeshModelClass *model, int p, const TriIndex &tri, TextureClass *texture, CopyStats &stats, float tint[3])
+{
+	const ShaderClass shader = model->Get_Shader(p, 0);
+	if (shader.Get_Alpha_Test() != ShaderClass::ALPHATEST_DISABLE || shader.Get_Src_Blend_Func() != ShaderClass::SRCBLEND_ONE ||
+		shader.Get_Dst_Blend_Func() != ShaderClass::DSTBLEND_ZERO) {
+		return false;
+	}
+	tint[0] = tint[1] = tint[2] = 1.0f;
+	VertexMaterialClass *material = model->Peek_Material(tri[0], 0);
+	if (material != nullptr && material->Get_Lighting()) {
+		if (material->Get_Emissive_Color_Source() == VertexMaterialClass::COLOR1 && model->Get_DCG_Array(0) != nullptr) return true;
+		Vector3 emissive;
+		material->Get_Emissive(&emissive);
+		if (std::max(emissive.X, std::max(emissive.Y, emissive.Z)) <= 0.2f) return false;
+		tint[0] = emissive.X;
+		tint[1] = emissive.Y;
+		tint[2] = emissive.Z;
+		return true;
+	}
+	auto known = stats.GlowNames.find(texture);
+	if (known == stats.GlowNames.end()) {
+		known = stats.GlowNames.emplace(texture, Rhi_Is_Glow_Name(texture->Get_Texture_Name().Peek_Buffer())).first;
+	}
+	return known->second;
+}
+
+// The glowing surfaces of a mesh, one per glowing texture and tint: their bounds in the mesh's own axes (as the RT path takes
+// a draw's), the world normal of the thinnest axis and which way their faces look.
+void Copy_Glows(MeshClass *mesh, MeshModelClass *model, const TriIndex *poly, int polys, int verts, uint32_t material, std::vector<GlowSource> &glows, CopyStats &stats)
+{
+	struct Group
+	{
+		TextureClass *Texture;
+		float Tint[3];
+		float Lo[3], Hi[3];
+		double Normal[3];
+	};
+	std::vector<Group> groups;
+	const Vector3 *vertex = model->Get_Vertex_Array();
+	const Matrix3D &tm = mesh->Get_Transform();
+	for (int p = 0; p < polys; ++p) {
+		TextureClass *texture = model->Peek_Texture(p, 0, 0);
+		if (texture == nullptr) continue;
+		const TriIndex &tri = poly[p];
+		if (tri[0] < 0 || tri[0] >= verts || tri[1] < 0 || tri[1] >= verts || tri[2] < 0 || tri[2] >= verts) continue;
+		float tint[3];
+		if (!Polygon_Glows(model, p, tri, texture, stats, tint)) continue;
+		Group *group = nullptr;
+		for (Group &g : groups) {
+			if (g.Texture == texture && g.Tint[0] == tint[0] && g.Tint[1] == tint[1] && g.Tint[2] == tint[2]) group = &g;
+		}
+		if (group == nullptr) {
+			groups.push_back(Group{ texture, { tint[0], tint[1], tint[2] }, { 1e30f, 1e30f, 1e30f }, { -1e30f, -1e30f, -1e30f }, { 0.0, 0.0, 0.0 } });
+			group = &groups.back();
+		}
+		for (int v = 0; v < 3; ++v) {
+			const Vector3 &l = vertex[tri[v]];
+			const float c[3] = { l.X, l.Y, l.Z };
+			for (int a = 0; a < 3; ++a) {
+				group->Lo[a] = std::min(group->Lo[a], c[a]);
+				group->Hi[a] = std::max(group->Hi[a], c[a]);
+			}
+		}
+		const Vector3 w0 = tm * vertex[tri[0]], w1 = tm * vertex[tri[1]], w2 = tm * vertex[tri[2]];
+		Vector3 n;
+		Vector3::Cross_Product(w1 - w0, w2 - w0, &n);	// the W3D face normal (rhi_light_probe_bake.h trace)
+		group->Normal[0] += n.X;
+		group->Normal[1] += n.Y;
+		group->Normal[2] += n.Z;
+	}
+	const Vector3 axes[3] = { tm.Get_X_Vector(), tm.Get_Y_Vector(), tm.Get_Z_Vector() };
+	for (const Group &g : groups) {
+		GlowSource source;
+		source.Texture = g.Texture;
+		for (int a = 0; a < 3; ++a) source.Tint[a] = g.Tint[a];
+		RhiProbeBakeGlow &shape = source.Shape;
+		const Vector3 centre = tm * Vector3((g.Lo[0] + g.Hi[0]) * 0.5f, (g.Lo[1] + g.Hi[1]) * 0.5f, (g.Lo[2] + g.Hi[2]) * 0.5f);
+		shape.Center[0] = centre.X;
+		shape.Center[1] = centre.Y;
+		shape.Center[2] = centre.Z;
+		for (int a = 0; a < 3; ++a) shape.Half[a] = (g.Hi[a] - g.Lo[a]) * 0.5f * axes[a].Length();
+		const int thin = shape.Half[0] <= shape.Half[1] && shape.Half[0] <= shape.Half[2] ? 0 : (shape.Half[1] <= shape.Half[2] ? 1 : 2);
+		const float length = axes[thin].Length();
+		shape.Normal[0] = length > 1e-6f ? axes[thin].X / length : 0.0f;
+		shape.Normal[1] = length > 1e-6f ? axes[thin].Y / length : 0.0f;
+		shape.Normal[2] = length > 1e-6f ? axes[thin].Z / length : 1.0f;
+		shape.FacesDown = g.Normal[2] < 0.0;
+		shape.Material = material;
+		g.Texture->Add_Ref();
+		if (!g.Texture->Is_Initialized()) {
+			++stats.NotInitialized;
+			g.Texture->Init();
+		}
+		glows.push_back(source);
+	}
+}
+
+void Copy_Mesh(MeshClass *mesh, RhiProbeBakeScene &scene, std::vector<MaterialSource> &sources, std::vector<GlowSource> &glows, CopyStats &stats)
 {
 	MeshModelClass *model = mesh->Peek_Model();
 	if (model == nullptr) return;
@@ -175,20 +297,21 @@ void Copy_Mesh(MeshClass *mesh, RhiProbeBakeScene &scene, std::vector<MaterialSo
 		tri.TwoSided = two_sided;
 		scene.Triangles.push_back(tri);
 	}
+	Copy_Glows(mesh, model, poly, polys, verts, material, glows, stats);
 	++stats.Meshes;
 }
 
-void Copy_Render_Object(RenderObjClass *obj, RhiProbeBakeScene &scene, std::vector<MaterialSource> &sources, CopyStats &stats, int depth)
+void Copy_Render_Object(RenderObjClass *obj, RhiProbeBakeScene &scene, std::vector<MaterialSource> &sources, std::vector<GlowSource> &glows, CopyStats &stats, int depth)
 {
 	if (obj == nullptr || depth > 16) return;
 	if (obj->Class_ID() == RenderObjClass::CLASSID_MESH) {
-		Copy_Mesh(static_cast<MeshClass *>(obj), scene, sources, stats);
+		Copy_Mesh(static_cast<MeshClass *>(obj), scene, sources, glows, stats);
 		return;
 	}
 	const int count = obj->Get_Num_Sub_Objects();
 	for (int i = 0; i < count; ++i) {
 		RenderObjClass *sub = obj->Get_Sub_Object(i);
-		Copy_Render_Object(sub, scene, sources, stats, depth + 1);
+		Copy_Render_Object(sub, scene, sources, glows, stats, depth + 1);
 		if (sub != nullptr) sub->Release_Ref();
 	}
 }
@@ -293,6 +416,11 @@ void Release_Sources(BakeJob &job)
 		m.Albedo = m.Light = nullptr;
 	}
 	job.Sources.clear();
+	for (GlowSource &g : job.Glows) {
+		if (g.Texture != nullptr) g.Texture->Release_Ref();
+		g.Texture = nullptr;
+	}
+	job.Glows.clear();
 }
 
 void Start(const std::string &level)
@@ -309,7 +437,7 @@ void Start(const std::string &level)
 		PhysClass *obj = it.Peek_Obj();
 		// Doors and elevators move: no light is baked against them.
 		if (obj == nullptr || obj->As_StaticAnimPhysClass() != nullptr) continue;
-		Copy_Render_Object(obj->Peek_Model(), job->Scene, job->Sources, stats, 0);
+		Copy_Render_Object(obj->Peek_Model(), job->Scene, job->Sources, job->Glows, stats, 0);
 		++objects;
 	}
 	RefPhysListIterator lights = scene->Get_Static_Light_Iterator();
@@ -349,6 +477,9 @@ void Wait_For_Textures(void)
 			if (t != nullptr && !t->Is_Initialized()) ready = false;
 		}
 	}
+	for (const GlowSource &g : Job->Glows) {
+		if (g.Texture != nullptr && !g.Texture->Is_Initialized()) ready = false;
+	}
 	if (!ready && ++Job->WaitFrames < TEXTURE_WAIT_FRAMES) return;
 	int albedo_means = 0, light_means = 0, vertex_bakes = 0;
 	for (size_t i = 0; i < Job->Sources.size(); ++i) {
@@ -361,6 +492,24 @@ void Wait_For_Textures(void)
 	}
 	Log("Relit probes: %s: colours of %zu meshes after %d frames: %d texture means, %d vertex-colour bakes, %d lightmap bakes",
 		Job->Level.c_str(), Job->Sources.size(), Job->WaitFrames, albedo_means, vertex_bakes, light_means);
+	// Glowing surfaces become lights (after the cache hash: like the colours, they wait for their textures; the bake version
+	// keys their rule).
+	int glow_lights = 0, ceiling_lamps = 0, no_colour = 0;
+	for (GlowSource &g : Job->Glows) {
+		float colour[3];
+		if (!Texture_Glow(g.Texture, colour)) {
+			++no_colour;
+			continue;
+		}
+		for (int c = 0; c < 3; ++c) g.Shape.Glow[c] = colour[c] * std::min(g.Tint[c], 1.0f);
+		RhiProbeBakeLight light;
+		if (!Light_Probe_Bake_Glow_Light(g.Shape, light)) continue;
+		Job->Scene.Lights.push_back(light);
+		++glow_lights;
+		ceiling_lamps += light.DownLobe ? 1 : 0;
+	}
+	Log("Relit probes: %s: %zu glowing surfaces, %d lights (%d ceiling lamps), %d without a glow colour",
+		Job->Level.c_str(), Job->Glows.size(), glow_lights, ceiling_lamps, no_colour);
 	Release_Sources(*Job);
 	Worker = std::thread(Run_Job, Job.get());
 	Current = State::BAKING;

@@ -3,6 +3,9 @@
 
 #include "rhi_light_probes.h"
 #include "rhi_light_probe_bake.h"
+#include "rhi_glow.h"
+#include "vk_ceiling_fixture.h"
+#include "vk_relit_world.h"
 
 #include <algorithm>
 #include <array>
@@ -520,6 +523,96 @@ int main()
 		Check(block_probe && Light_Probe_Half_To_Float(block_probe->Validity) == 0.0f, "baked grid: probe in the solid block invalid");
 		std::atomic<bool> cancel(true);
 		Check(!Light_Probe_Bake_Range(baked, grid, 0, grid.Probes.size(), &cancel), "cancelled bake reports it");
+	}
+
+	// Glowing surfaces and ceiling fixtures as bake lights (the mirror of the RT path's glowing-surface lights, vk_raytrace.cpp
+	// Rt_Add_Emissive and vk_ceiling_fixture.h): which textures glow, the light a surface gives, the ceiling-panel variant.
+	{
+		Check(Rhi_Is_Glow_Name("MCT_fluor_panel.tga") && Rhi_Is_Glow_Name("Neon_Sign") && Rhi_Is_Glow_Name("cmp_screen01"),
+			"glow names: lamps, neon, screens");
+		Check(!Rhi_Is_Glow_Name("wall_concrete.tga") && !Rhi_Is_Glow_Name("highlight") && !Rhi_Is_Glow_Name("lamp_off") &&
+			!Rhi_Is_Glow_Name(nullptr), "glow names: not walls, highlights or switched-off lamps");
+		Check(LIGHT_PROBE_GLOW_STRENGTH == 0.4f && LIGHT_PROBE_GLOW_GAIN == vkrhi::RELIT_EMISSIVE_GAIN &&
+			LIGHT_PROBE_CEILING_GAIN == vkrhi::RT_CEILING_FIXTURE_GAIN && LIGHT_PROBE_CEILING_DROP == vkrhi::RT_CEILING_FIXTURE_DROP &&
+			LIGHT_PROBE_CEILING_RANGE == vkrhi::RT_CEILING_FIXTURE_RANGE, "glow constants mirror the RT path's");
+
+		// A 1 x 1 m screen on a wall (thin along x, upright).
+		RhiProbeBakeGlow screen = {};
+		screen.Center[0] = 2.0f; screen.Center[1] = 3.0f; screen.Center[2] = 1.5f;
+		screen.Half[0] = 0.01f; screen.Half[1] = 0.5f; screen.Half[2] = 0.5f;
+		screen.Normal[0] = 1.0f;
+		screen.Glow[0] = 1.0f; screen.Glow[1] = 0.5f; screen.Glow[2] = 0.25f;
+		screen.Material = 7;
+		RhiProbeBakeLight out;
+		Check(Light_Probe_Bake_Glow_Light(screen, out), "a bright screen gives a light");
+		const float size = 2.0f * std::sqrt(0.01f * 0.01f + 0.25f + 0.25f);
+		const float strength = LIGHT_PROBE_GLOW_STRENGTH * std::min(std::max(size, 0.4f), 1.5f) * 0.2f * LIGHT_PROBE_GLOW_GAIN;
+		Check(Near(out.Rgb[0], strength, 1e-5f) && Near(out.Rgb[1], 0.5f * strength, 1e-5f) && Near(out.Rgb[2], 0.25f * strength, 1e-5f),
+			"glow light: colour x the RT intensity x the Relit world gain");
+		Check(out.FarStart == 0.0f && Near(out.FarEnd, std::min(std::max(2.5f + 1.5f * size, 2.5f), 8.0f), 1e-5f), "glow light: the RT radius, linear fall-off");
+		Check(out.Position[0] == 2.0f && out.Position[2] == 1.5f && !out.Spot && !out.DownLobe && out.Ignore == 7u, "glow light: at the centre, omni, ignores its own surface");
+		RhiProbeBakeGlow dark = screen;
+		dark.Glow[0] = dark.Glow[1] = dark.Glow[2] = 0.15f;
+		Check(!Light_Probe_Bake_Glow_Light(dark, out), "too dark to light anything");
+		RhiProbeBakeGlow huge = screen;
+		huge.Half[1] = huge.Half[2] = 20.0f;
+		Check(!Light_Probe_Bake_Glow_Light(huge, out), "a whole level chunk is no lamp");
+		RhiProbeBakeGlow speck = screen;
+		speck.Half[0] = speck.Half[1] = speck.Half[2] = 0.01f;
+		Check(!Light_Probe_Bake_Glow_Light(speck, out), "degenerate surface");
+
+		// A lamp panel in a ceiling (flat, horizontal, lit face down): dropped under the panel, brighter, reaching the floor.
+		RhiProbeBakeGlow panel = {};
+		panel.Center[2] = 6.0f;
+		panel.Half[0] = 0.6f; panel.Half[1] = 0.3f; panel.Half[2] = 0.02f;
+		panel.Normal[2] = -1.0f;
+		panel.Glow[0] = panel.Glow[1] = panel.Glow[2] = 0.9f;
+		panel.FacesDown = true;
+		RhiProbeBakeLight lamp, plain;
+		Check(Light_Probe_Bake_Glow_Light(panel, lamp), "ceiling panel gives a light");
+		RhiProbeBakeGlow floor_marker = panel;
+		floor_marker.FacesDown = false;
+		Check(Light_Probe_Bake_Glow_Light(floor_marker, plain), "floor marker gives a light");
+		Check(Near(lamp.Position[2], 6.0f - LIGHT_PROBE_CEILING_DROP, 1e-5f) && lamp.DownLobe && lamp.FarEnd >= LIGHT_PROBE_CEILING_RANGE &&
+			Near(lamp.Rgb[0], plain.Rgb[0] * LIGHT_PROBE_CEILING_GAIN, 1e-5f), "ceiling panel: dropped, shining down, gain and range");
+		Check(plain.Position[2] == 6.0f && !plain.DownLobe && plain.FarEnd < LIGHT_PROBE_CEILING_RANGE, "a panel facing up is no ceiling lamp");
+		RhiProbeBakeGlow box_lamp = panel;
+		box_lamp.Half[2] = 0.3f;
+		Check(Light_Probe_Bake_Glow_Light(box_lamp, out) && !out.DownLobe, "a lamp that is not flat keeps the omni light");
+
+		// In the bake: a glowing box lights the room round it (its own faces do not block its light), and the down lobe
+		// gives full light below and half above.
+		RhiProbeBakeScene glow_room;
+		glow_room.Colors = { 0, 0, 0, 0, 0, 0 };
+		const float glo[3] = { 0, 0, 0 }, ghi[3] = { 10, 10, 6 };
+		Add_Box(glow_room, glo, ghi, true, 0);
+		const float llo[3] = { 4.8f, 4.8f, 4.8f }, lhi[3] = { 5.2f, 5.2f, 5.2f };
+		Add_Box(glow_room, llo, lhi, false, 1);
+		Light_Probe_Bake_Build(glow_room);
+		RhiProbeBakeLight emitter = {};
+		emitter.Position[0] = emitter.Position[1] = emitter.Position[2] = 5.0f;
+		emitter.Rgb[0] = emitter.Rgb[1] = emitter.Rgb[2] = 1.0f;
+		emitter.FarStart = 10.0f;
+		emitter.FarEnd = 20.0f;
+		glow_room.Lights.push_back(emitter);
+		const float below[3] = { 5, 5, 2 }, above[3] = { 5, 5, 5.7f };
+		const float n_up[3] = { 0, 0, 1 }, n_down[3] = { 0, 0, -1 };
+		RhiProbeSh sh;
+		float rgb[3];
+		Light_Probe_Bake_Probe(glow_room, below, sh);
+		Sh_Irradiance(sh, n_up, rgb);
+		Check(rgb[0] < 1e-4f, "without Ignore the emitter's own box blocks its light");
+		glow_room.Lights[0].Ignore = 1;
+		Light_Probe_Bake_Probe(glow_room, below, sh);
+		Sh_Irradiance(sh, n_up, rgb);
+		Check(Near(rgb[0], 1.0f, 0.02f), "glowing box lights the probe below it");
+		glow_room.Lights[0].DownLobe = true;
+		Light_Probe_Bake_Probe(glow_room, below, sh);
+		Sh_Irradiance(sh, n_up, rgb);
+		Check(Near(rgb[0], 1.0f, 0.02f), "down lobe: full light straight below");
+		Light_Probe_Bake_Probe(glow_room, above, sh);
+		Sh_Irradiance(sh, n_down, rgb);
+		Check(Near(rgb[0], 0.5f, 0.02f), "down lobe: half light above");
 	}
 
 	// GPU layout (plan Task 9, ffp.frag / light_probes.glsl): the packed buffer's header, brick map and probes, and the

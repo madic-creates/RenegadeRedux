@@ -9,8 +9,9 @@
 // RT relight uses); a front-face hit brings one bounce, the hit surface's colour as the prelit draw shows it (mean texture x
 // mean bake of its mesh); a back-face hit of a one-sided triangle brings nothing and counts towards invalid (more than
 // LIGHT_PROBE_INVALID_BACKFACE_SHARE: the probe sits inside geometry). Level lights within range add their light when a
-// visibility ray reaches them, with the W3D far fall-off (full to FarStart, linear to 0 at FarEnd). The sun is not in the
-// probes (the shadow maps shade it per pixel).
+// visibility ray reaches them, with the W3D far fall-off (full to FarStart, linear to 0 at FarEnd); so do the glowing
+// surfaces (lamps, panels, screens), made lights the way the RT path makes them (Light_Probe_Bake_Glow_Light). The sun is not
+// in the probes (the shadow maps shade it per pixel).
 //
 // Units: engine colour units. A surface that shows colour V reflects radiance V / pi, the sky ambient A arrives as radiance
 // A / pi from every open direction, so a probe under an open sky reconstructs irradiance A, as the engine's ambient term.
@@ -34,6 +35,8 @@ struct RhiProbeBakeTriangle
 	uint32_t TwoSided;		// 1: both faces are fronts (never counts towards invalid)
 };
 
+constexpr uint32_t LIGHT_PROBE_BAKE_NO_MATERIAL = 0xFFFFFFFFu;
+
 struct RhiProbeBakeLight
 {
 	float Position[3];
@@ -43,6 +46,8 @@ struct RhiProbeBakeLight
 	float SpotDir[3];		// unit; only with Spot
 	float SpotCos;			// cosine of the half angle
 	bool Spot;
+	bool DownLobe = false;	// a ceiling lamp: full straight down, half sideways and up (rt_dynlight.comp spot.w -4)
+	uint32_t Ignore = LIGHT_PROBE_BAKE_NO_MATERIAL;	// a glowing surface's own material: its faces do not block its light
 };
 
 struct RhiProbeBakeNode
@@ -154,8 +159,10 @@ inline bool Light_Probe_Bake_Box_Hit(const RhiProbeBakeNode &n, const float o[3]
 	return true;
 }
 
-// Nearest hit along o + t dir, 0 < t < tmax (dir unit). any = true stops at the first hit (visibility rays).
-inline bool Light_Probe_Bake_Trace(const RhiProbeBakeScene &scene, const float o[3], const float dir[3], float tmax, RhiProbeBakeHit &hit, bool any = false)
+// Nearest hit along o + t dir, 0 < t < tmax (dir unit). any = true stops at the first hit (visibility rays). Triangles of
+// material ignore are passed through.
+inline bool Light_Probe_Bake_Trace(const RhiProbeBakeScene &scene, const float o[3], const float dir[3], float tmax, RhiProbeBakeHit &hit, bool any = false,
+	uint32_t ignore = LIGHT_PROBE_BAKE_NO_MATERIAL)
 {
 	if (scene.Nodes.empty()) return false;
 	float inv[3];
@@ -176,6 +183,7 @@ inline bool Light_Probe_Bake_Trace(const RhiProbeBakeScene &scene, const float o
 		}
 		for (uint32_t i = node.First; i < node.First + node.Count; ++i) {
 			const RhiProbeBakeTriangle &t = scene.Triangles[i];
+			if (t.Material == ignore) continue;
 			float e1[3], e2[3], s[3];
 			for (int a = 0; a < 3; ++a) {
 				e1[a] = t.V[1][a] - t.V[0][a];
@@ -266,11 +274,66 @@ inline float Light_Probe_Bake_Probe(const RhiProbeBakeScene &scene, const float 
 		for (float &c : d) c /= dist;
 		if (light.Spot && -(d[0] * light.SpotDir[0] + d[1] * light.SpotDir[1] + d[2] * light.SpotDir[2]) < light.SpotCos) continue;
 		RhiProbeBakeHit block;
-		if (Light_Probe_Bake_Trace(scene, pos, d, dist - 1e-2f, block, true)) continue;
-		const float rgb[3] = { light.Rgb[0] * fall, light.Rgb[1] * fall, light.Rgb[2] * fall };
+		if (Light_Probe_Bake_Trace(scene, pos, d, dist - 1e-2f, block, true, light.Ignore)) continue;
+		// d runs from the probe to the light: a probe below a ceiling lamp has d.z > 0.
+		const float lobe = light.DownLobe ? 0.5f + 0.5f * std::min(std::max(d[2], 0.0f), 1.0f) : 1.0f;
+		const float rgb[3] = { light.Rgb[0] * fall * lobe, light.Rgb[1] * fall * lobe, light.Rgb[2] * fall * lobe };
 		Sh_Add_Radiance(sh, d, rgb, 1.0f);
 	}
 	return 1.0f;
+}
+
+// ---- glowing surfaces
+
+// Lamps, light panels and screens are not W3D level lights: in rooms such as the Hourglass power plants they are all the light
+// there is. The RT path makes them lights (vk_raytrace.cpp Rt_Add_Emissive, vk_ceiling_fixture.h); the bake mirrors it with
+// the same constants, so a room's probes get the light its RT relight gets (Relit world gain included, as the bake only runs
+// with Relit world). LightProbeTests checks the mirror against the vkrhi constants.
+constexpr float LIGHT_PROBE_GLOW_STRENGTH = 0.4f;		// vk_device.h EmissiveStrength default
+constexpr float LIGHT_PROBE_GLOW_GAIN = 4.0f;			// vk_relit_world.h RELIT_EMISSIVE_GAIN
+constexpr float LIGHT_PROBE_CEILING_GAIN = 8.0f;		// vk_ceiling_fixture.h RT_CEILING_FIXTURE_GAIN
+constexpr float LIGHT_PROBE_CEILING_DROP = 0.5f;		// RT_CEILING_FIXTURE_DROP
+constexpr float LIGHT_PROBE_CEILING_RANGE = 9.0f;		// RT_CEILING_FIXTURE_RANGE
+
+// One glowing surface: the polygons of one mesh drawn with a glowing texture.
+struct RhiProbeBakeGlow
+{
+	float Center[3];		// world centre of their bounds
+	float Half[3];			// half extents along the mesh's own axes, in metres
+	float Normal[3];		// world unit direction of the thinnest of those axes
+	float Glow[3];			// the texture's glow colour (brightest quarter) x the draw's tint
+	bool FacesDown;			// the lit face looks down (mean face normal z < 0)
+	uint32_t Material;		// the mesh's material: its own faces do not block the light
+};
+
+// The light a glowing surface gives, as Rt_Add_Emissive and the ceiling-fixture rule make it: intensity by size, range
+// 2.5..8 m, linear fall-off. A flat horizontal panel whose face looks down is a ceiling lamp (the RT path asks that it is
+// above the eye; the bake has no eye, so the face direction tells it from a floor marker): moved under the panel, brighter,
+// reaching the floor, shining down. False when it is too dark to light anything, degenerate or a whole level chunk.
+inline bool Light_Probe_Bake_Glow_Light(const RhiProbeBakeGlow &glow, RhiProbeBakeLight &out)
+{
+	out = RhiProbeBakeLight{};
+	if (0.299f * glow.Glow[0] + 0.587f * glow.Glow[1] + 0.114f * glow.Glow[2] < 0.2f) return false;
+	const float size = 2.0f * std::sqrt(glow.Half[0] * glow.Half[0] + glow.Half[1] * glow.Half[1] + glow.Half[2] * glow.Half[2]);
+	if (!(size > 0.05f) || size > 30.0f) return false;
+	const float radius = std::min(std::max(2.5f + 1.5f * size, 2.5f), 8.0f);
+	const float intensity = LIGHT_PROBE_GLOW_STRENGTH * std::min(std::max(size, 0.4f), 1.5f) * 0.2f * LIGHT_PROBE_GLOW_GAIN;
+	for (int a = 0; a < 3; ++a) {
+		out.Position[a] = glow.Center[a];
+		out.Rgb[a] = glow.Glow[a] * intensity;
+	}
+	out.FarStart = 0.0f;
+	out.FarEnd = radius;
+	out.Ignore = glow.Material;
+	const int thin = glow.Half[0] <= glow.Half[1] && glow.Half[0] <= glow.Half[2] ? 0 : (glow.Half[1] <= glow.Half[2] ? 1 : 2);
+	const bool flat = glow.Half[thin] <= 0.25f * std::min(glow.Half[(thin + 1) % 3], glow.Half[(thin + 2) % 3]);
+	if (flat && std::fabs(glow.Normal[2]) > 0.82f && glow.FacesDown) {
+		out.Position[2] -= LIGHT_PROBE_CEILING_DROP;
+		out.FarEnd = std::max(radius, LIGHT_PROBE_CEILING_RANGE);
+		for (float &c : out.Rgb) c *= LIGHT_PROBE_CEILING_GAIN;
+		out.DownLobe = true;
+	}
+	return true;
 }
 
 // ---- placement

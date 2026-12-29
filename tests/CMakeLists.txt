@@ -113,7 +113,7 @@ target_include_directories(ww3d2_relit_world_tests PRIVATE "${code_dir}/ww3d2/rh
 # Light probes: L1 SH, trilinear lookup with validity and normal weights, brick grid cap, cache format (rhi_light_probes.h, portable).
 w3d_add_test(ww3d2_light_probe_tests
     SOURCES ww3d2/LightProbeTests.cpp)
-target_include_directories(ww3d2_light_probe_tests PRIVATE "${code_dir}/ww3d2/rhi")
+target_include_directories(ww3d2_light_probe_tests PRIVATE "${code_dir}/ww3d2/rhi" "${code_dir}/ww3d2/rhi/vulkan")
 
 w3d_add_test(ww3d2_rt_defaults_tests
     SOURCES ww3d2/RtDefaultsTests.cpp)
