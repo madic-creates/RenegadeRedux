@@ -1378,6 +1378,8 @@ private:
 	void Rt_Add_Emissive(Texture *texture, const D3DMATRIX &world, const float lo[3], const float hi[3], const float tint[3]);
 	// OPENW3D_EMISSIVE_LOG=1: once per surface near the camera with bright texels, why it is or is not a glowing surface.
 	void Rt_Log_Emissive_Candidate(size_t vertex_begin, UINT num_vertices, uint64_t reflect_key);
+	// OPENW3D_RELIT_LOG=1: once per unlit surface and pass setup near the camera, its stages, bake and whether it is relit.
+	void Rt_Log_Relit_Draw(size_t vertex_begin, UINT num_vertices, uint64_t reflect_key);
 	// Water (vk_water.cpp, --water / OPENW3D_WATER).
 	VkPipeline RtWaterPipeline = VK_NULL_HANDLE;
 	bool WaterOn = false;

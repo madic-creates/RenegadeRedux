@@ -819,6 +819,16 @@ void Device::Destroy_Rt_Resources(void)
 	RtEnabled = false;
 }
 
+// Stage 0 of a prelit draw that the level relight can rescale: texture x vertex colour (the baked light), or the
+// vertex colour alone (record.Relight; also what OPENW3D_RELIT_LOG reports).
+static bool Rt_Stage0_Is_Bake(DWORD op, DWORD arg1, DWORD arg2)
+{
+	arg1 &= D3DTA_SELECTMASK;
+	arg2 &= D3DTA_SELECTMASK;
+	return (op == D3DTOP_MODULATE && ((arg1 == D3DTA_TEXTURE && arg2 == D3DTA_DIFFUSE) || (arg1 == D3DTA_DIFFUSE && arg2 == D3DTA_TEXTURE))) ||
+		(op == D3DTOP_SELECTARG2 && arg2 == D3DTA_DIFFUSE) || (op == D3DTOP_SELECTARG1 && arg1 == D3DTA_DIFFUSE);
+}
+
 /*
 ** Called by DrawIndexedPrimitive for every draw; keeps those that belong in the RT scene. Returns true
 ** when the draw should not be rasterised: an environment-map pass that ray traced reflections replace.
@@ -878,6 +888,10 @@ bool Device::Rt_Record_Draw(D3DPRIMITIVETYPE type, INT base_vertex, UINT min_ind
 	static const bool emissive_log = getenv("OPENW3D_EMISSIVE_LOG") != nullptr;
 	if (emissive_log && EmissiveLightsOn && !other_camera) {
 		Rt_Log_Emissive_Candidate(vertex_begin, num_vertices, reflect_key);
+	}
+	static const bool relit_log = getenv("OPENW3D_RELIT_LOG") != nullptr;
+	if (relit_log && !other_camera) {
+		Rt_Log_Relit_Draw(vertex_begin, num_vertices, reflect_key);
 	}
 
 	// The surfaces that define the depth buffer: opaque, depth-writing, transformed (not XYZRHW).
@@ -1156,10 +1170,7 @@ bool Device::Rt_Record_Draw(D3DPRIMITIVETYPE type, INT base_vertex, UINT min_ind
 	// vertex colour alone.
 	// Not lamps, screens and lit windows: they shine by themselves.
 	if (!dynamic_lit && RenderStates[D3DRS_LIGHTING] == 0 && has_color && !(texture != nullptr && texture->SelfLit)) {
-		const DWORD op = StageStates[0][D3DTSS_COLOROP];
-		const DWORD arg1 = StageStates[0][D3DTSS_COLORARG1] & D3DTA_SELECTMASK, arg2 = StageStates[0][D3DTSS_COLORARG2] & D3DTA_SELECTMASK;
-		record.Relight = (op == D3DTOP_MODULATE && ((arg1 == D3DTA_TEXTURE && arg2 == D3DTA_DIFFUSE) || (arg1 == D3DTA_DIFFUSE && arg2 == D3DTA_TEXTURE))) ||
-			(op == D3DTOP_SELECTARG2 && arg2 == D3DTA_DIFFUSE) || (op == D3DTOP_SELECTARG1 && arg1 == D3DTA_DIFFUSE);
+		record.Relight = Rt_Stage0_Is_Bake(StageStates[0][D3DTSS_COLOROP], StageStates[0][D3DTSS_COLORARG1], StageStates[0][D3DTSS_COLORARG2]);
 	}
 	if (alpha) {
 		record.Alpha = true;
@@ -2245,6 +2256,103 @@ void Device::Rt_Log_Emissive_Candidate(size_t vertex_begin, UINT num_vertices, u
 		int(vertex_color), unsigned(emissive_source), e, int(blend), unsigned(RenderStates[D3DRS_SRCBLEND]), unsigned(RenderStates[D3DRS_DESTBLEND]),
 		int(alpha_test), int(zwrite), unsigned(StageStates[0][D3DTSS_COLOROP]), unsigned(StageStates[0][D3DTSS_COLORARG1]),
 		unsigned(StageStates[0][D3DTSS_COLORARG2]), wc[0], wc[1], wc[2], size, ex, ey, ez, distance, num_vertices, 10);
+}
+
+// OPENW3D_RELIT_LOG=1 (Relit world, docs/RHI_DESIGN.md "Relit world: where the bake's bands come from"): every unlit
+// draw near the camera, once per surface and pass setup, with what the draw multiplies (stage 0 and 1, their textures),
+// the pass number on that surface this run, the vertex colours (the bake in vertex mode), and whether the level relight
+// rescales it (record.Relight) or why not.
+void Device::Rt_Log_Relit_Draw(size_t vertex_begin, UINT num_vertices, uint64_t reflect_key)
+{
+	static std::unordered_set<uint64_t> seen;
+	static std::unordered_map<uint64_t, int> passes;	// surface -> pass setups logged so far
+	if (RenderStates[D3DRS_LIGHTING] != 0 || seen.size() > 20000 || (FVF & D3DFVF_POSITION_MASK) == D3DFVF_XYZRHW) {
+		return;
+	}
+	const auto tex_of = [&](int stage) {
+		return Textures[stage] != nullptr && Textures[stage]->GetType() == D3DRTYPE_TEXTURE ? static_cast<Texture *>(Textures[stage]) : nullptr;
+	};
+	Texture *t0 = tex_of(0), *t1 = tex_of(1);
+	const DWORD op0 = StageStates[0][D3DTSS_COLOROP], op1 = StageStates[1][D3DTSS_COLOROP];
+	const bool blend = RenderStates[D3DRS_ALPHABLENDENABLE] != 0;
+	uint64_t setup = Mix(uint64_t(uintptr_t(t0)), uint64_t(uintptr_t(t1)));
+	setup = Mix(setup, (uint64_t(op0) << 32) | op1);
+	setup = Mix(setup, blend ? (uint64_t(RenderStates[D3DRS_SRCBLEND]) << 8 | RenderStates[D3DRS_DESTBLEND]) : 0);
+	const uint64_t key = Mix(reflect_key, setup);
+	if (seen.count(key) != 0) {
+		return;
+	}
+	D3DMATRIX view_inv;
+	if (!Rt_Invert(WorldView, view_inv)) {
+		return;
+	}
+	float lo[3] = { 1e30f, 1e30f, 1e30f }, hi[3] = { -1e30f, -1e30f, -1e30f };
+	const uint8_t *src = Stream->Storage.Data.data() + vertex_begin;
+	uint32_t color_offset = 0;
+	const bool has_color = (FVF & D3DFVF_DIFFUSE) != 0 && Rt_Diffuse_Offset(FVF, color_offset) && color_offset + 4 <= StreamStride;
+	double sum[3] = { 0.0, 0.0, 0.0 };
+	float cmin = 1.0f, cmax = 0.0f;		// luminance of the darkest and brightest vertex colour
+	for (UINT v = 0; v < num_vertices; ++v) {
+		float p[3];
+		memcpy(p, src + size_t(v) * StreamStride, 12);
+		for (int k = 0; k < 3; ++k) {
+			lo[k] = std::min(lo[k], p[k]);
+			hi[k] = std::max(hi[k], p[k]);
+		}
+		if (has_color) {
+			uint32_t c;
+			memcpy(&c, src + size_t(v) * StreamStride + color_offset, 4);	// D3DCOLOR: A R G B
+			const float r = float((c >> 16) & 255) / 255.0f, g = float((c >> 8) & 255) / 255.0f, b = float(c & 255) / 255.0f;
+			sum[0] += r;
+			sum[1] += g;
+			sum[2] += b;
+			const float l = 0.299f * r + 0.587f * g + 0.114f * b;
+			cmin = std::min(cmin, l);
+			cmax = std::max(cmax, l);
+		}
+	}
+	const D3DMATRIX &w = Transforms[D3DTS_WORLD];
+	const float c[3] = { (lo[0] + hi[0]) * 0.5f, (lo[1] + hi[1]) * 0.5f, (lo[2] + hi[2]) * 0.5f };
+	float wc[3];
+	for (int k = 0; k < 3; ++k) {
+		wc[k] = c[0] * w.m[0][k] + c[1] * w.m[1][k] + c[2] * w.m[2][k] + w.m[3][k];
+	}
+	const float scale = std::sqrt(w._11 * w._11 + w._12 * w._12 + w._13 * w._13);
+	const float ex = (hi[0] - lo[0]) * scale, ey = (hi[1] - lo[1]) * scale, ez = (hi[2] - lo[2]) * scale;
+	const float size = std::sqrt(ex * ex + ey * ey + ez * ez);
+	const float dx = wc[0] - view_inv._41, dy = wc[1] - view_inv._42, dz = wc[2] - view_inv._43;
+	const float distance = std::sqrt(dx * dx + dy * dy + dz * dz);
+	if (distance > 20.0f + size * 0.5f) {
+		return;		// too far to be what the view shows up close
+	}
+	seen.insert(key);
+	const int pass = ++passes[reflect_key];
+	const bool zwrite = RenderStates[D3DRS_ZWRITEENABLE] != 0;
+	const bool self_lit = t0 != nullptr && t0->SelfLit;
+	const bool stage0_bake = Rt_Stage0_Is_Bake(op0, StageStates[0][D3DTSS_COLORARG1], StageStates[0][D3DTSS_COLORARG2]);
+	const bool lightmap_stage = t1 != nullptr && op1 != D3DTOP_DISABLE;
+	const char *relit = "yes";
+	if (blend || !zwrite) {
+		relit = "no: blended or no depth write (not in the RT scene; a multi-pass lightmap is this)";
+	} else if (DrawLighting == RhiDrawLighting::DYNAMIC) {
+		relit = "no: dynamically lit";
+	} else if (!has_color) {
+		relit = "no: no vertex colour";
+	} else if (self_lit) {
+		relit = "no: self-lit texture";
+	} else if (!stage0_bake) {
+		relit = "no: stage 0 is not texture x diffuse";
+	} else if (lightmap_stage) {
+		relit = "yes, but stage 1 multiplies a lightmap the relight keeps";
+	}
+	Log("Relit log: relit %s | pass %d lighting %d | tex0 %s op0 %u arg %u/%u | tex1 %s op1 %u arg %u/%u tci1 %u | blend %d src %u dst %u zwrite %d "
+		"| vcol %d mean %.2f %.2f %.2f luma %.2f..%.2f | centre %.1f %.1f %.1f size %.1f dist %.1f verts %u%c",
+		relit, pass, int(DrawLighting), t0 != nullptr ? t0->Name.c_str() : "-", unsigned(op0), unsigned(StageStates[0][D3DTSS_COLORARG1]),
+		unsigned(StageStates[0][D3DTSS_COLORARG2]), t1 != nullptr ? t1->Name.c_str() : "-", unsigned(op1), unsigned(StageStates[1][D3DTSS_COLORARG1]),
+		unsigned(StageStates[1][D3DTSS_COLORARG2]), unsigned(StageStates[1][D3DTSS_TEXCOORDINDEX]), int(blend), unsigned(RenderStates[D3DRS_SRCBLEND]),
+		unsigned(RenderStates[D3DRS_DESTBLEND]), int(zwrite), int(has_color), num_vertices > 0 ? sum[0] / num_vertices : 0.0,
+		num_vertices > 0 ? sum[1] / num_vertices : 0.0, num_vertices > 0 ? sum[2] / num_vertices : 0.0, has_color ? cmin : 0.0f, has_color ? cmax : 0.0f,
+		wc[0], wc[1], wc[2], size, distance, num_vertices, 10);
 }
 
 void Device::SetDynamicLights(UINT count, const RhiLightSource *lights)
