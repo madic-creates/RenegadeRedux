@@ -855,6 +855,12 @@ BEVEL_MAX_WIDTH = {1: 0.6, 2: 0.9}
 BEVEL_SOUND_HEIGHT = 1e-3
 # Moved corners whose triangles' mappings differ by more than this (tiles) at the corner's new place get a vertex each.
 BEVEL_UV_TOL = 1e-3
+# Two hard edges at a corner whose inward directions differ by less than this (degrees) run on in almost one line (a
+# corner edge kinked at a soft bend): the corner moves in by one width from both (bevel offsets).
+BEVEL_KINK_COS = float(np.cos(np.radians(30.0)))
+# A corner held on a line (open rim, concave edge) is put back onto it when the two-edge solve drifted off by less than
+# this share of the bevel width (a sector bending softly between its triangles); more is a rough surface, left as solved.
+BEVEL_HELD_DRIFT = 0.25
 
 
 def is_building(name):
@@ -1439,7 +1445,8 @@ def bevel(pos, nrm, tris, width, min_deg=BEVEL_DEG, max_share=BEVEL_MAX_SHARE, p
     held = []
     for x, y, z in ((k1a, k1b, kt1), (k1b, k1a, kt1), (k2a, k2b, kt2), (k2b, k2a, kt2),
                     (corner_a[rim], corner_b[rim], third[rim]), (corner_b[rim], corner_a[rim], third[rim])):
-        held.append((x, inward(x, y, z), np.zeros(len(x))))
+        e = tri_corner_pos[y] - tri_corner_pos[x]
+        held.append((x, inward(x, y, z), np.zeros(len(x)), e / np.maximum(np.linalg.norm(e, axis=1, keepdims=True), 1e-30)))
     # A hard edge with both sides in one sector at an end (it ends inside a smooth region): that sector stays.
     for x1, x2 in ((h1a, h2a), (h1b, h2b)):
         same = sector[x1] == sector[x2]
@@ -1460,10 +1467,10 @@ def bevel(pos, nrm, tris, width, min_deg=BEVEL_DEG, max_share=BEVEL_MAX_SHARE, p
         dirs = {}
         for (cs, ds), ws in zip(hard_dirs, (wa, wb, wa, wb)):
             for c, d, w in zip(cs, ds, ws):
-                dirs.setdefault(sector[c], []).append((d, w))
-        for cs, ds, ws in held:
-            for c, d, w in zip(cs, ds, ws):
-                dirs.setdefault(sector[c], []).append((d, w))
+                dirs.setdefault(sector[c], []).append((d, w, None))
+        for cs, ds, ws, es in held:
+            for c, d, w, e in zip(cs, ds, ws, es):
+                dirs.setdefault(sector[c], []).append((d, w, e))
         off = np.zeros((3 * nt, 3))
         share = np.ones(3 * nt)
         for s_, ds in dirs.items():
@@ -1471,23 +1478,41 @@ def bevel(pos, nrm, tris, width, min_deg=BEVEL_DEG, max_share=BEVEL_MAX_SHARE, p
                 share[s_] = 0
                 continue
             uniq = []                               # [direction, width]: parallel edges take the wider
-            for d, w in ds:
+            for d, w, e in ds:
                 for u in uniq:
                     if np.dot(d, u[0]) > 0.9999:
                         u[1] = max(u[1], w)
+                        if u[2] is None:
+                            u[2] = e
                         break
                 else:
-                    uniq.append([d, w])
+                    uniq.append([d, w, e])
             if len(uniq) == 1:
                 o = uniq[0][1] * uniq[0][0]
             elif len(uniq) == 2:
-                (d1, w1), (d2, w2) = uniq
+                (d1, w1, e1), (d2, w2, e2) = uniq
                 c = float(np.dot(d1, d2))
                 if 1 + c < 0.2:
                     share[s_] = 0
                     continue
+                if c > BEVEL_KINK_COS:
+                    # Two edges that run on in almost one line (a corner edge kinked at a soft bend, the AGT's base):
+                    # with different widths their offset lines cross far along the edge (a metre at 3 degrees), so
+                    # both take the wider and the corner moves in on the bisector.
+                    w1 = w2 = max(w1, w2)
                 # The point w1 in from the first edge and w2 from the second: o.d1 = w1, o.d2 = w2.
                 o = ((w1 - c * w2) * d1 + (w2 - c * w1) * d2) / (1 - c * c)
+                # A held line (an open rim, a concave edge) keeps the corner on it exactly: along its own direction.
+                # Where the sector bends softly between the two triangles, o above drifts off the line (a rim corner
+                # of the Islands refinery rose 6 cm off the ground, td-1b5463). Only that drift is corrected: in a
+                # sharply bent sector (rough rock) the line can run far from the solve and would slide the corner off.
+                for (dh, wh_, eh), (do, wo) in (((d1, w1, e1), (d2, w2)), ((d2, w2, e2), (d1, w1))):
+                    if eh is not None and wh_ == 0 and wo > 0:
+                        along = eh if np.dot(eh, do) >= 0 else -eh
+                        dn = float(np.dot(along, do))
+                        if dn > 0.2 and np.linalg.norm(wo / dn * along - o) < BEVEL_HELD_DRIFT * wo:
+                            o = wo / dn * along
+                        break
             else:
                 share[s_] = 0
                 continue
@@ -1545,6 +1570,16 @@ def bevel(pos, nrm, tris, width, min_deg=BEVEL_DEG, max_share=BEVEL_MAX_SHARE, p
     refu = ref / np.maximum(np.linalg.norm(ref, axis=1, keepdims=True), 1e-30)
     convex = ((pos[tris[t2[hard]]].mean(1) - tri_corner_pos[h1a]) * n1).sum(1) < 0
     half = np.arccos(np.clip((n1 * n2).sum(1), -1, 1)) / 2           # half the bend
+    # Open rims: per welded vertex the direction of an open edge through it (a building's bottom rim on the ground).
+    # A strip ending at a rim keeps its middle in the plane of the rim and the strip's ends (both held on the ground's
+    # lines): the faces' bisector leans out of it where a face is not square to the rim (a sloped buttress), and lifted
+    # the strip's foot off the ground, a light sliver under it (td-1b5463).
+    rim_d = np.zeros((pid.max() + 1, 3))
+    if len(rim):
+        ed = pos[b[rim]] - pos[a[rim]]
+        ed /= np.maximum(np.linalg.norm(ed, axis=1, keepdims=True), 1e-30)
+        rim_d[pid[a[rim]]] = ed
+        rim_d[pid[b[rim]]] = ed
     ends = []
     for x1, x2 in ((h1a, h2a), (h1b, h2b)):
         v1, v2 = cvid[x1], cvid[x2]
@@ -1552,7 +1587,13 @@ def bevel(pos, nrm, tris, width, min_deg=BEVEL_DEG, max_share=BEVEL_MAX_SHARE, p
         w = 0.5 * (np.linalg.norm(q1 - tri_corner_pos[x1], axis=1) + np.linalg.norm(q2 - tri_corner_pos[x2], axis=1))
         r = w / np.maximum(np.tan(half), 1e-6)
         h = r * (1 - np.cos(half))
-        mid = (q1 + q2) / 2 + np.where(convex, 1.0, -1.0)[:, None] * h[:, None] * refu
+        chord = q2 - q1
+        rn = np.cross(rim_d[pid[vert[x1]]], chord)
+        ln = np.linalg.norm(rn, axis=1, keepdims=True)
+        rn = np.where(ln > 0.1 * np.linalg.norm(chord, axis=1, keepdims=True), rn / np.maximum(ln, 1e-30), 0.0)
+        out = refu - (refu * rn).sum(1, keepdims=True) * rn
+        out /= np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-30)
+        mid = (q1 + q2) / 2 + np.where(convex, 1.0, -1.0)[:, None] * h[:, None] * out
         mn = N[v1] + N[v2]
         same = part[vert[x1]] == part[vert[x2]]
         m1 = add(mid, mn, vert[x1], face[x1], np.stack([vert[x1], np.where(same, vert[x2], vert[x1])], 1))

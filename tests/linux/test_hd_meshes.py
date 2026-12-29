@@ -1200,6 +1200,38 @@ class BevelTests(unittest.TestCase):
                                   np.tile([0, 0, 1.0], (3, 1)), np.tile([0, -1, 0.0], (3, 1)))
         np.testing.assert_allclose(runs, [12, 12, 1])
 
+    def test_kinked_corner_edge_keeps_corners_on_their_faces(self):
+        # The Glacier AGT's base (td-1b5463): a square frustum whose sides taper a little more above a soft bend (about
+        # 4 degrees), so each vertical corner edge kinks there. Its lower and upper parts are separate runs of different
+        # lengths (bevel widths 0.39 and 0.25), and their inward directions on the side faces differ by 3 degrees: solved
+        # as two separate edge offsets, the corner at the bend slid a metre along the corner (up past the bend, out of
+        # the upper faces), which skewed the whole face (shading changed across it) and the silhouette.
+        rings = [(0.0, 5.0), (6.4, 3.85), (10.1, 3.45)]
+        quad = [(-1, -1), (1, -1), (1, 1), (-1, 1)]
+        ring = [[(sx * h, sy * h, z) for sx, sy in quad] for z, h in rings]
+        tri_list = []
+        for lo, hi in zip(ring[:-1], ring[1:]):
+            for k in range(4):
+                a, b, c, d = lo[k], lo[(k + 1) % 4], hi[(k + 1) % 4], hi[k]
+                tri_list += [(a, b, c), (a, c, d)]
+        bot, top = ring[0], ring[-1]
+        tri_list += [(bot[0], bot[2], bot[1]), (bot[0], bot[3], bot[2]), (top[0], top[1], top[2]), (top[0], top[2], top[3])]
+        pos = np.array([p for t in tri_list for p in t], float)
+        tris = np.arange(len(pos)).reshape(-1, 3)
+        fn = np.cross(pos[tris[:, 1]] - pos[tris[:, 0]], pos[tris[:, 2]] - pos[tris[:, 0]])
+        fn /= np.linalg.norm(fn, axis=1, keepdims=True)
+        nrm = np.repeat(fn, 3, 0)
+        res = self.hm.bevel(pos, nrm, tris, 0.25, max_width=0.6, part=None)
+        self.assertIsNotNone(res)
+        p = res["pos"]
+        shift = p - pos[res["src"]]
+        # No corner moves further than the widest bevel can take it (two edges at a right angle: sqrt(2) * width).
+        self.assertLess(np.linalg.norm(shift, axis=1).max(), 0.6 * 1.5)
+        # The corners at the bend move in across the corner edge, not along it: they stay at the bend's height.
+        at_bend = np.isclose(pos[res["src"], 2], 6.4)
+        self.assertTrue(at_bend.any())
+        self.assertLess(np.abs(shift[at_bend, 2]).max(), 0.1)
+
     def test_concave_edge_stays_sharp_and_closed(self):
         # Inner corners (floor against wall, baseboards) keep their sharp joint: a fillet there drags the floor's texture
         # up the wall (td-da644b interior captures). The convex edges around them are still bevelled.
@@ -1361,6 +1393,29 @@ class BevelTests(unittest.TestCase):
         self.assertGreaterEqual(on_outline.sum(), len(rim_pts) - 4)
         top_corner = np.linalg.norm(rim_pts[:, 1:] - [0, 0], axis=1).min()
         self.assertGreater(top_corner, 0.02)                    # the vertical edge's strip reaches the rim
+
+    def test_open_rim_stays_in_its_plane_beside_sloped_faces(self):
+        # A building's open bottom rim beside a sloped face (the Islands GDI refinery buttress, td-1b5463): the middle
+        # of a strip there went out along the bisector of the two faces' normals, which leans out of the rim's plane
+        # where a face is not square to it, and lifted the strip's foot off the ground (a light sliver under it).
+        pos, nrm, tris = cube(shared_normals=False)
+        keep = [i for i in range(len(tris)) if not np.all(np.abs(pos[tris[i]][:, 0] - 1) < 1e-9)]
+        tris = tris[keep]
+        pos = pos @ np.array([[1, 0, 0], [0.4, 1, 0], [0.2, 0, 1.0]]).T        # y += 0.4 x, z += 0.2 x: rim stays at x = 1
+        fn = np.cross(pos[tris[:, 1]] - pos[tris[:, 0]], pos[tris[:, 2]] - pos[tris[:, 0]])
+        nrm = np.zeros_like(pos)
+        nrm[tris.reshape(-1)] = np.repeat(fn / np.linalg.norm(fn, axis=1, keepdims=True), 3, 0)
+        m, info = self.bevelled(pos, nrm, tris, width=0.1)
+        self.assertIsNone(info["skipped"])
+        p = m["pos"]
+        pid = self.hm._weld(p)
+        t = pid[m["tris"]]
+        e = np.sort(np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]]), 1)
+        u, c = np.unique(e, axis=0, return_counts=True)
+        rp = np.zeros((pid.max() + 1, 3))
+        rp[pid] = p
+        rim_pts = rp[np.unique(u[c == 1])]
+        np.testing.assert_allclose(rim_pts[:, 0], 1, atol=1e-5, err_msg="an open edge left the rim plane")
 
     def test_collision_flags_kept_hidden_and_blended_skipped(self):
         pos, nrm, tris = cube(shared_normals=False)
