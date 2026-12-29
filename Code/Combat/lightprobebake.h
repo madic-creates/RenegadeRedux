@@ -7,6 +7,9 @@
 // reads the cache (Data/Cache/relit/<level>_<hash>.probes) or bakes and writes it (rhi_light_probe_bake.h), and a later Update
 // hands the probes to the device (RhiDevice::SetLightProbes). The game thread never waits for the bake; Reset (level unload,
 // exit) cancels it and joins the job, and a cancelled bake writes nothing. Log: _relit_probes.log in the game folder.
+// With or without Relit world, Update also hands the level's glowing surfaces (static and static anim meshes, the bake's rule)
+// to the device once their textures have loaded (RhiDevice::SetLevelGlows): the RT path lights rooms with the lamps near the
+// eye whether or not they are drawn in the frame. Reset takes them back.
 
 namespace LightProbeBake
 {

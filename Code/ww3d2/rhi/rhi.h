@@ -153,6 +153,16 @@ struct RhiLightSource
 	float spot_cos;			// SPOT: cosine of the cone's half angle
 };
 
+// One glowing surface of the level (lamp, light panel, screen; see RhiDevice::SetLevelGlows): the polygons of one static mesh
+// drawn with one glowing texture, as the ray traced path takes them from a draw.
+struct RhiLevelGlow
+{
+	float Center[3];		// world centre of their bounds in the mesh's own axes
+	float Axis[3][3];		// the mesh's axes in the world (unit)
+	float Half[3];			// half extents along them, in metres
+	float Glow[3];			// the texture's glow colour x the draw's tint (each at most 1)
+};
+
 // How the surfaces of the following draws are lit (see RhiDevice::SetDrawLighting).
 enum class RhiTraceMode { NORMAL, SHADOW_ONLY, VIEW_MODEL };
 
@@ -388,6 +398,10 @@ public:
 	// Relit world on non-RT GPUs (docs/specs/relit-world.md decision 4): the level's baked irradiance probes, nullptr = none
 	// (level change, bake not done yet: the world keeps its bake). The device copies what it needs during the call.
 	virtual void SetLightProbes(const RhiLightProbes * /*probes*/) {}
+	// The level's glowing surfaces (static and static anim meshes, at their place at level load), once their textures have
+	// loaded; 0 / nullptr = none (level change). Ray traced backends make the ones near the eye lights whether or not they are
+	// drawn in the frame (a ceiling lamp overhead lights the room). The device copies them during the call.
+	virtual void SetLevelGlows(UINT /*count*/, const RhiLevelGlow * /*glows*/) {}
 
 	// The same for fire (additive fireballs and flames; AddVolumeParticles takes them too).
 	virtual bool WantsFireParticles(const D3DMATRIX & /*view*/) const { return false; }

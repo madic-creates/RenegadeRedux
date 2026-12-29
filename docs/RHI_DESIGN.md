@@ -827,6 +827,16 @@ output, so the menu calls it "Internal HDR, bloom". RT water is on by default to
   light at the draw's bounds centre, radius 2.5–8 m by size. Per frame the 24 strongest within reach of
   the camera (luma × r² / d²) are kept, merged within 0.5 m, and added to the extra lights. Lamp panels in
   a ceiling get a light under the panel that shines down (see "Ceiling fixtures light the room", 2026-12-29).
+  Since 2026-12-29 (late) the candidates also come from the level's list (`RhiDevice::SetLevelGlows`,
+  `vk_emissive_pick.h`): at level load the game collects the glowing surfaces of the static and static anim
+  meshes with the probe bake's rule (`lightprobebake.cpp`, with or without Relit world) and hands them over
+  once their textures have loaded. Before, a lamp overhead or behind the camera was not drawn and lit nothing,
+  so a room's light changed with where the camera looked (C&C_Field `int_ref_mct`: 3 candidates, the ceiling
+  lamp 3.5 m overhead not among them). A frame draw whose bounds hold a level surface's centre is that surface
+  and is dropped; units and other dynamic glows still come from the draws. `OPENW3D_RT_LEVEL_GLOWS=0` turns the
+  list off. Field: 198 glowing surfaces (188 lights), Hourglass 274 (264). Frame means Relit world on/off (RT
+  reference flags, with the roll-off cap 0.25, gain 4), list off -> on: refinery 1.29..1.33 -> 1.70..1.73,
+  `int_nodref_mct` 1.26 -> 1.48, `int_gpwr_mct` 0.57 -> 1.24, `int_npwr_mct` 0.90 -> 1.40; the gain stays 4.
 - **RT water** (`rt_water.comp`, `vk_water.cpp`; before reflections): water surfaces (texture class)
   get six dispersion waves (fading with distance), a reflection ray, a refraction ray (1/1.33) with
   Beer-Lambert absorption over `CLARITY` metres, foam where the bottom is within 0.6 m, and a shadowed

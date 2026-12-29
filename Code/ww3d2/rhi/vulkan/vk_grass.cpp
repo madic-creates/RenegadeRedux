@@ -384,6 +384,9 @@ void Device::LevelChanged(void)
 	RtPersistent.clear();
 	RtPersistentViews.clear();
 	Shadow_Clear_Static(true);		// the old level's casters (vk_shadowmap.cpp)
+	RtLevelGlows.clear();			// the old level's glowing surfaces (SetLevelGlows; the game hands the next level's over)
+	RtLevelEmissive.clear();
+	RtLevelEmissiveStrength = -1.0f;
 }
 
 void Device::Destroy_Grass_Resources(void)

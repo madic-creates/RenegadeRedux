@@ -2262,41 +2262,55 @@ void Device::Rt_Add_Emissive(Texture *texture, const D3DMATRIX &world, const flo
 	for (int k = 0; k < 3; ++k) {
 		color[k] *= std::min(tint[k], 1.0f);
 	}
-	if (0.299f * color[0] + 0.587f * color[1] + 0.114f * color[2] < 0.2f) {
-		reject("too dark");
-		return;		// not bright enough to light anything
-	}
+	// The draw's bounds in its own axes: centre and axes in the world (the matrix rows carry its scale), half extents in metres.
 	const float c[3] = { (lo[0] + hi[0]) * 0.5f, (lo[1] + hi[1]) * 0.5f, (lo[2] + hi[2]) * 0.5f };
+	float centre[3], axis[3][3], half[3];
+	for (int k = 0; k < 3; ++k) {
+		centre[k] = c[0] * world.m[0][k] + c[1] * world.m[1][k] + c[2] * world.m[2][k] + world.m[3][k];
+	}
+	for (int a = 0; a < 3; ++a) {
+		const float scale = std::sqrt(world.m[a][0] * world.m[a][0] + world.m[a][1] * world.m[a][1] + world.m[a][2] * world.m[a][2]);
+		for (int k = 0; k < 3; ++k) {
+			axis[a][k] = world.m[a][k];
+		}
+		half[a] = (hi[a] - lo[a]) * 0.5f * scale;
+	}
 	RtEmissiveCandidate candidate;
-	for (int k = 0; k < 3; ++k) {
-		candidate.Position[k] = c[0] * world.m[0][k] + c[1] * world.m[1][k] + c[2] * world.m[2][k] + world.m[3][k];
+	if (const char *why = Rt_Emissive_From_Box(color, centre, axis, half, EmissiveStrength, candidate)) {
+		reject(why);
+		return;
 	}
-	const float scale = std::sqrt(world._11 * world._11 + world._12 * world._12 + world._13 * world._13);
-	const float ex = hi[0] - lo[0], ey = hi[1] - lo[1], ez = hi[2] - lo[2];
-	const float size = std::sqrt(ex * ex + ey * ey + ez * ez) * scale;
-	if (!(size > 0.05f) || size > 30.0f) {
-		reject("degenerate or over 30 m");
-		return;		// degenerate, or a whole level chunk (its glow is the texture's, not a lamp's)
-	}
-	candidate.Radius = std::min(std::max(2.5f + 1.5f * size, 2.5f), 8.0f);
-	const float intensity = EmissiveStrength * std::min(std::max(size, 0.4f), 1.5f) * 0.2f;
-	for (int k = 0; k < 3; ++k) {
-		candidate.Color[k] = color[k] * intensity;
-	}
-	// Two longest half axes in the world, 12 bits per component (+-15 m): a * 4096 + b is exact in a float.
-	const float half[3] = { ex * 0.5f, ey * 0.5f, ez * 0.5f };
-	const int thin = half[0] <= half[1] && half[0] <= half[2] ? 0 : (half[1] <= half[2] ? 1 : 2);
-	const int first = (thin + 1) % 3, second = (thin + 2) % 3;
-	auto pack = [](float v) { return std::floor(std::min(std::max(v / 15.0f, -1.0f), 1.0f) * 2047.0f + 0.5f) + 2048.0f; };
-	for (int k = 0; k < 3; ++k) {
-		candidate.Axes[k] = pack(half[first] * world.m[first][k]) * 4096.0f + pack(half[second] * world.m[second][k]);
-	}
-	const float axis = std::sqrt(world.m[thin][0] * world.m[thin][0] + world.m[thin][1] * world.m[thin][1] + world.m[thin][2] * world.m[thin][2]);
-	for (int k = 0; k < 3; ++k) {
-		candidate.Normal[k] = axis > 1e-6f ? world.m[thin][k] / axis : (k == 2 ? 1.0f : 0.0f);
-	}
-	candidate.Flat = half[thin] <= 0.25f * std::min(half[first], half[second]);
 	RtEmissive.push_back(candidate);
+}
+
+void Device::SetLevelGlows(UINT count, const RhiLevelGlow *glows)
+{
+	// OPENW3D_RT_LEVEL_GLOWS=0: only the frame's draws, as before the level list (for before/after captures).
+	static const bool level_glows = Rt_Env_Float("OPENW3D_RT_LEVEL_GLOWS", 1.0f, 0.0f, 1.0f) > 0.5f;
+	if (!level_glows) {
+		count = 0;
+	}
+	RtLevelGlows.assign(glows, glows + (glows != nullptr ? std::min<UINT>(count, 16384) : 0));
+	RtLevelEmissiveStrength = -1.0f;
+	Rt_Make_Level_Emissive();
+	Log("RT emissive: %zu glowing surfaces of the level, %zu of them lights%c", RtLevelGlows.size(), RtLevelEmissive.size(), 10);
+}
+
+// The level's glowing surfaces as lights, again when the strength changes (OPENW3D_EMISSIVE_STRENGTH, live options).
+void Device::Rt_Make_Level_Emissive(void)
+{
+	if (RtLevelEmissiveStrength == EmissiveStrength) {
+		return;
+	}
+	RtLevelEmissiveStrength = EmissiveStrength;
+	RtLevelEmissive.clear();
+	for (const RhiLevelGlow &g : RtLevelGlows) {
+		RtEmissiveCandidate candidate;
+		if (Rt_Emissive_From_Box(g.Glow, g.Center, g.Axis, g.Half, EmissiveStrength, candidate) == nullptr) {
+			candidate.Level = true;
+			RtLevelEmissive.push_back(candidate);
+		}
+	}
 }
 
 void Device::Rt_Log_Emissive_Candidate(size_t vertex_begin, UINT num_vertices, uint64_t reflect_key)
@@ -2854,21 +2868,13 @@ void Device::Rt_Write_Materials(std::vector<RtInstanceRecord> &records, std::vec
 		}
 	}
 	D3DMATRIX emissive_view;
-	if (EmissiveLightsOn && !RtEmissive.empty() && Rt_Invert(WorldView, emissive_view)) {
+	Rt_Make_Level_Emissive();
+	if (EmissiveLightsOn && (!RtEmissive.empty() || !RtLevelEmissive.empty()) && Rt_Invert(WorldView, emissive_view)) {
 		const float eye[3] = { emissive_view._41, emissive_view._42, emissive_view._43 };
-		static std::vector<std::pair<float, size_t>> order;
-		order.clear();
-		for (size_t i = 0; i < RtEmissive.size(); ++i) {
-			const RtEmissiveCandidate &c = RtEmissive[i];
-			const float dx = c.Position[0] - eye[0], dy = c.Position[1] - eye[1], dz = c.Position[2] - eye[2];
-			const float d2 = dx * dx + dy * dy + dz * dz;
-			if (d2 > (c.Radius + 40.0f) * (c.Radius + 40.0f)) {
-				continue;		// too far to matter
-			}
-			const float luma = 0.299f * c.Color[0] + 0.587f * c.Color[1] + 0.114f * c.Color[2];
-			order.emplace_back(luma * c.Radius * c.Radius / std::max(d2, 1.0f), i);
-		}
-		std::sort(order.begin(), order.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
+		// The level's glowing surfaces near the eye whether drawn or not (a lamp overhead lights the room), and this frame's
+		// draws that are not one of them (vk_emissive_pick.h).
+		static std::vector<RtEmissiveOrder> order;
+		Rt_Order_Emissive(RtLevelEmissive, RtEmissive, eye, order);
 		const size_t first_emissive = extra.size();
 		// Relit world: the glowing surfaces stand in for the bake's light in rooms (Rt_Emissive_Gain; 1 off or without relighting).
 		const float emissive_gain = Rt_Emissive_Gain(RelitRoomsLit, RelitEmissiveGain);
@@ -2876,7 +2882,7 @@ void Device::Rt_Write_Materials(std::vector<RtInstanceRecord> &records, std::vec
 			if (extra.size() - first_emissive >= RT_MAX_EMISSIVE_LIGHTS) {
 				break;
 			}
-			const RtEmissiveCandidate &c = RtEmissive[entry.second];
+			const RtEmissiveCandidate &c = *entry.Candidate;
 			bool merged = false;
 			for (size_t k = first_emissive; k < extra.size() && !merged; ++k) {
 				const float dx = extra[k].position[0] - c.Position[0], dy = extra[k].position[1] - c.Position[1], dz = extra[k].position[2] - c.Position[2];
@@ -2931,8 +2937,8 @@ void Device::Rt_Write_Materials(std::vector<RtInstanceRecord> &records, std::vec
 		const unsigned period = dump_period > 1 ? unsigned(dump_period) : 300u, most = dump_period > 1 ? 400u : 40u;
 		if ((calls++ % period) == 0 && emissive_dumps < most) {
 			++emissive_dumps;
-			Log("RT lights dump: frame %u, %u dynamic, %u glowing surfaces (of %zu candidates); fog %d %.0f..%.0f m, medium %.4f/m to %.0f m, sun %d %.2f %.2f %.2f colour %.2f %.2f %.2f%c",
-				RtFrameCounter, RtFrameDynamicLights - RtStats.Emissive, RtStats.Emissive, RtEmissive.size(), int(RtFogValid), RtFogStart, RtFogEnd,
+			Log("RT lights dump: frame %u, %u dynamic, %u glowing surfaces (of %zu candidates, %zu level lights); fog %d %.0f..%.0f m, medium %.4f/m to %.0f m, sun %d %.2f %.2f %.2f colour %.2f %.2f %.2f%c",
+				RtFrameCounter, RtFrameDynamicLights - RtStats.Emissive, RtStats.Emissive, RtEmissive.size(), RtLevelEmissive.size(), int(RtFogValid), RtFogStart, RtFogEnd,
 				VolumetricDensity, VolumetricMaxDistance, int(SunValid), SunDirection[0], SunDirection[1], SunDirection[2], SunColor[0], SunColor[1], SunColor[2], 10);
 			for (size_t i = extra.size() - RtStats.Emissive; i < extra.size(); ++i) {
 				const RtLight &l = extra[i];

@@ -73,6 +73,10 @@ w3d_add_test(ww3d2_ceiling_fixture_tests
     SOURCES ww3d2/CeilingFixtureTests.cpp)
 target_include_directories(ww3d2_ceiling_fixture_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan")
 
+w3d_add_test(ww3d2_emissive_pick_tests
+    SOURCES ww3d2/EmissivePickTests.cpp)
+target_include_directories(ww3d2_emissive_pick_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan")
+
 w3d_add_test(ww3d2_boundary_clear_tests
     SOURCES ww3d2/BoundaryClearTests.cpp)
 target_include_directories(ww3d2_boundary_clear_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan")

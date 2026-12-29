@@ -30,6 +30,7 @@
 #include "vk_pipeline_manifest.h"
 #include "vk_displace.h"
 #include "vk_ceiling_fixture.h"
+#include "vk_emissive_pick.h"
 #include "vk_prebuild_claims.h"
 #include "vk_background_job.h"
 #include "vk_rt_defaults.h"
@@ -396,6 +397,7 @@ public:
 	void SetSunLight(const float *toward_sun) override;
 	void SetSunColor(const float *rgb) override;
 	void SetLightProbes(const RhiLightProbes *probes) override;		// vk_light_probes.cpp
+	void SetLevelGlows(UINT count, const RhiLevelGlow *glows) override;	// vk_raytrace.cpp
 	void SetDrawLighting(RhiDrawLighting lighting) override;
 	void SetLightSources(UINT count, const RhiLightSource *sources) override;
 	void SetSceneLights(UINT count, const RhiLightSource *lights) override;
@@ -1425,15 +1427,8 @@ private:
 	// Emissive surfaces as lights (--emissive-lights / OPENW3D_EMISSIVE_LIGHTS): self-lit draws (emissive
 	// material or vertex colour) and unlit draws of glowing textures, one light each at their centre,
 	// the strongest near the camera go with the dynamic lights.
-	struct RtEmissiveCandidate
-	{
-		float Position[3];
-		float Color[3];
-		float Radius;
-		float Axes[3];		// the surface's two longest half axes, packed (rt_dynlight.comp)
-		float Normal[3];	// its shortest axis in the world, unit length
-		bool Flat;			// a panel: the shortest axis well under the other two (Rt_Ceiling_Fixture)
-	};
+	// vk_emissive_pick.h: the level's (SetLevelGlows) and this frame's draws.
+	using RtEmissiveCandidate = vkrhi::RtEmissiveCandidate;
 	bool EmissiveLightsOn = false;
 	float EmissiveStrength = 0.4f;			// OPENW3D_EMISSIVE_STRENGTH
 	float CeilingFixtureGain = RT_CEILING_FIXTURE_GAIN;		// OPENW3D_EMISSIVE_CEILING (vk_ceiling_fixture.h)
@@ -1441,6 +1436,10 @@ private:
 	float RelitEmissiveGain = RELIT_EMISSIVE_GAIN;			// OPENW3D_RELIT_EMISSIVE_GAIN (Relit world only, Rt_Emissive_Gain)
 	float RelitEmissiveCap = RELIT_EMISSIVE_CAP;			// OPENW3D_RELIT_EMISSIVE_CAP (Relit world only, Relit_Glow_Roll_Off; 0 none)
 	std::vector<RtEmissiveCandidate> RtEmissive;	// this frame's
+	std::vector<RhiLevelGlow> RtLevelGlows;				// the level's glowing surfaces (SetLevelGlows)
+	std::vector<RtEmissiveCandidate> RtLevelEmissive;	// their lights, at RtLevelEmissiveStrength
+	float RtLevelEmissiveStrength = -1.0f;				// the EmissiveStrength they were made with (-1: to make)
+	void Rt_Make_Level_Emissive(void);
 	const void *DrawObject = nullptr;	// mesh being drawn (SetMotionObject)
 	void Rt_Add_Emissive(Texture *texture, const D3DMATRIX &world, const float lo[3], const float hi[3], const float tint[3]);
 	// OPENW3D_EMISSIVE_LOG=1: once per surface near the camera with bright texels, why it is or is not a glowing surface.

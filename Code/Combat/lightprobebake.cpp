@@ -60,6 +60,7 @@ struct GlowSource
 	TextureClass *Texture = nullptr;	// referenced while waiting
 	float Tint[3] = { 1.0f, 1.0f, 1.0f };
 	RhiProbeBakeGlow Shape = {};
+	float Axis[3][3] = {};			// the mesh's axes in the world, unit (the RT path's level list, RhiLevelGlow)
 	int Kind = 0;					// 0 static, 1 static anim (screens, doors: a light only), 2 dynamic (OPENW3D_PROBE_GLOW_LOG only)
 };
 
@@ -247,6 +248,12 @@ void Copy_Glows(MeshClass *mesh, MeshModelClass *model, const TriIndex *poly, in
 		shape.Center[1] = centre.Y;
 		shape.Center[2] = centre.Z;
 		for (int a = 0; a < 3; ++a) shape.Half[a] = (g.Hi[a] - g.Lo[a]) * 0.5f * axes[a].Length();
+		for (int a = 0; a < 3; ++a) {
+			const float l = axes[a].Length();
+			source.Axis[a][0] = l > 1e-6f ? axes[a].X / l : (a == 0 ? 1.0f : 0.0f);
+			source.Axis[a][1] = l > 1e-6f ? axes[a].Y / l : (a == 1 ? 1.0f : 0.0f);
+			source.Axis[a][2] = l > 1e-6f ? axes[a].Z / l : (a == 2 ? 1.0f : 0.0f);
+		}
 		const int thin = shape.Half[0] <= shape.Half[1] && shape.Half[0] <= shape.Half[2] ? 0 : (shape.Half[1] <= shape.Half[2] ? 1 : 2);
 		const float length = axes[thin].Length();
 		shape.Normal[0] = length > 1e-6f ? axes[thin].X / length : 0.0f;
@@ -582,6 +589,94 @@ RhiDevice *Device(void)
 	return DX8Wrapper::_Get_D3D_Device8();
 }
 
+// ---- the level's glowing surfaces for the ray traced path (RhiDevice::SetLevelGlows), with or without Relit world
+
+// The RT path took its glowing-surface lights only from the meshes drawn in the frame, so a room's light changed with where
+// the camera looked (a ceiling lamp overhead, out of the frustum, lit nothing). The level's static and static anim meshes give
+// the same glowing surfaces the probe bake takes (Copy_Glows, Polygon_Glows: the RT path's rule); once their textures have
+// loaded (glow colours), the list goes to the device, which picks the lights near the eye from it.
+enum class GlowListState { IDLE, WAITING, HANDED };
+GlowListState GlowList = GlowListState::IDLE;
+std::vector<GlowSource> GlowListSources;
+int GlowListWaitFrames = 0;
+double GlowListCopyMs = 0.0;
+
+void Glow_List_Release(void)
+{
+	for (GlowSource &g : GlowListSources) {
+		if (g.Texture != nullptr) g.Texture->Release_Ref();
+		g.Texture = nullptr;
+	}
+	GlowListSources.clear();
+}
+
+void Glow_List_Start(void)
+{
+	PhysicsSceneClass *scene = COMBAT_SCENE;
+	if (scene == nullptr) return;
+	const auto start = std::chrono::steady_clock::now();
+	RhiProbeBakeScene unused_scene;
+	std::vector<MaterialSource> unused_sources;
+	CopyStats stats;
+	stats.GlowKind = 1;		// only the glowing surfaces, no geometry
+	for (RefPhysListIterator it = scene->Get_Static_Object_Iterator(); !it.Is_Done(); it.Next()) {
+		PhysClass *obj = it.Peek_Obj();
+		if (obj != nullptr && obj->As_StaticAnimPhysClass() == nullptr) Copy_Render_Object(obj->Peek_Model(), unused_scene, unused_sources, GlowListSources, stats, 0);
+	}
+	for (RefPhysListIterator anim = scene->Get_Static_Anim_Object_Iterator(); !anim.Is_Done(); anim.Next()) {
+		if (PhysClass *obj = anim.Peek_Obj()) Copy_Render_Object(obj->Peek_Model(), unused_scene, unused_sources, GlowListSources, stats, 0);
+	}
+	GlowListCopyMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+	GlowListWaitFrames = 0;
+	GlowList = GlowListState::WAITING;
+}
+
+void Glow_List_Update(const std::string &level)
+{
+	if (GlowList == GlowListState::IDLE) {
+		Glow_List_Start();
+		return;
+	}
+	if (GlowList != GlowListState::WAITING) return;
+	bool ready = true;
+	for (const GlowSource &g : GlowListSources) {
+		if (g.Texture != nullptr && !g.Texture->Is_Initialized()) ready = false;
+	}
+	if (!ready && ++GlowListWaitFrames < TEXTURE_WAIT_FRAMES) return;
+	std::vector<RhiLevelGlow> glows;
+	glows.reserve(GlowListSources.size());
+	int no_colour = 0;
+	for (const GlowSource &g : GlowListSources) {
+		float colour[3];
+		if (!Texture_Glow(g.Texture, colour)) {
+			++no_colour;
+			continue;
+		}
+		RhiLevelGlow out = {};
+		for (int a = 0; a < 3; ++a) {
+			out.Center[a] = g.Shape.Center[a];
+			out.Half[a] = g.Shape.Half[a];
+			out.Glow[a] = colour[a] * std::min(g.Tint[a], 1.0f);
+			for (int k = 0; k < 3; ++k) out.Axis[a][k] = g.Axis[a][k];
+		}
+		glows.push_back(out);
+	}
+	Log("Level glows: %s: %zu glowing surfaces of static and static anim meshes (copied in %.1f ms, game thread), %d without a glow colour, after %d frames: %zu handed to the renderer",
+		level.c_str(), GlowListSources.size(), GlowListCopyMs, no_colour, GlowListWaitFrames, glows.size());
+	Glow_List_Release();
+	if (RhiDevice *device = Device()) device->SetLevelGlows(UINT(glows.size()), glows.data());
+	GlowList = GlowListState::HANDED;
+}
+
+void Glow_List_Reset(void)
+{
+	Glow_List_Release();
+	if (GlowList == GlowListState::HANDED) {
+		if (RhiDevice *device = Device()) device->SetLevelGlows(0, nullptr);
+	}
+	GlowList = GlowListState::IDLE;
+}
+
 void Cancel_And_Join(void)
 {
 	if (!Job) return;
@@ -608,6 +703,7 @@ void LightProbeBake::Update(void)
 		Reset();
 		CurrentLevel = level;
 	}
+	Glow_List_Update(CurrentLevel);
 	if (Current == State::IDLE) {
 		if (Bake_Wanted()) Start(CurrentLevel);
 		return;
@@ -637,6 +733,7 @@ void LightProbeBake::Update(void)
 
 void LightProbeBake::Reset(void)
 {
+	Glow_List_Reset();
 	Cancel_And_Join();
 	if (Job) Release_Sources(*Job);	// still waiting for textures: give them back
 	if (Current == State::HANDED) {
