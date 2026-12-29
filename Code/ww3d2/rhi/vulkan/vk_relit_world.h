@@ -385,6 +385,54 @@ inline float Relit_Unpack_Night_Averted(uint32_t packed)
 	return a >= 128u ? float(a - 128u) / 127.0f : 1.0f;
 }
 
+// Night outdoor light (RT relight only; docs/RHI_DESIGN.md "Relit world: the night's outdoor light"). On C&C_Field at night
+// Relit world lit the outdoors at 1.0..2.6x today's frame mean (the waterfall canyon's rocks looked lit by day, the Obelisk
+// 1.6x) while its Hand of Nod interior sat at 0.84. A level gain cannot fix both (0.8 would put that room at 0.67), and
+// neither can moon and sky strengths: the outdoors is lit mostly by the sky, and the canyon's bake is simply far darker than
+// the sky it sees (moon 0.2 and sky 1.2: canyon still 1.8..2.3x, open ground 0.96). Two terms, applied by the relight in
+// Relit world at night only (where the night tint applies), the level lights, units and Relit world off untouched:
+//   RELIT_NIGHT_SKY_BAKE  the sky light a relit pixel gets is at most this x its own bake (luminance): the night bake's
+//                         dark canyons and corners stay dark, pixels whose bake is above the sky light they see keep it all.
+//   RELIT_NIGHT_MOON      the direct moon (and the moon on surfaces seen by bounce rays) times this; the moon in
+//                         rt_sun_color is the units' light, this scales only the relight's copy, like the tint.
+// Measured on Field (captures ~/renegade-captures/td-adb613/, frame means against Relit world off): the bound at 0.5 brings
+// the canyon to 0.89..1.23 but leaves a rock close-up at 0.72, at 1.0 the rock at 1.03 but the canyon at 1.11..1.70; 0.7
+// with the moon at 0.5 gives the canyon 1.08..1.46 (was 2.13..2.56), the Obelisk 1.25 (1.64), open ground 0.83..1.08,
+// interiors unchanged, the night soldier's unit contrast 1.01 of off (was 0.89), the tank's 2.4x.
+// OPENW3D_RELIT_NIGHT_SKY_BAKE (0 = no bound) and OPENW3D_RELIT_NIGHT_MOON override them (clamped), read when the relight
+// pipelines are made (specialization constants).
+constexpr float RELIT_NIGHT_SKY_BAKE = 0.7f;
+constexpr float RELIT_NIGHT_SKY_BAKE_MAX = 16.0f;
+constexpr float RELIT_NIGHT_MOON = 0.5f;
+constexpr float RELIT_NIGHT_MOON_MIN = 0.05f;
+constexpr float RELIT_NIGHT_MOON_MAX = 4.0f;
+
+// The sky bound: env (nullptr = not set; garbage ignored) clamped to 0..RELIT_NIGHT_SKY_BAKE_MAX, else the constant.
+inline float Relit_Night_Sky_Bake(const char *env)
+{
+	float value = RELIT_NIGHT_SKY_BAKE;
+	return relit_detail::Env_Number(env, value) ? std::min(std::max(value, 0.0f), RELIT_NIGHT_SKY_BAKE_MAX) : RELIT_NIGHT_SKY_BAKE;
+}
+
+// The moon strength: env clamped to RELIT_NIGHT_MOON_MIN..MAX, else the constant.
+inline float Relit_Night_Moon(const char *env)
+{
+	float value = RELIT_NIGHT_MOON;
+	return relit_detail::Env_Number(env, value) ? std::min(std::max(value, RELIT_NIGHT_MOON_MIN), RELIT_NIGHT_MOON_MAX) : RELIT_NIGHT_MOON;
+}
+
+// The factor on a pixel's sky term at night (rt_relight.comp mirrors it): min(1, bound x bake / sky) in luminance, sky being
+// the sky light the pixel gets (the sky colour x the share of its block's rays that reach the sky x the averted weight), so a
+// wall that sees half the sky is not cut twice; 1 with the bound off (0 or less) and for non-finite inputs; no sky light
+// gives 1.
+inline float Relit_Night_Sky_Factor(float bake_luma, float sky_luma, float bound)
+{
+	if (!(bound > 0.0f) || !std::isfinite(bake_luma) || !std::isfinite(sky_luma) || !std::isfinite(bound)) {
+		return 1.0f;
+	}
+	return std::min(bound * std::max(bake_luma, 0.0f) / std::max(sky_luma, 1e-4f), 1.0f);
+}
+
 // In Relit world the baked light image's alpha carries the surface detail factor (0..2 in steps of 1/127, so 1 is exact) and the texture's
 // saturation (0..1, 7 steps of its square root, finer near grey where the limit is tight) as one integer up to 2047, exact in a half float (rt_relight.comp writes it,
 // rt_relight_apply.comp reads it). NaN detail packs as 1, NaN saturation as 1 (unknown: no chroma limit).

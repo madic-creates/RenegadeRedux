@@ -350,6 +350,28 @@ int main()
 			Near(Relit_Night_Averted_Scale(0.4f, 0.5f), 0.7f), "averted scale weakened by the share: mix(1, scale, share)");
 	}
 
+	// Night outdoor light (RT relight, Relit world at night): the sky bounded by the pixel's own bake, the moon scaled.
+	{
+		Check(RELIT_NIGHT_SKY_BAKE > 0.0f, "night sky bound on by default");
+		Check(RELIT_NIGHT_MOON > 0.0f && RELIT_NIGHT_MOON < 1.0f, "night moon below 1 (Field outdoors too bright at 1)");
+		Check(Near(Relit_Night_Sky_Bake(nullptr), RELIT_NIGHT_SKY_BAKE) && Near(Relit_Night_Moon(nullptr), RELIT_NIGHT_MOON),
+			"no env: the constants");
+		Check(Near(Relit_Night_Sky_Bake("2.5"), 2.5f) && Near(Relit_Night_Sky_Bake("0"), 0.0f), "bound: env override, 0 = off");
+		Check(Near(Relit_Night_Sky_Bake("-1"), 0.0f) && Near(Relit_Night_Sky_Bake("99"), RELIT_NIGHT_SKY_BAKE_MAX), "bound: env clamps");
+		Check(Near(Relit_Night_Moon("0.8"), 0.8f), "moon: env override");
+		Check(Near(Relit_Night_Moon("0"), RELIT_NIGHT_MOON_MIN) && Near(Relit_Night_Moon("99"), RELIT_NIGHT_MOON_MAX), "moon: env clamps");
+		for (const char *bad : { "abc", "", "nan", "0.5x" }) {
+			Check(Near(Relit_Night_Sky_Bake(bad), RELIT_NIGHT_SKY_BAKE) && Near(Relit_Night_Moon(bad), RELIT_NIGHT_MOON), "garbage ignored");
+		}
+		Check(Near(Relit_Night_Sky_Factor(0.1f, 0.4f, 1.0f), 0.25f), "dark bake: sky cut to bound x bake");
+		Check(Near(Relit_Night_Sky_Factor(0.1f, 0.4f, 2.0f), 0.5f), "factor scales with the bound");
+		Check(Near(Relit_Night_Sky_Factor(0.5f, 0.4f, 1.0f), 1.0f), "bake at or above the sky: untouched");
+		Check(Near(Relit_Night_Sky_Factor(0.1f, 0.4f, 0.0f), 1.0f), "bound 0: off");
+		Check(Near(Relit_Night_Sky_Factor(0.0f, 0.4f, 1.0f), 0.0f), "black bake: no sky");
+		Check(Near(Relit_Night_Sky_Factor(0.1f, 0.0f, 1.0f), 1.0f), "black sky: factor 1");
+		Check(Near(Relit_Night_Sky_Factor(NAN, 0.4f, 1.0f), 1.0f) && Near(Relit_Night_Sky_Factor(0.1f, 0.4f, NAN), 1.0f), "NaN: 1");
+	}
+
 	// Non-RT probe shading of a prelit pixel (plan Task 9, ffp.frag mirrors Relit_Probe_Shade): light = (sun x N.L x the
 	// shadow map's visibility + probe irradiance) x tint x gain, the albedo recovered as in the RT path, mixed with today's
 	// colour (scene x the prelit shadow factor) by the blend.

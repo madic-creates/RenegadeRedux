@@ -586,10 +586,13 @@ bool Device::Create_Relight_Pipelines(void)
 	// RelitPacked says these pipelines do). Read here, not from RelitWorldOn: a live apply makes these before the flags are
 	// read again (vk_options.cpp Groups).
 	RelitPacked = RtLayout != VK_NULL_HANDLE && Enhancement_Wanted(RhiEnhancement::RELIT_WORLD);
-	struct { int32_t samples; float range; float sun_angle; float bump; int32_t detail_only; float averted, averted_floor, averted_sky; int32_t relit_world; } relight_data =
-		{ RtRelightSamples, RtGiRange, RtSunAngle, RtRelightBump, 0, RtRelightAverted, RtRelightAvertedFloor, RtRelightAvertedSky, RelitPacked ? 1 : 0 };
-	const VkSpecializationMapEntry relight_entries[9] = { { 0, 0, 4 }, { 1, 4, 4 }, { 2, 8, 4 }, { 3, 12, 4 }, { 4, 16, 4 }, { 5, 20, 4 }, { 6, 24, 4 }, { 7, 28, 4 }, { 8, 32, 4 } };
-	const VkSpecializationInfo relight_spec = { 9, relight_entries, sizeof(relight_data), &relight_data };
+	// The night outdoor light (vk_relit_world.h): the shader applies it only where the night tint does (Relit world at night).
+	const float night_sky_bake = Relit_Night_Sky_Bake(getenv("OPENW3D_RELIT_NIGHT_SKY_BAKE"));
+	const float night_moon = Relit_Night_Moon(getenv("OPENW3D_RELIT_NIGHT_MOON"));
+	struct { int32_t samples; float range; float sun_angle; float bump; int32_t detail_only; float averted, averted_floor, averted_sky; int32_t relit_world; float night_sky_bake, night_moon; } relight_data =
+		{ RtRelightSamples, RtGiRange, RtSunAngle, RtRelightBump, 0, RtRelightAverted, RtRelightAvertedFloor, RtRelightAvertedSky, RelitPacked ? 1 : 0, night_sky_bake, night_moon };
+	const VkSpecializationMapEntry relight_entries[11] = { { 0, 0, 4 }, { 1, 4, 4 }, { 2, 8, 4 }, { 3, 12, 4 }, { 4, 16, 4 }, { 5, 20, 4 }, { 6, 24, 4 }, { 7, 28, 4 }, { 8, 32, 4 }, { 9, 36, 4 }, { 12, 40, 4 } };
+	const VkSpecializationInfo relight_spec = { 11, relight_entries, sizeof(relight_data), &relight_data };
 	RtRelightPipeline = Rt_Compute_Pipeline(Dev, RtLayout, rt_relight_comp_spv, sizeof(rt_relight_comp_spv), &relight_spec);
 	relight_data.detail_only = 1;
 	relight_data.relit_world = 0;		// (the surface detail alone writes no baked image)

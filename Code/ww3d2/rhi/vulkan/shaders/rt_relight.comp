@@ -45,6 +45,10 @@ layout(constant_id = 7) const float AVERTED_SKY = 0.5;		// share of the sky term
 // carries the detail factor and the texture's saturation at the pixel packed together (Relit_Pack_Detail), for the
 // chroma clamp of rt_relight_apply.comp. 0: today's output, alpha = detail.
 layout(constant_id = 8) const int RELIT_WORLD = 0;
+// Relit world at night, where the night tint applies (vk_relit_world.h "Night outdoor light"): the sky term bounded by the
+// pixel's own bake (RELIT_NIGHT_SKY_BAKE, 0 = no bound) and the moon's strength (RELIT_NIGHT_MOON).
+layout(constant_id = 9) const float NIGHT_SKY_BAKE = 0.0;
+layout(constant_id = 12) const float NIGHT_MOON = 1.0;	// (10 and 11 are rt_tiles.glsl's)
 
 layout(set = 0, binding = 0) uniform sampler2D scene_depth;
 layout(set = 0, binding = 1) uniform accelerationStructureEXT scene;
@@ -393,7 +397,7 @@ void main()
 	uint tint_bits = floatBitsToUint(pc.params.w);
 	vec4 tint_packed = unpackUnorm4x8(tint_bits);
 	bool tinted = RELIT_WORLD != 0 && tint_bits != 0u && tint_packed.w > 0.5;
-	vec3 moon = tinted ? rt_sun_color.rgb * (tint_packed.rgb * 2.0) : rt_sun_color.rgb;
+	vec3 moon = tinted ? rt_sun_color.rgb * (tint_packed.rgb * 2.0 * NIGHT_MOON) : rt_sun_color.rgb;
 	if (tinted) {
 		sky *= tint_packed.rgb * 2.0;
 	}
@@ -506,7 +510,16 @@ void main()
 	float open_share = subgroupAdd(float(open) / float(SAMPLES)) / subgroupAdd(1.0);
 	float scale = averted_scale(sun_side, open_share);
 	scale = 1.0 + (scale - 1.0) * averted_share;		// (vk_relit_world.h Relit_Night_Averted_Scale)
-	light += (sky * float(open) * (scale + (1.0 - scale) * AVERTED_SKY) + radiance * scale) / float(SAMPLES);
+	// Relit world at night: the sky lights a pixel at most NIGHT_SKY_BAKE x its bake (vk_relit_world.h
+	// Relit_Night_Sky_Factor, mirrored here): the night bakes paint canyons and corners far darker than the sky lights them.
+	// The bound is on the sky light the pixel gets (the block's open share, as the averted scale uses it), so a wall that
+	// sees half the sky is not cut twice.
+	float sky_weight = scale + (1.0 - scale) * AVERTED_SKY;
+	vec3 sky_term = sky;
+	if (tinted && NIGHT_SKY_BAKE > 0.0) {
+		sky_term *= min(NIGHT_SKY_BAKE * luma(baked) / max(luma(sky) * open_share * sky_weight, 1e-4), 1.0);
+	}
+	light += (sky_term * float(open) * sky_weight + radiance * scale) / float(SAMPLES);
 	if (is_rock) {
 		detail = rock_detail(rock, normal, sun_here, sky_luma * 0.6 + 0.05, lights);
 	}
