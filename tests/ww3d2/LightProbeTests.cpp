@@ -715,6 +715,72 @@ int main()
 		Check(Near(rgb[0], 0.5f, 0.02f), "down lobe: half light above");
 	}
 
+	// The probe's summed glowing-surface light rolls off like the RT path's per pixel (vk_ceiling_fixture.h
+	// Relit_Glow_Roll_Off): the C&C_Islands Hand of Nod's two purchase terminals are ten saturated status-strip lights a few
+	// metres from the walls, which without it turned the grey-blue panels greenish cream (td-e33887). Level lights keep theirs.
+	{
+		Check(LIGHT_PROBE_GLOW_CAP == vkrhi::RELIT_EMISSIVE_CAP, "glow cap mirrors the RT path's");
+		const float samples[] = { 0.0f, 0.05f, 0.125f, 0.2f, 0.4f, 1.0f, 3.0f, 10.0f };
+		bool same = true;
+		for (float g : samples) {
+			for (float gain : { 1.0f, 2.0f, 4.0f }) {
+				same = same && Near(Light_Probe_Bake_Glow_Roll_Off(g, gain, LIGHT_PROBE_GLOW_CAP), vkrhi::Relit_Glow_Roll_Off(g, gain, LIGHT_PROBE_GLOW_CAP), 1e-6f);
+			}
+		}
+		Check(same, "glow roll-off equals Relit_Glow_Roll_Off");
+		Check(Light_Probe_Bake_Glow_Roll_Off(0.1f, 2.0f, 0.0f) == 0.1f, "glow roll-off: cap 0 keeps the light");
+
+		RhiProbeBakeScene room;
+		room.Colors = { 0, 0, 0 };
+		const float lo[3] = { 0, 0, 0 }, hi[3] = { 10, 10, 6 };
+		Add_Box(room, lo, hi, true, 0);
+		Light_Probe_Bake_Build(room);
+		const float probe_pos[3] = { 5.0f, 5.0f, 2.0f }, n_x[3] = { 1, 0, 0 };
+		RhiProbeBakeLight strip = {};
+		strip.Position[0] = 6.0f; strip.Position[1] = 5.0f; strip.Position[2] = 2.0f;
+		strip.Rgb[0] = 0.24f; strip.Rgb[1] = 0.24f; strip.Rgb[2] = 0.0f;
+		strip.FarStart = 10.0f;
+		strip.FarEnd = 20.0f;
+		strip.Glow = true;
+		for (int i = 0; i < 10; ++i) room.Lights.push_back(strip);
+		RhiProbeSh sh;
+		float rgb[3];
+		Light_Probe_Bake_Probe(room, probe_pos, sh);
+		Sh_Irradiance(sh, n_x, rgb);
+		const float sum_luma = 10.0f * (0.299f + 0.587f) * 0.24f;
+		const float expect = Light_Probe_Bake_Glow_Roll_Off(sum_luma, LIGHT_PROBE_GLOW_GAIN, LIGHT_PROBE_GLOW_CAP) / sum_luma;
+		Check(Near(rgb[0], 2.4f * expect, 0.02f) && Near(rgb[1], 2.4f * expect, 0.02f) && rgb[2] < 1e-4f,
+			"ten glow lights: their sum rolled off, hue kept");
+		Check(rgb[0] < 0.5f * 2.4f, "ten glow lights: well under their plain sum");
+
+		for (RhiProbeBakeLight &l : room.Lights) l.Glow = false;
+		Light_Probe_Bake_Probe(room, probe_pos, sh);
+		Sh_Irradiance(sh, n_x, rgb);
+		Check(Near(rgb[0], 2.4f, 0.03f), "level lights are not rolled off");
+
+		room.Lights.resize(1);
+		room.Lights[0].Glow = true;
+		room.Lights[0].Rgb[0] = room.Lights[0].Rgb[1] = 0.05f;
+		Light_Probe_Bake_Probe(room, probe_pos, sh);
+		Sh_Irradiance(sh, n_x, rgb);
+		Check(Near(rgb[0], 0.05f, 0.002f), "one dim glow light under half the cap is kept");
+
+		room.GlowCap = 0.0f;
+		room.Lights.assign(10, strip);
+		Light_Probe_Bake_Probe(room, probe_pos, sh);
+		Sh_Irradiance(sh, n_x, rgb);
+		Check(Near(rgb[0], 2.4f, 0.03f), "scene glow cap 0: no roll-off");
+
+		RhiProbeBakeGlow screen = {};
+		screen.Half[0] = 0.01f; screen.Half[1] = 0.5f; screen.Half[2] = 0.5f;
+		screen.Normal[0] = 1.0f;
+		screen.Glow[0] = screen.Glow[1] = screen.Glow[2] = 1.0f;
+		RhiProbeBakeLight out;
+		Check(Light_Probe_Bake_Glow_Light(screen, out) && out.Glow, "a glowing surface's light is marked as glow");
+		const float pos[3] = { 1, 2, 3 }, diffuse[3] = { 0.5f, 0.5f, 0.5f }, down[3] = { 0, 0, -1 };
+		Check(Light_Probe_Bake_Level_Light(pos, diffuse, 2.0f, 12.0f, false, down, 0.0f, out) && !out.Glow, "a level light is not");
+	}
+
 	// GPU layout (plan Task 9, ffp.frag / light_probes.glsl): the packed buffer's header, brick map and probes, and the
 	// shader-mirror lookup on it agrees with the CPU lookup.
 	{

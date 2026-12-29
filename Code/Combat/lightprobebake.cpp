@@ -72,6 +72,16 @@ float Glow_Gain(void)
 	return std::isfinite(value) ? std::min(std::max(value, 0.0f), 16.0f) : LIGHT_PROBE_GLOW_GAIN;
 }
 
+// OPENW3D_RELIT_PROBE_GLOW_CAP overrides the cap the bake rolls a probe's summed glowing-surface light off towards (0 = no
+// roll-off, up to 16; Light_Probe_Bake_Glow_Roll_Off).
+float Glow_Cap(void)
+{
+	const char *env = getenv("OPENW3D_RELIT_PROBE_GLOW_CAP");
+	if (env == nullptr || env[0] == 0) return LIGHT_PROBE_GLOW_CAP;
+	const float value = float(atof(env));
+	return std::isfinite(value) ? std::min(std::max(value, 0.0f), 16.0f) : LIGHT_PROBE_GLOW_CAP;
+}
+
 bool Glow_Log(void)
 {
 	static const bool on = Env_Switch_On(getenv("OPENW3D_PROBE_GLOW_LOG"), false);
@@ -405,6 +415,8 @@ uint64_t Scene_Hash(const RhiProbeBakeScene &scene, const std::vector<GlowSource
 	}
 	const float glow_gain = Glow_Gain();
 	h = Light_Probe_Hash(&glow_gain, sizeof(glow_gain), h);
+	const float glow_cap = Glow_Cap();
+	h = Light_Probe_Hash(&glow_cap, sizeof(glow_cap), h);
 	h = Light_Probe_Hash(scene.Sky, sizeof(scene.Sky), h);
 	return h;
 }
@@ -513,6 +525,8 @@ void Start(const std::string &level)
 	job->Scene.Sky[0] = ambient.X;
 	job->Scene.Sky[1] = ambient.Y;
 	job->Scene.Sky[2] = ambient.Z;
+	job->Scene.GlowGain = Glow_Gain();
+	job->Scene.GlowCap = Glow_Cap();
 	job->Hash = Scene_Hash(job->Scene, job->Glows, level);
 	job->Path = std::string("Data/Cache/relit/") + Light_Probe_Cache_Name(level.c_str(), job->Hash);
 	const double copy_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
@@ -580,8 +594,8 @@ void Wait_For_Textures(void)
 		ceiling_lamps += light.DownLobe ? 1 : 0;
 		anim_lights += g.Kind == 1 ? 1 : 0;
 	}
-	Log("Relit probes: %s: %zu glowing surfaces, %d lights (%d ceiling lamps, %d on static anim objects, gain %.2f), %d without a glow colour",
-		Job->Level.c_str(), Job->Glows.size(), glow_lights, ceiling_lamps, anim_lights, Glow_Gain(), no_colour);
+	Log("Relit probes: %s: %zu glowing surfaces, %d lights (%d ceiling lamps, %d on static anim objects, gain %.2f, cap %.2f), %d without a glow colour",
+		Job->Level.c_str(), Job->Glows.size(), glow_lights, ceiling_lamps, anim_lights, Glow_Gain(), Glow_Cap(), no_colour);
 	Release_Sources(*Job);
 	Worker = std::thread(Run_Job, Job.get());
 	Current = State::BAKING;
