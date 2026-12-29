@@ -1,0 +1,70 @@
+#version 450
+
+// Eye adaptation, step 2 (vk_eye_adapt.h, vk_hdr.cpp): one group. Reads and clears the histogram of hdr_eye_histogram.comp,
+// takes the mean log2 luminance between the low and high percentile (Eye_Window_Log_Mean), turns it into the target EV
+// (Eye_Target_EV) and eases the exposure towards it (Eye_Next_EV). The state stays on the GPU; the tone map reads it.
+
+layout(local_size_x = 64) in;
+
+layout(set = 0, binding = 5, r32ui) uniform uimage2D histogram;		// EYE_BINS x 1
+layout(set = 0, binding = 2, rgba32f) uniform image2D state;			// x = EV, y = valid, z = target EV, w = measured log2 mean
+
+layout(push_constant) uniform Constants
+{
+	vec4 size;		// x = log2 luminance of the first bin's start, y = of the last bin's end
+	vec4 params;	// x = time step (s), y = cut (1: take the target at once), z = speed multiplier, w = key (log2)
+	vec4 grade;		// x = lowest EV, y = highest EV, z = brighten seconds, w = darken seconds
+	vec4 balance;	// x = low percentile, y = high percentile
+} pc;
+
+const uint BINS = 64u;		// vk_eye_adapt.h EYE_BINS
+
+shared uint counts[BINS];
+
+float bin_log(uint i)
+{
+	return pc.size.x + (float(i) + 0.5) * (pc.size.y - pc.size.x) / float(BINS);
+}
+
+void main()
+{
+	uint i = gl_LocalInvocationIndex;
+	counts[i] = imageLoad(histogram, ivec2(int(i), 0)).x;
+	imageStore(histogram, ivec2(int(i), 0), uvec4(0u));
+	barrier();
+	if (i != 0u) {
+		return;
+	}
+	float total = 0.0;
+	for (uint k = 0u; k < BINS; ++k) {
+		total += float(counts[k]);
+	}
+	vec4 s = imageLoad(state, ivec2(0));
+	float target = 0.0;
+	float mean = s.w;
+	if (total > 0.0) {
+		float from = total * pc.balance.x, to = total * pc.balance.y;
+		float below = 0.0, sum = 0.0, weight = 0.0;
+		for (uint k = 0u; k < BINS; ++k) {
+			float n = float(counts[k]);
+			float lo = max(below, from), hi = min(below + n, to);
+			if (hi > lo) {
+				sum += (hi - lo) * bin_log(k);
+				weight += hi - lo;
+			}
+			below += n;
+		}
+		if (weight > 0.0) {
+			mean = sum / weight;
+			target = clamp(pc.params.w - mean, pc.grade.x, pc.grade.y);
+		}
+	}
+	float ev = s.x;
+	if (s.y < 0.5 || pc.params.y > 0.5 || isnan(ev)) {
+		ev = target;
+	} else {
+		float tau = (target > ev ? pc.grade.z : pc.grade.w) / max(pc.params.z, 0.01);
+		ev += (target - ev) * (1.0 - exp(-max(pc.params.x, 0.0) / tau));
+	}
+	imageStore(state, ivec2(0), vec4(ev, 1.0, target, mean));
+}

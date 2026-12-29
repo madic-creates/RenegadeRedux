@@ -408,6 +408,19 @@ Time of `Device::Apply_Options` per option (the `options: applied ... in <ms> ms
 - Not in these numbers: work the apply only starts. HD textures, grass and materials reload or re-name textures on their next use (`REBUILD_TEXTURES`), grass plants its tufts again within its per-frame budget, and the shadow map grows at the next `Shadow_End_World`, so part of their cost lands in the frames after the apply. Not measured as a frame-time spike here.
 - Leak runs (20 flips, `--repeat 20`): GPU memory and live image count do not grow for any group (`docs/RHI_DESIGN.md`).
 
+## Eye adaptation (2026-12-29)
+
+Histogram + adapt passes and the gain in the tone map (`docs/RHI_DESIGN.md`, "Eye adaptation"). Same build both ways (`OPENW3D_EYE_ADAPTATION=0` vs default on), cross build, `--visual-defaults --smooth-vehicles on` (DLSS 67 % of 3440x1440, render 2293x960), `rrtest.py bench --seconds 30`, C&C_Field spawn, runs alternating off/on. Run names `td-f268d1_<spawn|nort>_<off|on>_r<n>` under `build/rrtest/`.
+
+| run | avg ms | p99 ms |
+|---|---:|---:|
+| RT, off (two runs) | 6.129 / 6.200 | 6.5 / 7.9 |
+| RT, on (two runs) | 6.157 / 6.154 | 6.5 / 6.5 |
+| `OPENW3D_RT=0`, off | 5.037 | 5.2 |
+| `OPENW3D_RT=0`, on | 5.079 | 5.5 |
+
+- RT: 6.165 vs 6.156 ms average of the runs, i.e. within the run-to-run scatter (0.07 ms between the two off runs). Non-RT: +0.04 ms in one pair, also within that scatter. The work is one 574x240 sample grid (a quarter of the render size in each direction) and one 64-thread group; the issue's estimate was 0.03 to 0.06 ms.
+
 ## Weapon lights without RT (2026-12-29)
 
 Muzzle flashes and explosions through the headlights' screen-space pass without ray tracing (`docs/RHI_DESIGN.md`, "Weapon lights without RT"). Cross build, `OPENW3D_RT=0`, `--visual-defaults --smooth-vehicles on` (DLSS 67 % of 3440x1440, render 2293x960), `rrtest.py bench --seconds 30`. Fight = the heavy fight of the `effects` set (`--views tests/render/visual_set/effects.views`, `OPENW3D_CAPTURE_BLASTS` of that entry, one blast every 5 steps, `OPENW3D_CAPTURE_EFFECTS_AT="45 -27"`); spawn = the default views of C&C_Field. Base = main `c0e868be` (`renegade_td-1b941d_base.exe`), new = this change. Run names `td-1b941d_<fight|spawn>_<base|new|p2|noshadow>_r<n>` under `build/rrtest/`.

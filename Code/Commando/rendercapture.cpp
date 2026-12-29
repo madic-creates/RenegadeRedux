@@ -1138,6 +1138,15 @@ static void Update_Test_Option(int frame)
 		SequenceViewSet = true;
 		Manifest.push_back("sequence view " + Views[0].Name);
 	}
+	// OPENW3D_CAPTURE_SEQUENCE_SWITCH=<frame>: the held sequence view turns to the views file's second view at that frame, while
+	// game time runs (time-dependent effects such as eye adaptation, docs/specs/eye-adaptation.md, ease in the frames after).
+	static const char *seq_switch = getenv("OPENW3D_CAPTURE_SEQUENCE_SWITCH");
+	if (SequenceViewSet && seq_switch != nullptr && frame == atoi(seq_switch) && Views.size() >= 2) {
+		Matrix3D tm(true);
+		tm.Look_At(Views[1].Eye, Views[1].Target, 0.0f);
+		COMBAT_CAMERA->Set_Capture_Override(tm);
+		Manifest.push_back("sequence view " + Views[1].Name + " at " + std::to_string(frame));
+	}
 	Update_Test_Option_Then(frame);
 	static const char *spec = getenv("OPENW3D_TEST_OPTION");
 	int at = 0, used = 0;

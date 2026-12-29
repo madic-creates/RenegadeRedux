@@ -72,6 +72,10 @@ enum class RhiEnhancement {
 	// and with the shadow maps; without, the weapon keeps the one centre ray. Read every frame by the game's sun test
 	// (wwphys sun_test.h) and the device (vk_rt_instance.h Rt_Contains_Eye, Shadow_Map_Casts); nothing to rebuild.
 	VIEWMODEL_SHADOWS,
+	// Eye adaptation (vk_eye_adapt.h, vk_hdr.cpp): the exposure follows the scene's brightness, measured on the GPU each frame
+	// (interiors lift over about a second, a doorway to a bright exterior over-exposes for a moment). Needs HDR; read by the
+	// device every frame.
+	EYE_ADAPTATION,
 	COUNT
 };
 
@@ -125,6 +129,7 @@ inline constexpr RhiEnhancementInfo RhiEnhancementTable[] = {
 	{ RhiEnhancement::VIEWMODEL_SUN_FADE,  "ViewModelSunFade",  "--viewmodel-sun-fade", "OPENW3D_VIEWMODEL_SUN_FADE", true, false, false },
 	{ RhiEnhancement::SUN_SHAFTS,          "SunShafts",         "--sun-shafts",         "OPENW3D_SUN_SHAFTS",      true,  false, false },
 	{ RhiEnhancement::VIEWMODEL_SHADOWS,   "ViewModelShadows",  "--viewmodel-shadows",  "OPENW3D_VIEWMODEL_SHADOWS", true, false, false },
+	{ RhiEnhancement::EYE_ADAPTATION,      "EyeAdaptation",     "--eye-adaptation",     "OPENW3D_EYE_ADAPTATION",  true,  false, false },
 };
 
 static_assert(sizeof(RhiEnhancementTable) / sizeof(RhiEnhancementTable[0]) == size_t(RhiEnhancement::COUNT),

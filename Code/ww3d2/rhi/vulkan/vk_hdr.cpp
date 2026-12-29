@@ -33,22 +33,30 @@
 **          Rhi_Get_Level_Name). Off: the old output bit for bit.
 **   aerial haze (RhiEnhancement::AERIAL_HAZE, vk_haze.cpp): before the bloom, distance and height haze over the scene.
 **   sun shafts (RhiEnhancement::SUN_SHAFTS, vk_sun_shafts.cpp): after the haze, screen-space rays toward the sun.
+**   eye adaptation (RhiEnhancement::EYE_ADAPTATION, vk_eye_adapt.h): after the haze and the shafts, a luminance histogram of the scene
+**          and a one-group pass ease a GPU-side exposure gain that the tone map multiplies scene and bloom by.
 ** Compute passes on the upscaler's push-descriptor layout (ComputeLayout); no ray tracing needed.
 */
 
 #include "vk_device.h"
 #include "vk_filmic.h"
+#include "vk_rt_exposure.h"
 #include "hdr_bloom_down_comp.h"
 #include "hdr_bloom_up_comp.h"
 #include "hdr_tonemap_comp.h"
+#include "hdr_eye_histogram_comp.h"
+#include "hdr_eye_adapt_comp.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
+#include <cstring>
 
 namespace vkrhi {
 
 VkPipeline Rt_Compute_Pipeline(VkDevice device, VkPipelineLayout layout, const uint32_t *code, size_t size,
 	const VkSpecializationInfo *specialization = nullptr);	// vk_upscale.cpp
+bool Invert(const D3DMATRIX &in, D3DMATRIX &out);			// vk_upscale.cpp
 
 namespace {
 
@@ -114,6 +122,7 @@ bool Device::Create_Hdr_Resources(void)
 		HdrOn = false;
 		return true;
 	}
+	Create_Eye_Resources();			// eye adaptation: its state is bound to the tone map either way
 	Create_Haze_Resources();		// vk_haze.cpp: needs the HDR image
 	Create_Shaft_Resources();		// vk_sun_shafts.cpp: needs the HDR image
 	Create_Ssao_Resources();		// vk_ssao.cpp: works on the HDR image in place
@@ -133,6 +142,7 @@ void Device::Destroy_Hdr_Resources(void)
 			*pipeline = VK_NULL_HANDLE;
 		}
 	}
+	Destroy_Eye_Resources();
 	Destroy_Haze_Resources();
 	Destroy_Shaft_Resources();
 	Destroy_Ssao_Resources();
@@ -158,14 +168,14 @@ bool Device::Hdr_Ensure(GpuImage &image, unsigned width, unsigned height)
 }
 
 void Device::Hdr_Dispatch(VkCommandBuffer cmd, VkPipeline pipeline, GpuImage &input, VkSampler sampler, GpuImage *second, GpuImage &output,
-	const float size[4], const float params[4], const float grade[4], const float balance[4], GpuImage *depth)
+	const float size[4], const float params[4], const float grade[4], const float balance[4], GpuImage *depth, GpuImage *extra)
 {
 	Init_Layout(cmd, input);
 	Init_Layout(cmd, output);
 	const VkDescriptorImageInfo input_info = { sampler, input.View, VK_IMAGE_LAYOUT_GENERAL };
 	const VkDescriptorImageInfo output_info = { VK_NULL_HANDLE, output.View, VK_IMAGE_LAYOUT_GENERAL };
-	VkDescriptorImageInfo second_info = {}, depth_info = {};
-	VkWriteDescriptorSet writes[4] = {};
+	VkDescriptorImageInfo second_info = {}, depth_info = {}, extra_info = {};
+	VkWriteDescriptorSet writes[5] = {};
 	writes[0] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 0, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &input_info, nullptr, nullptr };
 	writes[1] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 2, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &output_info, nullptr, nullptr };
 	uint32_t count = 2;
@@ -179,6 +189,11 @@ void Device::Hdr_Dispatch(VkCommandBuffer cmd, VkPipeline pipeline, GpuImage &in
 		Init_Layout(cmd, *depth);
 		depth_info = { PointClamp, depth->View, VK_IMAGE_LAYOUT_GENERAL };
 		writes[count++] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 1, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &depth_info, nullptr, nullptr };
+	}
+	if (extra != nullptr) {
+		Init_Layout(cmd, *extra);
+		extra_info = { PointClamp, extra->View, VK_IMAGE_LAYOUT_GENERAL };
+		writes[count++] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 6, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &extra_info, nullptr, nullptr };
 	}
 	HdrConstants constants;
 	std::copy(size, size + 4, constants.size);
@@ -232,6 +247,12 @@ void Device::Hdr_Resolve(VkCommandBuffer cmd)
 	// it (vk_sun_shafts.cpp); both skip frames where the volumetric fog ran (Haze_Pass clears the flag).
 	const bool fog_ran = VolumetricInFrame;
 	GpuImage &scene = Shaft_Pass(cmd, Haze_Pass(cmd), fog_ran);
+	const float base_exposure = Filmic_Active(HdrOn, FilmicOn) ? HdrExposure * FilmicExposure : HdrExposure;
+	if (Filmic_Active(HdrOn, FilmicOn)) {
+		Update_Filmic_Grade();		// the eye pass measures with the grade's exposure
+	}
+	// Eye adaptation: measured before the bloom, applied by the tone map (vk_eye_adapt.h).
+	const bool adapt = Eye_Pass(cmd, scene, base_exposure);
 	// Bloom chain.
 	GpuImage *bloom = nullptr;
 	if (HdrBloomStrength > 0.0f) {
@@ -279,15 +300,173 @@ void Device::Hdr_Resolve(VkCommandBuffer cmd)
 	const float size[4] = { float(SceneColor.Width), float(SceneColor.Height), 0.0f, 0.0f };
 	// Bloom is a sum over the chain's levels (about one level's worth per level): normalized here.
 	const bool filmic = Filmic_Active(HdrOn, FilmicOn);
-	if (filmic) {
-		Update_Filmic_Grade();
-	}
 	const float params[4] = { bloom != nullptr ? HdrBloomStrength / float(HDR_BLOOM_LEVELS) : 0.0f, HdrShoulder,
-		filmic ? HdrExposure * FilmicExposure : HdrExposure, filmic ? HDR_WHITE_BLEND : HDR_WHITE_BLEND_OLD };
+		base_exposure, filmic ? HDR_WHITE_BLEND : HDR_WHITE_BLEND_OLD };
+	// balance.w: eye adaptation on (the grade's balance keeps w = 0, filmic off passes no balance).
+	float balance[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+	if (filmic) {
+		std::copy(FilmicBalance, FilmicBalance + 3, balance);
+	}
+	balance[3] = adapt ? 1.0f : 0.0f;
 	Hdr_Dispatch(cmd, TonemapPipeline, scene, PointClamp, bloom != nullptr ? bloom : &scene, HdrOutput, size, params,
-		filmic ? FilmicGrade : nullptr, filmic ? FilmicBalance : nullptr);
+		filmic ? FilmicGrade : nullptr, balance, nullptr, EyeState.Image != VK_NULL_HANDLE ? &EyeState : &scene);
 	Copy_Image(cmd, HdrOutput, SceneColor);
 	Barrier_All(cmd);
+}
+
+// Eye adaptation (vk_eye_adapt.h). The state image is made whenever HDR is on: the tone map names it either way.
+bool Device::Create_Eye_Resources(void)
+{
+	EyeMaxFactor = Env_Float("OPENW3D_EYE_ADAPTATION_RANGE", EYE_MAX_FACTOR, 1.0f, 4.0f);
+	EyeSpeed = Env_Float("OPENW3D_EYE_ADAPTATION_SPEED", 1.0f, 0.1f, 10.0f);
+	EyeHaveTime = false;
+	EyeCameraValid = false;
+	EyeHistogramPipeline = Rt_Compute_Pipeline(Dev, ComputeLayout, hdr_eye_histogram_comp_spv, sizeof(hdr_eye_histogram_comp_spv));
+	EyeAdaptPipeline = Rt_Compute_Pipeline(Dev, ComputeLayout, hdr_eye_adapt_comp_spv, sizeof(hdr_eye_adapt_comp_spv));
+	// SAMPLED too: Create_Image makes the view only for sampled images.
+	const bool images = Create_Image(EyeHistogram, VK_FORMAT_R32_UINT, EYE_BINS, 1, 1,
+			VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT) &&
+		Create_Image(EyeState, VK_FORMAT_R32G32B32A32_SFLOAT, 1, 1, 1,
+			VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+	if (EyeHistogramPipeline == VK_NULL_HANDLE || EyeAdaptPipeline == VK_NULL_HANDLE || !images || EyeHistogram.View == VK_NULL_HANDLE ||
+		EyeState.View == VK_NULL_HANDLE) {
+		Log("Eye adaptation: not available (pipelines or images failed)%c", 10);
+		Destroy_Eye_Resources();
+		return false;
+	}
+	if (getenv("OPENW3D_EYE_ADAPTATION_LOG") != nullptr && atoi(getenv("OPENW3D_EYE_ADAPTATION_LOG")) != 0) {
+		VkBufferCreateInfo info = { VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO };
+		info.size = 16;
+		info.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+		VmaAllocationCreateInfo alloc = {};
+		alloc.usage = VMA_MEMORY_USAGE_AUTO;
+		alloc.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+		VmaAllocationInfo result = {};
+		if (vmaCreateBuffer(Allocator, &info, &alloc, &EyeLogBuffer, &EyeLogAllocation, &result) == VK_SUCCESS) {
+			EyeLogMapped = result.pMappedData;
+		}
+	}
+	Log("Eye adaptation: %s (range %.2fx..%.2fx, key 2^%.2f, brighten %.2f s, darken %.2f s, speed x %.2f, window %.0f..%.0f %%)%c",
+		Enhancement_Wanted(RhiEnhancement::EYE_ADAPTATION) ? "on" : "off", EYE_MIN_FACTOR, EyeMaxFactor, EYE_KEY_LOG,
+		EYE_BRIGHTEN_SECONDS, EYE_DARKEN_SECONDS, EyeSpeed, EYE_LOW_PERCENTILE * 100.0f, EYE_HIGH_PERCENTILE * 100.0f, 10);
+	return true;
+}
+
+void Device::Destroy_Eye_Resources(void)
+{
+	for (VkPipeline *pipeline : { &EyeHistogramPipeline, &EyeAdaptPipeline }) {
+		if (*pipeline != VK_NULL_HANDLE) {
+			vkDestroyPipeline(Dev, *pipeline, nullptr);
+			*pipeline = VK_NULL_HANDLE;
+		}
+	}
+	Destroy_Image_Deferred(EyeHistogram);
+	Destroy_Image_Deferred(EyeState);
+	if (EyeLogBuffer != VK_NULL_HANDLE) {
+		vmaDestroyBuffer(Allocator, EyeLogBuffer, EyeLogAllocation);
+		EyeLogBuffer = VK_NULL_HANDLE;
+		EyeLogAllocation = VK_NULL_HANDLE;
+		EyeLogMapped = nullptr;
+	}
+}
+
+// Histogram of the scene, then the exposure eased on the GPU. False: the tone map keeps the fixed exposure (option off, no
+// world camera: menus and movies, or no resources).
+bool Device::Eye_Pass(VkCommandBuffer cmd, GpuImage &scene, float exposure)
+{
+	const bool active = Eye_Adaptation_Active(Enhancement_Wanted(RhiEnhancement::EYE_ADAPTATION), HdrOn, HaveWorldCamera) &&
+		EyeHistogramPipeline != VK_NULL_HANDLE && EyeAdaptPipeline != VK_NULL_HANDLE && EyeHistogram.Image != VK_NULL_HANDLE &&
+		EyeState.Image != VK_NULL_HANDLE;
+	if (!active) {
+		EyeHaveTime = false;		// the next adapted frame starts at its target
+		EyeCameraValid = false;
+		return false;
+	}
+	if (!EyeHistogram.Initialized || !EyeState.Initialized) {
+		Init_Layout(cmd, EyeHistogram);
+		Init_Layout(cmd, EyeState);
+		const VkImageSubresourceRange range = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+		const VkClearColorValue zero = {};
+		vkCmdClearColorImage(cmd, EyeHistogram.Image, VK_IMAGE_LAYOUT_GENERAL, &zero, 1, &range);
+		vkCmdClearColorImage(cmd, EyeState.Image, VK_IMAGE_LAYOUT_GENERAL, &zero, 1, &range);	// valid = 0: take the target
+		Barrier_All(cmd);
+	}
+	// Time step from game time (stops in a pause; the capture harness's fixed step), and camera cuts: take the target at once.
+	bool cut = !EyeHaveTime;
+	const float dt = EyeHaveTime ? Eye_Time_Step(EyeLastTime, FireTime, cut) : 0.0f;
+	EyeLastTime = FireTime;
+	EyeHaveTime = true;
+	D3DMATRIX camera;
+	if (Invert(WorldView, camera)) {
+		const float eye[3] = { camera._41, camera._42, camera._43 }, forward[3] = { camera._31, camera._32, camera._33 };
+		if (!EyeCameraValid || Eye_Take_Target(Camera_Cut(eye, forward, EyeCameraEye, EyeCameraForward), dt,
+				Eye_Camera_Moved(eye, forward, EyeCameraEye, EyeCameraForward))) {
+			cut = true;
+		}
+		std::copy(eye, eye + 3, EyeCameraEye);
+		std::copy(forward, forward + 3, EyeCameraForward);
+		EyeCameraValid = true;
+	}
+	const unsigned grid_w = (scene.Width + EYE_SAMPLE_STEP - 1) / EYE_SAMPLE_STEP, grid_h = (scene.Height + EYE_SAMPLE_STEP - 1) / EYE_SAMPLE_STEP;
+	const VkDescriptorImageInfo scene_info = { PointClamp, scene.View, VK_IMAGE_LAYOUT_GENERAL };
+	const VkDescriptorImageInfo histogram_info = { VK_NULL_HANDLE, EyeHistogram.View, VK_IMAGE_LAYOUT_GENERAL };
+	const VkDescriptorImageInfo state_info = { VK_NULL_HANDLE, EyeState.View, VK_IMAGE_LAYOUT_GENERAL };
+	{
+		const VkWriteDescriptorSet writes[2] = {
+			{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 0, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &scene_info, nullptr, nullptr },
+			{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 5, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &histogram_info, nullptr, nullptr },
+		};
+		const HdrConstants constants = {
+			{ float(scene.Width), float(scene.Height), float(grid_w), float(grid_h) },
+			{ exposure, EYE_LOG_MIN, EYE_LOG_MAX, float(EYE_SAMPLE_STEP) },
+			{ float(EYE_CENTRE_WEIGHT), 0.0f, 0.0f, 0.0f },
+			{ 0.0f, 0.0f, 0.0f, 0.0f },
+		};
+		vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, EyeHistogramPipeline);
+		vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, ComputeLayout, 0, 2, writes);
+		vkCmdPushConstants(cmd, ComputeLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(constants), &constants);
+		vkCmdDispatch(cmd, (grid_w + 7) / 8, (grid_h + 7) / 8, 1);
+		Barrier_All(cmd);
+	}
+	{
+		const VkWriteDescriptorSet writes[2] = {
+			{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 2, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &state_info, nullptr, nullptr },
+			{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 5, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &histogram_info, nullptr, nullptr },
+		};
+		const HdrConstants constants = {
+			{ EYE_LOG_MIN, EYE_LOG_MAX, 0.0f, 0.0f },
+			{ dt, cut ? 1.0f : 0.0f, EyeSpeed, EYE_KEY_LOG },
+			{ Eye_Factor_EV(EYE_MIN_FACTOR), Eye_Factor_EV(EyeMaxFactor), EYE_BRIGHTEN_SECONDS, EYE_DARKEN_SECONDS },
+			{ EYE_LOW_PERCENTILE, EYE_HIGH_PERCENTILE, 0.0f, 0.0f },
+		};
+		vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, EyeAdaptPipeline);
+		vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, ComputeLayout, 0, 2, writes);
+		vkCmdPushConstants(cmd, ComputeLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(constants), &constants);
+		vkCmdDispatch(cmd, 1, 1, 1);
+		EyeState.WrittenByGpu = true;
+		Barrier_All(cmd);
+	}
+	// OPENW3D_EYE_ADAPTATION_LOG=1: the state of a frame or two ago (the copy below lands when this frame is done).
+	if (EyeLogMapped != nullptr) {
+		if ((EyeLogFrame++ % 30) == 0) {
+			vmaInvalidateAllocation(Allocator, EyeLogAllocation, 0, VK_WHOLE_SIZE);
+			float state[4];
+			memcpy(state, EyeLogMapped, sizeof(state));
+			Log("Eye adaptation: gain %.3f (EV %+.3f), target EV %+.3f, measured log2 mean %.3f (luminance %.4f), valid %.0f%c", std::exp2(state[0]),
+				state[0], state[2], state[3], std::exp2(state[3]), state[1], 10);
+		}
+		VkBufferImageCopy region = {};
+		region.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
+		region.imageExtent = { 1, 1, 1 };
+		vkCmdCopyImageToBuffer(cmd, EyeState.Image, VK_IMAGE_LAYOUT_GENERAL, EyeLogBuffer, 1, &region);
+		VkMemoryBarrier host = { VK_STRUCTURE_TYPE_MEMORY_BARRIER };
+		host.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+		host.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+		vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &host, 0, nullptr, 0, nullptr);
+		Barrier_All(cmd);
+	}
+	Invalidate_Bound_State();
+	return true;
 }
 
 } // namespace vkrhi

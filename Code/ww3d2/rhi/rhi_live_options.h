@@ -128,6 +128,8 @@ constexpr uint32_t Live_Enhancement_Rebuild(RhiEnhancement which)
 		case RhiEnhancement::SUN_SHAFTS:         return REBUILD_HDR;
 		// The game's sun test and the device read it every frame (phys.cpp, vk_raytrace.cpp, vk_shadowmap.cpp).
 		case RhiEnhancement::VIEWMODEL_SHADOWS:  return 0;
+		// The HDR resolve reads it every frame (vk_hdr.cpp); its pipelines are made with the HDR resources either way.
+		case RhiEnhancement::EYE_ADAPTATION:     return 0;
 		default:                                 return 0;
 	}
 }

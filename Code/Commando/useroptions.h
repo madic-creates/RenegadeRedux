@@ -141,6 +141,7 @@ class cUserOptions
 		static cRegistryInt ViewModelSunFade;		// rhi_enhancements.h VIEWMODEL_SUN_FADE (wwphys sun_test.h)
 		static cRegistryInt SunShafts;				// rhi_enhancements.h SUN_SHAFTS (vk_sun_shafts.h)
 		static cRegistryInt ViewModelShadows;		// rhi_enhancements.h VIEWMODEL_SHADOWS (wwphys sun_test.h, vk_rt_instance.h)
+		static cRegistryInt EyeAdaptation;			// rhi_enhancements.h EYE_ADAPTATION (vk_eye_adapt.h)
 		static cRegistryInt RockDisplacementHeight;	// cm, 35..100 (default 70)
 		static cRegistryInt ContactShadows;			// rhi_enhancements.h CONTACT_SHADOWS, vk_contact_shadows.h
 		static cRegistryInt Headlights;				// rhi_enhancements.h HEADLIGHTS, vk_headlights.h

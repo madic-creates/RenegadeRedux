@@ -88,7 +88,7 @@ int main()
 				CHECK(envs.insert(info.env).second);
 			}
 		}
-		CHECK(with_env == 39);
+		CHECK(with_env == 40);
 	}
 
 	// New rows of the visual upgrade, appended in this order.
@@ -112,7 +112,8 @@ int main()
 	CHECK(int(RhiEnhancement::VIEWMODEL_SUN_FADE) == int(RhiEnhancement::METAL_GLINT) + 1);
 	CHECK(int(RhiEnhancement::SUN_SHAFTS) == int(RhiEnhancement::VIEWMODEL_SUN_FADE) + 1);
 	CHECK(int(RhiEnhancement::VIEWMODEL_SHADOWS) == int(RhiEnhancement::SUN_SHAFTS) + 1);
-	CHECK(int(RhiEnhancement::VIEWMODEL_SHADOWS) + 1 == int(RhiEnhancement::COUNT));
+	CHECK(int(RhiEnhancement::EYE_ADAPTATION) == int(RhiEnhancement::VIEWMODEL_SHADOWS) + 1);
+	CHECK(int(RhiEnhancement::EYE_ADAPTATION) + 1 == int(RhiEnhancement::COUNT));
 	Check_Row(RhiEnhancement::FILMIC, "Filmic", "--filmic", true);
 	Check_Row(RhiEnhancement::CLOUDS, "Clouds", "--clouds", true);
 	Check_Row(RhiEnhancement::AERIAL_HAZE, "AerialHaze", "--aerial-haze", true);
@@ -226,6 +227,10 @@ int main()
 		std::strcmp(Rhi_Enhancement_Info(RhiEnhancement::VIEWMODEL_SHADOWS).env, "OPENW3D_VIEWMODEL_SHADOWS") == 0);
 	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::VIEWMODEL_SHADOWS).needs_ray_query);
 	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::VIEWMODEL_SHADOWS).restart);
+	// Eye adaptation (vk_eye_adapt.h, 2026-12-29): on by default, RT and non-RT, the HDR resolve reads it every frame.
+	Check_Row(RhiEnhancement::EYE_ADAPTATION, "EyeAdaptation", "--eye-adaptation", true);
+	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::EYE_ADAPTATION).needs_ray_query);
+	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::EYE_ADAPTATION).restart);
 
 	// Flag lookup.
 	CHECK(Rhi_Enhancement_By_Flag("--ssao") != nullptr && Rhi_Enhancement_By_Flag("--ssao")->which == RhiEnhancement::SCREEN_SPACE_AO);

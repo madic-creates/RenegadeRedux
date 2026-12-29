@@ -33,6 +33,7 @@
 #include "vk_background_job.h"
 #include "vk_rt_defaults.h"
 #include "vk_filmic.h"
+#include "vk_eye_adapt.h"
 #include "vk_rt_skin_refit.h"
 #include "vk_rt_residency.h"
 #include "vk_rt_mover.h"
@@ -596,8 +597,26 @@ private:
 	void Destroy_Hdr_Resources(void);
 	bool Hdr_Ensure(GpuImage &image, unsigned width, unsigned height);
 	void Hdr_Dispatch(VkCommandBuffer cmd, VkPipeline pipeline, GpuImage &input, VkSampler sampler, GpuImage *second, GpuImage &output,
-		const float size[4], const float params[4], const float grade[4] = nullptr, const float balance[4] = nullptr, GpuImage *depth = nullptr);
+		const float size[4], const float params[4], const float grade[4] = nullptr, const float balance[4] = nullptr, GpuImage *depth = nullptr,
+		GpuImage *extra = nullptr);
 	void Hdr_Resolve(VkCommandBuffer cmd);
+	// Eye adaptation (vk_eye_adapt.h, RhiEnhancement::EYE_ADAPTATION, OPENW3D_EYE_ADAPTATION): with HDR, before the bloom.
+	VkPipeline EyeHistogramPipeline = VK_NULL_HANDLE, EyeAdaptPipeline = VK_NULL_HANDLE;
+	GpuImage EyeHistogram;				// EYE_BINS x 1 R32UI, cleared by the adapt pass after reading
+	GpuImage EyeState;					// 1x1 RGBA32F: EV, valid, target EV, measured log2 mean (the tone map reads x)
+	float EyeMaxFactor = EYE_MAX_FACTOR;	// OPENW3D_EYE_ADAPTATION_RANGE: highest gain over the grade's exposure
+	float EyeSpeed = 1.0f;				// OPENW3D_EYE_ADAPTATION_SPEED: multiplies the easing speed
+	float EyeLastTime = 0.0f;			// FireTime (game time) of the last adapted frame
+	bool EyeHaveTime = false;			// EyeLastTime is valid: the next frame eases (otherwise it takes the target at once)
+	bool EyeCameraValid = false;		// EyeCameraEye / EyeCameraForward hold the last adapted frame's camera
+	float EyeCameraEye[3] = {}, EyeCameraForward[3] = {};
+	VkBuffer EyeLogBuffer = VK_NULL_HANDLE;		// OPENW3D_EYE_ADAPTATION_LOG=1: the state copied for the log
+	VmaAllocation EyeLogAllocation = VK_NULL_HANDLE;
+	void *EyeLogMapped = nullptr;
+	unsigned EyeLogFrame = 0;
+	bool Create_Eye_Resources(void);
+	void Destroy_Eye_Resources(void);
+	bool Eye_Pass(VkCommandBuffer cmd, GpuImage &scene, float exposure);	// true: the tone map applies the adapted gain
 	// Aerial perspective (vk_haze.cpp, RhiEnhancement::AERIAL_HAZE, OPENW3D_HAZE): only with HDR, at the start of Hdr_Resolve.
 	bool HazeOn = false;
 	float HazeDensity = 0.0f, HazeFalloff = 0.0f;	// per metre (vk_haze.h, OPENW3D_HAZE_DENSITY / _FALLOFF)
