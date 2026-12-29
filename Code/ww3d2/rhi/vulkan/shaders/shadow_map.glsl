@@ -119,16 +119,23 @@ float Shadow_Clutter_Factor(vec3 p)
 const int SHADOW_RECEIVE_PRELIT = 2;
 const int SHADOW_RECEIVE_LIT = 4;
 
+// Relit world probe shading (ffp.frag Relit_Probe_Shade): the sun's visibility at the pixel (the lit fraction of every
+// caster, faded to 1 with the shadow distance; 1 where no cascade holds it) and the face normal toward the camera, set by
+// Shadow_Factor for prelit receivers.
+float g_sun_visible = 1.0;
+vec3 g_shadow_face = vec3(0.0, 0.0, -1.0);
+
 // Multiplies the pixel's colour. Call it unconditionally (it takes derivatives).
 float Shadow_Factor()
 {
 	int flags = ps_flags.w;
 	vec3 p = in_view_position;
 	vec3 face = normalize(cross(dFdx(p), dFdy(p)));
+	face = dot(face, p) > 0.0 ? -face : face;		// toward the camera
+	g_shadow_face = face;
 	if ((flags & (SHADOW_RECEIVE_PRELIT | SHADOW_RECEIVE_LIT)) == 0) {
 		return 1.0;
 	}
-	face = dot(face, p) > 0.0 ? -face : face;		// toward the camera
 	float lit_static, lit_dynamic;
 	if (!Shadow_Cascade_Lit(p, face, lit_static, lit_dynamic)) {
 		return 1.0;
@@ -136,6 +143,7 @@ float Shadow_Factor()
 	float depth = abs(p.z);
 	float factor;
 	if ((flags & SHADOW_RECEIVE_PRELIT) != 0) {
+		g_sun_visible = Shadow_Fade(min(lit_static, lit_dynamic), depth);
 		// Only surfaces facing up count as outdoors (Shadow_Outdoor_Facing).
 		factor = Shadow_Prelit_Factor(p, smoothstep(0.2, 0.5, dot(face, Shadow_Up())), lit_static, lit_dynamic);
 	} else {

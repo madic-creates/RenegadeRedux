@@ -91,8 +91,9 @@ enum class RhiEnhancement {
 	// Relit world (vk_relit_world.h, docs/specs/relit-world.md): prelit world geometry lit by the renderer's own sun, sky, bounce
 	// and local lights instead of the baked vertex colours and lightmaps, mixed with today's look by a per-level blend
 	// (OPENW3D_RELIT_WORLD_BLEND overrides it). RT: a specialization of the relight pipelines (needs RayTracedRelight), made
-	// again when it flips. Non-RT: irradiance probes baked on the player's PC (later plan tasks); not a ray-query-only row,
-	// the device reports "could not turn on" while neither path can run. Off by default until the plan's checks pass (docs/plans/2026-12-29-relit-world.md Task 11).
+	// again when it flips. Non-RT: irradiance probes baked on the player's PC (Combat/lightprobebake.cpp) shade the prelit
+	// draws in ffp.frag with the sun through the shadow maps (vk_light_probes.cpp); not a ray-query-only row, the device
+	// reports "could not turn on" while neither path can run (no RT relight and no shadow maps). Off by default until the plan's checks pass (docs/plans/2026-12-29-relit-world.md Task 11).
 	RELIT_WORLD,
 	COUNT
 };

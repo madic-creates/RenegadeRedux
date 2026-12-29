@@ -382,6 +382,7 @@ public:
 	void SetVertexMotion(UINT first_vertex, UINT count, const float *xyz) override;
 	void SetSunLight(const float *toward_sun) override;
 	void SetSunColor(const float *rgb) override;
+	void SetLightProbes(const RhiLightProbes *probes) override;		// vk_light_probes.cpp
 	void SetDrawLighting(RhiDrawLighting lighting) override;
 	void SetLightSources(UINT count, const RhiLightSource *sources) override;
 	void SetSceneLights(UINT count, const RhiLightSource *lights) override;
@@ -1010,6 +1011,26 @@ private:
 	bool RelitPacked = false;		// the relight pipelines were made with RELIT_WORLD (baked alpha = detail and saturation packed)
 	int RelitDebug = 0;				// OPENW3D_RELIT_DEBUG: relit pixels' 1 albedo, 2 new light x gain, 3 bake (Relit world on)
 	float SunColor[3] = { 1.0f, 1.0f, 1.0f };	// SetSunColor
+	// Relit world without ray tracing (vk_light_probes.cpp, plan Task 9): the level's probes packed for the GPU
+	// (Light_Probes_Gpu_Pack; empty: none), their buffer (made on the next draw that binds it) and an empty one for draws
+	// without probes; per frame whether prelit draws use them (RelitProbePath: wanted, no RT relight, sun shadow maps on) and
+	// the level's gain, blend and night tint.
+	std::vector<uint32_t> RelitProbeWords;
+	size_t RelitProbeCount = 0;
+	RtBuffer RelitProbeBuffer;
+	RtBuffer RelitProbeDummy;
+	bool RelitProbeUploadFailed = false;
+	bool RelitProbePath = false;
+	uint64_t RelitProbeFrame = ~0ull;
+	std::string RelitProbeLevel;
+	bool RelitProbeLevelSet = false;
+	float RelitProbeGain = 1.0f;
+	float RelitProbeBlend = 1.0f;
+	float RelitProbeTint[3] = { 1.0f, 1.0f, 1.0f };
+	void Release_Relit_Probe_Buffer(bool deferred);		// deferred: the probe buffer only (level change); else both (draw resources gone)
+	bool Upload_Relit_Probe_Words(const std::vector<uint32_t> &words, RtBuffer &out);
+	VkDescriptorBufferInfo Relit_Probe_Descriptor(void);
+	void Update_Relit_Probe_Frame(void);
 	// Volumetric fog (vk_volumetric.cpp, --volumetric-fog / OPENW3D_VOLUMETRIC).
 	VkPipeline RtVolumetricPipeline = VK_NULL_HANDLE;
 	bool VolumetricOn = false;

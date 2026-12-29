@@ -47,6 +47,12 @@ layout(constant_id = 3) const bool AO_SHARE = false;
 // then carries the overlay's weight, blended ZERO, ONE_MINUS_SRC_ALPHA into the share under it: glows (particle_params.w 1) write
 // it as it is (Ao_Overlay_Alpha), other additive effects (2) negated, raising the alpha (Ao_Effect_Alpha); 0 for draws not marked.
 layout(constant_id = 4) const int ADD_SHARE = 0;
+// Relit world without ray tracing (vk_light_probes.cpp, vk_relit_world.h Relit_Probe_Shade): prelit draws lit by the sun through
+// the shadow maps and the level's irradiance probes (light_probes.glsl). Only with SHADOW_MAPS; pipelines without it (the
+// option off, RT GPUs) leave the path out.
+layout(constant_id = 5) const bool RELIT_PROBES = false;
+
+#include "light_probes.glsl"
 
 // D3DTA_*
 const int TA_DIFFUSE = 0;
@@ -61,6 +67,8 @@ const int TA_ALPHAREPLICATE = 0x20;
 vec4 g_current;
 vec4 g_temp;
 vec4 g_texture;
+vec3 g_stage0_result = vec3(1.0);	// Relit world: stage 0's result (the bake of a lightmapped draw)
+vec3 g_stage1_texture = vec3(1.0);	// and stage 1's picture (its albedo)
 
 vec4 Arg(int arg)
 {
@@ -919,6 +927,68 @@ layout(location = 7) in vec4 in_rock_normal;		// smooth (vk_rocks.cpp, vk_terrai
 #endif
 #include "sky_clouds.glsl"
 
+// vk_relit_world.h Relit_Luma, Relit_Saturation, Relit_Chroma_Clamp, Relit_World_Light, Relit_Probe_Light, Relit_Probe_Shade
+// (line by line; a change there goes here too). RELIT_RATIO_MAX 8, RELIT_BAKE_FLOOR 0.04, RELIT_CHROMA_MAX 2,
+// RELIT_GAIN_MIN / MAX 0.125 / 8.
+float Relit_Saturation(vec3 c)
+{
+	float high = max(max(c.r, c.g), c.b), low = min(min(c.r, c.g), c.b);
+	return high > 1e-6 ? (high - low) / high : 0.0;
+}
+
+vec3 Relit_Chroma_Clamp(vec3 albedo, float texture_saturation)
+{
+	albedo = max(albedo, vec3(0.0));
+	float limit = clamp(2.0 * texture_saturation, 0.0, 1.0);
+	float high = max(max(albedo.r, albedo.g), albedo.b), low = min(min(albedo.r, albedo.g), albedo.b);
+	if (high <= 1e-6 || high - low <= limit * high) {
+		return albedo;
+	}
+	float luma = dot(albedo, vec3(0.299, 0.587, 0.114));
+	float k = limit * luma / ((high - low) - limit * (high - luma));
+	return vec3(luma) + (albedo - vec3(luma)) * k;
+}
+
+// The relit colour of a prelit pixel; 'shaded' says whether it replaced today's (false where no valid probe is near: the
+// pixel keeps today's colour and its sun shadow).
+vec3 Relit_Probe_Pixel(vec3 scene, float prelit_shadow, vec3 stage0_texture, out bool shaded)
+{
+	shaded = false;
+	bool lightmap = relit.x > 1.5;
+	vec3 bake = lightmap ? g_stage0_result : in_diffuse.rgb;
+	float saturation = lightmap ? Relit_Saturation(g_stage1_texture) : (stage_misc[0].y != 0 ? Relit_Saturation(stage0_texture) : 1.0);
+	vec3 n = dot(in_view_normal, in_view_normal) > 1e-8 ? normalize(in_view_normal) : g_shadow_face;
+	if (dot(n, -in_view_position) < 0.0) {
+		n = -n;
+	}
+	vec3 world_n = normalize((inverse_view * vec4(n, 0.0)).xyz);
+	vec3 world_p = (inverse_view * vec4(in_view_position, 1.0)).xyz;
+	vec3 probe;
+	if (!Light_Probes_Irradiance(world_p, world_n, probe) || any(isnan(probe)) || any(isinf(probe))) {
+		return scene;
+	}
+	float n_dot_l = relit_sun.w > 0.5 ? dot(world_n, relit_sun.xyz) : 0.0;
+	float direct = max(n_dot_l, 0.0) * clamp(g_sun_visible, 0.0, 1.0);
+	float gain = clamp(relit.z, 0.125, 8.0);
+	vec3 light = (max(relit_sun_color.rgb, vec3(0.0)) * direct + max(probe, vec3(0.0))) * max(relit_tint.rgb, vec3(0.0)) * gain;
+	// Relit_World_Light
+	vec3 floored = max(bake, vec3(0.04));
+	vec3 ratio = clamp(light / floored, vec3(0.0), vec3(8.0));
+	vec3 albedo = Relit_Chroma_Clamp(scene / floored, saturation);
+	vec3 relit_rgb = albedo * floored * ratio;
+	if (relit.w > 0.5) {		// OPENW3D_RELIT_DEBUG: 1 albedo, 2 new light x gain, 3 bake
+		relit_rgb = relit.w < 1.5 ? albedo : relit.w < 2.5 ? light : bake;
+		shaded = true;
+		return relit_rgb;
+	}
+	if (any(isnan(relit_rgb)) || any(isinf(relit_rgb))) {
+		return scene;
+	}
+	shaded = true;
+	vec3 today = scene * prelit_shadow;
+	return mix(today, relit_rgb, clamp(relit.y, 0.0, 1.0));
+}
+
 void main()
 {
 	float kind = fall[0].x;				// special material (vk_draw.cpp): sky, falls, crystal, cracked soil, tiberium ground, sun behind clouds
@@ -1059,6 +1129,13 @@ void main()
 		vec4 result_color = Op(color.x, Arg(color.y), Arg(color.z), Arg(color.w));
 		vec4 result_alpha = alpha.x <= 1 ? g_current : Op(alpha.x, Arg(alpha.y), Arg(alpha.z), Arg(alpha.w));
 		vec4 result = clamp(vec4(result_color.rgb, color.x == 24 ? result_color.a : result_alpha.a), 0.0, 1.0);
+		if (RELIT_PROBES) {
+			if (stage == 0) {
+				g_stage0_result = result.rgb;
+			} else {
+				g_stage1_texture = g_texture.rgb;
+			}
+		}
 		if (stage_misc[stage].x == TA_TEMP) {
 			g_temp = result;
 		} else {
@@ -1084,6 +1161,12 @@ void main()
 		color = vec4(color.rgb * rock.light, rock.alpha < 1.0 ? rock.alpha : color.a);
 	}
 #endif
+	// Relit world without RT: the prelit colour relit by the sun (through the shadow maps) and the probes; today's prelit
+	// shadow share then applies only to the blend's bake side (Relit_Probe_Shade), so the later sun_shadow multiply is skipped.
+	bool relit_shaded = false;
+	if (RELIT_PROBES && SHADOW_MAPS && relit.x > 0.5) {
+		color.rgb = Relit_Probe_Pixel(color.rgb, sun_shadow, albedo, relit_shaded);
+	}
 	if (MATERIALS && material.y > 0.0) {
 		// Skin shading (skin.glsl, vk_skin.h): where the material map's alpha says skin, the light the texel got is softened and
 		// reddened (any light: sun, lamps, the baked ambient), and with a sun (material_sun, 0 without) its light scatters past
@@ -1155,7 +1238,9 @@ void main()
 	if (shore.x > 0.0) {
 		color.rgb = Shore_Wet(color.rgb, sun_shadow);
 	}
-	color.rgb *= sun_shadow;
+	if (!relit_shaded) {
+		color.rgb *= sun_shadow;
+	}
 	if (MATERIALS && material.y < 0.0) {
 		// Glass reflection (vk_glass.h, docs/RHI_DESIGN.md "Glass reflection"): glass texels (the map's alpha, HD version 22)
 		// reflect the sky by the reflected direction's elevation (world space: inverse_view) with the Schlick rise, show that

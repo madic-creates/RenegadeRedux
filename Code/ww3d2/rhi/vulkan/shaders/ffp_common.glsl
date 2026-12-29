@@ -99,6 +99,15 @@ layout(set = 0, binding = 0, std140) uniform DrawState
 	vec4 dirt_up;
 	vec4 dirt_color;
 	mat4 dirt_object;
+
+	// Relit world without ray tracing (vk_relit_world.h Relit_Probe_Shade, ffp.frag RELIT_PROBES): x the draw's bake (0 not
+	// relit, 1 vertex colour, 2 the lightmap stage 0), y the level's blend, z its gain, w OPENW3D_RELIT_DEBUG | world direction
+	// towards the sun, w 1 valid | rgb sun colour | rgb night tint (Relit_Night_Tint, 1 by day); inverse_view is valid when
+	// relit.x > 0
+	vec4 relit;
+	vec4 relit_sun;
+	vec4 relit_sun_color;
+	vec4 relit_tint;
 };
 
 // vs_flags.x bits

@@ -1,0 +1,116 @@
+/*
+** Relit world on GPUs without ray tracing (docs/specs/relit-world.md decision 4, plan Task 9, docs/RHI_DESIGN.md "Relit world:
+** non-RT shading from probes"). The game hands the level's irradiance probes over (SetLightProbes, after the bake or the cache
+** read; nullptr at level unload); they are packed (rhi_light_probes.h Light_Probes_Gpu_Pack) and uploaded into one storage
+** buffer that ffp.frag reads at binding 9 (light_probes.glsl). Without probes a tiny buffer whose brick count is 0 is bound,
+** so the lookup finds nothing and prelit draws keep the bake. The packed words stay on the CPU: the GPU buffer is made on the
+** next draw that needs it, also after an options rebuild destroyed the draw resources.
+**
+** Prelit draws use the probes (RELIT_PROBES pipelines, relit constants per draw) while Relit world is wanted, the RT relight
+** does not run (RT GPUs trace instead) and the sun shadow maps run (they give the sun term its visibility). Per level gain and
+** blend as the RT path (vk_relit_world.h), the night tint on sun and probes (Relit_Night_Tint).
+*/
+
+#include "vk_device.h"
+#include "vk_relit_world.h"
+#include "vk_shadowmap.h"
+#include "../rhi_light_probes.h"
+
+#include <cstdlib>
+#include <cstring>
+
+namespace vkrhi {
+
+void Device::SetLightProbes(const RhiLightProbes *probes)
+{
+	Release_Relit_Probe_Buffer(true);
+	RelitProbeWords.clear();
+	RelitProbeCount = 0;
+	RelitProbeUploadFailed = false;
+	if (probes != nullptr && !probes->Probes.empty()) {
+		RelitProbeWords = Light_Probes_Gpu_Pack(*probes);
+		RelitProbeCount = probes->Probes.size();
+	}
+	Log("Relit probes: %s%zu probes (%.2f MB on the GPU)%c", RelitProbeCount != 0 ? "" : "none, ", RelitProbeCount,
+		double(RelitProbeWords.size() * 4) / (1024.0 * 1024.0), 10);
+}
+
+void Device::Release_Relit_Probe_Buffer(bool deferred)
+{
+	RtBuffer *buffers[2] = { &RelitProbeBuffer, &RelitProbeDummy };
+	for (int i = 0; i < (deferred ? 1 : 2); ++i) {
+		RtBuffer &b = *buffers[i];
+		if (b.Buffer != VK_NULL_HANDLE) {
+			if (deferred) {
+				std::lock_guard<std::mutex> lock(DeferredMutex);
+				Frames[FrameIndex].DeferredBuffers.emplace_back(b.Buffer, b.Allocation);
+			} else {
+				vmaDestroyBuffer(Allocator, b.Buffer, b.Allocation);
+			}
+		}
+		b = RtBuffer();
+	}
+}
+
+bool Device::Upload_Relit_Probe_Words(const std::vector<uint32_t> &words, RtBuffer &out)
+{
+	const VkDeviceSize bytes = std::max<VkDeviceSize>(words.size() * 4, 256);
+	if (!Create_Static_Buffer(bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 0, -1, out.Buffer, out.Allocation, out.Mapped)) {
+		out = RtBuffer();
+		return false;
+	}
+	out.Size = bytes;
+	std::memset(out.Mapped, 0, size_t(bytes));
+	std::memcpy(out.Mapped, words.data(), words.size() * 4);
+	vmaFlushAllocation(Allocator, out.Allocation, 0, VK_WHOLE_SIZE);
+	return true;
+}
+
+// The buffer to bind at binding 9: the level's probes, or the empty one.
+VkDescriptorBufferInfo Device::Relit_Probe_Descriptor(void)
+{
+	if (!RelitProbeWords.empty() && RelitProbeBuffer.Buffer == VK_NULL_HANDLE && !RelitProbeUploadFailed) {
+		RelitProbeUploadFailed = !Upload_Relit_Probe_Words(RelitProbeWords, RelitProbeBuffer);
+		if (RelitProbeUploadFailed) {
+			Log("Relit probes: the probe buffer could not be made; prelit draws keep the bake%c", 10);
+		}
+	}
+	if (RelitProbeBuffer.Buffer != VK_NULL_HANDLE) {
+		return { RelitProbeBuffer.Buffer, 0, VK_WHOLE_SIZE };
+	}
+	if (RelitProbeDummy.Buffer == VK_NULL_HANDLE) {
+		Upload_Relit_Probe_Words(std::vector<uint32_t>(LIGHT_PROBE_GPU_HEADER, 0u), RelitProbeDummy);
+	}
+	return { RelitProbeDummy.Buffer, 0, VK_WHOLE_SIZE };
+}
+
+// Once per frame: whether prelit draws are shaded from the probes (the pipelines' RELIT_PROBES), and the level's gain, blend
+// and night tint.
+void Device::Update_Relit_Probe_Frame(void)
+{
+	if (RelitProbeFrame == FrameNumber) {
+		return;
+	}
+	RelitProbeFrame = FrameNumber;
+	const bool wanted = Enhancement_Wanted(RhiEnhancement::RELIT_WORLD);
+	const bool rt_relight = RtLayout != VK_NULL_HANDLE && Rt_Relight_On();
+	RelitProbePath = wanted && !rt_relight && ShadowMapsActive;
+	const char *level = Rhi_Get_Level_Name();
+	if (!RelitProbeLevelSet || RelitProbeLevel != level) {
+		RelitProbeLevel = level;
+		RelitProbeLevelSet = true;
+		RelitProbeGain = Relit_World_Gain(level, getenv("OPENW3D_RELIT_WORLD_GAIN"));
+		RelitProbeBlend = Relit_World_Blend(level, getenv("OPENW3D_RELIT_WORLD_BLEND"));
+		if (wanted && !rt_relight) {
+			Log("Relit world (probes): level '%s', gain %.3f, blend %.3f, %s%c", level, RelitProbeGain, RelitProbeBlend,
+				ShadowMapsActive ? "sun shadow maps on" : "no sun shadow maps: the world keeps the bake", 10);
+		}
+	}
+	static const char *tint_env = getenv("OPENW3D_RELIT_NIGHT_TINT");
+	const RelitRgb tint = Relit_Night_Tint(true, WeatherValid && Weather.night, tint_env);
+	RelitProbeTint[0] = tint.r;
+	RelitProbeTint[1] = tint.g;
+	RelitProbeTint[2] = tint.b;
+}
+
+} // namespace vkrhi
