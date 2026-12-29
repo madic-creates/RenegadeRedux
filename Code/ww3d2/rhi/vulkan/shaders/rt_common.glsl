@@ -68,6 +68,9 @@ struct RtMaterial	// vk_raytrace.cpp RtMaterial
 	float sun_ratio;	// sunlit dynamic draws: sun diffuse / the rest of the draw's light (0: unknown)
 	float bump_scale;	// prelit: strength of the surface detail
 	vec4 to_world[3];	// the instance's transform, by rows
+	uint glass_map;		// slot in rt_textures[] of the material map whose alpha flags glass texels (0: none; vk_glass.h)
+	float glass_strength;	// their reflection's strength (rt_reflect.comp)
+	uint pad0, pad1;
 };
 
 // Grass blades (vk_grass.cpp) are not in the scene: their pixels are lit like the ground below them.

@@ -285,8 +285,11 @@ struct RtMaterial
 	float sun_ratio;		// sunlit dynamic draws: sun diffuse / the rest of the draw's light (0: unknown)
 	float bump_scale;		// prelit: strength of the surface detail (rt_relight.comp)
 	float to_world[12];		// the instance's transform
+	uint32_t glass_map;		// slot in rt_textures[] of the material map whose alpha flags glass texels (0: none; vk_glass.h)
+	float glass_strength;	// their reflection's strength
+	uint32_t pad[2];
 };
-static_assert(sizeof(RtMaterial) == 144, "std430 layout of rt_common.glsl");
+static_assert(sizeof(RtMaterial) == 160, "std430 layout of rt_common.glsl");
 const uint32_t RT_MATERIAL_ALPHA = 1, RT_MATERIAL_UV = 2, RT_MATERIAL_COLOR = 4, RT_MATERIAL_DYNAMIC = 8, RT_MATERIAL_NORMAL = 16,
 	RT_MATERIAL_GI = 32, RT_MATERIAL_DIFFUSE_VERTEX = 64, RT_MATERIAL_AMBIENT_VERTEX = 128, RT_MATERIAL_CONTAINS_EYE = 256,
 	RT_MATERIAL_RELIGHT = 512, RT_MATERIAL_VIEW_MODEL = 1024;
@@ -1189,6 +1192,13 @@ bool Device::Rt_Record_Draw(D3DPRIMITIVETYPE type, INT base_vertex, UINT min_ind
 		record.Reflect = RT_REFLECT_GLOSSY;
 		record.Surface = texture->SurfaceClass;
 	}
+	// Glass reflection per texel (vk_glass.h): the reflection pass traces the glass texels of the material map (its alpha),
+	// whatever the picture's class or reflection kind. The map is this draw's (Prepare_Textures).
+	if (texture != nullptr && has_uv && StageStates[0][D3DTSS_TEXTURETRANSFORMFLAGS] == 0 && DrawMaterialMap != nullptr &&
+		Glass_Rt_Traced(Rt_Reflections_On(), RtGlossy && Glass_Rt_Env_On(), Glass_Active(MaterialsOn, Glass_Env_Strength() > 0.0f, texture->Glass), alpha)) {
+		record.GlassMap = DrawMaterialMap->View;
+		record.GlassStrength = Glass_Env_Strength();
+	}
 	uint64_t instance_key = Mix(key, record.Flags | (record.Mask << 8));
 	if (alpha) {
 		instance_key = Mix(instance_key, uint64_t(uintptr_t(view)));
@@ -1237,6 +1247,9 @@ bool Device::Rt_Record_Draw(D3DPRIMITIVETYPE type, INT base_vertex, UINT min_ind
 		persistent.LastSeconds = RtFrameSeconds;
 		if (view != VK_NULL_HANDLE) {
 			RtPersistentViews.insert(view);
+		}
+		if (record.GlassMap != VK_NULL_HANDLE) {
+			RtPersistentViews.insert(record.GlassMap);
 		}
 		return false;
 	}
@@ -2455,6 +2468,17 @@ void Device::Rt_Write_Materials(std::vector<RtInstanceRecord> &records, std::vec
 			}
 		}
 		material.texture = slot_index;
+		if (record.GlassMap != VK_NULL_HANDLE && b.HasUv) {
+			auto slot = texture_slot.find(record.GlassMap);
+			if (slot != texture_slot.end()) {
+				material.glass_map = slot->second;
+			} else if (textures.size() < RT_TEXTURES) {
+				material.glass_map = uint32_t(textures.size());
+				texture_slot.emplace(record.GlassMap, material.glass_map);
+				textures.push_back(record.GlassMap);
+			}
+			material.glass_strength = record.GlassStrength;
+		}
 		material.flags = (b.HasUv ? RT_MATERIAL_UV : 0) | (b.HasColor ? RT_MATERIAL_COLOR : 0) | ((record.Custom & RT_CUSTOM_DYNAMIC) ? RT_MATERIAL_DYNAMIC : 0) |
 			(b.HasNormal ? RT_MATERIAL_NORMAL : 0);
 		if (have_eye && (record.Custom & RT_CUSTOM_DYNAMIC)) {
@@ -2515,7 +2539,7 @@ void Device::Rt_Write_Materials(std::vector<RtInstanceRecord> &records, std::vec
 		}
 		material.reflect = record.Reflect;
 		material.surface = record.Surface;
-		RtStats.Reflective += record.Reflect != 0;
+		RtStats.Reflective += record.Reflect != 0 || material.glass_map != 0;
 		materials.push_back(material);
 		material_of_record[r] = uint32_t(materials.size());
 	}
@@ -2852,6 +2876,9 @@ void Device::Rt_Forget_Dead_Views(void)
 		for (auto &entry : RtPersistent) {
 			if (entry.second.Record.Texture == view) {
 				entry.second.Record.Texture = VK_NULL_HANDLE;
+			}
+			if (entry.second.Record.GlassMap == view) {
+				entry.second.Record.GlassMap = VK_NULL_HANDLE;
 			}
 		}
 	}

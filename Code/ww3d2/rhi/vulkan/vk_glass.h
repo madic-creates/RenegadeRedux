@@ -5,7 +5,7 @@
 // painted into vehicle atlases (GLASS_REGIONS); materials.txt carries each picture's glass share (seventh column). In
 // ffp.frag those texels reflect the sky (horizon to zenith colour of the weather by the reflected direction's elevation,
 // the ground below the horizon) with a Schlick Fresnel rise, show less of their picture where they reflect, and catch the
-// sun in a sharp glint. Without RT and with it (the RT reflection pass knows only whole textures). This is the CPU reference
+// sun in a sharp glint. Without RT and with it (with RT reflections the pass traces the glass texels and the raster block leaves the sky to it: Glass_Rt_Traced). This is the CPU reference
 // of those terms and their constants. No Vulkan: the tests use it. Keep in step with the glass block in shaders/ffp.frag.
 //
 // Switch: OPENW3D_GLASS=0 off, another number scales the strength (1 = GLASS_STRENGTH); otherwise on with Materials.
@@ -58,6 +58,13 @@ inline float Glass_Strength(const char *env)
 	return std::max(float(atof(env)), 0.0f) * GLASS_STRENGTH;
 }
 
+// OPENW3D_GLASS, read once (the raster draws and the RT records use the same strength).
+inline float Glass_Env_Strength(void)
+{
+	static const float strength = Glass_Strength(getenv("OPENW3D_GLASS"));
+	return strength;
+}
+
 // Schlick Fresnel of glass at the angle with the view (n_dot_v 1 head on, 0 grazing).
 inline float Glass_Fresnel(float n_dot_v)
 {
@@ -104,6 +111,51 @@ inline float Glass_Glint(float n_dot_h, float n_dot_l, float n_dot_v, float roug
 	}
 	const float s = Specular_Ggx(n_dot_h, n_dot_l, n_dot_v, std::max(roughness, GLASS_MIN_ROUGHNESS), Glass_Fresnel(n_dot_v)) * n_dot_l;
 	return std::min(std::max(s, 0.0f), GLASS_MAX_GLINT);
+}
+
+// RT reflections per texel (rt_reflect.comp, docs/RHI_DESIGN.md "Glass reflection", RT section). With ray traced reflections
+// the reflection pass traces a mirror ray on each glass texel of the map (RtMaterial.glass_map, a slot in rt_textures[]),
+// whatever the texture-wide class of the picture: the windows of an atlas reflect the vehicles, buildings and ground around
+// them, not only the sky. The raster block then keeps the picture's share and the sun's glint but leaves the sky to the
+// pass (DrawState fall[1].w = 1), so nothing is added twice.
+//
+// What a hit adds is brightened less than the sky: it is a lit surface on screen (or the hit's material), not the sky the
+// LDR colours stand for. 2.5: a mid-grey wall head on adds about 0.05 over black glass, which reads as a faint image of
+// the wall; at grazing view it takes over.
+constexpr float GLASS_HIT_BRIGHTNESS = 2.5f;
+// A texel is glass for the ray when its flag is at least this (bilinear between pane and frame: the pane side).
+constexpr float GLASS_RT_TEXEL = 0.5f;
+
+// Whether the reflection pass traces the glass texels of a draw: RT reflections on, the glossy material pass on
+// (OPENW3D_RT_GLOSSY), glass active for the draw (Glass_Active), and not alpha tested (alpha-tested instances get no
+// reflection, as for the texture-wide classes).
+inline bool Glass_Rt_Traced(bool rt_reflections_on, bool rt_glossy, bool glass_active, bool alpha_tested)
+{
+	return rt_reflections_on && rt_glossy && glass_active && !alpha_tested;
+}
+
+// OPENW3D_GLASS_RT=0: the RT reflection pass leaves the glass texels alone (the raster sky as without RT; comparison).
+inline bool Glass_Rt_Env_On(void)
+{
+	static const bool on = getenv("OPENW3D_GLASS_RT") == nullptr || atoi(getenv("OPENW3D_GLASS_RT")) != 0;
+	return on;
+}
+
+inline bool Glass_Rt_Texel(float glass)
+{
+	return glass >= GLASS_RT_TEXEL;
+}
+
+// What the traced reflection adds (one channel): what the ray found (reflected: the sky on a miss, else the hit's colour),
+// brightened (GLASS_SKY_BRIGHTNESS for the sky, as the raster block, GLASS_HIT_BRIGHTNESS for a hit), times Fresnel, gloss,
+// the glass flag and the strength; capped. No 'place' factor: the ray itself sees whether the pane is indoors.
+inline float Glass_Rt_Reflection(float n_dot_v, float roughness, float glass, float reflected, bool sky, float strength)
+{
+	const float r = std::min(std::max(roughness, 0.0f), 1.0f);
+	const float gloss = (1.0f - r) * (1.0f - r);
+	const float added = reflected * (sky ? GLASS_SKY_BRIGHTNESS : GLASS_HIT_BRIGHTNESS) * Glass_Fresnel(n_dot_v) * gloss *
+		std::min(std::max(glass, 0.0f), 1.0f) * std::max(strength, 0.0f);
+	return std::min(std::max(added, 0.0f), GLASS_MAX_ADDED);
 }
 
 } // namespace vkrhi

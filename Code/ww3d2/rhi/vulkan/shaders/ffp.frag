@@ -1048,6 +1048,9 @@ void main()
 			float gloss = (1.0 - glass_map.r) * (1.0 - glass_map.r);
 			float place = clamp(Luma(in_diffuse.rgb) * 2.0, 0.3, 1.0);
 			vec3 reflection = min(Glass_Sky(up) * 6.0 * fresnel * gloss * glass * place * strength, vec3(0.85));		// GLASS_SKY_BRIGHTNESS, GLASS_MAX_ADDED
+			if (fall[1].w > 0.5) {
+				reflection = vec3(0.0);		// the RT reflection pass traces this texel (rt_reflect.comp glass)
+			}
 			float glint = 0.0;
 			if (dot(material_sun.xyz, material_sun.xyz) > 0.25) {
 				glint = Glass_Glint(n, v, normalize(material_sun.xyz), glass_map.r) * glass * strength * sun_shadow;

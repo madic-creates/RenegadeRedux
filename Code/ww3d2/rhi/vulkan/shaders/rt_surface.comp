@@ -96,7 +96,8 @@ uint find_surface(ivec2 p)
 	if (!leaf && (flags & RT_MATERIAL_GI) != 0u && (!own_body || (flags & RT_MATERIAL_VIEW_MODEL) != 0u)) {
 		bits |= 1u << RT_TILES_GI;
 	}
-	if (reflect != 0u) {
+	// (glass texels of a material map: rt_reflect.comp decides per texel)
+	if (reflect != 0u || (index >= 0 && !grass && rt_materials[index].glass_map != 0u)) {
 		bits |= reflect == RT_REFLECT_WATER && pc.params.x > 0.5 ? 1u << RT_TILES_WATER : 1u << RT_TILES_REFLECT;
 	}
 	return bits;

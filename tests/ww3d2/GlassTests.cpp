@@ -73,6 +73,27 @@ int main()
 	Check(Glass_Glint(0.95f, 0.7f, 0.7f, 0.05f) < 0.05f, "off the mirror direction: nothing");
 	Check(Near(Glass_Glint(1.0f, 0.0f, 0.7f, 0.05f), 0.0f), "sun behind the glass: nothing");
 
+	// RT reflections per texel (rt_reflect.comp): the reflection pass traces the glass texels when RT reflections and the
+	// glossy material pass are on and the draw has glass; the raster block then leaves the sky to it.
+	Check(Glass_Rt_Traced(true, true, true, false), "RT reflections, glossy pass, glass, no alpha test: traced");
+	Check(!Glass_Rt_Traced(false, true, true, false), "RT reflections off: the raster sky");
+	Check(!Glass_Rt_Traced(true, false, true, false), "OPENW3D_RT_GLOSSY=0: the raster sky");
+	Check(!Glass_Rt_Traced(true, true, false, false), "no glass in the draw: nothing traced");
+	Check(!Glass_Rt_Traced(true, true, true, true), "alpha-tested draw (not glossy in the scene): the raster sky");
+
+	// The traced term: the sky (a miss) brightened as in the raster block, so a miss matches what the raster gave; a hit
+	// (a building, a vehicle, the ground) brightened less (it is a lit surface, not the sky), still visible over black glass.
+	const float sky_raster = Glass_Reflection(1.0f, 0.05f, 1.0f, 0.6f, 1.0f, 1.0f);
+	Check(Near(Glass_Rt_Reflection(1.0f, 0.05f, 1.0f, 0.6f, true, 1.0f), sky_raster), "miss: the raster sky's amount");
+	const float hit_head_on = Glass_Rt_Reflection(1.0f, 0.05f, 1.0f, 0.6f, false, 1.0f);
+	Check(hit_head_on > 0.04f && hit_head_on < sky_raster, "hit head on: visible, less than the sky");
+	Check(Glass_Rt_Reflection(0.2f, 0.05f, 1.0f, 0.6f, false, 1.0f) > 3.0f * hit_head_on, "hit at grazing: much more");
+	Check(Glass_Rt_Reflection(0.0f, 0.0f, 1.0f, 5.0f, false, 1.0f) <= GLASS_MAX_ADDED, "traced term capped");
+	Check(Near(Glass_Rt_Reflection(0.5f, 0.05f, 0.0f, 0.6f, false, 1.0f), 0.0f), "paint texel: nothing");
+	Check(Near(Glass_Rt_Reflection(0.5f, 0.05f, 1.0f, 0.6f, false, 0.0f), 0.0f), "strength 0: nothing");
+	// Per texel: the glass flag decides (bilinear between pane and frame: the pane side).
+	Check(Glass_Rt_Texel(0.9f) && Glass_Rt_Texel(0.5f) && !Glass_Rt_Texel(0.3f) && !Glass_Rt_Texel(0.0f), "glass texel by the flag");
+
 	// materials.txt: the glass share is the seventh column (after the skin share); older lines read 0.
 	HDMaterialLine line;
 	Check(Parse_HD_Material_Line("0.130\t0.000\t0.997\tglass\t0.000\t1.000", line) && Near(line.Glass, 1.0f), "glass column read");

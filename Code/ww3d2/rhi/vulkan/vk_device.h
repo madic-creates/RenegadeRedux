@@ -876,6 +876,8 @@ private:
 		uint32_t Reflect = 0;		// RT_REFLECT_*: reflective surface kind
 		uint32_t Surface = 0;		// RT_SURFACE_* (RT_REFLECT_GLOSSY)
 		uint64_t ReflectKey = 0;	// geometry + transform: matches the surface's environment-map pass
+		VkImageView GlassMap = VK_NULL_HANDLE;	// material map whose alpha flags glass texels (vk_glass.h Glass_Rt_Traced)
+		float GlassStrength = 0.0f;	// their reflection's strength (OPENW3D_GLASS)
 		bool Relight = false;		// prelit, colour = texture x vertex colour (baked light): level relighting receiver
 		bool Gi = false;			// dynamically lit with the FFP ambient term ray traced indirect lighting replaces
 		uint32_t GiFlags = 0;		// RT_MATERIAL_*_VERTEX: material colours taken from the vertex colour

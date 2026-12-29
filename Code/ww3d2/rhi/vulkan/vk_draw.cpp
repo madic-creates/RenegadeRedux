@@ -2091,7 +2091,7 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 		// a sun. material.y < 0: the glass strength (pictures with glass have no skin, whose strength is > 0 there). fall[1] /
 		// fall[2]: the weather's horizon and zenith colours (material draws are no special material: fall[0].x is 0);
 		// inverse_view turns the reflected direction to world space for its elevation. OPENW3D_GLASS: 0 off, else a strength.
-		static const float glass_strength = Glass_Strength(getenv("OPENW3D_GLASS"));
+		const float glass_strength = Glass_Env_Strength();
 		if (surface_ok && Glass_Active(MaterialsOn, glass_strength > 0.0f, t->Glass) && !(c.material.y > 0.0f)) {
 			static bool glass_logged = false;
 			if (!glass_logged) {
@@ -2104,7 +2104,11 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 			const float *zenith = WeatherValid ? Weather.sky : fallback_sky;
 			material_draw = true;
 			c.material.y = -glass_strength;
-			c.fall[1] = { horizon[0], horizon[1], horizon[2], 0.0f };
+			// fall[1].w = 1: the RT reflection pass traces these glass texels (vk_glass.h Glass_Rt_Traced, the same conditions as
+			// Rt_Record_Draw's glass map) and adds what it finds there, the sky included; the block here leaves the sky out.
+			const bool rt_traced = RtEnabled && RenderStates[D3DRS_ZWRITEENABLE] != 0 && StageStates[0][D3DTSS_TEXTURETRANSFORMFLAGS] == 0 &&
+				Glass_Rt_Traced(Rt_Reflections_On(), RtGlossy && Glass_Rt_Env_On(), true, RenderStates[D3DRS_ALPHATESTENABLE] != 0);
+			c.fall[1] = { horizon[0], horizon[1], horizon[2], rt_traced ? 1.0f : 0.0f };
 			c.fall[2] = { zenith[0], zenith[1], zenith[2], 0.0f };
 			c.inverse_view = Rigid_Inverse(view);
 			if (!SunValid || !Materials_Active(MaterialsOn, true)) {

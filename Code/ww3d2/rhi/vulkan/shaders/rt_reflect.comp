@@ -18,6 +18,10 @@
 //     for dynamically lit surfaces;
 //   - misses take the sky from the screen (the projected direction, or the nearest sky above it);
 //     where no sky is visible, the fog colour (the haze the sky fades into), else the pixel keeps its colour.
+// Glass texels (vk_glass.h, RtMaterial.glass_map): where the instance's material map flags glass (its alpha, HD version 22),
+// the pixel is glass whatever the instance's own kind or class (the windows of a vehicle atlas): a mirror ray with the
+// map's roughness and the vertex normal, added with the raster glass block's Fresnel and brightness (that block leaves the
+// sky to this pass then; Glass_Rt_Reflection is the CPU reference).
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
@@ -108,6 +112,9 @@ void main()
 	bool have_material = false;
 	float mat_roughness = 0.0, mat_metalness = 0.0, mat_ao = 1.0;
 	vec3 normal = vec3(0.0, 0.0, 1.0);
+	vec3 geometric = normal;
+	// glass texel of the instance's material map (0: not glass), its roughness and strength
+	float glass = 0.0, glass_roughness = 0.0, glass_strength = 0.0;
 	if (here.found && !rt_grass_to_ground(p, ground)) {
 		int material_index = rt_material_index(here.custom);
 		if (material_index >= 0) {
@@ -119,12 +126,34 @@ void main()
 			surface = m.surface;
 			have_material = rt_surface_material(surface, mat_roughness, mat_metalness, mat_ao);
 			surface &= RT_SURFACE_CLASS_MASK;
+			uvec3 tri = rt_triangle(m, here.primitive);
+			vec3 w = rt_weights(here.barycentrics);
+			if (m.glass_map != 0u && (m.flags & RT_MATERIAL_UV) != 0u && reflect_kind != RT_REFLECT_WATER) {
+				float lod = log2(max(distance * 100.0 / pc.render.y, 1.0));
+				vec4 map = textureLod(rt_textures[nonuniformEXT(m.glass_map)], rt_uv(m, tri, w), lod);
+				if (map.a >= 0.5) {		// GLASS_RT_TEXEL
+					glass = map.a;
+					glass_roughness = map.r;
+					glass_strength = m.glass_strength;
+					reflect_kind = RT_REFLECT_GLOSSY;
+					surface = RT_SURFACE_GLASS;
+					have_material = false;
+				}
+			}
 			if (reflect_kind != 0u) {
-				uvec3 tri = rt_triangle(m, here.primitive);
-				mat4x3 to_world = rt_to_world(m);
-				normal = normalize(transpose(inverse(mat3(to_world))) * rt_object_normal(m, tri));
+				mat3 to_world = transpose(inverse(mat3(rt_to_world(m))));
+				normal = normalize(to_world * rt_object_normal(m, tri));
 				if (dot(normal, view_dir) > 0.0) {
 					normal = -normal;
+				}
+				geometric = normal;
+				// a pane is curved by its vertex normals (as the raster block shades it), not faceted
+				if (glass > 0.0 && (m.flags & RT_MATERIAL_NORMAL) != 0u) {
+					vec3 n = to_world * rt_vertex_normal(m, tri, w);
+					if (dot(n, n) > 1e-8) {
+						n = normalize(n);
+						normal = dot(n, geometric) < 0.0 ? -n : n;
+					}
 				}
 			}
 		}
@@ -134,7 +163,6 @@ void main()
 		return;
 	}
 
-	vec3 geometric = normal;
 	if (reflect_kind == RT_REFLECT_WATER) {
 		// Light ripple: a few travelling waves, fading with distance (no sub-pixel shimmer).
 		float time = pc.eye.w;
@@ -150,6 +178,9 @@ void main()
 		float roughness = surface == RT_SURFACE_METAL ? 0.16 : (surface == RT_SURFACE_POLISHED ? 0.05 : 0.02);
 		if (have_material) {
 			roughness = 0.25 * mat_roughness * mat_roughness;	// cone radius: 0.3 -> 0.02, 0.6 -> 0.09
+		}
+		if (glass > 0.0) {
+			roughness = 0.25 * glass_roughness * glass_roughness;	// (GLASS_ROUGHNESS 0.05: a mirror)
 		}
 		uint h = uint(p.x) * 73856093u ^ uint(p.y) * 19349663u ^ floatBitsToUint(pc.eye.w) * 83492791u;
 		h ^= h >> 16; h *= 0x7feb352du; h ^= h >> 15; h *= 0x846ca68bu; h ^= h >> 16;
@@ -168,6 +199,7 @@ void main()
 	mat4 vp = rt_vp;
 	vec3 reflection = vec3(0.0);
 	bool have = false;
+	bool sky = false;			// the ray found the sky (or the haze in its place)
 	float travelled = 0.0;		// to what is reflected
 	vec3 source = vec3(1.0, 0.0, 0.0);	// debug: red = nothing found
 	rayQueryEXT ray;
@@ -220,10 +252,12 @@ void main()
 		}
 	} else if (sky_from_screen(vp, direction, reflection)) {
 		have = true;
+		sky = true;
 		source = vec3(0.2, 0.4, 1.0);
 	} else if (pc.params.w > 0.5) {
 		reflection = unpackUnorm4x8(floatBitsToUint(pc.params.z)).zyx;
 		have = true;
+		sky = true;
 		source = vec3(0.0, 0.9, 0.9);
 	}
 
@@ -241,7 +275,18 @@ void main()
 	float strength = pc.params.x;
 	// A reflection much brighter than a dark surface reads as a mirror: dark surfaces get less of it.
 	float dark = mix(0.35, 1.0, smoothstep(0.02, 0.25, dot(color.rgb, vec3(0.299, 0.587, 0.114))));
-	if (reflect_kind == RT_REFLECT_WATER) {
+	if (glass > 0.0) {
+		// Glass (vk_glass.h Glass_Rt_Reflection): Schlick with F0 0.04, the sky brightened as in the raster block, a hit less;
+		// times the gloss, the flag and the strength, capped. The raster block already showed (1 - Fresnel) of the picture.
+		float m = 1.0 - cosine;
+		float glass_fresnel = 0.04 + 0.96 * m * m * m * m * m;		// GLASS_F0
+		float gloss = (1.0 - glass_roughness) * (1.0 - glass_roughness);
+		float brightness = sky ? 6.0 : 2.5;		// GLASS_SKY_BRIGHTNESS, GLASS_HIT_BRIGHTNESS
+		vec3 added = min(max(reflection, vec3(0.0)) * brightness * glass_fresnel * gloss * min(glass, 1.0) * glass_strength * strength, vec3(0.85));		// GLASS_MAX_ADDED
+		if (!any(isnan(added))) {
+			color.rgb += added;
+		}
+	} else if (reflect_kind == RT_REFLECT_WATER) {
 		float weight = clamp(strength * mix(0.15, 0.85, fresnel), 0.0, 0.8);	// water keeps some of its own colour
 		color.rgb = mix(color.rgb, reflection, weight);
 	} else if (reflect_kind == RT_REFLECT_GLOSSY) {
