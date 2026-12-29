@@ -46,6 +46,10 @@ struct RelitWorldLevel
 // Levels whose art depends on the bake or that come out too dark or too bright overall get their entry here once the
 // captures show it, each with the reason (and the measurement) in a comment. Every level not listed gets 1 and 1.
 inline constexpr RelitWorldLevel RelitWorldLevels[] = {
+	// The first mission (the campaign's intro cinematic runs in it): its desert cliffs are sculpted by the bake, purple-brown
+	// in shade against warm sand. Full relight under the overcast sky turns them flat and pale; half the bake keeps the
+	// painted shading and colour while the traced sun shadows still read (plan Task 6, ~/renegade-captures/td-1f7901/).
+	{ "M13.mix", 0.5f, 1.0f },
 	{ nullptr, 1.0f, 1.0f },
 };
 

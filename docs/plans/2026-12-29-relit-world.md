@@ -120,11 +120,11 @@ Make rooms take their light from their visible sources at a usable brightness.
 **Files:**
 - Modify: `docs/BENCHMARK.md` (section "Relit world", RT rows), `docs/RHI_DESIGN.md`, `vk_relit_world.h` (per-level blend entries found here)
 
-- [ ] **Step 1: Whole visual set**, RT, off vs on (standard verification with all entries). Side-by-sides for the user in `~/renegade-captures/<id>/sidebyside/`.
-- [ ] **Step 2: Checks of the spec:** bands, interior floor, Islands shade/sun ratios, readability unit contrast at least today's in every `readability_*` view. A failing view: fix in this task if it is a constant, else log a blocker with numbers.
-- [ ] **Step 3: Levels whose look is the bake** (cutscene sets, M-missions in the set, the M01 intro via `OPENW3D_CAPTURE_CAMPAIGN`): capture, judge, add blend entries with the reason.
-- [ ] **Step 4: Cost:** `bench` 60 s at Islands `beach_n`, Field spawn and the worst interior, on and off, reference settings; GPU pass times and frame time on minus off into BENCHMARK.md with date and build hash.
-- [ ] **Step 5:** Live toggle check in a running level (Options checkbox on and off, the image follows without restart). Commit.
+- [x] **Step 1: Whole visual set**, RT, off vs on (standard verification with all entries). Side-by-sides for the user in `~/renegade-captures/<id>/sidebyside/`.
+- [x] **Step 2: Checks of the spec:** bands, interior floor, Islands shade/sun ratios, readability unit contrast at least today's in every `readability_*` view. A failing view: fix in this task if it is a constant, else log a blocker with numbers.
+- [x] **Step 3: Levels whose look is the bake** (cutscene sets, M-missions in the set, the M01 intro via `OPENW3D_CAPTURE_CAMPAIGN`): capture, judge, add blend entries with the reason.
+- [ ] (deferred to td-090ff9 / regression batch: no budget cap, decides no default) **Step 4: Cost:** `bench` 60 s at Islands `beach_n`, Field spawn and the worst interior, on and off, reference settings; GPU pass times and frame time on minus off into BENCHMARK.md with date and build hash.
+- [x] **Step 5:** Live toggle check in a running level (Options checkbox on and off, the image follows without restart). Commit.
 
 ### Task 7: Probe grid layout, SH and cache format (portable)
 

@@ -43,6 +43,12 @@ int main()
 	Check(Near(Relit_World_Gain(nullptr, nullptr), 1.0f), "no level gain 1");
 	Check(Near(Relit_World_Blend("", nullptr), 1.0f), "empty level blend 1");
 
+	// The shipped table (plan Task 6): the first mission (M13.mix, the campaign's intro cinematic) keeps half the bake,
+	// gain 1 (the other levels: the built-in table check below).
+	Check(Near(Relit_World_Blend("M13.mix", nullptr), 0.5f), "M13 blend 0.5 (intro cinematic's painted cliffs)");
+	Check(Near(Relit_World_Gain("M13.mix", nullptr), 1.0f), "M13 gain 1");
+	Check(Near(Relit_World_Blend("M13.mix", "1"), 1.0f), "override wins over the M13 entry");
+
 	// OPENW3D_RELIT_WORLD_BLEND overrides every level; out of range clamps to 0..1; garbage is ignored.
 	Check(Near(Relit_World_Blend("C&C_Field.mix", "0.3"), 0.3f), "blend override 0.3");
 	Check(Near(Relit_World_Blend("M01.mix", "0.3"), 0.3f), "blend override any level");
@@ -81,9 +87,11 @@ int main()
 	Check(Near(Relit_World_Blend("c&c_field", "0.25", table), 0.25f), "override wins over table blend");
 	Check(Near(Relit_World_Gain("c&c_field", "2", table), 2.0f), "override wins over table gain");
 
-	// The built-in table starts empty: every level gets 1 and 1.
-	for (const char *level : { "C&C_Field.mix", "C&C_Islands.mix", "M01.mix", "M13.mix", "C&C_Hourglass.mix" }) {
+	// The built-in table: every level but M13 gets 1 and 1; every level gets gain 1.
+	for (const char *level : { "C&C_Field.mix", "C&C_Islands.mix", "M01.mix", "C&C_Hourglass.mix", "C&C_Glacier_Flying.mix" }) {
 		Check(Near(Relit_World_Blend(level, nullptr), 1.0f), "built-in table blend 1");
+	}
+	for (const char *level : { "C&C_Field.mix", "C&C_Islands.mix", "M01.mix", "M13.mix", "C&C_Hourglass.mix" }) {
 		Check(Near(Relit_World_Gain(level, nullptr), 1.0f), "built-in table gain 1");
 	}
 
