@@ -421,6 +421,11 @@ w3d_add_test(commando_capture_star_tests
     SOURCES Commando/CaptureStarTests.cpp)
 target_include_directories(commando_capture_star_tests PRIVATE "${code_dir}/Commando")
 
+# What an enhancement checkbox of the options shows when they open and what closing them writes, header-only, portable.
+w3d_add_test(commando_enhancement_check_tests
+    SOURCES Commando/EnhancementCheckTests.cpp)
+target_include_directories(commando_enhancement_check_tests PRIVATE "${code_dir}/Commando")
+
 # Initial data safe keys, different every run (they were constant: aaaaaaaa / 55555555), portable.
 w3d_add_test(commando_datasafe_keys_tests
     SOURCES Commando/DataSafeKeysTests.cpp)

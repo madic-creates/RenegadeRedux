@@ -56,6 +56,7 @@
 #include "localtext.h"
 #include "optionnotes.h"
 #include "liveoptions.h"
+#include "enhancementcheck.h"
 #include "translatedb.h"
 #include "rddesc.h"
 #include "win.h"
@@ -821,21 +822,15 @@ DlgConfigEnhancementsTabClass::On_Init_Dialog (void)
 	Check_Dlg_Button (IDC_RT_REFLECTIONS_CHECK, cUserOptions::RayTracedReflections.Get () != 0);
 	Check_Dlg_Button (IDC_RT_GI_CHECK, cUserOptions::RayTracedGI.Get () != 0);
 	Check_Dlg_Button (IDC_RT_RELIGHT_CHECK, cUserOptions::RayTracedRelight.Get () != 0);
-	Check_Dlg_Button (IDC_BUMP_MAPS_CHECK, cUserOptions::BumpMaps.Get () != 0);
-	Check_Dlg_Button (IDC_SMOOTH_SILHOUETTES_CHECK, cUserOptions::SmoothSilhouettes.Get () != 0);
-	Check_Dlg_Button (IDC_SOFT_PARTICLES_CHECK, cUserOptions::SoftParticles.Get () != 0);
+	// Every row of the table, like closing saves them (a row set by hand here was missed: Sharp HUD text opened off).
+	for (const auto &check : EnhancementChecks) {
+		Check_Dlg_Button (check.Id, Enhancement_Check_Shown (cUserOptions::Enhancement_Option (check.Which).Get (),
+			cUserOptions::Is_Forced (Rhi_Enhancement_Info (check.Which).ini_key), Effective_Enhancement (check.Which)));
+	}
 	Fill_Choice_Combo ((ComboBoxCtrlClass *)Get_Dlg_Item (IDC_FOG_QUALITY_COMBO), FogChoices,
 		cUserOptions::VolumetricFog.Get () != 0 ? std::min (std::max (cUserOptions::VolumetricFogQuality.Get (), 1), 3) : 0);
-	Check_Dlg_Button (IDC_VOLUMETRIC_SMOKE_CHECK, cUserOptions::VolumetricSmoke.Get () != 0);
 	Check_Dlg_Button (IDC_HD_TEXTURES_CHECK, cUserOptions::HDTexturesOption.Get () != 0);
-	Check_Dlg_Button (IDC_DYNAMIC_LIGHTS_CHECK, cUserOptions::DynamicLights.Get () != 0);
-	Check_Dlg_Button (IDC_EMISSIVE_LIGHTS_CHECK, cUserOptions::EmissiveLights.Get () != 0);
-	Check_Dlg_Button (IDC_WATER_CHECK, cUserOptions::Water.Get () != 0);
-	Check_Dlg_Button (IDC_GRASS_CHECK, cUserOptions::Grass.Get () != 0);
-	Check_Dlg_Button (IDC_HDR_CHECK, cUserOptions::Hdr.Get () != 0);
 	Check_Dlg_Button (IDC_LIT_DECALS_CHECK, cUserOptions::LitDecals.Get () != 0);
-	Check_Dlg_Button (IDC_MOTION_BLUR_CHECK, cUserOptions::MotionBlur.Get () != 0);
-	Check_Dlg_Button (IDC_DEPTH_OF_FIELD_CHECK, cUserOptions::DepthOfField.Get () != 0);
 	Check_Dlg_Button (IDC_MAX_LOD_CHECK, cUserOptions::MaxLodDetail.Get () != 0);
 	Check_Dlg_Button (IDC_REFLEX_CHECK, cUserOptions::Reflex.Get () != 0);
 	Check_Dlg_Button (IDC_RAW_MOUSE_CHECK, cUserOptions::RawMouse.Get () != 0);
@@ -1013,7 +1008,11 @@ DlgConfigEnhancementsTabClass::On_Destroy (void)
 		}
 	}
 	for (const auto &check : EnhancementChecks) {
-		save_check (Rhi_Enhancement_Info (check.Which).ini_key, check.Id);
+		const char *ini_key = Rhi_Enhancement_Info (check.Which).ini_key;
+		int value = 0;
+		if (Enhancement_Check_Written (Is_Dlg_Button_Checked (check.Id), cUserOptions::Is_Forced (ini_key), value)) {
+			Set_Live_Option_If_Changed (ini_key, value);
+		}
 	}
 	{
 		int fog = 0;		// the switch and the quality are separate settings
@@ -1114,7 +1113,7 @@ DlgConfigVisualUpgradeTabClass::On_Init_Dialog (void)
 		if (ctrl != nullptr) {
 			ctrl->Show ((ctrl->Get_Style () & WS_VISIBLE) != 0);
 		}
-		Check_Dlg_Button (check.Id, cUserOptions::Enhancement_Option (check.Which).Get () != 0);
+		Check_Dlg_Button (check.Id, Enhancement_Check_Shown (cUserOptions::Enhancement_Option (check.Which).Get (), false, false));
 		if (ctrl != nullptr && ctrl->Is_Visible () &&
 			Grey_If_Forced (ctrl, cUserOptions::Is_Forced (Rhi_Enhancement_Info (check.Which).ini_key))) {
 			Check_Dlg_Button (check.Id, Effective_Enhancement (check.Which));
@@ -1241,10 +1240,10 @@ DlgConfigVisualUpgradeTabClass::On_Destroy (void)
 			continue;		// a hidden option keeps its code default and writes nothing to the INI
 		}
 		const RhiEnhancementInfo &info = Rhi_Enhancement_Info (check.Which);
-		if (cUserOptions::Is_Forced (info.ini_key)) {
-			continue;		// forced by the command line or the environment: the INI keeps the player's value
+		int value = 0;		// forced by the command line or the environment: the INI keeps the player's value
+		if (Enhancement_Check_Written (Is_Dlg_Button_Checked (check.Id), cUserOptions::Is_Forced (info.ini_key), value)) {
+			Set_Live_Option_If_Changed (info.ini_key, value);
 		}
-		Set_Live_Option_If_Changed (info.ini_key, Is_Dlg_Button_Checked (check.Id) ? 1 : 0);
 	}
 	for (const auto &strength : SharpenSliders) {
 		const SliderCtrlClass *slider = (const SliderCtrlClass *)Get_Dlg_Item (strength.SliderId);
