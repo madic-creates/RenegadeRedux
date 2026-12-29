@@ -468,12 +468,13 @@ class NormalMaps(unittest.TestCase):
         return hd, recipe
 
     def test_remake_adds_normals(self):
-        # a set of the previous version with current textures gets normals/ from the CPU-only remake, never the upscaler
+        # a set from before the normal maps (older than MATERIALS_SAME_FROM) with current textures gets normals/ from the
+        # CPU-only remake, never the upscaler
         m = self.m
         with tempfile.TemporaryDirectory() as tmp, \
                 mock.patch.object(m, "esrgan", side_effect=AssertionError("upscaler called")), \
                 mock.patch.object(m, "TEXCONV", None):
-            hd, recipe = self.make_set(tmp, m.VERSION - 1)
+            hd, recipe = self.make_set(tmp, m.MATERIALS_SAME_FROM - 1)
             self.assertTrue(m.textures_current(str(hd), recipe))
             self.assertFalse(m.materials_current(str(hd), recipe))
             self.assertEqual(m.repair_set(str(hd), recipe, True, m.Progress(None)), 0)
