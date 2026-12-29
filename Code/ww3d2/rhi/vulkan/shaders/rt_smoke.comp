@@ -14,7 +14,7 @@
 //       sun   3 shadow rays against the scene (soft) x the transmittance of the other particles
 //             towards the sun (self-shadowing of the plume),
 //       rest  sky (global ambient) dimmed by the particles above it + the level's lights (light grid)
-//             + dynamic lights (muzzle flashes, explosions).
+//             + dynamic lights (muzzle flashes, explosions), dimmed by the plume between (OPENW3D_SMOKE_FLASH_SHADOW).
 //     Also its peak extinction: what makes a ray through its centre as opaque as the sprite was.
 //   main pass: per pixel the view ray is tested against the particles (loaded in chunks into shared
 //     memory), up to MAX_HITS intervals are kept, and the union of the intervals (cut at the scene's
@@ -200,13 +200,14 @@ bool blocked(vec3 origin, vec3 direction, float range)
 	return rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionNoneEXT;
 }
 
-// Optical depth of the other particles along a ray from 'origin' (their mean density over a chord is
-// about half the peak).
-float column(SmokeRef smoke, int count, int self, vec3 origin, vec3 dir)
+// Optical depth of the other particles along a ray from 'origin' up to 'range' (their mean density over a chord is
+// about half the peak). smoke_only: fire particles (fireballs, flames, jets, dust) do not count, as towards a blast's
+// light, which sits inside its own fireball.
+float column(SmokeRef smoke, int count, int self, vec3 origin, vec3 dir, float range, bool smoke_only)
 {
 	float tau = 0.0;
 	for (int j = 0; j < count; ++j) {
-		if (j == self) {
+		if (j == self || (smoke_only && smoke.particles[j].fire.x > 0.5)) {
 			continue;
 		}
 		vec4 s = smoke.particles[j].sphere;
@@ -223,6 +224,10 @@ float column(SmokeRef smoke, int count, int self, vec3 origin, vec3 dir)
 			continue;
 		}
 		float t0 = max(-b - h, 0.0);
+		t1 = min(t1, range);
+		if (t1 <= t0) {
+			continue;
+		}
 		float a = smoke.particles[j].color.a;
 		float peak = smoke.info.y * -log(1.0 - min(a, 0.97)) / (1.07 * s.w);
 		tau += 0.5 * peak * (t1 - t0);
@@ -263,7 +268,7 @@ void prepass(SmokeRef smoke, int count)
 			visible += blocked(o, pc.sun.xyz, 10000.0) ? 0.0 : 1.0;
 		}
 		visible /= 3.0;
-		float tau = column(smoke, count, i, c, pc.sun.xyz);
+		float tau = column(smoke, count, i, c, pc.sun.xyz, 1e30, false);
 		// The march shadows the puffs itself (a sample towards the sun): this only darkens the far side
 		// of a thick plume as a whole.
 		sun_light = rt_sun_color.rgb * visible * mix(0.45, 1.0, exp(-0.25 * tau));
@@ -285,7 +290,7 @@ void prepass(SmokeRef smoke, int count)
 	}
 
 	// Sky from above, dimmed by the particles over this one.
-	vec3 light = sky * mix(0.5, 1.0, exp(-0.25 * column(smoke, count, i, c, vec3(0.0, 0.0, 1.0))));
+	vec3 light = sky * mix(0.5, 1.0, exp(-0.25 * column(smoke, count, i, c, vec3(0.0, 0.0, 1.0), 1e30, false)));
 	uint first, last;
 	rt_light_cell(c, first, last);
 	for (uint e = first; e < last; ++e) {
@@ -303,27 +308,55 @@ void prepass(SmokeRef smoke, int count)
 	}
 	// As the lit particles: sun, sky and lamps change the brightness only (the effects' authored colours
 	// stay, e.g. white steam under an orange sun); dynamic lights (blasts) add their own colour.
+	// Each is dimmed by the plume between it and this particle (OPENW3D_SMOKE_FLASH_SHADOW, vk_smoke_flash.h): a dense
+	// cloud glows on its fire side and stays dark at the rim and the far side. 'lit' is the share that gets through; it
+	// scales the flash after the clamp below, which every particle in reach of a blast at night would hit otherwise.
 	vec3 flash = vec3(0.0);
+	float flash_open = 0.0, flash_through = 0.0;
+	// A dark place only (Field at dusk, ref ~0.8): by day (Hourglass, ref ~1.4) the cloud is lit from all round and the
+	// blast light is not clamped, so it keeps the old look (and the marches are skipped).
+	float daylight = smoothstep(0.9, 1.2, ref);
+	float flash_shadow = daylight < 1.0 ? smoke.ambient.w : 0.0;
 	int dynamic_first = int(rt_lights_header.x);
 	int dynamic_count = int(rt_previous_eye.w);
 	for (int k = 0; k < dynamic_count; ++k) {
 		RtLight l = rt_lights[dynamic_first + k];
-		float d = length(l.position.xyz - c);
+		vec3 to_light = l.position.xyz - c;
+		float d = length(to_light);
 		if (d < l.color.w) {
-			flash += l.color.rgb * clamp((l.color.w - d) / max(l.color.w - l.position.w, 1e-3), 0.0, 1.0);
+			vec3 add = l.color.rgb * clamp((l.color.w - d) / max(l.color.w - l.position.w, 1e-3), 0.0, 1.0);
+			flash += add;
+			if (flash_shadow > 0.0 && d > 1e-3) {
+				float through = exp(-flash_shadow * column(smoke, count, i, c, to_light / d, d, true));
+				flash_open += luma(add);
+				flash_through += luma(add) * through;
+			}
 		}
 	}
+	float lit = flash_open > 1e-5 ? mix(flash_through / flash_open, 1.0, daylight) : 1.0;
 	// (With FIRE no brighter than lit particles get: near a lamp at night smoke was a white blot.)
 	smoke.particles[i].sun_light = vec4(vec3(min(luma(sun_light) / ref, FIRE != 0 ? 1.5 : 3.0)), peak);
 	// The smoke of explosions (a little glow) is as dark as the place: bright haze in the night otherwise.
 	float place = FIRE != 0 && smoke.particles[i].light.w > 0.1 && smoke.particles[i].light.w < 0.5 ? mix(0.25, 1.0, min(ref, 1.0)) : 1.0;
 	smoke.particles[i].sun_light.rgb *= place;
-	smoke.particles[i].light = vec4(place * (FIRE != 0 ? min(vec3(min(luma(light) / ref, 1.4)) + min(flash / ref, vec3(0.6)) + glow, vec3(1.8)) :
-		min(vec3(luma(light) / ref) + flash / ref, vec3(3.0))), smoke.particles[i].light.w);
+	smoke.particles[i].light = vec4(place * (FIRE != 0 ? min(vec3(min(luma(light) / ref, 1.4)) + min(flash / ref, vec3(0.6)) * lit + glow, vec3(1.8)) :
+		min(vec3(luma(light) / ref) + flash * lit / ref, vec3(3.0))), smoke.particles[i].light.w);
 	if (FIRE != 0 && smoke.particles[i].light.w > 0.1 && smoke.particles[i].light.w < 0.5) {
 		// Its colour is near white: lit fully by the fire beside it, it would fill the view with white close by.
 		smoke.particles[i].sun_light.rgb *= 0.6;
 		smoke.particles[i].light.rgb = min(smoke.particles[i].light.rgb * 0.6, vec3(0.50, 0.38, 0.30));
+	}
+	// Smoke in reach of a blast (with fire on: explosions) is lit by the fire far more than by the dusk around it, and
+	// the clamps above made every such particle the same: an even pale cloud. The plume between it and the blast shades
+	// it as a whole (light, sun and the glow floor of the march), down to RIM where none of the blast's light gets
+	// through, so the fire side glows and the rim and far side stay dark (by day lit is 1: unchanged). Not the fire
+	// particles themselves (dust rings are kind 4 and are smoke).
+	float kind = smoke.particles[i].fire.x;
+	if (FIRE != 0 && flash_open > 1e-5 && (kind < 0.5 || kind > 3.5)) {
+		const float RIM = 0.3;
+		float shade = mix(RIM, 1.0, lit);
+		smoke.particles[i].sun_light.rgb *= shade;
+		smoke.particles[i].light *= shade;
 	}
 }
 

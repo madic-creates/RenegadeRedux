@@ -31,6 +31,7 @@
 #include "vk_device.h"
 #include "rt_smoke_comp.h"
 #include "vk_blue_noise.h"
+#include "vk_smoke_flash.h"
 #include "vk_smoke_half.h"
 #include "vk_smoke_tiles.h"
 #include "vk_smoke_time.h"
@@ -88,7 +89,9 @@ bool Device::Create_Smoke_Pipeline(void)
 	SmokeCoverage = Env_Float("OPENW3D_SMOKE_COVERAGE", SmokeCoverage, 0.1f, 20.0f);
 	SmokeErosion = Env_Float("OPENW3D_SMOKE_EROSION", SmokeErosion, 0.0f, 1.5f);
 	SmokeContrast = Env_Float("OPENW3D_SMOKE_CONTRAST", SmokeContrast, 0.0f, 1.0f);
-	Log("RT: volumetric smoke pipeline (%d steps, density %.2f, albedo %.2f)%c", steps, SmokeDensity, SmokeAlbedo, 10);
+	SmokeFlashShadow = Smoke_Flash_Shadow(getenv("OPENW3D_SMOKE_FLASH_SHADOW"));
+	Log("RT: volumetric smoke pipeline (%d steps, density %.2f, albedo %.2f, flash shadow %.2f)%c", steps, SmokeDensity, SmokeAlbedo,
+		SmokeFlashShadow, 10);
 	return true;
 }
 
@@ -191,7 +194,7 @@ void Device::Rt_Smoke_Pass(VkCommandBuffer cmd)
 	header[4] = float((ambient >> 16) & 0xFF) / 255.0f;
 	header[5] = float((ambient >> 8) & 0xFF) / 255.0f;
 	header[6] = float(ambient & 0xFF) / 255.0f;
-	header[7] = 0.0f;
+	header[7] = SmokeFlashShadow;		// rt_smoke.comp ambient.w: occlusion of blast light by the plume
 	header[8] = SmokeNoiseScale;
 	header[9] = SmokeCoverage;
 	header[10] = SmokeErosion;
@@ -206,7 +209,7 @@ void Device::Rt_Smoke_Pass(VkCommandBuffer cmd)
 		out[3] = p.Radius;
 		memcpy(out + 4, p.Color, 16);
 		memset(out + 8, 0, 32);		// written by the prepass
-		out[15] = p.Glow;			// kept by the prepass
+		out[15] = p.Glow;			// kept by the prepass (shaded near a blast: rt_smoke.comp)
 		if (p.Fire > 0.5f && p.Fire < 3.5f) {
 			FireParticles = count;
 		}

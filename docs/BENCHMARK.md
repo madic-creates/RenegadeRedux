@@ -1944,3 +1944,14 @@ td-1feec3 (docs/RHI_DESIGN.md "Glass reflection"). C&C_Hourglass in daylight, th
 ## Sun shadow maps at night (2026-12-29)
 
 `docs/RHI_DESIGN.md` "Sun shadow maps at night: the moon shades only its share of the bake". One float of the shadow state is chosen by the level's night flag (`Shadow_Prelit_Strength`); no pass, sample or draw was added, so no bench run was made. Image check: `capture-set` non-RT (islands, field, snow, interior, rain) and RT (islands, field, interior), parent vs this, `diff-set` reports and side by sides in `~/renegade-captures/td-563d38/`.
+
+## Blast light through the smoke (OPENW3D_SMOKE_FLASH_SHADOW) (2026-12-29)
+
+`docs/RHI_DESIGN.md` "Volumetric smoke: blast light through the plume". The heavy fight of the `effects` set (`OPENW3D_CAPTURE_BLASTS` one blast every 5 steps, repeating, `OPENW3D_CAPTURE_EFFECTS_AT="45 -27"`, `--views tests/render/visual_set/effects.views`), cross build, own INI (DLSS 67 % of 3440x1440, render 2293x960, RT and volumetric smoke on), `rrtest.py bench --seconds 30`. One build, `OPENW3D_SMOKE_FLASH_SHADOW=0` (old) and `1` (default), two runs each, alternating:
+
+| run | frame avg ms | p99 | RT total ms | smoke prepass ms | smoke march ms |
+|---|---:|---:|---:|---:|---:|
+| off r1 / r2 | 14.30 / 14.30 | 19.00 / 17.10 | 12.33 / 12.37 | 0.16 / 0.16 | 5.66 / 5.59 |
+| on r1 / r2 | 14.40 / 14.41 | 17.10 / 16.80 | 12.48 / 12.32 | 0.28 / 0.29 | 5.60 / 5.52 |
+
+The prepass grows by 0.12 to 0.13 ms (one optical-depth sum over the particles per particle and dynamic light in reach); the march is unchanged. Frame +0.1 ms, within the issue's estimate (0.05 to 0.15 ms). By day (`ref` at or above 1.2) the occlusion is skipped, so it costs nothing there. Runs `td-2810fe_fight_s<0|1>_r<1|2>` in `~/renegade-captures/td-2810fe/`.
