@@ -22,20 +22,10 @@
 
 #include <float.h>
 #include <algorithm>
-#include <vector>
 
 namespace {
 
-struct DirtEntry
-{
-	const RenderObjClass *Model;
-	RhiVehicleDirt Dirt;
-	unsigned int Time;		// WW3D::Get_Sync_Time of the last Set
-	bool Pinned;
-};
-
-std::vector<DirtEntry> Entries;
-const unsigned int STALE_MS = 3000;
+VehicleDirtTable Entries;
 
 } // namespace
 
@@ -80,30 +70,8 @@ void VehicleDirtClass::Set(RenderObjClass *model, const RhiVehicleDirt &dirt, bo
 	if (model == nullptr) {
 		return;
 	}
-	const unsigned int now = WW3D::Get_Sync_Time();
 	model->Set_Dirt_Vehicle(true);
-	for (size_t i = 0; i < Entries.size(); ) {
-		if (Entries[i].Model != model && !Entries[i].Pinned && now - Entries[i].Time > STALE_MS) {
-			Entries[i] = Entries.back();
-			Entries.pop_back();
-		} else {
-			++i;
-		}
-	}
-	DirtEntry *found = nullptr;
-	for (DirtEntry &entry : Entries) {
-		if (entry.Model == model) {
-			found = &entry;
-		}
-	}
-	if (found == nullptr) {
-		Entries.push_back(DirtEntry());
-		found = &Entries.back();
-		found->Model = model;
-	}
-	found->Dirt = dirt;
-	found->Time = now;
-	found->Pinned = pinned;
+	Entries.Set(model, dirt, WW3D::Get_Sync_Time(), pinned);
 }
 
 void VehicleDirtClass::Remove(RenderObjClass *model)
@@ -112,13 +80,12 @@ void VehicleDirtClass::Remove(RenderObjClass *model)
 		return;
 	}
 	model->Set_Dirt_Vehicle(false);
-	for (size_t i = 0; i < Entries.size(); ++i) {
-		if (Entries[i].Model == model) {
-			Entries[i] = Entries.back();
-			Entries.pop_back();
-			return;
-		}
-	}
+	Entries.Forget(model);
+}
+
+void VehicleDirtClass::Forget(const RenderObjClass *model)
+{
+	Entries.Forget(model);
 }
 
 const RhiVehicleDirt *VehicleDirtClass::Find(const RenderObjClass *model)
@@ -126,10 +93,5 @@ const RhiVehicleDirt *VehicleDirtClass::Find(const RenderObjClass *model)
 	if (model == nullptr || !model->Is_Dirt_Vehicle()) {
 		return nullptr;
 	}
-	for (const DirtEntry &entry : Entries) {
-		if (entry.Model == model) {
-			return &entry.Dirt;
-		}
-	}
-	return nullptr;
+	return Entries.Find(model);
 }

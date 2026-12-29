@@ -5,6 +5,7 @@
 #include "rhi_enhancements.h"
 
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <iostream>
 
@@ -106,6 +107,30 @@ int main()
 	Check(!Vehicle_Dirt_Counts_Mesh("V_GDI_MAMMTH.WORLDBOX") && !Vehicle_Dirt_Counts_Mesh("V_GDI_MAMMTH.BOUNDINGBOX"), "helper boxes do not");
 	Check(!Vehicle_Dirt_Counts_Mesh("V_GDI_MAMMTH.SHADOW") && !Vehicle_Dirt_Counts_Mesh("V_GDI_MEDTNK.MUZZLEFLASH") &&
 		!Vehicle_Dirt_Counts_Mesh("V_NOD_BUGGY.MZ01") && !Vehicle_Dirt_Counts_Mesh(nullptr), "shadows and muzzle flashes do not");
+
+	// Contact table: keys are never dereferenced (a freed model's address can be forgotten safely), stale entries go,
+	// pinned ones stay, a reused key is overwritten.
+	{
+		VehicleDirtTable table;
+		const void *freed = reinterpret_cast<const void *>(uintptr_t(0x10));		// would crash if touched
+		const void *other = reinterpret_cast<const void *>(uintptr_t(0x20));
+		const void *pinned = reinterpret_cast<const void *>(uintptr_t(0x30));
+		RhiVehicleDirt a = {}, b = {};
+		a.Height = 2.0f;
+		b.Height = 3.0f;
+		table.Set(freed, a, 1000);
+		table.Set(pinned, a, 1000, true);
+		Check(table.Find(freed) != nullptr && table.Find(freed)->Height == 2.0f, "set and found");
+		table.Set(freed, b, 1100);
+		Check(table.Size() == 2 && table.Find(freed)->Height == 3.0f, "same key overwritten, not added");
+		Check(table.Forget(freed) && table.Find(freed) == nullptr && table.Size() == 1, "forget drops the entry by key");
+		Check(!table.Forget(freed), "forgetting twice is harmless");
+		table.Set(other, a, 1000);
+		table.Set(freed, a, 1000 + VEHICLE_DIRT_STALE_MS + 1);
+		Check(table.Find(other) == nullptr, "stale entries dropped on the next set");
+		Check(table.Find(pinned) != nullptr, "pinned entries never stale");
+		Check(table.Find(nullptr) == nullptr && !table.Forget(nullptr), "null key");
+	}
 
 	// Option row.
 	const RhiEnhancementInfo &row = Rhi_Enhancement_Info(RhiEnhancement::VEHICLE_DIRT);

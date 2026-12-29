@@ -455,7 +455,12 @@ VehicleGameObj::VehicleGameObj()	:
 
 VehicleGameObj::~VehicleGameObj()
 {
-	VehicleDirtClass::Remove( DirtModel );
+	// DirtModel may have been freed by a model swap since the last Post_Think: clear the flag only on the live model.
+	if ( DirtModel != nullptr && Peek_Physical_Object() != nullptr && Peek_Physical_Object()->Peek_Model() == DirtModel ) {
+		VehicleDirtClass::Remove( DirtModel );
+	} else {
+		VehicleDirtClass::Forget( DirtModel );
+	}
 	DirtModel = nullptr;
 	if ( Peek_Physical_Object() != nullptr && COMBAT_SCENE != nullptr) {
 
@@ -1541,7 +1546,8 @@ void	VehicleGameObj::Update_Headlight_Beam( RenderObjClass * model )
 void	VehicleGameObj::Update_Dirt( RenderObjClass * model )
 {
 	if ( model != DirtModel ) {
-		VehicleDirtClass::Remove( DirtModel );
+		// The old model may already be freed (Set_Model in a mission script releases it): drop its entry without touching it.
+		VehicleDirtClass::Forget( DirtModel );
 		DirtModel = nullptr;
 	}
 	if ( Is_Aircraft() || Is_Turret() || Vehicle_Dirt_Excluded( model->Get_Name() ) ) {

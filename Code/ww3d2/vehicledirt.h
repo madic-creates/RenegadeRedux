@@ -21,7 +21,8 @@
 // Vehicle dirt (rhi_vehicle_dirt.h): the ground contact of each vehicle this frame, reported by the game (VehicleGameObj) for
 // its model, read by the mesh renderer (dx8renderer.cpp) for the model's draws. Keyed by the model; the model carries
 // RenderObjClass::IS_DIRT_VEHICLE so other draws do not look. Entries not refreshed for a while are dropped (a vehicle that
-// was removed without saying so); the pointer is never dereferenced.
+// was removed without saying so). Only Measure, Set, Remove and Find touch the model; Forget only compares the pointer, so it
+// is the one to use for a model that may have been freed.
 
 #include "rhi/rhi_vehicle_dirt.h"
 
@@ -36,8 +37,10 @@ public:
 	// The vehicle 'model' stands on this contact now (sets the model's flag). Pinned: never dropped as stale (a capture
 	// harness model that nothing refreshes).
 	static void Set(RenderObjClass *model, const RhiVehicleDirt &dirt, bool pinned = false);
-	// It is gone or stays clean (clears the flag).
+	// The live 'model' stays clean (clears its flag and drops its entry).
 	static void Remove(RenderObjClass *model);
+	// Drops the entry of 'model' without touching it (it may have been freed, e.g. by a script's model swap).
+	static void Forget(const RenderObjClass *model);
 	// The contact of a flagged model, nullptr if unknown.
 	static const RhiVehicleDirt *Find(const RenderObjClass *model);
 };

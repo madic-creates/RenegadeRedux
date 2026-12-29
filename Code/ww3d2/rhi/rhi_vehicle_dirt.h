@@ -16,6 +16,7 @@
 #include <cstring>
 #include <map>
 #include <string>
+#include <vector>
 
 // One vehicle's ground contact, world space: the point under the middle of its box at the box's bottom, the vehicle's
 // unit up axis, and its height (metres).
@@ -133,4 +134,73 @@ public:
 private:
 	struct Picture { float Rgb[3] = { 0.0f, 0.0f, 0.0f }; float Weight = 0.0f; };
 	std::map<std::string, Picture> Pictures;
+};
+
+// Entries not refreshed for this long are dropped (a vehicle that was removed without saying so).
+const unsigned int VEHICLE_DIRT_STALE_MS = 3000;
+
+// The ground contact of each vehicle this frame, keyed by its model. A key is only compared, never dereferenced, so the
+// entry of a model that has been freed (a mission script swapped the vehicle's model) can still be forgotten.
+class VehicleDirtTable
+{
+public:
+	// 'now' is the game's sync time in ms. Pinned entries are never dropped as stale.
+	void Set(const void *key, const RhiVehicleDirt &dirt, unsigned int now, bool pinned = false)
+	{
+		if (key == nullptr) {
+			return;
+		}
+		for (size_t i = 0; i < Entries.size(); ) {
+			if (Entries[i].Key != key && !Entries[i].Pinned && now - Entries[i].Time > VEHICLE_DIRT_STALE_MS) {
+				Entries[i] = Entries.back();
+				Entries.pop_back();
+			} else {
+				++i;
+			}
+		}
+		Entry *found = Lookup(key);
+		if (found == nullptr) {
+			Entries.push_back(Entry());
+			found = &Entries.back();
+			found->Key = key;
+		}
+		found->Dirt = dirt;
+		found->Time = now;
+		found->Pinned = pinned;
+	}
+	// Drops the entry of 'key'; false if there was none.
+	bool Forget(const void *key)
+	{
+		for (size_t i = 0; i < Entries.size(); ++i) {
+			if (key != nullptr && Entries[i].Key == key) {
+				Entries[i] = Entries.back();
+				Entries.pop_back();
+				return true;
+			}
+		}
+		return false;
+	}
+	const RhiVehicleDirt *Find(const void *key) const
+	{
+		for (const Entry &entry : Entries) {
+			if (key != nullptr && entry.Key == key) {
+				return &entry.Dirt;
+			}
+		}
+		return nullptr;
+	}
+	size_t Size() const { return Entries.size(); }
+
+private:
+	struct Entry { const void *Key = nullptr; RhiVehicleDirt Dirt = {}; unsigned int Time = 0; bool Pinned = false; };
+	Entry *Lookup(const void *key)
+	{
+		for (Entry &entry : Entries) {
+			if (entry.Key == key) {
+				return &entry;
+			}
+		}
+		return nullptr;
+	}
+	std::vector<Entry> Entries;
 };
