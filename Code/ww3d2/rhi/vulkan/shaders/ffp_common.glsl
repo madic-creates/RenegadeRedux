@@ -59,7 +59,8 @@ layout(set = 0, binding = 0, std140) uniform DrawState
 	// Waterfalls (vk_water.cpp): x: 0 none, 1 fall, 2 steep creek, 3 mist, 4 foam on the pool; y: time (s), z: 1 = flows along v (else u), w: 1 = that
 	// coordinate grows downstream, -1 = shrinks | range across, metres per unit across and along | z of the pool, z of the top, texture scroll
 	// Tiberium: x = 5: a crystal mesh (y = 1: crystal all over, 0: where its picture is green), 6: the ground it grows on (y = 1: soil, dried out and cracked; z = 1: tex1 is the
-	// ground around the field, at uv = fall[1].xy * world.xy + fall[2].x, .zw and .y for v; w = 1: normal_map is TibMap); inverse_view and particle_sun are valid.
+	// ground around the field, at uv = fall[1].xy * world.xy + fall[2].x, .zw and .y for v; w = 1: normal_map is TibMap; fall[2].z: strength of the
+	// crystals' sun shadows on the soil, vk_tib_shadow.h); inverse_view and particle_sun are valid.
 	// Raster water (vk_water_raster.h, ffp.frag Water_Raster): x = 9; y time (s), z 1 = particle_depth valid + 2 = alpha blended, w strength | horizon colour,
 	// clarity (m) | sky colour, wave strength; inverse_view and particle_sun are valid, material_sun_color carries the sun's colour (w 1 = night).
 	// Rock (rock.glsl): fall[0] and fall[1] as rock.glsl says; fall[2].x the displacement height in metres on displaced rock draws (ffp_disp.tese).

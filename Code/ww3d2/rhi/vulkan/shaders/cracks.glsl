@@ -138,4 +138,53 @@ TibGround Tib_Clusters(sampler2D map, vec2 p, vec2 q)
 	return ground;
 }
 
+// Sun shadows of the clusters on the soil (vk_tib_shadow.h, keep in step): each cluster is a half ellipsoid, TIB_SHADOW_HEIGHT
+// and TIB_SHADOW_RADIUS times its size; a ray from the ground point towards the sun through one is blocked. Looks at the
+// 3 x 3 cells around a point TIB_SHADOW_AHEAD metres towards the sun. to_sun: world direction towards the sun. 0..1 blocked.
+const float TIB_SHADOW_HEIGHT = 0.95;
+const float TIB_SHADOW_RADIUS = 0.45;
+const float TIB_SHADOW_AHEAD = 1.4;
+const float TIB_SHADOW_REACH = 3.2;
+const float TIB_SHADOW_FADE = 0.6;
+const float TIB_SHADOW_CORE = 0.85;
+
+float Tib_Shadow_Cluster(vec2 d, float size, vec2 toward, float rise)
+{
+	float h = TIB_SHADOW_HEIGHT * size, r = TIB_SHADOW_RADIUS * size;
+	float a = dot(d, toward);
+	vec2 beside = d - toward * a;
+	float k = r * rise / h;
+	float t = max(a / (1.0 + k * k), 0.0);
+	float along = t - a, up = t * rise;
+	float inside = sqrt((along * along + dot(beside, beside)) / (r * r) + (up * up) / (h * h));
+	float soft = 0.12 + 0.25 * min(t / max(h / rise, 1e-3), 1.0);
+	float blocked = (1.0 - smoothstep(1.0 - soft, 1.0 + soft, inside)) * TIB_SHADOW_CORE;
+	return blocked * (1.0 - smoothstep(TIB_SHADOW_REACH - TIB_SHADOW_FADE, TIB_SHADOW_REACH, a));
+}
+
+float Tib_Shadow(sampler2D map, vec2 p, vec3 to_sun)
+{
+	float flat_length = length(to_sun.xy);
+	if (to_sun.z < 0.03 || flat_length < 1e-4) {
+		return 0.0;
+	}
+	vec2 toward = to_sun.xy / flat_length;
+	float rise = to_sun.z / flat_length;
+	ivec2 cell = ivec2(floor((p + toward * TIB_SHADOW_AHEAD) / TIB_CELL));
+	float blocked = 0.0;
+	for (int j = -1; j <= 1; ++j) {
+		for (int i = -1; i <= 1; ++i) {
+			ivec2 c = cell + ivec2(i, j);
+			vec4 texel = texelFetch(map, c & (TIB_MAP - 1), 0);
+			float packed = floor(texel.r * 255.0 + 0.5);
+			if (packed < 16.0) {
+				continue;
+			}
+			float size = floor(packed / 16.0) / 15.0;
+			blocked = max(blocked, Tib_Shadow_Cluster((vec2(c) + texel.gb) * TIB_CELL - p, size, toward, rise));
+		}
+	}
+	return blocked;
+}
+
 #endif

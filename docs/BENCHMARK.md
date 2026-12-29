@@ -1987,3 +1987,16 @@ Image check (`capture-set` islands, rain, waterfall, snow, RT and `OPENW3D_RT=0`
 The world raster pass grows by about 0.03 ms (the band's few ALU and one texture read on prelit ground near water); the frame average stays within the run-to-run spread. The distance map (656 x 656, chamfer transform plus texels) takes 2.1 to 2.4 ms and is made on a worker thread (render thread: the upload only); it is remade only while new seabed turns up (4 maps in the 40 s run). The transform alone went from 3.6 to 1.4 ms (native, -O2) by working per row: first from the row before, then along it.
 
 Image check (`capture-set` islands, rain, snow, waterfall RT; islands, rain `OPENW3D_RT=0`; band off against on, `diff-set`): final build (`on3`): `islands_shore_water` 5.2 % (RT) and 5.0 % (raster) of pixels above 8/255, `rain_shore_water` 5.0 / 4.9 %: the band along the waterline. `islands_distance_haze` 0.29 / 0.22 % and `islands_foliage` 0.23 / 0.15 %: distant shores and the grass's own noise (a difference image shows only those). Snow and waterfall within noise (snow bit-identical but for a few pixels). Noise reference: two band-on runs of Islands differ by a mean error of about 1.5 everywhere, with no pixel above 8/255. A held-camera sequence (`OPENW3D_CAPTURE_SEQUENCE="60 8 30"`, `OPENW3D_CAPTURE_SEQUENCE_VIEW=1`, RT and raster) shows the band's upper edge moving with the foam, the strip next to the water wet in every frame. The timing table was measured before the always-wet strip was added (one more smoothstep per pixel). Runs `td-2ec96a_<off|on|on3>_<rt|raster>`, `td-2ec96a_seq3_*`, `td-2ec96a_bench_*` under `build/rrtest/`; copies, side-by-sides and rendiff reports in `~/renegade-captures/td-2ec96a/`.
+
+## Tiberium crystal shadows (OPENW3D_TIB_SHADOW) (2026-12-29)
+
+`docs/RHI_DESIGN.md` "Tiberium: the crystals' sun shadows on their soil". C&C_Islands, camera held at `tib_gdi_near` (GDI field, the view almost all tiberium soil: a worst case), `rrtest.py bench --seconds 30 --views <that view>`, own INI (DLSS 67 % of 3440x1440, render 2293x960). One build, `OPENW3D_TIB_SHADOW=0` and the default, two runs each, alternating:
+
+| path | shadow | frame avg ms | p50 | p99 | world raster ms |
+|---|---|---:|---:|---:|---:|
+| RT | off | 8.57 / 8.64 | 8.50 / 8.60 | 9.30 / 9.80 | 1.80 / 1.81 |
+| RT | on | 8.74 / 8.78 | 8.70 / 8.80 | 9.40 / 9.90 | 1.94 / 1.95 |
+| non-RT (`OPENW3D_RT=0`) | off | 6.33 / 6.35 | 6.30 / 6.30 | 6.70 / 6.70 | |
+| non-RT (`OPENW3D_RT=0`) | on | 6.50 / 6.49 | 6.50 / 6.50 | 6.90 / 6.80 | |
+
+About +0.14 ms of world raster (RT) and +0.15 ms per frame (non-RT) on this view; views with less tiberium ground pay in proportion to its pixels, others nothing. Image check: `capture-set` tiberium RT and non-RT (shadow off vs default) plus islands, field, readability_day, effects_day (off vs on), `diff-set` reports and side by sides in `~/renegade-captures/td-f75aa0/`. Runs `td-f75aa0_*` under `build/rrtest/`.

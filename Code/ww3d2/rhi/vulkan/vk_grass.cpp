@@ -37,7 +37,8 @@
 **   - clusters of crystals on a jittered grid, at most one per cell of SHARD_CELL metres, fewer and smaller towards
 **     the edge, none under roads and floors;
 **   - TibMap, one texel per cell: the cluster's size, seed and place, and how much the ground here belongs to the
-**     field. The ground shader draws light and cracks around the clusters from it, and blends the field out at its edge.
+**     field. The ground shader draws light, cracks and sun shadows (vk_tib_shadow.h) around the clusters from it, and blends
+**     the field out at its edge.
 ** Tib_Find_Soils picks the ground around a field (the layer under its blended rim, or what adjoins it): the field is
 ** made of that picture, laid the same way, a little darker, dry and cracked.
 */

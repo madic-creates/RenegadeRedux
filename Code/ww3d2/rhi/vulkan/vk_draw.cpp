@@ -37,6 +37,7 @@
 #include "vk_skin.h"
 #include "vk_particle_light.h"
 #include "vk_tessellation.h"
+#include "vk_tib_shadow.h"
 
 #include "ffp_vert.h"
 #include "ffp_frag.h"
@@ -2202,13 +2203,17 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 			if (piece != TibPieceOf.end() && TibMapValid && StageStates[1][D3DTSS_COLOROP] == D3DTOP_DISABLE) {
 				tib_map = true;
 				c.fall[0].w = 1.0f;
+				// The crystals' sun shadows on the soil (vk_tib_shadow.h, cracks.glsl Tib_Shadow).
+				static const float tib_shadow = Tib_Shadow_Base(getenv("OPENW3D_TIB_SHADOW"));
+				c.fall[2].z = SunValid ? Tib_Shadow_Strength(tib_shadow, WeatherValid && Weather.night) : 0.0f;
 				const int soil = TibPieces[piece->second].Soil;
 				tib_soil = soil >= 0 ? TibSoils[size_t(soil)].Image->Get_Gpu_Image() : nullptr;
 				if (tib_soil != nullptr && tib_soil->View != VK_NULL_HANDLE) {
 					const float *map = TibSoils[size_t(soil)].Map;
 					c.fall[0].z = 1.0f;
 					c.fall[1] = { map[0], map[1], map[2], map[3] };
-					c.fall[2] = { map[4], map[5], 0.0f, 0.0f };
+					c.fall[2].x = map[4];
+					c.fall[2].y = map[5];
 				}
 			}
 		}

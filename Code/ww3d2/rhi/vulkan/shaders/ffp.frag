@@ -774,10 +774,15 @@ vec3 Cracked_Soil(out vec3 glow, out float field)
 	field = 1.0;
 	vec2 q = Crack_Warp(p);
 	TibGround ground = TibGround(0.0, 0.0, 0.0, vec2(1.0, 0.0), 9.0, 0.0);
+	float sun_block = 0.0;
 	if (fall[0].w > 0.5 && flat_ground) {
 		float ragged = Crack_Noise(p * 1.3 + 70.0) * 0.65 + Crack_Noise(p * 4.1 + 15.0) * 0.35;
 		field = smoothstep(0.02, 0.75, Tib_Field(normal_map, p) + (ragged - 0.5) * 0.35);
 		ground = Tib_Clusters(normal_map, p, q);
+		// The crystals' sun shadows (vk_tib_shadow.h), fading out where the far clusters thin out (tiberium.vert).
+		if (fall[2].z > 0.0 && particle_sun.w > 0.5) {
+			sun_block = Tib_Shadow(normal_map, p, particle_sun.xyz) * (1.0 - smoothstep(45.0, 80.0, length(in_view_position)));
+		}
 	}
 	vec3 ray = -normalize((inverse_view * vec4(-in_view_position, 0.0)).xyz);		// from the eye
 	vec3 az = cross(ax, ay);
@@ -820,6 +825,7 @@ vec3 Cracked_Soil(out vec3 glow, out float field)
 	float afar = smoothstep(25.0, 90.0, length(in_view_position));
 	dry = mix(dry, Luma(dry) * vec3(0.80, 1.22, 0.62), 0.18 + 0.34 * afar);
 	dry *= mix(1.0, 0.16, ground.shade);
+	dry *= 1.0 - clamp(fall[2].z, 0.0, 1.0) * sun_block;		// the light pools and the cracks' glow (added later) stay
 	vec3 soil = mix(around, dry, field);
 
 	// The level's baked light is strongly green over the fields: the ground shows it only a little.
