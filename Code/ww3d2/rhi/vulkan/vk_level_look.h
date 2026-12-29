@@ -10,6 +10,9 @@
 
 #include "vk_filmic.h"
 
+#include <cmath>
+#include <cstdlib>
+
 namespace vkrhi {
 
 enum LookHue { LOOK_RED, LOOK_YELLOW, LOOK_GREEN, LOOK_CYAN, LOOK_BLUE, LOOK_MAGENTA, LOOK_HUES };
@@ -90,6 +93,33 @@ constexpr Look Level_Look(const char *map_name)
 constexpr float Look_Weather_Blend(float rain)
 {
 	return rain < 0.0f ? 0.0f : rain > 1.0f ? 1.0f : rain;
+}
+
+// Strength of the look: INI LevelGradesStrength (percent, slider on the Visual upgrade tab), 0 = neutral (the stage is
+// skipped), 100 = the authored look, up to 200. OPENW3D_LEVEL_GRADES_STRENGTH (0..2, a factor) overrides it.
+constexpr int LOOK_STRENGTH_MIN = 0;
+constexpr int LOOK_STRENGTH_MAX = 200;
+constexpr int LOOK_STRENGTH_DEFAULT = 100;
+
+constexpr int Look_Strength_Percent(int percent)
+{
+	return percent < LOOK_STRENGTH_MIN ? LOOK_STRENGTH_MIN : percent > LOOK_STRENGTH_MAX ? LOOK_STRENGTH_MAX : percent;
+}
+
+// The factor this run uses (0..2): env_value (nullptr or empty = not set) when set, else the setting. The device
+// (Update_Level_Look) and the greyed-out options slider both read it.
+inline float Look_Effective_Strength(int option_percent, const char *env_value)
+{
+	if (env_value != nullptr && env_value[0] != '\0') {
+		const float value = float(atof(env_value));
+		return value < 0.0f ? 0.0f : value > 2.0f ? 2.0f : value;
+	}
+	return float(Look_Strength_Percent(option_percent)) / 100.0f;
+}
+
+inline int Look_Effective_Percent(int option_percent, const char *env_value)
+{
+	return int(std::lround(Look_Effective_Strength(option_percent, env_value) * 100.0f));
 }
 
 constexpr Look Look_Mix(const Look &a, const Look &b, float t)

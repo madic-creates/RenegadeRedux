@@ -518,6 +518,11 @@ int Rhi_Get_Rock_Displacement_Height(void);
 // Read per draw (vk_draw.cpp), so it applies on Apply without a rebuild; OPENW3D_PARALLAX_DEPTH overrides it.
 void Rhi_Set_Parallax_Depth(int percent);
 int Rhi_Get_Parallax_Depth(void);
+
+// Level colour look strength in percent, clamped 0..200, default 100 (RhiEnhancement::LEVEL_GRADES; INI LevelGradesStrength;
+// 0 = neutral). Read every frame (vk_hdr.cpp Update_Level_Look), so it applies live; OPENW3D_LEVEL_GRADES_STRENGTH (0..2) overrides it.
+void Rhi_Set_Level_Grades_Strength(int percent);
+int Rhi_Get_Level_Grades_Strength(void);
 // The map file of the level being loaded ("C&C_Islands.mix"): per-level colour grade (RhiEnhancement::FILMIC).
 // Read every frame; "" until a level is loaded.
 void Rhi_Set_Level_Name(const char *map_name);

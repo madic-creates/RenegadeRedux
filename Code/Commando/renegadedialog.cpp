@@ -1700,14 +1700,16 @@ static const DialogResource dialog_IDD_CONFIG_ENHANCEMENTS = {
 // note beside it (middle column): "Not generated (setup)" or when a change applies. In the right column of these rows:
 // Parallax mapping (row 64), its depth slider and value (row 76) and its note (row 88): "Not generated (setup)" without
 // the setup's normal maps, "Needs normal maps" with Generated normal maps off.
-// Rock displacement (row 100) with its height slider beside it (middle and right columns, like the sharpening sliders)
+// Rock displacement (row 100) with its height slider and value beside it (middle column, no label, like the parallax depth)
 // and Generated normal maps under it (row 112, left column) with their shared note beside it (middle column): "Needs Bump
-// maps" while Bump maps is off, otherwise "Not generated (setup)" without the setup's normal maps; Relit world beside
-// it (right column). Terrain mapping (row 124), Contact shadows
-// beside it (middle column), HD movies (right column). Skin shading (row 136), Impact craters beside it (middle column),
-// Vehicle headlights (right column). HD HUD (row 148), Ambient life beside it (middle column), Metal glint (right column).
-// Sun-averted contrast of RT level lighting (row 160), Weapon sun fade beside it (middle column), Sun shafts (right column). Weapon shadows (row 172), Eye adaptation beside it (middle column), Level colour looks (right column). Impact effects (row 184), Vehicle dirt beside it (middle column), the forced note in the right column (184..194), i.e. dialog
-// y 59 + 194 = 253, inside the 400x300 options screen and the tab control (59..255).
+// maps" while Bump maps is off, otherwise "Not generated (setup)" without the setup's normal maps. Terrain mapping
+// (row 124), Contact shadows beside it (middle column). Skin shading (row 136), Impact craters beside it (middle column).
+// HD HUD (row 148), Ambient life beside it (middle column). Sun-averted contrast of RT level lighting (row 160), Weapon sun
+// fade beside it (middle column). Weapon shadows (row 172), Eye adaptation beside it (middle column). Impact effects
+// (row 184), Vehicle dirt beside it (middle column). The right column from row 100 down: Relit world, HD movies, Vehicle
+// headlights, Metal glint, Sun shafts, Level colour looks (row 160), its strength slider and value (row 172, under it like
+// the parallax depth) and the forced note (184..194), i.e. dialog y 59 + 194 = 253, inside the 400x300 options screen and
+// the tab control (59..255).
 static const DialogResourceControl controls_IDD_CONFIG_VISUAL_UPGRADE[] = {
 	{ CONTROL_BUTTON,     4,   0,  84,  10, IDC_FILMIC_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Filmic look") },
 	{ CONTROL_BUTTON,     4,  12,  84,  10, IDC_CLOUDS_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Sunlit clouds") },
@@ -1744,45 +1746,47 @@ static const DialogResourceControl controls_IDD_CONFIG_VISUAL_UPGRADE[] = {
 	{ CONTROL_STATIC,   180,  88,  84,  10, IDC_PARALLAX_NOTE, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("Not generated (setup)") },
 	// Rock displacement (RockDisplacement, vk_displace.h) and its height (RockDisplacementHeight, 35..100 cm).
 	{ CONTROL_BUTTON,     4, 100,  84,  10, IDC_ROCK_DISPLACEMENT_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Rock displacement") },
-	{ CONTROL_STATIC,    92, 100,  64,  10, -1, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("Rock height") },
-	{ CONTROL_SLIDER,   156, 100,  84,  10, IDC_ROCK_HEIGHT_SLIDER, WS_VISIBLE|TBS_BOTTOM|WS_TABSTOP|TBS_HORZ|TBS_BOTH|WS_CHILD|TBS_RIGHT|TBS_NOTICKS, nullptr },
-	{ CONTROL_STATIC,   240, 100,  24,  10, IDC_ROCK_HEIGHT_SETTING, WS_VISIBLE|WS_GROUP|SS_CENTERIMAGE|WS_CHILD|SS_RIGHT, U_CHAR("70 cm") },
+	{ CONTROL_SLIDER,    92, 100,  60,  10, IDC_ROCK_HEIGHT_SLIDER, WS_VISIBLE|TBS_BOTTOM|WS_TABSTOP|TBS_HORZ|TBS_BOTH|WS_CHILD|TBS_RIGHT|TBS_NOTICKS, nullptr },
+	{ CONTROL_STATIC,   152, 100,  24,  10, IDC_ROCK_HEIGHT_SETTING, WS_VISIBLE|WS_GROUP|SS_CENTERIMAGE|WS_CHILD|SS_RIGHT, U_CHAR("70 cm") },
 	// Generated normal maps (GeneratedNormalMaps, hdnormal_line.h): the setup's per-texture normal maps for the bump maps.
 	{ CONTROL_BUTTON,     4, 112,  84,  10, IDC_GENERATED_NORMAL_MAPS_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Generated normal maps") },
 	{ CONTROL_STATIC,    92, 112,  84,  10, IDC_ROCK_DISPLACEMENT_NOTE, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("Needs Bump maps.") },
 	// Relit world (RelitWorld, vk_relit_world.h): the world lit by the renderer's own sun, sky, bounce and lights instead of the bake.
-	{ CONTROL_BUTTON,   180, 112,  84,  10, IDC_RELIT_WORLD_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Relit world") },
+	{ CONTROL_BUTTON,   180, 100,  84,  10, IDC_RELIT_WORLD_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Relit world") },
 	// Terrain mapping (TerrainMapping, vk_terrain.h): ground laid on from the sides on steep slopes, layer edges.
 	{ CONTROL_BUTTON,     4, 124,  84,  10, IDC_TERRAIN_MAPPING_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Terrain mapping") },
 	// Screen-space contact shadows (ContactShadows, vk_contact_shadows.h).
 	{ CONTROL_BUTTON,    92, 124,  84,  10, IDC_CONTACT_SHADOWS_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Contact shadows") },
 	// HD movies (HdMovies, BinkMovie/hdmovie.h): the cutscenes the setup upscaled, when it made them.
-	{ CONTROL_BUTTON,   180, 124,  84,  10, IDC_HD_MOVIES_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("HD movies") },
+	{ CONTROL_BUTTON,   180, 112,  84,  10, IDC_HD_MOVIES_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("HD movies") },
 	// Skin shading (SkinShading, vk_skin.h): subsurface scattering on skin found by the generated material maps.
 	{ CONTROL_BUTTON,     4, 136,  84,  10, IDC_SKIN_SHADING_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Skin shading") },
 	// Lasting impact craters under heavy blasts (ImpactCraters, rhi_crater.h): traces, so with Bump maps on.
 	{ CONTROL_BUTTON,    92, 136,  84,  10, IDC_IMPACT_CRATERS_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Impact craters") },
 	// Vehicle headlights as spot lights (Headlights, vk_headlights.h).
-	{ CONTROL_BUTTON,   180, 136,  84,  10, IDC_HEADLIGHTS_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Vehicle headlights") },
+	{ CONTROL_BUTTON,   180, 124,  84,  10, IDC_HEADLIGHTS_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Vehicle headlights") },
 	// HD HUD (HdHud, hdtexture_hud.h): the HUD pictures the setup upscaled, when it made them.
 	{ CONTROL_BUTTON,     4, 148,  84,  10, IDC_HD_HUD_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("HD HUD") },
 	// Ambient life (AmbientLife, rhi_ambient_life.h): dust behind vehicles, sparks on metal, leaves in the wind, birds.
 	{ CONTROL_BUTTON,    92, 148,  84,  10, IDC_AMBIENT_LIFE_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Ambient life") },
 	// Metal glint (MetalGlint, rhi_metal_glint.h): bare metal at fresh bullet holes catches the light; traces, so with Bump maps on.
-	{ CONTROL_BUTTON,   180, 148,  84,  10, IDC_METAL_GLINT_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Metal glint") },
+	{ CONTROL_BUTTON,   180, 136,  84,  10, IDC_METAL_GLINT_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Metal glint") },
 	// Sun-averted contrast (RayTracedSunContrast, vk_rt_defaults.h): faces turned away from the sun read darker under RT level
 	// lighting. Not an enhancement row: the dialog handles it beside the table (dlgconfigvideotab.cpp).
 	{ CONTROL_BUTTON,     4, 160,  84,  10, IDC_RT_SUN_CONTRAST_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Sun-averted contrast") },
 	// Weapon sun fade (ViewModelSunFade, wwphys sun_test.h): the gun's sun fades in and out at a shadow edge instead of snapping.
 	{ CONTROL_BUTTON,    92, 160,  84,  10, IDC_VIEWMODEL_SUN_FADE_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Weapon sun fade") },
 	// Sun shafts (SunShafts, vk_sun_shafts.h): screen-space rays past cliffs and buildings when looking toward the sun.
-	{ CONTROL_BUTTON,   180, 160,  84,  10, IDC_SUN_SHAFTS_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Sun shafts") },
+	{ CONTROL_BUTTON,   180, 148,  84,  10, IDC_SUN_SHAFTS_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Sun shafts") },
 	// Weapon shadows (ViewModelShadows, wwphys sun_test.h, vk_rt_instance.h): the sun's shadow falls on the gun per pixel.
 	{ CONTROL_BUTTON,     4, 172,  84,  10, IDC_VIEWMODEL_SHADOWS_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Weapon shadows") },
 	// Eye adaptation (EyeAdaptation, vk_eye_adapt.h): the exposure follows the scene's brightness (dark rooms open up).
 	{ CONTROL_BUTTON,    92, 172,  84,  10, IDC_EYE_ADAPTATION_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Eye adaptation") },
 	// Per-map colour looks (LevelGrades, vk_level_look.h): each map family's own grade after the filmic look.
-	{ CONTROL_BUTTON,   180, 172,  84,  10, IDC_LEVEL_GRADES_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Level colour looks") },
+	{ CONTROL_BUTTON,   180, 160,  84,  10, IDC_LEVEL_GRADES_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Level colour looks") },
+	// Its strength (LevelGradesStrength, 0..200 %, 0 = neutral), under it like the parallax depth.
+	{ CONTROL_SLIDER,   180, 172,  60,  10, IDC_LEVEL_GRADES_STRENGTH_SLIDER, WS_VISIBLE|TBS_BOTTOM|WS_TABSTOP|TBS_HORZ|TBS_BOTH|WS_CHILD|TBS_RIGHT|TBS_NOTICKS, nullptr },
+	{ CONTROL_STATIC,   240, 172,  24,  10, IDC_LEVEL_GRADES_STRENGTH_SETTING, WS_VISIBLE|WS_GROUP|SS_CENTERIMAGE|WS_CHILD|SS_RIGHT, U_CHAR("100%") },
 	// Impact effects (ImpactEffects, rhi_impact_effects.h): dust and chips, a kick of earth, spray and a ring on water at bullet hits.
 	{ CONTROL_BUTTON,     4, 184,  84,  10, IDC_IMPACT_EFFECTS_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Impact effects") },
 	// Vehicle dirt (VehicleDirt, rhi_vehicle_dirt.h): dust and mud in the map's ground colour on lower hulls, wheels and tracks.

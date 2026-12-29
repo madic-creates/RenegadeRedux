@@ -66,6 +66,7 @@
 #include "rhi/rhi.h"
 #include "rhi/vulkan/vk_rt_defaults.h"
 #include "rhi/vulkan/vk_sharpen.h"
+#include "rhi/vulkan/vk_level_look.h"
 #include "directinput.h"
 #include <algorithm>
 #include <cmath>
@@ -278,6 +279,9 @@ static int Clamp_Parallax_Depth (int percent)
 {
 	return std::min (std::max (percent, PARALLAX_DEPTH_MIN), PARALLAX_DEPTH_MAX);
 }
+
+// Level colour look strength slider (LevelGradesStrength): percent of the authored look, 0..200, 0 = neutral. Read every
+// frame by the device (vk_hdr.cpp Update_Level_Look): applies live without a rebuild.
 
 // FOV (0 = original in its right proportions, 1 = original stretched from 4:3), HUD scale (percent, 0 = automatic) and frame limit (0 = off) choices.
 static const struct { int Value; const unichar_t *Name; } FovChoices[] = {
@@ -1252,6 +1256,17 @@ DlgConfigVisualUpgradeTabClass::On_Init_Dialog (void)
 		slider->Set_Pos (percent);
 		Show_Percent (this, IDC_PARALLAX_DEPTH_SETTING, percent);
 	}
+	if (SliderCtrlClass *slider = (SliderCtrlClass *)Get_Dlg_Item (IDC_LEVEL_GRADES_STRENGTH_SLIDER)) {
+		int percent = vkrhi::Look_Strength_Percent (cUserOptions::LevelGradesStrength.Get ());
+		if (Grey_If_Forced (slider, cUserOptions::Is_Forced ("LevelGradesStrength"))) {
+			// as the device reads it (vk_hdr.cpp Update_Level_Look)
+			percent = vkrhi::Look_Effective_Percent (Rhi_Get_Level_Grades_Strength (), getenv ("OPENW3D_LEVEL_GRADES_STRENGTH"));
+			any_forced = true;
+		}
+		slider->Set_Range (vkrhi::LOOK_STRENGTH_MIN, vkrhi::LOOK_STRENGTH_MAX);
+		slider->Set_Pos (percent);
+		Show_Percent (this, IDC_LEVEL_GRADES_STRENGTH_SETTING, percent);
+	}
 	if (DialogControlClass *note = Get_Dlg_Item (IDC_PARALLAX_NOTE)) {
 		const bool normals_made = HDTextures::Get_Normal_Map_Count () > 0;
 		const bool generated = Effective_Enhancement (RhiEnhancement::GENERATED_NORMAL_MAPS);
@@ -1285,6 +1300,9 @@ DlgConfigVisualUpgradeTabClass::On_SliderCtrl_Pos_Changed (SliderCtrlClass *slid
 	}
 	if (ctrl_id == IDC_PARALLAX_DEPTH_SLIDER && !cUserOptions::Is_Forced ("ParallaxDepth")) {
 		Show_Percent (this, IDC_PARALLAX_DEPTH_SETTING, slider_ctrl->Get_Pos ());
+	}
+	if (ctrl_id == IDC_LEVEL_GRADES_STRENGTH_SLIDER && !cUserOptions::Is_Forced ("LevelGradesStrength")) {
+		Show_Percent (this, IDC_LEVEL_GRADES_STRENGTH_SETTING, slider_ctrl->Get_Pos ());
 	}
 	ChildDialogClass::On_SliderCtrl_Pos_Changed (slider_ctrl, ctrl_id, new_pos);
 }
@@ -1321,6 +1339,12 @@ DlgConfigVisualUpgradeTabClass::On_Destroy (void)
 		const SliderCtrlClass *slider = (const SliderCtrlClass *)Get_Dlg_Item (IDC_PARALLAX_DEPTH_SLIDER);
 		if (slider != nullptr && !cUserOptions::Is_Forced ("ParallaxDepth")) {
 			Set_Live_Option_If_Changed ("ParallaxDepth", Clamp_Parallax_Depth (slider->Get_Pos ()));
+		}
+	}
+	{
+		const SliderCtrlClass *slider = (const SliderCtrlClass *)Get_Dlg_Item (IDC_LEVEL_GRADES_STRENGTH_SLIDER);
+		if (slider != nullptr && !cUserOptions::Is_Forced ("LevelGradesStrength")) {
+			Set_Live_Option_If_Changed ("LevelGradesStrength", vkrhi::Look_Strength_Percent (slider->Get_Pos ()));
 		}
 	}
 	if (!cUserOptions::Is_Forced ("RayTracedSunContrast")) {

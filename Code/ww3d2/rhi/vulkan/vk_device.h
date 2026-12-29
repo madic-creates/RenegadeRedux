@@ -621,7 +621,9 @@ private:
 	float FilmicGrade[4] = {}, FilmicBalance[4] = {}, FilmicExposure = 1.0f;
 	void Update_Filmic_Grade(void);
 	// Per-map colour look after the grade (vk_level_look.h, RhiEnhancement::LEVEL_GRADES, OPENW3D_LEVEL_GRADES).
-	float LookStrength = 1.0f;			// OPENW3D_LEVEL_GRADES_STRENGTH: 0 = neutral, 1 = the authored look
+	float LookStrength = -1.0f;			// strength the constants below were made with: 0 = neutral, 1 = the authored look
+	bool LookStrengthEnvSet = false;	// OPENW3D_LEVEL_GRADES_STRENGTH, read once (wins over INI LevelGradesStrength)
+	std::string LookStrengthEnv;
 	std::string LookLevel;				// map and weather blend the constants below were made for
 	float LookWeather = -1.0f;
 	float LookConstants[16] = {};		// hdr_tonemap.comp look0, look1, shadow, light

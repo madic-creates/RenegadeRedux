@@ -197,5 +197,16 @@ int main()
 		Check(Chroma(rain_out) < Chroma(sky) && rain_out.c[2] - rain_out.c[0] > clear_out.c[2] - clear_out.c[0] - 0.05f, "overcast is flatter and not warmer");
 	}
 
+	// Strength (INI LevelGradesStrength, percent 0..200, default 100; OPENW3D_LEVEL_GRADES_STRENGTH 0..2 overrides it).
+	Check(LOOK_STRENGTH_MIN == 0 && LOOK_STRENGTH_MAX == 200 && LOOK_STRENGTH_DEFAULT == 100, "strength: 0..200 %, default 100");
+	Check(Look_Strength_Percent(-5) == 0 && Look_Strength_Percent(250) == 200 && Look_Strength_Percent(60) == 60, "strength: percent clamped");
+	Check(Look_Effective_Strength(100, nullptr) == 1.0f, "strength: default is the authored look");
+	Check(Look_Effective_Strength(50, nullptr) == 0.5f && Look_Effective_Strength(300, nullptr) == 2.0f, "strength: the setting, clamped");
+	Check(Look_Effective_Strength(0, nullptr) == 0.0f, "strength: 0 turns the stage off");
+	Check(Look_Effective_Strength(100, "0.25") == 0.25f && Look_Effective_Strength(100, "5") == 2.0f && Look_Effective_Strength(100, "-1") == 0.0f,
+		"strength: the environment variable (0..2) wins, clamped");
+	Check(Look_Effective_Strength(40, "") == 0.4f, "strength: an empty environment variable is not set");
+	Check(Look_Effective_Percent(100, "0.75") == 75 && Look_Effective_Percent(130, nullptr) == 130, "strength: percent shown by the options slider");
+
 	return Failures == 0 ? 0 : 1;
 }

@@ -145,6 +145,9 @@ int Rhi_Get_Rock_Displacement_Height(void) { return RockDisplacementHeight; }
 static int ParallaxDepth = 100;	// vk_parallax.h PARALLAX_DEPTH_DEFAULT
 void Rhi_Set_Parallax_Depth(int percent) { ParallaxDepth = percent < 50 ? 50 : percent > 200 ? 200 : percent; }
 int Rhi_Get_Parallax_Depth(void) { return ParallaxDepth; }
+static int LevelGradesStrength = 100;	// vk_level_look.h LOOK_STRENGTH_DEFAULT
+void Rhi_Set_Level_Grades_Strength(int percent) { LevelGradesStrength = percent < 0 ? 0 : percent > 200 ? 200 : percent; }
+int Rhi_Get_Level_Grades_Strength(void) { return LevelGradesStrength; }
 static char LevelName[260] = "";
 void Rhi_Set_Level_Name(const char *map_name)
 {

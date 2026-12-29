@@ -108,7 +108,11 @@ bool Device::Create_Hdr_Resources(void)
 	FilmicSaturation = Env_Float("OPENW3D_GRADE_SATURATION", -1.0f, -1.0f, 2.0f);
 	FilmicContrast = Env_Float("OPENW3D_GRADE_CONTRAST", -1.0f, -1.0f, 2.0f);
 	FilmicLevel.assign(1, '\x01');		// no level matches: the first frame picks the grade
-	LookStrength = Env_Float("OPENW3D_LEVEL_GRADES_STRENGTH", 1.0f, 0.0f, 2.0f);
+	if (const char *strength = getenv("OPENW3D_LEVEL_GRADES_STRENGTH")) {
+		LookStrengthEnvSet = true;
+		LookStrengthEnv = strength;
+	}
+	LookStrength = -1.0f;
 	LookLevel.assign(1, '\x01');
 	LookWeather = -1.0f;
 	VkFormatProperties props;
@@ -251,19 +255,22 @@ void Device::Update_Filmic_Grade(void)
 		FilmicExposure, FilmicGrade[0], FilmicGrade[1], FilmicBalance[0], FilmicBalance[1], FilmicBalance[2], FilmicGrade[2], 10);
 }
 
-// The level's colour look (vk_level_look.h): the map family's look, blended towards the overcast look by the rain, scaled by OPENW3D_LEVEL_GRADES_STRENGTH. Logged when the level or the weather blend (in steps of 0.05) changes.
+// The level's colour look (vk_level_look.h): the map family's look, blended towards the overcast look by the rain, scaled by the strength (INI LevelGradesStrength, read every frame so the options slider applies live; OPENW3D_LEVEL_GRADES_STRENGTH
+// wins). Logged when the level, the strength or the weather blend (in steps of 0.05) changes.
 const float *Device::Update_Level_Look(void)
 {
-	if (!Enhancement_Wanted(RhiEnhancement::LEVEL_GRADES) || LookStrength <= 0.0f) {
+	const float strength = Look_Effective_Strength(Rhi_Get_Level_Grades_Strength(), LookStrengthEnvSet ? LookStrengthEnv.c_str() : nullptr);
+	if (!Enhancement_Wanted(RhiEnhancement::LEVEL_GRADES) || strength <= 0.0f) {
 		return nullptr;
 	}
 	const char *level = Rhi_Get_Level_Name();
 	const float weather = WeatherValid ? std::round(Look_Weather_Blend(Weather.rain) * 20.0f) / 20.0f : 0.0f;
-	if (LookLevel == level && LookWeather == weather) {
+	if (LookLevel == level && LookWeather == weather && LookStrength == strength) {
 		return LookConstants;
 	}
 	LookLevel = level;
 	LookWeather = weather;
+	LookStrength = strength;
 	const Look look = Look_Mix(NEUTRAL_LOOK, Look_Mix(Level_Look(level), OVERCAST_LOOK, weather), LookStrength);
 	float shadow[3], light[3];
 	Look_Tint(look.shadow_tint, shadow);

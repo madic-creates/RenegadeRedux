@@ -108,6 +108,7 @@ static const int DEFAULT_PARALLAX_DEPTH = 100;	// percent of the setup's relief 
 static const int DEFAULT_GROUND_CLUTTER_DENSITY = 2;	// high: the probe's density (vk_scatter_place.h Scatter_Clutter_Density)
 static const int DEFAULT_SHARPEN_STRENGTH = 45;	// CAS sharpness in percent (vk_sharpen.h SHARPEN_CAS_PERCENT_DEFAULT)
 static const int DEFAULT_CLARITY_STRENGTH = 40;	// Clarity strength in percent (vk_sharpen.h SHARPEN_CLARITY_PERCENT_DEFAULT)
+static const int DEFAULT_LEVEL_GRADES_STRENGTH = 100;	// level colour look in percent (vk_level_look.h LOOK_STRENGTH_DEFAULT; 0..200)
 
 cRegistryInt cUserOptions::PreferredLanNic(						APPLICATION_SUB_KEY_NAME_NETOPTIONS, "PreferredLanNic",					0);
 cRegistryInt cUserOptions::Upscaler(								APPLICATION_SUB_KEY_NAME_OPTIONS,	"Upscaler",								0);
@@ -163,6 +164,7 @@ cRegistryInt cUserOptions::VehicleDirt(							APPLICATION_SUB_KEY_NAME_OPTIONS,	
 cRegistryInt cUserOptions::RelitWorld(							APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(RELIT_WORLD));
 cRegistryInt cUserOptions::GeneratedNormalMaps(					APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(GENERATED_NORMAL_MAPS));
 cRegistryInt cUserOptions::ParallaxMapping(						APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(PARALLAX_MAPPING));
+cRegistryInt cUserOptions::LevelGradesStrength(					APPLICATION_SUB_KEY_NAME_OPTIONS,	"LevelGradesStrength",				DEFAULT_LEVEL_GRADES_STRENGTH);
 cRegistryInt cUserOptions::ParallaxDepth(							APPLICATION_SUB_KEY_NAME_OPTIONS,	"ParallaxDepth",					DEFAULT_PARALLAX_DEPTH);
 cRegistryInt cUserOptions::RockDisplacementHeight(				APPLICATION_SUB_KEY_NAME_OPTIONS,	"RockDisplacementHeight",			DEFAULT_ROCK_DISPLACEMENT_HEIGHT);
 cRegistryInt cUserOptions::SharpenStrength(						APPLICATION_SUB_KEY_NAME_OPTIONS,	"SharpenStrength",					DEFAULT_SHARPEN_STRENGTH);
@@ -232,6 +234,7 @@ static const char *Forced_Option_Env(const char *ini_key)
 		{ "GroundClutterDensity", "OPENW3D_GROUND_CLUTTER_DENSITY" },
 		{ "RockDisplacementHeight", "OPENW3D_ROCK_DISPLACEMENT_HEIGHT" },
 		{ "ParallaxDepth",        "OPENW3D_PARALLAX_DEPTH" },
+		{ "LevelGradesStrength",  "OPENW3D_LEVEL_GRADES_STRENGTH" },
 		{ "Upscaler",             "OPENW3D_UPSCALER" },
 		{ "RenderScalePercent",   "OPENW3D_RENDER_SCALE" },
 		{ "HDTextures",           "OPENW3D_HD_TEXTURES" },
@@ -314,6 +317,7 @@ cUserOptions::ParseResult cUserOptions::Parse_Command_Line(int argc, char *argv[
 		Rhi_Set_Parallax_Depth(visual_defaults ? DEFAULT_PARALLAX_DEPTH : ParallaxDepth.Get());
 		Rhi_Set_Sharpen_Strength(visual_defaults ? DEFAULT_SHARPEN_STRENGTH : SharpenStrength.Get());
 		Rhi_Set_Clarity_Strength(visual_defaults ? DEFAULT_CLARITY_STRENGTH : ClarityStrength.Get());
+		Rhi_Set_Level_Grades_Strength(visual_defaults ? DEFAULT_LEVEL_GRADES_STRENGTH : LevelGradesStrength.Get());
 		CCameraClass::Set_Field_Of_View(float(FieldOfView.Get()));
 		Render2DClass::Set_UI_Scale(float(HudScale.Get()) / 100.0f);
 		TimeManager::Set_Max_Fps(float(MaxFps.Get()));
