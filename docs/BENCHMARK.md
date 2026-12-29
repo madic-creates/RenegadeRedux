@@ -1877,3 +1877,6 @@ No measurable cost. RT off (`--rt-* off --rt-relight off`, also with `--bump-map
 - The cost is the longer reach (9 m instead of 7) of the ceiling fixtures: more pixels inside a light's range, each with its shadow ray. The number of lights does not change (the lamps were already picked). Within the +0.1-0.3 ms the issue estimated.
 - Outdoors no ceiling fixture is in reach: no change.
 
+## Volumetric fog: no history across a camera cut (2026-12-29)
+
+`docs/RHI_DESIGN.md`, "Volumetric fog: no history across a camera cut". The change is one comparison per frame on the CPU (`Fog_History_Reusable`); no pass, ray or image was added, so no bench run was made. Image check: `capture-set` of the visual test set with `--volumetric-fog on` and `off` (`--fov 110`), parent vs this, `diff-set` reports in `~/renegade-captures/td-b7e7d7/rendiff/`.
