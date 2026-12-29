@@ -94,6 +94,10 @@ to 0.95; rock 0.70 to 0.95), rougher in the cavities of the generated height and
 (hd_materials.ROUGH_CAVITY_GAIN), and maps larger than 256 px no longer come out all zero (the RGBA downscale premultiplied by
 the glass/skin alpha); version 9 textures and version 24 meshes stay current, the maps and normals are made
 again (MATERIALS_SAME_FROM, CPU only).
+Version 26 changed only the material maps: the grey sheet and door panels of the buildings (gdi_trim, the weapons factory's
+wall, was brass trim by its name; gd_metl, atr_metal, atr_metal02, nod_tridoor1, nod_dr bare metal) are painted metal, the
+Advanced Guard Tower's wall gd_top2 concrete (no broad metallic sheen in sun and lamp light); the maps and normals are made
+again (MATERIALS_SAME_FROM, CPU only).
 
 Prints "PROGRESS <done> <total> <stage>" lines (also written to --progress <file>, last line only).
 Exit code 0: done. 2: no usable Vulkan GPU for the upscaler: the monitor repair is written, no HD
@@ -117,7 +121,7 @@ with open(os.path.join(HERE, 'hd_version.txt')) as _f:
     _v = _f.read().split()
 VERSION, REPAIR_FROM = int(_v[0]), int(_v[2])       # textures of REPAIR_FROM .. VERSION - 1 need only a repair
 TEXTURES_SAME_FROM = 9          # textures of this version and later are the same as VERSION's (9: BC7 for painted textures)
-MATERIALS_SAME_FROM = 25        # material maps of this version and later are the same as VERSION's (25: roughness classes)
+MATERIALS_SAME_FROM = 26        # material maps of this version and later are the same as VERSION's (26: building panels)
 
 SCALE = 4
 MAX_OUT = 2048

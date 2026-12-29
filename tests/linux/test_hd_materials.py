@@ -110,7 +110,7 @@ class NameRuleTests(unittest.TestCase):
         for stem, cat in [
             ("v_gdi_medtnk", "painted"), ("v_nod_buggy_", "painted"), ("vdx_gdi_apc", "painted"), ("18v_tailgun", "painted"),
             ("w_rifl", "painted"), ("f_gm_rifl", "painted"),
-            ("gdi_trim", "trim"), ("gdi_gold", "trim"), ("lv8_trim", "trim"),
+            ("tpl_trim", "trim"), ("gdi_gold", "trim"), ("lv8_trim", "trim"),
             ("gdi_cmnt", "concrete"), ("ref_cemnt", "concrete"), ("hnd_cmnt", "concrete"),
             ("l02_ice", "ice"), ("d_bh_s_snow1", "snow"), ("cht_cornsnow", "snow"), ("l03_bchsnd", "sand"), ("snd", "sand"),
             ("v_treads", "metal"), ("18_v_treads", "metal"), ("v_nod_apc_whl", "rubber"), ("wheel3", "rubber"),
@@ -252,12 +252,12 @@ class NeighbourTests(unittest.TestCase):
     def test_only_surfaces_spread(self):
         # a schematic among screens stays unknown: screens count against the one metal neighbour, and do not spread
         self.assertEqual(self.hints([("zzq_scem", "shp_scrn1", "shp_scrn2", "shp_scrn3", "com_pipeing")]), {})
-        for other in ("glass_01", "c_stealth", "l01_face", "metal_rust", "gdi_trim", "water_01", "e_smoke1"):
+        for other in ("glass_01", "c_stealth", "l01_face", "metal_rust", "tpl_trim", "water_01", "e_smoke1"):
             self.assertEqual(self.hints([("zzq_a", other)]), {}, other)
 
     def test_ui_pictures_do_not_vote(self):
         self.assertEqual(self.hm.classify_name("nod_logolock_red")[0], "wood")    # '<log': a UI picture, not a log
-        self.assertEqual(self.hints([("zzq_dr", "nod_logolock_red", "nod_logolock_green", "atr_metal02")]),
+        self.assertEqual(self.hints([("zzq_dr", "nod_logolock_red", "nod_logolock_green", "ref_pipe")]),
                          {"zzq_dr": "metal"})
 
     def test_overrides_keep_their_category(self):
@@ -430,7 +430,7 @@ class AnalyseTests(unittest.TestCase):
         self.assertGreater(stats["metalness"], 0.4)
 
     def test_brass_trim_is_metal(self):
-        out, stats = self.hm.analyse(self.picture((190, 150, 60)), "gdi_trim")
+        out, stats = self.hm.analyse(self.picture((190, 150, 60)), "tpl_trim")
         self.assertEqual(stats["category"], "trim")
         self.assertGreater(stats["metalness"], 0.5)
 
@@ -526,7 +526,7 @@ class AnalyseTests(unittest.TestCase):
         ("ref_cemnt", "concrete", (0.75, 0.95), ((150, 148, 142), 10)),
         ("ref_red", "paintmetal", (0.40, 0.70), ((170, 30, 25), 4)),
         ("ref_side", "paintmetal", (0.40, 0.70), ((120, 121, 124), 5)),
-        ("gd_metl", "metal", (0.25, 0.55), ((130, 132, 135), 3)),
+        ("ref_pipe", "metal", (0.25, 0.55), ((130, 132, 135), 3)),
         ("wheel3", "rubber", (0.80, 0.95), ((30, 29, 28), 6)),
         ("v_nod_apc_whl", "rubber", (0.80, 0.95), ((35, 34, 33), 6)),
         ("snd", "sand", (0.85, 1.00), ((210, 190, 140), 12)),
@@ -552,7 +552,7 @@ class AnalyseTests(unittest.TestCase):
         # bare metal is the glossiest, painted panels between it and concrete, rubber, sand and rock the mattest
         r = {stem: self.hm.analyse(self.picture(rgb, amp=amp), stem)[1]["roughness"]
              for stem, _, _, (rgb, amp) in self.CLASSES}
-        self.assertLess(r["gd_metl"], r["ref_red"])
+        self.assertLess(r["ref_pipe"], r["ref_red"])
         self.assertLess(r["ref_red"], r["ref_cemnt"])
         self.assertLess(r["ref_cemnt"], r["snd"])
 
@@ -566,6 +566,24 @@ class AnalyseTests(unittest.TestCase):
         a[:, 60:64, :3] = 30
         out, _ = self.hm.analyse(Image.fromarray(a, "RGBA"), "ref_side")
         self.assertLess(out[..., 0][16:112, 61:63].mean(), 0.80)
+
+    # Grey sheet and door panels of the buildings (the WF and AGT walls, the hazard-striped doors; gdi_trim, the WF's scratched
+    # sheet between gold rails, is no brass trim despite its name): painted metal, not bare or tinted metal, so a wall does not turn into a broad metallic sheen in sun and lamp light; pipes, beams and fittings stay metal
+    BUILDING_PANELS = ("gd_metl", "atr_metal", "atr_metal02", "nod_tridoor1", "nod_dr", "gdi_trim")
+    BUILDING_FITTINGS = ("ref_pipe", "hnd_cable", "hnd_elev", "pwr_mtl_beam01")
+
+    def test_building_panels_are_painted_metal(self):
+        for stem in self.BUILDING_PANELS:
+            self.assertEqual(self.hm.classify_name(stem)[0], "paintmetal", stem)
+            # a neighbour hint (metal by the other textures of the building) does not take them back to bare metal
+            self.assertEqual(self.hm.classify_name(stem, "metal")[0], "paintmetal", stem)
+            out, stats = self.hm.analyse(self.picture((130, 132, 135), amp=3), stem)
+            self.assertLess(stats["metalness"], 0.05, stem)
+            self.assertGreaterEqual(stats["roughness"], 0.40, stem)
+        for stem in self.BUILDING_FITTINGS:
+            self.assertEqual(self.hm.classify_name(stem)[0], "metal", stem)
+        # the Advanced Guard Tower's stained and bolted wall is concrete (as painted metal its light stains read as bare metal)
+        self.assertEqual(self.hm.classify_name("gd_top2", "metal")[0], "concrete")
 
     def groove_picture(self, line, size=256):
         a = np.asarray(self.picture((150, 148, 142), size, amp=3)).copy()

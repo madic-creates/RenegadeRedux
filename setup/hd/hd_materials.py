@@ -215,6 +215,18 @@ OVERRIDES = {
     'con_01': 'paintmetal',
     'hnd_ceiling': 'paintmetal',
     'ob_ribs': 'paintmetal',
+    # grey sheet and door panels of the buildings (HD version 26): metal (or brass trim) by name or by neighbours, they took
+    # roughness 0.25 to 0.55 and metal on every grey texel, a broad bright sheen of sun and sky that washed out the WF and AGT
+    # walls and the hazard-striped doors in sun and lamp light (gd_metl also crossed the ray tracer's reflection threshold);
+    # pipes, beams, elevators, cables and grills of the same buildings stay bare metal
+    'gdi_trim': 'paintmetal',       # the WF's scratched grey sheet between gold rails (not brass trim: 'trim' gave metal 0.8)
+    'gd_metl': 'paintmetal',        # GDI building walls (grey sheet)
+    'gd_top2': 'concrete',          # the Advanced Guard Tower wall: stained, cracked and bolted (as paintmetal its light stains
+                                    # read as bare metal and turned to white streaks on the dark wall)
+    'atr_metal': 'paintmetal',
+    'atr_metal02': 'paintmetal',    # wall bands with vents
+    'nod_tridoor1': 'paintmetal',   # the grey doors with hazard stripes
+    'nod_dr': 'paintmetal',
 }
 
 CATEGORY_NAMES = sorted({r[0] for r in RULES} | {UNKNOWN[0]})

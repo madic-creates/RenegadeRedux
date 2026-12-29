@@ -234,9 +234,11 @@ class CompressionChoice(unittest.TestCase):
         # version 24 changed only the meshes (kinked bevel corners, footprints kept at bottom rims): textures and maps stay current
         # version 25 changed only the material maps and normals (roughness per material class, cavities rougher): they are
         # made again by the CPU-only remake, the textures stay
-        self.assertEqual(self.m.VERSION, 25)
+        # version 26 changed only the material maps (the grey sheet and door panels of the buildings painted metal, not
+        # bare metal): they are made again by the CPU-only remake, the textures stay
+        self.assertEqual(self.m.VERSION, 26)
         self.assertEqual(self.m.TEXTURES_SAME_FROM, 9)
-        self.assertEqual(self.m.MATERIALS_SAME_FROM, 25)
+        self.assertEqual(self.m.MATERIALS_SAME_FROM, 26)
         self.assertEqual(self.m.REPAIR_FROM, 9)
 
 
