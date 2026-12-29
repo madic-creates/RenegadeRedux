@@ -133,6 +133,7 @@ FILE			*PlayLog = nullptr;
 std::chrono::steady_clock::time_point PlayStart;
 double		PlayGameSeconds = 0.0;
 int			PlayBlastStep = -1;					// last 1/30 s step of the play that OPENW3D_CAPTURE_BLASTS saw
+int			PlayFrames = 0;						// frames of the play so far (OPENW3D_CAPTURE_FIRE counts them)
 const float	TIMEOUT_SECONDS = 300.0f;			// give up after 5 minutes of real time
 const int	LEAVE_MAX_FRAMES = 600;			// frames to wait for the level to unload before exiting anyway
 
@@ -1334,6 +1335,7 @@ static void Update_Test_Blasts(int frame, bool wrap = false)
 ** during the burst (a row of holes instead of one cluster). The clip never runs dry, so no reload breaks the
 ** burst. Each frame the aim is 0.3 m in front of what the line from the eye hits: the first-person shot only
 ** leaves the first-person muzzle when nothing is hit on the way to the aim point (WeaponClass::Fire_Bullet).
+** With --capture-play (no sequence needed) the frames are the play's own frames, counted from its start.
 */
 static Vector3 Fire_Aim_Point(const Vector3 &eye, const Vector3 &toward, bool *hit_something)
 {
@@ -1853,6 +1855,7 @@ void RenderCaptureClass::Think(void)
 				PlayStart = std::chrono::steady_clock::now();
 				PlayGameSeconds = 0.0;
 				PlayBlastStep = -1;
+				PlayFrames = 0;
 				// With --capture-views the play runs with the camera fixed at the first view (a bench away from the spawn).
 				if (!ViewsFile.empty() && Load_Views_File()) {
 					Matrix3D tm(true);
@@ -1944,6 +1947,8 @@ void RenderCaptureClass::Think(void)
 			for (const int step = int(wall * 30.0); PlayBlastStep < step;) {
 				Update_Test_Blasts(++PlayBlastStep, true);
 			}
+			// OPENW3D_CAPTURE_FIRE in a timed play: its frames count the play's frames (a sustained burst for benches).
+			Update_Test_Fire(PlayFrames++);
 			GameModeClass *combat = GameModeManager::Find("Combat");
 			if (PlayLog != nullptr) {
 				fprintf(PlayLog, "%.4f %.4f %.4f %d %d %u\n", wall, PlayGameSeconds, TimeManager::Get_Frame_Seconds(), GameInFocus ? 1 : 0,
