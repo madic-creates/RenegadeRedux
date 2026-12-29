@@ -42,9 +42,62 @@ int main()
 	Check(!row.restart, "applies live");
 
 	// The pass works in place on the HDR image.
-	Check(Headlights_Pass_Active(true, true), "on with HDR");
-	Check(!Headlights_Pass_Active(false, true), "off when the option is off");
-	Check(!Headlights_Pass_Active(true, false), "off without HDR");
+	// The pass works in place on the HDR image; it is there for the beams and for the weapon lights.
+	Check(Headlights_Pass_Active(true, true, true), "on with HDR");
+	Check(Headlights_Pass_Active(true, false, true), "headlights alone");
+	Check(Headlights_Pass_Active(false, true, true), "weapon lights alone");
+	Check(!Headlights_Pass_Active(false, false, true), "off when both options are off");
+	Check(!Headlights_Pass_Active(true, true, false), "off without HDR");
+
+	// Weapon lights (POINT dynamic lights: muzzle flashes, explosions) work without RT now.
+	const RhiEnhancementInfo &weapon = Rhi_Enhancement_Info(RhiEnhancement::DYNAMIC_LIGHTS);
+	Check(weapon.default_on, "weapon lights on by default");
+	Check(!weapon.needs_ray_query, "weapon lights work without RT");
+	// The screen-space pass lights them only when the RT dynamic light pass does not.
+	Check(Point_Lights_On_Screen(true, false), "no RT dynamic light pass: flashes on screen");
+	Check(!Point_Lights_On_Screen(true, true), "RT lights the flashes: not twice");
+	Check(!Point_Lights_On_Screen(false, false), "weapon lights off: none");
+
+	// Which lights win the pass's 16 places: the brightest reaching the camera; far ones fade with the square of the distance.
+	const float flash[3] = { 1.2f, 0.85f, 0.45f };
+	const float blast[3] = { 2.6f, 1.6f, 0.7f };
+	Check(Near(Headlight_Light_Score(flash, 7.0f, 3.0f), Headlight_Light_Score(flash, 7.0f, 6.9f)), "full score within the range");
+	Check(Headlight_Light_Score(flash, 7.0f, 14.0f) < Headlight_Light_Score(flash, 7.0f, 7.0f), "weaker out of range");
+	Check(Near(Headlight_Light_Score(flash, 7.0f, 14.0f), 0.25f * Headlight_Light_Score(flash, 7.0f, 7.0f)), "inverse square beyond the range");
+	Check(Headlight_Light_Score(blast, 7.0f, 3.0f) > Headlight_Light_Score(flash, 7.0f, 3.0f), "brighter wins");
+
+	// Selection: strongest first, at most HEADLIGHT_MAX; beams always march, points only the HEADLIGHT_POINT_SHADOWS strongest.
+	{
+		const int n = 24;
+		float score[n];
+		bool point[n];
+		for (int i = 0; i < n; ++i) {
+			score[i] = float(i + 1);
+			point[i] = i != 0;		// one beam, the weakest
+		}
+		int order[HEADLIGHT_MAX];
+		bool shadow[HEADLIGHT_MAX];
+		const int kept = Headlight_Select(score, point, n, true, order, shadow);
+		Check(kept == HEADLIGHT_MAX, "at most 16");
+		Check(order[0] == n - 1 && order[1] == n - 2, "strongest first");
+		int marched_points = 0;
+		for (int i = 0; i < kept; ++i) {
+			marched_points += shadow[i] && point[order[i]] ? 1 : 0;
+		}
+		Check(marched_points == HEADLIGHT_POINT_SHADOWS, "points: only the strongest march");
+		Check(shadow[0] && shadow[HEADLIGHT_POINT_SHADOWS - 1] && !shadow[HEADLIGHT_POINT_SHADOWS], "the first ones march");
+		const int few = Headlight_Select(score, point, 3, true, order, shadow);
+		Check(few == 3 && order[2] == 0 && shadow[2], "the beam keeps its march");
+		Headlight_Select(score, point, 3, false, order, shadow);
+		Check(!shadow[0] && !shadow[1] && !shadow[2], "OPENW3D_HEADLIGHT_SHADOWS=0: no march");
+		Check(Headlight_Select(score, point, 0, true, order, shadow) == 0, "nothing to light");
+	}
+
+	// The flashes' light on the first-person weapon is capped (no strobing in sustained fire); farther surfaces take more.
+	Check(Headlight_Point_Cap(0.5f) == HEADLIGHT_POINT_NEAR_MAX, "weapon: the near cap");
+	Check(Headlight_Point_Cap(50.0f) == HEADLIGHT_POINT_MAX, "far: the full cap");
+	Check(Headlight_Point_Cap(2.5f) > HEADLIGHT_POINT_NEAR_MAX && Headlight_Point_Cap(2.5f) < HEADLIGHT_POINT_MAX, "in between");
+	Check(HEADLIGHT_POINT_NEAR_MAX < HEADLIGHT_POINT_MAX, "the weapon gets less");
 
 	// RT dynamic light pass lights the surfaces with shadow rays; otherwise the screen-space pass does.
 	Check(Headlight_Surfaces_On_Screen(false), "no RT dynamic light pass: surfaces on screen");

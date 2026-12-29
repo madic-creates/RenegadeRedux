@@ -71,7 +71,7 @@ Judged by eye on the side-by-sides of `vu_base_rt` against `td-839446_vu_final` 
 14. Fixed by VU-14 and VU-19: the first frames show an orange core with structure instead of a white disc (`effects/seq_000` to `seq_005`).
 15. Partly, by VU-13: blasts brighten the gravel around them, but the scene around them is darker overall in the new grade; effects frames are not repeatable, so this is by eye only.
 16. Partly, by VU-15 and VU-16: debris chunks fly out of the blasts (`effects/seq_007`); the smoke column is hard to judge in the eight frames of the set.
-17. Partly, by VU-17: smoke sprites are lit by the sun without RT (judged in VU-17's own captures, `~/renegade-captures/td-aac485/`); there are still no volumes or dynamic lights without RT.
+17. Partly, by VU-17: smoke sprites are lit by the sun without RT (judged in VU-17's own captures, `~/renegade-captures/td-aac485/`); there are still no volumes without RT. Dynamic lights without RT since 2026-12-29: muzzle flashes and explosions light the scene through the screen-space headlight pass (`docs/RHI_DESIGN.md`, "Weapon lights without RT", `~/renegade-captures/td-1b941d/`).
 18. Not judged in this pass (the `firing` entry is newer than the baseline set).
 19. Fixed by VU-18/VU-18b: less saturated grass and interiors, filmic contrast, deeper night blacks on every map.
 20. Fixed by VU-19: no white-out of the fire core (finding 14); lamps glow about as before.

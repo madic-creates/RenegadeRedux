@@ -18,14 +18,16 @@
 
 /*
 ** Vehicle headlights as spot lights on screen (RhiEnhancement::HEADLIGHTS, --headlights, default on; OPENW3D_HEADLIGHTS=0/1
-** overrides it). Who lights what: vk_headlights.h. Made with the HDR resources (in place on SceneColor, as SSAO and the
+** overrides it), and the flashes and blasts (POINT lights, RhiEnhancement::DYNAMIC_LIGHTS) when the RT dynamic light pass does
+** not light them. Who lights what: vk_headlights.h. Made with the HDR resources (in place on SceneColor, as SSAO and the
 ** contact shadows).
 **
 ** One compute pass when the world pass ends (after the contact shadows, before the RT passes, the haze and tone mapping), on
 ** a push-descriptor layout of its own: headlights.comp, per render pixel, reads the depth (+ grass height) and this frame's
-** SPOT dynamic lights (the game's beams, SetDynamicLights) moved into view space, in a uniform block from the ring. Runs only
-** on frames with a beam. Overrides: OPENW3D_HEADLIGHT_STRENGTH (surfaces), OPENW3D_HEADLIGHT_BEAM (the beam in the air per
-** metre, 0 none), OPENW3D_HEADLIGHT_SHADOWS=0 (no shadow march), OPENW3D_HEADLIGHT_DEBUG=1 (the added light alone).
+** dynamic lights (the game's beams, and its flashes and blasts without RT; SetDynamicLights) moved into view space, the 16
+** strongest at the camera, in a uniform block from the ring. Runs only on frames with such a light. Overrides: OPENW3D_HEADLIGHT_STRENGTH (surfaces), OPENW3D_HEADLIGHT_BEAM (the beam in the air per
+** metre, 0 none), OPENW3D_HEADLIGHT_SHADOWS=0 (no shadow march), OPENW3D_HEADLIGHT_DEBUG=1 (the added light alone),
+** OPENW3D_DYNAMIC_LIGHT_STRENGTH (flashes and blasts, as with RT).
 */
 
 #include "vk_device.h"
@@ -51,7 +53,7 @@ struct HeadlightConstants
 	D3DMATRIX inverse_proj;
 	D3DMATRIX proj;
 	float size[4];		// render size, light count, noise seed
-	float params[4];	// surface strength, light level, beam density, shadow march
+	float params[4];	// unused, light level, beam density, unused
 	float flags[4];		// surfaces, beam, debug
 	float up[4];		// world up in view space
 };
@@ -63,6 +65,7 @@ struct HeadlightData
 	float position[4];		// view space, w = fall-off start
 	float direction[4];		// view space unit axis, w = cos of the half angle
 	float color[4];			// rgb, w = range
+	float extra[4];			// surface strength (0: none), shadow march, beam in the air, point (capped)
 };
 struct HeadlightBlock
 {
@@ -75,6 +78,7 @@ struct HeadlightSpecialization
 	int shadow_steps, beam_steps;
 	float beam_g, beam_near, thickness, thickness_per_m, bias, bias_per_m, lamp_gap, shadow_floor;
 	int max_lights;
+	float point_max, point_near_max, point_near_m, point_far_m;
 };
 
 float Env_Float(const char *name, float value, float low, float high)
@@ -116,19 +120,22 @@ bool Device::Headlights_Wanted(void)
 // Called by Create_Hdr_Resources once HDR is known to work.
 bool Device::Create_Headlight_Resources(void)
 {
-	HeadlightsActive = Headlights_Pass_Active(Headlights_Wanted(), HdrOn);
+	PointLightsWanted = Enhancement_Wanted(RhiEnhancement::DYNAMIC_LIGHTS);
+	HeadlightsActive = Headlights_Pass_Active(Headlights_Wanted(), PointLightsWanted, HdrOn);
 	if (!HeadlightsActive) {
-		Log("Headlights: screen-space pass off (%s)%c", HdrOn ? "option off" : "no HDR", 10);
+		Log("Headlights: screen-space pass off (%s)%c", HdrOn ? "options off" : "no HDR", 10);
 		return true;
 	}
+	PointLightStrength = Env_Float("OPENW3D_DYNAMIC_LIGHT_STRENGTH", 1.0f, 0.0f, 8.0f) * HEADLIGHT_POINT_STRENGTH;
 	HeadlightStrength = Env_Float("OPENW3D_HEADLIGHT_STRENGTH", HEADLIGHT_STRENGTH, 0.0f, 8.0f);
 	HeadlightBeam = Env_Float("OPENW3D_HEADLIGHT_BEAM", HEADLIGHT_BEAM, 0.0f, 1.0f);
 	HeadlightShadows = !(getenv("OPENW3D_HEADLIGHT_SHADOWS") != nullptr && atoi(getenv("OPENW3D_HEADLIGHT_SHADOWS")) == 0);
 	HeadlightDebug = getenv("OPENW3D_HEADLIGHT_DEBUG") != nullptr && atoi(getenv("OPENW3D_HEADLIGHT_DEBUG")) != 0;
 	const HeadlightSpecialization spec = { HEADLIGHT_SHADOW_STEPS, HEADLIGHT_BEAM_STEPS, HEADLIGHT_BEAM_G, HEADLIGHT_BEAM_NEAR,
 		HEADLIGHT_SHADOW_THICKNESS, HEADLIGHT_SHADOW_THICKNESS_PER_METRE, HEADLIGHT_SHADOW_BIAS, HEADLIGHT_SHADOW_BIAS_PER_METRE,
-		HEADLIGHT_SHADOW_LAMP_GAP, HEADLIGHT_SHADOW_FLOOR, HEADLIGHT_MAX };
-	const VkSpecializationMapEntry entries[11] = {
+		HEADLIGHT_SHADOW_LAMP_GAP, HEADLIGHT_SHADOW_FLOOR, HEADLIGHT_MAX, HEADLIGHT_POINT_MAX, HEADLIGHT_POINT_NEAR_MAX,
+		HEADLIGHT_POINT_NEAR_M, HEADLIGHT_POINT_FAR_M };
+	const VkSpecializationMapEntry entries[15] = {
 		{ 0, offsetof(HeadlightSpecialization, shadow_steps), sizeof(int) },
 		{ 1, offsetof(HeadlightSpecialization, beam_steps), sizeof(int) },
 		{ 2, offsetof(HeadlightSpecialization, beam_g), sizeof(float) },
@@ -140,8 +147,12 @@ bool Device::Create_Headlight_Resources(void)
 		{ 8, offsetof(HeadlightSpecialization, lamp_gap), sizeof(float) },
 		{ 9, offsetof(HeadlightSpecialization, shadow_floor), sizeof(float) },
 		{ 10, offsetof(HeadlightSpecialization, max_lights), sizeof(int) },
+		{ 11, offsetof(HeadlightSpecialization, point_max), sizeof(float) },
+		{ 12, offsetof(HeadlightSpecialization, point_near_max), sizeof(float) },
+		{ 13, offsetof(HeadlightSpecialization, point_near_m), sizeof(float) },
+		{ 14, offsetof(HeadlightSpecialization, point_far_m), sizeof(float) },
 	};
-	const VkSpecializationInfo specialization = { 11, entries, sizeof(spec), &spec };
+	const VkSpecializationInfo specialization = { 15, entries, sizeof(spec), &spec };
 
 	// 0 depth, 1 grass height, 2 scene (storage), 3 the lights.
 	const VkDescriptorType types[4] = {
@@ -174,8 +185,9 @@ bool Device::Create_Headlight_Resources(void)
 		Destroy_Headlight_Resources();
 		return true;
 	}
-	Log("Headlights: screen-space pass on (strength %.2f, beam %.3f per m, shadow march %s, %d steps)%c", HeadlightStrength,
-		HeadlightBeam, HeadlightShadows ? "on" : "off", HEADLIGHT_SHADOW_STEPS, 10);
+	Log("Headlights: screen-space pass on (strength %.2f, beam %.3f per m, shadow march %s, %d steps; weapon lights %s, strength %.2f)%c",
+		HeadlightStrength, HeadlightBeam, HeadlightShadows ? "on" : "off", HEADLIGHT_SHADOW_STEPS, PointLightsWanted ? "on" : "off",
+		PointLightStrength, 10);
 	return true;
 }
 
@@ -203,8 +215,14 @@ bool Device::Rt_Lights_Headlights(void) const
 		DynamicLightStrength > 0.0f;
 }
 
+// Whether the RT dynamic light pass lights this frame's flashes and blasts (it takes the POINT lights only with Weapon lights on).
+bool Device::Rt_Lights_Points(void) const
+{
+	return RtEnabled && RtLayout != VK_NULL_HANDLE && RtDynLightPipeline != VK_NULL_HANDLE && DynamicLightsOn;
+}
+
 /*
-** SceneDepth (+ grass height) + this frame's beams -> SceneColor (in place). Does nothing when inactive, without a world
+** SceneDepth (+ grass height) + this frame's beams (and flashes and blasts) -> SceneColor (in place). Does nothing when inactive, without a world
 ** camera or a beam, or when the scene image cannot be written in place.
 */
 void Device::Headlight_Pass(VkCommandBuffer cmd)
@@ -214,31 +232,65 @@ void Device::Headlight_Pass(VkCommandBuffer cmd)
 		SceneDepth.Height != SceneColor.Height) {
 		return;
 	}
-	const bool surfaces = Headlight_Surfaces_On_Screen(Rt_Lights_Headlights()) && HeadlightStrength > 0.0f;
+	const bool spot_surfaces = Headlight_Surfaces_On_Screen(Rt_Lights_Headlights()) && HeadlightStrength > 0.0f;
 	const bool beam = Headlight_Beam_On_Screen(HeadlightBeam);
-	if (!surfaces && !beam && !HeadlightDebug) {
+	const bool points = Point_Lights_On_Screen(PointLightsWanted, Rt_Lights_Points()) && PointLightStrength > 0.0f;
+	if (!spot_surfaces && !beam && !points && !HeadlightDebug) {
 		return;
 	}
-	HeadlightBlock block = {};
-	int count = 0;
+	// Candidates in view space, then the 16 strongest at the camera (Headlight_Select).
+	// (SetDynamicLights keeps at most RT_MAX_DYNAMIC_LIGHTS = 48.)
+	constexpr int MAX_CANDIDATES = 64;
+	HeadlightData candidates[MAX_CANDIDATES];
+	float scores[MAX_CANDIDATES];
+	bool is_point[MAX_CANDIDATES];
+	int n = 0;
 	const float *view = &WorldView._11;
 	for (const RtLight &light : RtDynamicLights) {
-		if (count >= HEADLIGHT_MAX) {
+		if (n >= MAX_CANDIDATES) {
 			break;
 		}
-		if (!(light.spot_cos > -1.5f) || !(light.atten_end > 0.0f)) {
-			continue;		// not a beam
-		}
-		HeadlightData &out = block.lights[count];
-		View_Point(view, light.position, out.position);
-		if (!View_Direction(view, light.spot, out.direction)) {
+		if (!(light.atten_end > 0.0f)) {
 			continue;
 		}
+		const bool spot = light.spot_cos > -1.5f;
+		if (spot ? !(spot_surfaces || beam) : !points) {
+			continue;
+		}
+		HeadlightData out = {};
+		View_Point(view, light.position, out.position);
+		if (spot) {
+			if (!View_Direction(view, light.spot, out.direction)) {
+				continue;
+			}
+			out.direction[3] = light.spot_cos;
+		} else {
+			out.direction[3] = -2.0f;		// no cone
+		}
 		out.position[3] = light.atten_start;
-		out.direction[3] = light.spot_cos;
 		memcpy(out.color, light.color, sizeof(light.color));
 		out.color[3] = light.atten_end;
-		++count;
+		out.extra[0] = spot ? (spot_surfaces ? HeadlightStrength : 0.0f) : PointLightStrength;
+		out.extra[2] = spot && beam ? 1.0f : 0.0f;
+		out.extra[3] = spot ? 0.0f : 1.0f;
+		const float eye_distance = std::sqrt(out.position[0] * out.position[0] + out.position[1] * out.position[1] +
+			out.position[2] * out.position[2]);
+		candidates[n] = out;
+		scores[n] = Headlight_Light_Score(light.color, light.atten_end, eye_distance);
+		is_point[n] = !spot;
+		++n;
+	}
+	int order[HEADLIGHT_MAX];
+	bool shadow[HEADLIGHT_MAX];
+	const int count = Headlight_Select(scores, is_point, n, HeadlightShadows, order, shadow);
+	HeadlightBlock block = {};
+	bool surfaces = false;
+	int point_count = 0;
+	for (int k = 0; k < count; ++k) {
+		block.lights[k] = candidates[order[k]];
+		block.lights[k].extra[1] = shadow[k] ? 1.0f : 0.0f;
+		surfaces |= block.lights[k].extra[0] > 0.0f;
+		point_count += block.lights[k].extra[3] > 0.5f ? 1 : 0;
 	}
 	if (count == 0) {
 		return;
@@ -267,10 +319,8 @@ void Device::Headlight_Pass(VkCommandBuffer cmd)
 	constants.size[1] = float(SceneColor.Height);
 	constants.size[2] = float(count);
 	constants.size[3] = temporal ? float((HeadlightFrame++ & 1023) + 1) : 0.0f;
-	constants.params[0] = HeadlightStrength;
 	constants.params[1] = Headlight_Light_Level(ambient, SunColor);
 	constants.params[2] = HeadlightBeam;
-	constants.params[3] = HeadlightShadows ? 1.0f : 0.0f;
 	constants.flags[0] = surfaces ? 1.0f : 0.0f;
 	constants.flags[1] = beam ? 1.0f : 0.0f;
 	constants.flags[2] = HeadlightDebug ? 1.0f : 0.0f;
@@ -304,8 +354,8 @@ void Device::Headlight_Pass(VkCommandBuffer cmd)
 	static unsigned logged = 0;
 	if (logged < 1) {
 		++logged;
-		Log("Headlights: %ux%u, %d beam(s), surfaces %s, beam in the air %s, light level %.2f (ambient %08x, sun %.2f %.2f %.2f)%c",
-			SceneColor.Width, SceneColor.Height, count, surfaces ? "on screen" : "by RT", beam ? "on" : "off", constants.params[1],
+		Log("Headlights: %ux%u, %d light(s) (%d point), surfaces %s, beam in the air %s, light level %.2f (ambient %08x, sun %.2f %.2f %.2f)%c",
+			SceneColor.Width, SceneColor.Height, count, point_count, surfaces ? "on screen" : "by RT", beam ? "on" : "off", constants.params[1],
 			unsigned(global_ambient), SunColor[0], SunColor[1], SunColor[2], 10);
 	}
 }

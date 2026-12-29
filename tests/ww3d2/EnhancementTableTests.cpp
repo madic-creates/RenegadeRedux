@@ -49,7 +49,7 @@ int main()
 	Check_Row(RhiEnhancement::SMOOTH_SILHOUETTES, "SmoothSilhouettes", "--smooth-silhouettes", false);
 	Check_Row(RhiEnhancement::SOFT_PARTICLES, "SoftParticles", "--soft-particles", true);	// on by default since 2026-12-27 (VU-17 lit smoke without RT needs it; RT: depth fade, RT particle light)
 	Check_Row(RhiEnhancement::VOLUMETRIC_FOG, "VolumetricFog", "--volumetric-fog", false);
-	Check_Row(RhiEnhancement::DYNAMIC_LIGHTS, "DynamicLights", "--dynamic-lights", true);	// on by default since 2026-12-26 (VU-13, ray tracing only)
+	Check_Row(RhiEnhancement::DYNAMIC_LIGHTS, "DynamicLights", "--dynamic-lights", true);	// on by default since 2026-12-26 (VU-13; without RT the screen-space pass since 2026-12-29)
 	Check_Row(RhiEnhancement::HDR, "HDR", "--hdr", true);	// on by default since 2026-12-25 (internal HDR rendering)
 	Check_Row(RhiEnhancement::EMISSIVE_LIGHTS, "EmissiveLights", "--emissive-lights", false);
 	Check_Row(RhiEnhancement::WATER, "Water", "--water", true);	// on by default since 2026-12-26 (VU-09 ray traced; VU-12 raster without ray queries)
@@ -62,7 +62,7 @@ int main()
 	for (int i = 0; i < int(RhiEnhancement::COUNT); ++i) {
 		const RhiEnhancement which = RhiEnhancement(i);
 		const RhiEnhancementInfo &info = Rhi_Enhancement_Info(which);
-		const bool rq = which == RhiEnhancement::VOLUMETRIC_FOG || which == RhiEnhancement::DYNAMIC_LIGHTS ||
+		const bool rq = which == RhiEnhancement::VOLUMETRIC_FOG ||
 			which == RhiEnhancement::EMISSIVE_LIGHTS || which == RhiEnhancement::VOLUMETRIC_SMOKE;
 		CHECK(info.needs_ray_query == rq);
 		CHECK(info.restart == false);	// every option applies live (docs/specs/live-graphics-options.md)

@@ -13,6 +13,12 @@
 //     leaves the SPOT lights out (rt_volumetric.comp), its thin medium hardly showed them, and the cone looks the same in
 //     every mode. The fog composite after the pass dims it with the fog's transmittance.
 // Off: the SPOT lights are dropped from the dynamic light list (Headlight_Keep), the glow sprites stay.
+//
+// Weapon lights without RT (RhiEnhancement::DYNAMIC_LIGHTS, docs/RHI_DESIGN.md "Weapon lights without RT"): the POINT
+// dynamic lights (muzzle flashes, explosions, TransientLights) go through the same pass when the RT dynamic light pass does
+// not light them: no cone, no beam in the air, the same fall-off, N.L, albedo estimate and shadow march (only for the
+// HEADLIGHT_POINT_SHADOWS strongest), their light per pixel capped (less on the first-person weapon). Beams and points share
+// the HEADLIGHT_MAX places, the strongest at the camera first (Headlight_Light_Score, Headlight_Select).
 
 #include <algorithm>
 #include <cmath>
@@ -47,10 +53,28 @@ constexpr float HEADLIGHT_SHADOW_FLOOR = 0.1f;
 constexpr float HEADLIGHT_LIGHT_LEVEL_MIN = 0.25f;
 constexpr float HEADLIGHT_LIGHT_LEVEL_MAX = 1.0f;
 
-// Whether the screen-space pass runs at all: it works in place on the HDR float image.
-constexpr bool Headlights_Pass_Active(bool option_on, bool hdr_on)
+// Flashes and blasts (POINT lights): strength on surfaces (times OPENW3D_DYNAMIC_LIGHT_STRENGTH, as rt_dynlight.comp), how
+// many of them march a shadow (the strongest; a flash lives 0.07 s), and the cap of their summed light per pixel (luma, in
+// units of the albedo): HEADLIGHT_POINT_MAX from HEADLIGHT_POINT_FAR_M on, HEADLIGHT_POINT_NEAR_MAX up to
+// HEADLIGHT_POINT_NEAR_M from the eye (the first-person weapon, so sustained fire does not strobe it).
+constexpr float HEADLIGHT_POINT_STRENGTH = 1.0f;
+constexpr int HEADLIGHT_POINT_SHADOWS = 2;
+constexpr float HEADLIGHT_POINT_MAX = 2.5f;
+constexpr float HEADLIGHT_POINT_NEAR_MAX = 0.8f;
+constexpr float HEADLIGHT_POINT_NEAR_M = 1.5f;
+constexpr float HEADLIGHT_POINT_FAR_M = 4.0f;
+
+// Whether the screen-space pass runs at all: it works in place on the HDR float image, for the beams (Headlights) and the
+// flashes and blasts (Weapon lights).
+constexpr bool Headlights_Pass_Active(bool headlights_on, bool weapon_lights_on, bool hdr_on)
 {
-	return option_on && hdr_on;
+	return (headlights_on || weapon_lights_on) && hdr_on;
+}
+
+// Whether the screen-space pass lights the POINT lights: Weapon lights on and the RT dynamic light pass not lighting them.
+constexpr bool Point_Lights_On_Screen(bool weapon_lights_on, bool rt_lights_points)
+{
+	return weapon_lights_on && !rt_lights_points;
 }
 
 // Whether the screen-space pass lights the surfaces: not when the RT dynamic light pass does it (with shadow rays).
@@ -69,6 +93,52 @@ constexpr bool Headlight_Beam_On_Screen(float beam)
 constexpr bool Headlight_Keep(bool is_spot, bool headlights_on)
 {
 	return !is_spot || headlights_on;
+}
+
+// A light's claim to one of the pass's places: its brightness (luma), full while the camera is within its range, falling
+// with the square of the distance beyond (a fight sends many short flashes; the ones round the player matter).
+inline float Headlight_Light_Score(const float color[3], float range, float distance_to_eye)
+{
+	const float luma = color[0] * 0.299f + color[1] * 0.587f + color[2] * 0.114f;
+	const float d = std::max(distance_to_eye, range);
+	return luma * (range * range) / std::max(d * d, 1e-6f);
+}
+
+// Picks the lights for the pass: indices of the n candidates, strongest score first (stable), at most HEADLIGHT_MAX, into
+// order[]; shadow[] says which march a shadow (beams always, points only the HEADLIGHT_POINT_SHADOWS strongest; none with
+// shadows_on false). Returns how many were kept.
+inline int Headlight_Select(const float *score, const bool *point, int n, bool shadows_on, int *order, bool *shadow)
+{
+	int kept = 0;
+	for (int i = 0; i < n; ++i) {
+		// Insertion into the sorted head; a candidate weaker than a full list's last is dropped.
+		int at = kept;
+		while (at > 0 && score[order[at - 1]] < score[i]) {
+			--at;
+		}
+		if (at >= HEADLIGHT_MAX) {
+			continue;
+		}
+		for (int k = std::min(kept, HEADLIGHT_MAX - 1); k > at; --k) {
+			order[k] = order[k - 1];
+		}
+		order[at] = i;
+		kept = std::min(kept + 1, HEADLIGHT_MAX);
+	}
+	int points = 0;
+	for (int k = 0; k < kept; ++k) {
+		const bool is_point = point[order[k]];
+		shadow[k] = shadows_on && (!is_point || points < HEADLIGHT_POINT_SHADOWS);
+		points += is_point ? 1 : 0;
+	}
+	return kept;
+}
+
+// The cap of the POINT lights' summed light at a pixel distance_m from the eye (headlights.comp point_cap).
+inline float Headlight_Point_Cap(float distance_m)
+{
+	const float t = std::min(std::max((distance_m - HEADLIGHT_POINT_NEAR_M) / (HEADLIGHT_POINT_FAR_M - HEADLIGHT_POINT_NEAR_M), 0.0f), 1.0f);
+	return HEADLIGHT_POINT_NEAR_MAX + (HEADLIGHT_POINT_MAX - HEADLIGHT_POINT_NEAR_MAX) * t;
 }
 
 inline float Headlight_Smoothstep(float low, float high, float x)

@@ -67,7 +67,9 @@ constexpr uint32_t Live_Enhancement_Rebuild(RhiEnhancement which)
 		case RhiEnhancement::FILMIC:             return REBUILD_FLAGS;
 		case RhiEnhancement::SOFT_PARTICLES:     return REBUILD_PARTICLE_LIGHTING;
 		case RhiEnhancement::VOLUMETRIC_FOG:     return REBUILD_VOLUMETRIC;
-		case RhiEnhancement::DYNAMIC_LIGHTS:     return REBUILD_DYNLIGHT;
+		// The RT dynamic light pass, and without it the headlights' screen-space pass (vk_headlights.cpp, made with the HDR
+		// resources, in place) lights the flashes and blasts.
+		case RhiEnhancement::DYNAMIC_LIGHTS:     return REBUILD_DYNLIGHT | REBUILD_HDR | REBUILD_HISTORY;
 		case RhiEnhancement::EMISSIVE_LIGHTS:    return REBUILD_DYNLIGHT;
 		case RhiEnhancement::HDR:                return REBUILD_HDR | REBUILD_SMOKE_FIRE | REBUILD_HISTORY;
 		case RhiEnhancement::WATER:              return REBUILD_WATER_WEATHER;

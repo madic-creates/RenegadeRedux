@@ -408,6 +408,21 @@ Time of `Device::Apply_Options` per option (the `options: applied ... in <ms> ms
 - Not in these numbers: work the apply only starts. HD textures, grass and materials reload or re-name textures on their next use (`REBUILD_TEXTURES`), grass plants its tufts again within its per-frame budget, and the shadow map grows at the next `Shadow_End_World`, so part of their cost lands in the frames after the apply. Not measured as a frame-time spike here.
 - Leak runs (20 flips, `--repeat 20`): GPU memory and live image count do not grow for any group (`docs/RHI_DESIGN.md`).
 
+## Weapon lights without RT (2026-12-29)
+
+Muzzle flashes and explosions through the headlights' screen-space pass without ray tracing (`docs/RHI_DESIGN.md`, "Weapon lights without RT"). Cross build, `OPENW3D_RT=0`, `--visual-defaults --smooth-vehicles on` (DLSS 67 % of 3440x1440, render 2293x960), `rrtest.py bench --seconds 30`. Fight = the heavy fight of the `effects` set (`--views tests/render/visual_set/effects.views`, `OPENW3D_CAPTURE_BLASTS` of that entry, one blast every 5 steps, `OPENW3D_CAPTURE_EFFECTS_AT="45 -27"`); spawn = the default views of C&C_Field. Base = main `c0e868be` (`renegade_td-1b941d_base.exe`), new = this change. Run names `td-1b941d_<fight|spawn>_<base|new|p2|noshadow>_r<n>` under `build/rrtest/`.
+
+| run | fight avg ms | fight p99 ms | spawn avg ms |
+|---|---:|---:|---:|
+| base (three runs) | 7.005 / 6.970 / 6.995 | 7.6 / 7.5 / 8.8 | 5.057 / 5.083 |
+| new, 4 points march a shadow | 7.391 / 7.376 | 9.5 / 8.5 | 5.063 / 5.108 |
+| new, `OPENW3D_HEADLIGHT_SHADOWS=0` | 7.007 | 7.6 | |
+| new, 2 points march a shadow (shipped) | 7.338 / 7.224 | 10.6 / 7.9 | |
+
+- The added light itself costs nothing measurable; the cost is the shadow march (12 taps per pixel and marching light, over the large screen area a blast's 8 to 45 m range covers). With 4 marching points the fight cost +0.40 ms, over the issue's 0.3 ms rule; with 2 (`HEADLIGHT_POINT_SHADOWS`) +0.29 ms (6.99 -> 7.28 ms average of the runs). The p99 of single runs scatters by 2 to 3 ms in both builds.
+- Spawn (no flash, no blast): 5.07 vs 5.09 ms, i.e. nothing; the pass returns when no light reaches the screen.
+- With RT the RT dynamic light pass keeps the flashes and blasts; the screen-space pass does not see them (no cost change there).
+
 ## Volumetric smoke against particle count (2026-12-25)
 
 How does the smoke pass (`rt_smoke.comp`, on by default) scale with the number of smoke particles, and what does culling the particles per workgroup gain? Cross build, `rrtest.py bench --seconds 40`, Reflex off, C&C_Field spawn, default settings (`--ini td-f5ed7f_def1080.ini` / `td-f5ed7f_def1440.ini`, see "RT scene with default settings": smoke is the only RT feature). Scene: `OPENW3D_CAPTURE_EFFECTS=Explosion_Barrel_Toxic OPENW3D_CAPTURE_EMITTER=e_dsp_smokebig` plus `OPENW3D_CAPTURE_EMITTER_COUNT=n` (n wreck plumes 4 m apart in a row across the view, about 12 particles each when settled; 64 is the knob's maximum). Particle count = median of the `RT: volumetric smoke, N particles` lines (`OPENW3D_RT_LOG=1`). "Old" = main before the change, "new" = with tile culling; `OPENW3D_SMOKE_TILE_CULL=0` on the new build gives the old cost (3.77 / 5.22 ms in two runs of 64 plumes, the first after removing a shared index list that cost occupancy, see RHI_DESIGN.md). Run names `td-8d4a2b_<1440|1080|1440dlss|1440taau>_n<n>` (old) and `td-8d4a2b_v2_*` (new) under `build/rrtest/`.

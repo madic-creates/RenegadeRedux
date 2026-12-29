@@ -10,6 +10,9 @@
 //   - the beam in the air (flags.y; in every mode, the RT volumetric fog leaves the beams to it): the view ray's stretch inside the light's
 //     range and cone (Headlight_Ray_Sphere, Headlight_Ray_Cone), BEAM_STEPS dithered samples of fall-off x cone x
 //     Henyey-Greenstein phase x the beam density, added to the colour (no shadow).
+// The flashes and blasts (POINT lights, direction.w < -1.5; Weapon lights without the RT dynamic light pass) light the surfaces
+// the same way without the cone, with no beam in the air; only the strongest march a shadow (extra.y), and their summed light
+// per pixel is capped (point_cap: less on the first-person weapon near the eye).
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
@@ -24,13 +27,17 @@ layout(constant_id = 7) const float BIAS_PER_M = 0.004;		// HEADLIGHT_SHADOW_BIA
 layout(constant_id = 8) const float LAMP_GAP = 0.6;			// HEADLIGHT_SHADOW_LAMP_GAP (m)
 layout(constant_id = 9) const float SHADOW_FLOOR = 0.1;		// HEADLIGHT_SHADOW_FLOOR
 layout(constant_id = 10) const int MAX_LIGHTS = 16;			// HEADLIGHT_MAX
+layout(constant_id = 11) const float POINT_MAX = 2.5;			// HEADLIGHT_POINT_MAX
+layout(constant_id = 12) const float POINT_NEAR_MAX = 0.8;		// HEADLIGHT_POINT_NEAR_MAX
+layout(constant_id = 13) const float POINT_NEAR_M = 1.5;		// HEADLIGHT_POINT_NEAR_M
+layout(constant_id = 14) const float POINT_FAR_M = 4.0;		// HEADLIGHT_POINT_FAR_M
 
 layout(push_constant) uniform Constants
 {
 	mat4 inverse_proj;	// clip -> view (D3D row-vector layout, read as column-major: inverse_proj * clip works)
 	mat4 proj;			// view -> clip (same layout)
 	vec4 size;			// x, y = render size, z = light count, w = noise seed (0: fixed dither)
-	vec4 params;		// x = surface strength, y = light level (albedo divisor), z = beam density per metre, w = 1: shadow march
+	vec4 params;		// x = 0, y = light level (albedo divisor), z = beam density per metre, w = 0
 	vec4 flags;			// x = 1: light the surfaces, y = 1: the beam in the air, z = 1: debug (the added light alone), w = 0
 	vec4 up;			// xyz = world up in view space (grass normal), w = 0
 } pc;
@@ -38,8 +45,9 @@ layout(push_constant) uniform Constants
 struct Headlight
 {
 	vec4 position;		// view space xyz, w = fall-off start (m)
-	vec4 direction;		// view space unit axis xyz, w = cos of the half angle
+	vec4 direction;		// view space unit axis xyz, w = cos of the half angle (-2: a point light, no cone)
 	vec4 color;			// rgb, w = range (m)
+	vec4 extra;			// x = surface strength (0: none), y = 1: shadow march, z = 1: beam in the air, w = 1: point (capped)
 };
 
 layout(set = 0, binding = 0) uniform sampler2D depth;			// point clamp, render size
@@ -103,6 +111,13 @@ float cone(float cos_angle, float spot_cos)
 float attenuation(float distance, float start, float end)
 {
 	return clamp((end - distance) / max(end - start, 1e-3), 0.0, 1.0);
+}
+
+// Headlight_Point_Cap
+float point_cap(float distance_m)
+{
+	float t = clamp((distance_m - POINT_NEAR_M) / (POINT_FAR_M - POINT_NEAR_M), 0.0, 1.0);
+	return mix(POINT_NEAR_MAX, POINT_MAX, t);
 }
 
 // Headlight_Phase
@@ -234,7 +249,7 @@ void main()
 		// Most of the screen is out of every light's reach.
 		bool reached = false;
 		for (int k = 0; k < count && !reached; ++k) {
-			reached = length(hl.lights[k].position.xyz - centre) < hl.lights[k].color.w;
+			reached = hl.lights[k].extra.x > 0.0 && length(hl.lights[k].position.xyz - centre) < hl.lights[k].color.w;
 		}
 		if (reached) {
 			vec3 normal = normalize(cross(neighbour(p, ivec2(0, 1), centre, d), neighbour(p, ivec2(1, 0), centre, d)));
@@ -251,8 +266,12 @@ void main()
 			vec3 albedo = clamp(c.rgb / max(pc.params.y, 0.05), 0.0, 1.0) * (1.0 - share);
 			vec3 origin = centre + normal * (0.03 + distance * 0.002);
 			vec3 light = vec3(0.0);
+			vec3 point_light = vec3(0.0);
 			for (int k = 0; k < count; ++k) {
 				Headlight l = hl.lights[k];
+				if (l.extra.x <= 0.0) {
+					continue;		// a beam lit by RT: only its beam in the air here
+				}
 				vec3 to_light = l.position.xyz - centre;
 				float dist = length(to_light);
 				if (dist >= l.color.w || dist < 1e-3) {
@@ -263,16 +282,27 @@ void main()
 				if (n_dot_l <= 0.0) {
 					continue;
 				}
-				vec3 lit = l.color.rgb * attenuation(dist, l.position.w, l.color.w) * cone(dot(l.direction.xyz, -dir), l.direction.w) * n_dot_l;
+				bool point = l.direction.w < -1.5;
+				float spot = point ? 1.0 : cone(dot(l.direction.xyz, -dir), l.direction.w);
+				vec3 lit = l.color.rgb * attenuation(dist, l.position.w, l.color.w) * spot * n_dot_l;
 				if (luma(lit) < 0.004) {
-					continue;
+					continue;		// (before the strength, as the beams always had it)
 				}
-				if (pc.params.w > 0.5) {
+				if (l.extra.y > 0.5) {
 					lit *= shadow_factor(origin, l.position.xyz, jitter);
 				}
-				light += lit;
+				if (l.extra.w > 0.5) {
+					point_light += lit * l.extra.x;
+				} else {
+					light += lit * l.extra.x;
+				}
 			}
-			added += albedo * light * pc.params.x;
+			float point_luma = luma(point_light);
+			float cap = point_cap(distance);
+			if (point_luma > cap) {
+				point_light *= cap / point_luma;
+			}
+			added += albedo * (light + point_light);
 		}
 	}
 
@@ -280,6 +310,9 @@ void main()
 		vec3 beam = vec3(0.0);
 		for (int k = 0; k < count; ++k) {
 			Headlight l = hl.lights[k];
+			if (l.extra.z < 0.5) {
+				continue;		// a point light, or beams off
+			}
 			// Headlight_Ray_Sphere: the stretch within the light's range, from BEAM_NEAR to the surface.
 			vec3 oc = -l.position.xyz;
 			float b = dot(oc, view_dir);

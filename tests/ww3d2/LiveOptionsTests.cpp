@@ -76,7 +76,10 @@ int main()
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::SMOOTH_SILHOUETTES), true) == REBUILD_FLAGS);
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::FILMIC), true) == REBUILD_FLAGS);
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::SOFT_PARTICLES), true) == (REBUILD_FLAGS | REBUILD_PARTICLE_LIGHTING));
-	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::DYNAMIC_LIGHTS), true) == (REBUILD_FLAGS | REBUILD_DYNLIGHT));
+	// Weapon lights: the RT dynamic light pass, and without it the screen-space pass of the headlights (made with the HDR
+	// resources, in place), so also without ray queries.
+	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::DYNAMIC_LIGHTS), true) == (REBUILD_FLAGS | REBUILD_DYNLIGHT | REBUILD_HDR | REBUILD_HISTORY));
+	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::DYNAMIC_LIGHTS), false) == (REBUILD_FLAGS | REBUILD_DYNLIGHT | REBUILD_HDR | REBUILD_HISTORY));
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::EMISSIVE_LIGHTS), true) == (REBUILD_FLAGS | REBUILD_DYNLIGHT));
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::WATER), true) == (REBUILD_FLAGS | REBUILD_WATER_WEATHER));
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::VOLUMETRIC_SMOKE), true) == (REBUILD_FLAGS | REBUILD_SMOKE_FIRE));
@@ -220,7 +223,6 @@ int main()
 		CHECK(Live_Rebuild_Set(g, h, true) == (REBUILD_FLAGS | REBUILD_RELIGHT_PIPELINES));
 	}
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::VOLUMETRIC_SMOKE), false) == 0);
-	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::DYNAMIC_LIGHTS), false) == 0);
 	// A row without ray queries still rebuilds on a device without them.
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::HDR), false) != 0);
 

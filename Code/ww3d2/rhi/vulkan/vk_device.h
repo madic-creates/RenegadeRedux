@@ -633,12 +633,15 @@ private:
 	float HeadlightBeam = 0.0f;			// OPENW3D_HEADLIGHT_BEAM
 	bool HeadlightShadows = true;		// OPENW3D_HEADLIGHT_SHADOWS=0: no screen-space shadow march
 	bool HeadlightDebug = false;		// OPENW3D_HEADLIGHT_DEBUG=1: the added light alone
+	bool PointLightsWanted = false;		// Weapon lights on: the pass lights the flashes and blasts when RT does not
+	float PointLightStrength = 1.0f;	// OPENW3D_DYNAMIC_LIGHT_STRENGTH x HEADLIGHT_POINT_STRENGTH
 	uint32_t HeadlightFrame = 0;		// noise seed under a temporal upscaler
 	VkDescriptorSetLayout HeadlightSetLayout = VK_NULL_HANDLE;
 	VkPipelineLayout HeadlightLayout = VK_NULL_HANDLE;
 	VkPipeline HeadlightPipeline = VK_NULL_HANDLE;
 	bool Headlights_Wanted(void);			// the option with its environment override
 	bool Rt_Lights_Headlights(void) const;	// the RT dynamic light pass lights the beams on the surfaces
+	bool Rt_Lights_Points(void) const;		// the RT dynamic light pass lights the flashes and blasts
 	bool Create_Headlight_Resources(void);
 	void Destroy_Headlight_Resources(void);
 	void Headlight_Pass(VkCommandBuffer cmd);

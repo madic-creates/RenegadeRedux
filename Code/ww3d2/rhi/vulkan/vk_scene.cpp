@@ -126,7 +126,7 @@ bool Device::Ensure_Scene_Targets(void)
 	Destroy_Image_Deferred(SceneDepth);
 	Destroy_Image_Deferred(ObjectMotion);
 	Destroy_Image_Deferred(Reactive);
-	SceneStorage = (RtEnabled || SsaoActive || ContactActive) && color_format == VK_FORMAT_R16G16B16A16_SFLOAT;		// (Rt_In_Place; SSAO and contact shadows apply in place)
+	SceneStorage = (RtEnabled || SsaoActive || ContactActive || HeadlightsActive) && color_format == VK_FORMAT_R16G16B16A16_SFLOAT;		// (Rt_In_Place; SSAO, contact shadows and the headlight pass apply in place)
 	if (!Create_Image(SceneColor, color_format, width, height, 1,
 			(SceneStorage ? VK_IMAGE_USAGE_STORAGE_BIT : 0) | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT)) {
 		return false;

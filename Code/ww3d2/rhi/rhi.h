@@ -340,8 +340,9 @@ public:
 	// All point and spot lights of the level that are on (static lights, switched by building power),
 	// once per frame before the world pass. Used by ray traced local light shadows.
 	virtual void SetSceneLights(UINT /*count*/, const RhiLightSource * /*lights*/) {}
-	// Short-lived point lights of this frame (muzzle flashes, explosions): ray traced backends light the
-	// whole view with them (RhiEnhancement::DYNAMIC_LIGHTS). At most 32 are used.
+	// Short-lived point lights of this frame (muzzle flashes, explosions) and the vehicles' headlights (spots): ray
+	// traced backends light the whole view with them, the Vulkan backend without RT a screen-space pass
+	// (RhiEnhancement::DYNAMIC_LIGHTS, HEADLIGHTS). At most 48 are kept.
 	virtual void SetDynamicLights(UINT /*count*/, const RhiLightSource * /*lights*/) {}
 	// The file name a texture was loaded from: ray traced reflections derive the surface's material
 	// (metal, polished floor, ...) from it.
