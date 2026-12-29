@@ -2259,14 +2259,15 @@ void Device::Rt_Log_Emissive_Candidate(size_t vertex_begin, UINT num_vertices, u
 }
 
 // OPENW3D_RELIT_LOG=1 (Relit world, docs/RHI_DESIGN.md "Relit world: where the bake's bands come from"): every unlit
-// draw near the camera, once per surface and pass setup, with what the draw multiplies (stage 0 and 1, their textures),
+// or prelit (DrawLighting BAKED) draw near the camera, once per surface and pass setup, with what the draw multiplies (stage 0 and 1, their textures),
 // the pass number on that surface this run, the vertex colours (the bake in vertex mode), and whether the level relight
 // rescales it (record.Relight) or why not.
 void Device::Rt_Log_Relit_Draw(size_t vertex_begin, UINT num_vertices, uint64_t reflect_key)
 {
 	static std::unordered_set<uint64_t> seen;
 	static std::unordered_map<uint64_t, int> passes;	// surface -> pass setups logged so far
-	if (RenderStates[D3DRS_LIGHTING] != 0 || seen.size() > 20000 || (FVF & D3DFVF_POSITION_MASK) == D3DFVF_XYZRHW) {
+	const bool lit = RenderStates[D3DRS_LIGHTING] != 0;
+	if ((lit && DrawLighting != RhiDrawLighting::BAKED) || seen.size() > 20000 || (FVF & D3DFVF_POSITION_MASK) == D3DFVF_XYZRHW) {
 		return;
 	}
 	const auto tex_of = [&](int stage) {
@@ -2334,6 +2335,8 @@ void Device::Rt_Log_Relit_Draw(size_t vertex_begin, UINT num_vertices, uint64_t 
 	const char *relit = "yes";
 	if (blend || !zwrite) {
 		relit = "no: blended or no depth write (not in the RT scene; a multi-pass lightmap is this)";
+	} else if (lit) {
+		relit = "no: prelit but drawn with lighting on (record.Relight needs lighting off)";
 	} else if (DrawLighting == RhiDrawLighting::DYNAMIC) {
 		relit = "no: dynamically lit";
 	} else if (!has_color) {
@@ -2345,9 +2348,9 @@ void Device::Rt_Log_Relit_Draw(size_t vertex_begin, UINT num_vertices, uint64_t 
 	} else if (lightmap_stage) {
 		relit = "yes, but stage 1 multiplies a lightmap the relight keeps";
 	}
-	Log("Relit log: relit %s | pass %d lighting %d | tex0 %s op0 %u arg %u/%u | tex1 %s op1 %u arg %u/%u tci1 %u | blend %d src %u dst %u zwrite %d "
+	Log("Relit log: relit %s | pass %d lighting %d d3d-lighting %d | tex0 %s op0 %u arg %u/%u | tex1 %s op1 %u arg %u/%u tci1 %u | blend %d src %u dst %u zwrite %d "
 		"| vcol %d mean %.2f %.2f %.2f luma %.2f..%.2f | centre %.1f %.1f %.1f size %.1f dist %.1f verts %u%c",
-		relit, pass, int(DrawLighting), t0 != nullptr ? t0->Name.c_str() : "-", unsigned(op0), unsigned(StageStates[0][D3DTSS_COLORARG1]),
+		relit, pass, int(DrawLighting), int(lit), t0 != nullptr ? t0->Name.c_str() : "-", unsigned(op0), unsigned(StageStates[0][D3DTSS_COLORARG1]),
 		unsigned(StageStates[0][D3DTSS_COLORARG2]), t1 != nullptr ? t1->Name.c_str() : "-", unsigned(op1), unsigned(StageStates[1][D3DTSS_COLORARG1]),
 		unsigned(StageStates[1][D3DTSS_COLORARG2]), unsigned(StageStates[1][D3DTSS_TEXCOORDINDEX]), int(blend), unsigned(RenderStates[D3DRS_SRCBLEND]),
 		unsigned(RenderStates[D3DRS_DESTBLEND]), int(zwrite), int(has_color), num_vertices > 0 ? sum[0] / num_vertices : 0.0,

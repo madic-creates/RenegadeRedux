@@ -1,50 +1,50 @@
 {
- "comment": "Relit world region numbers (docs/specs/relit-world.md 'Checks', tests/render/relit_metrics.py). Rectangles WxH+X+Y in capture pixels at 3440x1440 (reference settings). Kinds: band/band_ref, wall/floor/light, shade/sun, unit/unit_surround; regions sharing a group are paired. Picked on the td-4cfb93 baseline captures.",
+ "comment": "Relit world region numbers (docs/specs/relit-world.md 'Checks', tests/render/relit_metrics.py). Rectangles WxH+X+Y in capture pixels at 3440x1440 (reference settings). Kinds: band/band_ref, wall/floor/light, shade/sun, unit/unit_surround; regions sharing a group are paired. Picked on the td-4cfb93 baseline captures (--fov 110).",
  "views": {
   "int_ref_mct": {
-   "note": "diagonal dark band on the green wall left of the corner (the named band) vs the lit wall left of it; wall under the strip light in the next room vs the band's wall",
+   "note": "diagonal dark band on the green wall left of the corner pillar (the named band) vs the lit wall left of it; wall under the strip light in the next room vs that wall",
    "regions": [
     {
      "name": "band",
      "kind": "band",
-     "rect": "160x360+1240+440"
+     "rect": "140x260+1380+500"
     },
     {
      "name": "wall_beside",
      "kind": "band_ref",
-     "rect": "280x360+520+440"
+     "rect": "180x260+800+500"
     },
     {
      "name": "under_strip_light",
      "kind": "light",
-     "rect": "400x240+2800+260",
+     "rect": "300x200+2300+460",
      "group": "strip"
     },
     {
      "name": "wall",
      "kind": "wall",
-     "rect": "280x360+520+440",
+     "rect": "180x260+800+500",
      "group": "strip"
     }
    ]
   },
   "int_hon_mct": {
-   "note": "dark vertical bands left and right of the bright panel behind the MCT (issue: 30-43 vs 113)",
+   "note": "dark vertical bands left and right of the lit panel behind the MCT (issue: 30-43 vs 113)",
    "regions": [
     {
      "name": "band_left",
      "kind": "band",
-     "rect": "200x300+840+160"
+     "rect": "160x280+1220+300"
     },
     {
      "name": "band_right",
      "kind": "band",
-     "rect": "200x300+2300+160"
+     "rect": "140x280+2040+300"
     },
     {
      "name": "panel",
      "kind": "band_ref",
-     "rect": "200x300+1200+160"
+     "rect": "140x280+1440+300"
     }
    ]
   },
@@ -78,30 +78,30 @@
    ]
   },
   "int_gpwr_mct": {
-   "note": "wall beside the MCT screen vs the far wall; floor under it vs the far floor",
+   "note": "wall beside the MCT vs the far wall; floor under it vs the far floor",
    "regions": [
     {
      "name": "wall_by_mct",
      "kind": "light",
-     "rect": "180x200+1000+500",
+     "rect": "120x200+1300+560",
      "group": "wall"
     },
     {
      "name": "wall_far",
      "kind": "wall",
-     "rect": "180x200+200+500",
+     "rect": "120x300+280+440",
      "group": "wall"
     },
     {
      "name": "floor_under_mct",
      "kind": "light",
-     "rect": "600x80+1300+1120",
+     "rect": "460x80+1520+960",
      "group": "floor"
     },
     {
      "name": "floor_far",
      "kind": "floor",
-     "rect": "600x160+200+1200",
+     "rect": "600x160+200+1120",
      "group": "floor"
     }
    ]
@@ -141,25 +141,25 @@
     {
      "name": "wall_by_screen",
      "kind": "light",
-     "rect": "100x200+1440+560",
+     "rect": "90x120+1520+620",
      "group": "wall"
     },
     {
      "name": "wall_far",
      "kind": "wall",
-     "rect": "400x200+200+560",
+     "rect": "200x120+760+620",
      "group": "wall"
     },
     {
      "name": "floor_under_screen",
      "kind": "light",
-     "rect": "400x100+1400+820",
+     "rect": "240x80+1560+780",
      "group": "floor"
     },
     {
      "name": "floor_far",
      "kind": "floor",
-     "rect": "400x120+100+1200",
+     "rect": "600x160+200+1120",
      "group": "floor"
     }
    ]
