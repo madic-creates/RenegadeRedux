@@ -2000,3 +2000,34 @@ Image check (`capture-set` islands, rain, snow, waterfall RT; islands, rain `OPE
 | non-RT (`OPENW3D_RT=0`) | on | 6.50 / 6.49 | 6.50 / 6.50 | 6.90 / 6.80 | |
 
 About +0.14 ms of world raster (RT) and +0.15 ms per frame (non-RT) on this view; views with less tiberium ground pay in proportion to its pixels, others nothing. Image check: `capture-set` tiberium RT and non-RT (shadow off vs default) plus islands, field, readability_day, effects_day (off vs on), `diff-set` reports and side by sides in `~/renegade-captures/td-f75aa0/`. Runs `td-f75aa0_*` under `build/rrtest/`.
+
+## Volumetric fog on by default (2026-12-29)
+
+`docs/RHI_DESIGN.md` "Volumetric fog on by default". Cross build, `rrtest.py bench --seconds 30`, own INI (DLSS 67 % of 3440x1440, render 2293x960), spawn of each map, fog pinned with `--volumetric-fog on|off` and `OPENW3D_VOLUMETRIC_QUALITY`:
+
+| map | fog | frame avg ms | p99 | `fog march` | `fog resolve` + `fog` | frame cost vs off |
+|---|---|---:|---:|---:|---:|---:|
+| Field | off (2 runs) | 6.93 / 6.79 | 7.3 / 7.7 | | | |
+| Field | quality 1 | 7.75 | 8.9 | 0.57 | 0.16 | +0.89 |
+| Field | quality 2 | 7.88 | 8.3 | 0.76 | 0.16 | +1.02 |
+| Field | quality 3 (default) | 8.13 | 8.6 | 1.03 | 0.17 | +1.27 |
+| Islands | off (2 runs) | 6.92 / 6.81 | 7.6 / 7.7 | | | |
+| Islands | quality 1 | 7.38 | 9.0 | 0.57 | | +0.51 |
+| Islands | quality 2 | 7.60 | 8.1 | 0.80 | 0.16 | +0.73 |
+| Islands | quality 3 (default) | 7.75 | 10.4 | 0.91 | 0.16 | +0.88 |
+| Field, non-RT (`OPENW3D_RT=0`) | off / on | 5.41 / 5.38 | 5.6 / 5.6 | | | none (the fog needs ray queries, td-317fb1) |
+
+The fog replaces the aerial haze (-0.04 ms) and, on Islands, the screen-space shafts (-0.15 ms). The Islands quality 1 run is a repeat (the first lost its display under Proton).
+
+Readability rule (unit-to-background contrast at 40-60 m within 10 % of fog off; mean |L(units) - L(empty)| over the unit pixels, ratio to fog off):
+
+| view | q1 | q2 | q3 |
+|---|---:|---:|---:|
+| rd_day_soldier_far | 1.02 | 1.02 | 1.02 |
+| rd_day_tank_far | 1.02 | 1.02 | 1.02 |
+| rd_nfar_soldier_far | 1.02 | 1.01 | 1.01 |
+| rd_nfar_tank_far | 0.93 | 0.91 | 0.91 |
+| rd_nfar_tank_farther | 1.02 | 0.99 | 0.99 |
+| near views (rd_day_*_shade, rd_nfar_*_near) | 0.95-1.01 | 0.95-1.01 | 0.95-1.00 |
+
+Image check: `capture-set` islands, field, snow, readability_day, readability_night, readability_night_far with `--visual-defaults --volumetric-fog off` against `--visual-defaults` (the new code default, quality 3 in `vulkan.log`), `diff-set` report and side by sides in `~/renegade-captures/td-e220c2/` (runs `td-e220c2_*` under `build/rrtest/`). Largest changes: `snow_overhang_light` (shafts from the cave roof, mean error 64), `snow_obelisk`, the Field night views (lamp halos, mean error 11-20), distance views (haze).

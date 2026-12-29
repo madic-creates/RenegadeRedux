@@ -985,7 +985,7 @@ private:
 	float VolumetricDensity = 0.0f;		// extinction per metre (from the level's fog each frame)
 	float VolumetricStrength = 2.0f;	// OPENW3D_VOLUMETRIC_STRENGTH
 	uint32_t VolumetricFogColor = 0;
-	int VolumetricFogQuality = 2;	// 1 low, 2 medium, 3 high
+	int VolumetricFogQuality = RHI_VOLUMETRIC_FOG_QUALITY_DEFAULT;	// 1 low, 2 medium, 3 high (Rhi_Get_Volumetric_Fog_Quality at creation)
 	float VolumetricMaxDistance = 300.0f;
 	float RtFogStart = 0.0f, RtFogEnd = 0.0f;	// this frame's world fog range
 	// Temporal accumulation of the half-resolution fog (OPENW3D_VOLUMETRIC_TEMPORAL, on by default): per half-res cell

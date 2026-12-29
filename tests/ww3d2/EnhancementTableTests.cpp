@@ -48,7 +48,7 @@ int main()
 	Check_Row(RhiEnhancement::BUMP_MAPS, "BumpMaps", "--bump-maps", false);
 	Check_Row(RhiEnhancement::SMOOTH_SILHOUETTES, "SmoothSilhouettes", "--smooth-silhouettes", false);
 	Check_Row(RhiEnhancement::SOFT_PARTICLES, "SoftParticles", "--soft-particles", true);	// on by default since 2026-12-27 (VU-17 lit smoke without RT needs it; RT: depth fade, RT particle light)
-	Check_Row(RhiEnhancement::VOLUMETRIC_FOG, "VolumetricFog", "--volumetric-fog", false);
+	Check_Row(RhiEnhancement::VOLUMETRIC_FOG, "VolumetricFog", "--volumetric-fog", true);	// on by default since 2026-12-29 (RT GPUs; without ray queries it does nothing yet)
 	Check_Row(RhiEnhancement::DYNAMIC_LIGHTS, "DynamicLights", "--dynamic-lights", true);	// on by default since 2026-12-26 (VU-13; without RT the screen-space pass since 2026-12-29)
 	Check_Row(RhiEnhancement::HDR, "HDR", "--hdr", true);	// on by default since 2026-12-25 (internal HDR rendering)
 	Check_Row(RhiEnhancement::EMISSIVE_LIGHTS, "EmissiveLights", "--emissive-lights", false);
@@ -57,6 +57,10 @@ int main()
 	Check_Row(RhiEnhancement::DEPTH_OF_FIELD, "DepthOfField", "--depth-of-field", false);
 	Check_Row(RhiEnhancement::VOLUMETRIC_SMOKE, "VolumetricSmoke", "--volumetric-smoke", true);
 	Check_Row(RhiEnhancement::GRASS, "Grass", "--grass", true);
+
+	// Volumetric fog quality default: the highest level whose far readability views keep unit-to-background contrast
+	// within 10 % of fog off (2026-12-29, docs/BENCHMARK.md "Volumetric fog on by default").
+	CHECK(RHI_VOLUMETRIC_FOG_QUALITY_DEFAULT == 3);
 
 	// Ray query and restart flags.
 	for (int i = 0; i < int(RhiEnhancement::COUNT); ++i) {

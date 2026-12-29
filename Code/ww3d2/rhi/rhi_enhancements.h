@@ -93,7 +93,7 @@ inline constexpr RhiEnhancementInfo RhiEnhancementTable[] = {
 	{ RhiEnhancement::BUMP_MAPS,           "BumpMaps",          "--bump-maps",          "OPENW3D_BUMP",            false, false, false },
 	{ RhiEnhancement::SMOOTH_SILHOUETTES,  "SmoothSilhouettes", "--smooth-silhouettes", "OPENW3D_PN",              false, false, false },
 	{ RhiEnhancement::SOFT_PARTICLES,      "SoftParticles",     "--soft-particles",     "OPENW3D_SOFT_PARTICLES",  true,  false, false },
-	{ RhiEnhancement::VOLUMETRIC_FOG,      "VolumetricFog",     "--volumetric-fog",     "OPENW3D_VOLUMETRIC",      false, true,  false },
+	{ RhiEnhancement::VOLUMETRIC_FOG,      "VolumetricFog",     "--volumetric-fog",     "OPENW3D_VOLUMETRIC",      true,  true,  false },
 	{ RhiEnhancement::DYNAMIC_LIGHTS,      "DynamicLights",     "--dynamic-lights",     "OPENW3D_DYNAMIC_LIGHTS",  true,  false, false },
 	{ RhiEnhancement::HDR,                 "HDR",               "--hdr",                "OPENW3D_HDR",             true,  false, false },
 	{ RhiEnhancement::EMISSIVE_LIGHTS,     "EmissiveLights",    "--emissive-lights",    "OPENW3D_EMISSIVE_LIGHTS", false, true,  false },
@@ -145,6 +145,11 @@ constexpr bool Rhi_Enhancement_Table_In_Order()
 	return true;
 }
 static_assert(Rhi_Enhancement_Table_In_Order(), "RhiEnhancementTable rows in enum order");
+
+// Code default of the volumetric fog quality (VolumetricFogQuality, 1 low, 2 medium, 3 high; vk_volumetric_quality.h):
+// the highest level whose far readability views (readability_day, readability_night_far) keep unit-to-background
+// contrast within 10 % of fog off (2026-12-29, docs/BENCHMARK.md "Volumetric fog on by default").
+constexpr int RHI_VOLUMETRIC_FOG_QUALITY_DEFAULT = 3;
 
 constexpr const RhiEnhancementInfo &Rhi_Enhancement_Info(RhiEnhancement which)
 {
