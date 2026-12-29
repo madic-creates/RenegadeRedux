@@ -409,6 +409,7 @@ public:
 	void OpaqueWorldDone(void) override;
 	void SetTraceMode(RhiTraceMode mode) override { TraceMode = mode; }
 	void SetDrawLevel(bool level) override { DrawLevel = level; }
+	void SetDrawDetailNormal(bool detail) override { DrawDetailNormal = detail; }
 	void SetDrawDirt(const RhiVehicleDirt *dirt) override { DirtDraw = dirt != nullptr; if (dirt != nullptr) { DrawDirt = *dirt; } }
 	void LevelChanged(void) override;
 	bool WantsVolumeParticles(const D3DMATRIX &view) const override;
@@ -1682,6 +1683,10 @@ private:
 	RhiDrawLighting DrawLighting = RhiDrawLighting::UNKNOWN;
 	RhiTraceMode TraceMode = RhiTraceMode::NORMAL;
 	bool DrawLevel = false;		// SetDrawLevel: static level geometry
+	bool DrawDetailNormal = false;	// SetDrawDetailNormal: the FVF's normal is for surface detail only (Lit_Normal_In_Fvf)
+	// The draw's FVF has a normal that lighting, ray tracing, bump maps and grass placement may use: not a prelit mesh's
+	// detail-only normal (SetDrawDetailNormal).
+	bool Lit_Normal_In_Fvf(void) const { return (FVF & D3DFVF_NORMAL) != 0 && !DrawDetailNormal; }
 	// Vehicle dirt (rhi_vehicle_dirt.h, vk_draw.cpp): the ground contact of the vehicle drawn (SetDrawDirt), the map's ground
 	// colour from the level's ground pictures, each draw (SurfaceShape) counted once; both reset per level.
 	bool DirtDraw = false;

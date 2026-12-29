@@ -22,7 +22,11 @@ layout(location = 2) in vec4 in_tex0;
 layout(location = 3) in vec4 in_tex1;
 layout(location = 4) in vec3 in_view_position;
 layout(location = 5) in vec3 in_motion;
-layout(location = 6) in vec3 in_view_normal;
+layout(location = 6) in vec3 in_vertex_view_normal;		// the vertex normal; for prelit meshes for surface detail only
+// The normal the lighting paths see (bump, relit probes, materials, skin, glass, triplanar detail, shadows): none for a
+// prelit mesh's detail-only normal (VS_DETAIL_NORMAL), so the baked look stays as it was. Surface detail reads
+// in_vertex_view_normal.
+#define in_view_normal ((vs_flags.x & VS_DETAIL_NORMAL) != 0 ? vec3(0.0) : in_vertex_view_normal)
 
 layout(location = 0) out vec4 out_color;
 // World pass only (second attachment, write-masked off for non-opaque draws): object motion for the
@@ -1119,6 +1123,14 @@ void main()
 	}
 	if ((ps_flags.w & 1) != 0) {	// debug draw (higher bits: shadow_map.glsl)
 		out_color = vec4(1.0, 0.0, 1.0, 1.0);
+		out_motion = vec4(0.0);
+		out_reactive = vec4(0.0);
+		return;
+	}
+	if ((vs_flags.x & VS_DETAIL_NORMAL_DEBUG) != 0) {	// OPENW3D_DETAIL_NORMAL_DEBUG: a prelit draw's detail normal, magenta if zero
+		bool have = dot(in_vertex_view_normal, in_vertex_view_normal) > 1e-8;
+		vec3 world_n = have ? normalize((inverse_view * vec4(in_vertex_view_normal, 0.0)).xyz) : vec3(0.0);
+		out_color = have ? vec4(world_n * 0.5 + 0.5, 1.0) : vec4(1.0, 0.0, 1.0, 1.0);
 		out_motion = vec4(0.0);
 		out_reactive = vec4(0.0);
 		return;

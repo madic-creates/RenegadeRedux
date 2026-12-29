@@ -64,6 +64,8 @@
 #include "hashtemplate.h"
 #include "ww3d.h"
 #include "vehicledirt.h"
+#include <cstdio>
+#include <cstdlib>
 #include <unordered_map>
 #include <vector>
 
@@ -763,11 +765,12 @@ unsigned DX8FVFCategoryContainer::Define_FVF(MeshModelClass* mmc,unsigned int * 
 	case 8: fvf|=D3DFVF_TEX8; break;
 	}
 
-	if (!mmc->Needs_Vertex_Normals()) {  //enable_lighting || mmc->Get_Flag(MeshModelClass::PRELIT_MASK)) {
+	// Realtime-lit, or prelit carrying its stored normals for surface detail (meshvertexnormals.h)
+	if (!Mesh_Vertex_Normal_In_Fvf(mmc->Get_Vertex_Normal_Use())) {
 		return fvf;
 	}
 
-	fvf|=D3DFVF_NORMAL;	// Realtime-lit
+	fvf|=D3DFVF_NORMAL;
 	return fvf;
 }
 
@@ -1042,6 +1045,29 @@ public:
 
 // ----------------------------------------------------------------------------
 
+// OPENW3D_DETAIL_NORMAL_LOG=1: how many registered rigid-mesh vertices carry a detail-only normal (meshvertexnormals.h), and
+// the bytes those normals add, rewritten to _detail_normals.log in the working directory as meshes are added (the
+// game's stderr is lost under Proton). The measurement behind PRELIT_VERTEX_NORMALS_DEFAULT (docs/RHI_DESIGN.md).
+static void Note_Detail_Normal_Vertices(MeshModelClass* mmc, int vertices)
+{
+	static const bool log = getenv("OPENW3D_DETAIL_NORMAL_LOG") != nullptr && atoi(getenv("OPENW3D_DETAIL_NORMAL_LOG")) != 0;
+	if (!log) {
+		return;
+	}
+	static unsigned long long all = 0, detail = 0, detail_meshes = 0;
+	all += unsigned(vertices);
+	// (counted whatever the switch: with it off, the vertices that would carry one)
+	if (mmc->Get_Flag(MeshModelClass::PRELIT_MASK) != 0 && !mmc->Needs_Vertex_Normals()) {
+		detail += unsigned(vertices);
+		++detail_meshes;
+	}
+	if (FILE *f = fopen("_detail_normals.log", "w")) {
+		fprintf(f, "rigid mesh vertices %llu, with a detail normal %llu in %llu meshes, normals add %.2f MB (switch %s)\n",
+			all, detail, detail_meshes, detail * 12.0 / 1048576.0, Prelit_Vertex_Normals_On() ? "on" : "off");
+		fclose(f);
+	}
+}
+
 void DX8RigidFVFCategoryContainer::Add_Mesh(MeshClass* mesh_)
 {
 	[[maybe_unused]] MeshModelClass * mmc_ = mesh_->Peek_Model();
@@ -1049,6 +1075,7 @@ void DX8RigidFVFCategoryContainer::Add_Mesh(MeshClass* mesh_)
 
 	Vertex_Split_Table split_table(mesh_);
 	int needed_vertices=split_table.Get_Vertex_Count();
+	Note_Detail_Normal_Vertices(mesh_->Peek_Model(), needed_vertices);
 
 	/*
 	** This FVFCategoryContainer doesn't have a vertex buffer yet so allocate one big
@@ -1853,6 +1880,8 @@ void DX8TextureCategoryClass::Render(void)
 					level = obj->Is_Level_Geometry() != 0;
 				}
 				DX8Wrapper::Set_Draw_Level(level);
+				// Prelit meshes carry their normals for surface detail only: the backend keeps them out of the lighting.
+				DX8Wrapper::Set_Draw_Detail_Normal(mesh->Peek_Model()->Get_Vertex_Normal_Use() == MeshVertexNormalUse::DETAIL);
 				// A vehicle's meshes (turret, wheels and tracks are sub-objects of its model): its ground contact for the dirt.
 				const RhiVehicleDirt *dirt = nullptr;
 				for (const RenderObjClass *obj = mesh; obj != nullptr && dirt == nullptr && !level; obj = obj->Get_Container()) {
@@ -1880,6 +1909,7 @@ void DX8TextureCategoryClass::Render(void)
 				}
 				DX8Wrapper::Set_Draw_Lighting(RhiDrawLighting::UNKNOWN);
 				DX8Wrapper::Set_Draw_Level(false);
+				DX8Wrapper::Set_Draw_Detail_Normal(false);
 				DX8Wrapper::Set_Draw_Dirt(nullptr);
 				DX8Wrapper::Set_Motion_Object(nullptr, nullptr);
 			}
@@ -1962,6 +1992,7 @@ static void Add_Rigid_Mesh_To_Container(FVFCategoryList* container_list,unsigned
 	}
 
 	container=new DX8RigidFVFCategoryContainer(fvf,sorting);
+	container->Set_Detail_Normals(mmc->Get_Vertex_Normal_Use() == MeshVertexNormalUse::DETAIL);
 	container_list->Add_Tail(container);
 	container->Add_Mesh(mesh);
 }
@@ -2046,7 +2077,9 @@ void DX8MeshRendererClass::Register_Mesh_Type(MeshClass* mesh)
 				FVFCategoryList * list=texture_category_container_lists_rigid[i];
 				WWASSERT(list);
 				DX8FVFCategoryContainer * container=list->Peek_Head();
-				if (container && container->Get_FVF()!=fvf) continue;
+				// (prelit meshes with detail-only normals keep lists of their own: Has_Detail_Normals)
+				if (container && (container->Get_FVF()!=fvf ||
+					container->Has_Detail_Normals()!=(mmc->Get_Vertex_Normal_Use() == MeshVertexNormalUse::DETAIL))) continue;
 
 				Add_Rigid_Mesh_To_Container(list,fvf,mesh);
 				break;

@@ -966,7 +966,8 @@ bool Device::Rt_Record_Draw(D3DPRIMITIVETYPE type, INT base_vertex, UINT min_ind
 	uint32_t color_offset = 0;
 	const bool has_color = (FVF & D3DFVF_DIFFUSE) != 0 && Rt_Diffuse_Offset(FVF, color_offset) && color_offset + 4 <= StreamStride;
 	uint32_t normal_offset = 0;
-	const bool has_normal = Rt_Normal_Offset(FVF, normal_offset) && normal_offset + 12 <= StreamStride;
+	// (a prelit mesh's detail-only normal is left out: the hit shading keeps the face normal it had before)
+	const bool has_normal = Lit_Normal_In_Fvf() && Rt_Normal_Offset(FVF, normal_offset) && normal_offset + 12 <= StreamStride;
 	if (other_camera) {
 		++RtStats.OtherCamera;		// first-person weapon: drawn with its own camera, not part of the world
 		return false;

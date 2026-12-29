@@ -190,6 +190,8 @@ enum
 	VS_HAS_DIFFUSE = 128,
 	VS_HAS_SPECULAR = 256,
 	VS_FOG = 512,
+	VS_DETAIL_NORMAL = 1024,	// the normal is for surface detail only (Device::DrawDetailNormal)
+	VS_DETAIL_NORMAL_DEBUG = 2048,	// OPENW3D_DETAIL_NORMAL_DEBUG=1: ffp.frag paints the detail normal (world xyz as rgb)
 };
 
 inline float As_Float(DWORD value)
@@ -1533,7 +1535,7 @@ void Device::Prepare_Textures(void)
 	DrawNormalMap = nullptr;
 	if (BumpStrength > 0.0f && !(GrassOn && Textures[0] != nullptr && Textures[0]->GetType() == D3DRTYPE_TEXTURE && static_cast<Texture *>(Textures[0])->Cracked) &&
 		RenderStates[D3DRS_LIGHTING] != 0 && RenderStates[D3DRS_ALPHABLENDENABLE] == 0 && Textures[0] != nullptr &&
-		StageStates[0][D3DTSS_COLOROP] != D3DTOP_DISABLE && (FVF & D3DFVF_NORMAL) != 0 && (StageStates[0][D3DTSS_TEXCOORDINDEX] >> 16) == 0) {
+		StageStates[0][D3DTSS_COLOROP] != D3DTOP_DISABLE && Lit_Normal_In_Fvf() && (StageStates[0][D3DTSS_TEXCOORDINDEX] >> 16) == 0) {
 		DrawNormalMap = static_cast<Texture *>(Textures[0])->Get_Normal_Map(BumpStrength, GeneratedNormalMapsOn);
 	}
 	// Parallax mapping (vk_parallax.h): the setup's map of stage 0's picture (its height in alpha) for opaque, not alpha-tested
@@ -1954,7 +1956,7 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 	// Smooth silhouettes: indexed triangle lists of dynamically lit meshes (XYZ + normal), whole vertices.
 	const float *welded = nullptr;
 	if (SmoothSilhouettes && type == D3DPT_TRIANGLELIST && DrawLighting == RhiDrawLighting::DYNAMIC && RenderStates[D3DRS_LIGHTING] != 0 &&
-		(FVF & D3DFVF_POSITION_MASK) == D3DFVF_XYZ && (FVF & D3DFVF_NORMAL) != 0 && RenderStates[D3DRS_FILLMODE] == D3DFILL_SOLID &&
+		(FVF & D3DFVF_POSITION_MASK) == D3DFVF_XYZ && Lit_Normal_In_Fvf() && RenderStates[D3DRS_FILLMODE] == D3DFILL_SOLID &&
 		!Debug_Draw() && vertex_begin % StreamStride == 0 &&
 		!(Textures[0] != nullptr && Textures[0]->GetType() == D3DRTYPE_TEXTURE && (static_cast<Texture *>(Textures[0])->Water ||
 			(static_cast<Texture *>(Textures[0])->Crystal && static_cast<Texture *>(Textures[0])->Name.compare(0, 8, "tiber_03") != 0 && GrassOn)))) {
@@ -2062,7 +2064,11 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 	if (RenderStates[D3DRS_COLORVERTEX]) vs |= VS_COLOR_VERTEX;
 	// Fog distance (range or depth) is evaluated per pixel in ffp.frag, like the reference driver.
 	if (RenderStates[D3DRS_RANGEFOGENABLE]) vs |= VS_RANGE_FOG;
-	if (layout.HasNormal) vs |= VS_HAS_NORMAL;
+	// A prelit mesh's detail-only normal (SetDrawDetailNormal) reaches ffp.frag as in_view_normal for surface detail, but the
+	// vertex lighting, texture coordinate generation and the frag's lighting paths see none (ffp_vert_body.glsl, ffp.frag).
+	if (layout.HasNormal) vs |= DrawDetailNormal ? VS_DETAIL_NORMAL : VS_HAS_NORMAL;
+	static const bool detail_normal_debug = getenv("OPENW3D_DETAIL_NORMAL_DEBUG") != nullptr && atoi(getenv("OPENW3D_DETAIL_NORMAL_DEBUG")) != 0;
+	if (detail_normal_debug && DrawDetailNormal && World_Redirect()) vs |= VS_DETAIL_NORMAL_DEBUG;
 	if (layout.HasDiffuse) vs |= VS_HAS_DIFFUSE;
 	if (layout.HasSpecular) vs |= VS_HAS_SPECULAR;
 	const bool fog = RenderStates[D3DRS_FOGENABLE] != 0;

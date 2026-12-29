@@ -128,5 +128,7 @@ const int VS_HAS_NORMAL = 64;
 const int VS_HAS_DIFFUSE = 128;
 const int VS_HAS_SPECULAR = 256;
 const int VS_FOG = 512;
+const int VS_DETAIL_NORMAL = 1024;	// the normal is for surface detail only (prelit meshes): no lighting, no texgen
+const int VS_DETAIL_NORMAL_DEBUG = 2048;	// paint the detail normal (OPENW3D_DETAIL_NORMAL_DEBUG=1, ffp.frag)
 
 #endif

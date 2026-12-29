@@ -469,6 +469,10 @@ w3d_add_test(ww3d2_materials_tests
     SOURCES ww3d2/MaterialsTests.cpp)
 target_include_directories(ww3d2_materials_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan")
 
+w3d_add_test(ww3d2_mesh_vertex_normals_tests
+    SOURCES ww3d2/MeshVertexNormalsTests.cpp)
+target_include_directories(ww3d2_mesh_vertex_normals_tests PRIVATE "${code_dir}/ww3d2")
+
 w3d_add_test(ww3d2_detail_tests
     SOURCES ww3d2/DetailTests.cpp)
 target_include_directories(ww3d2_detail_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan")

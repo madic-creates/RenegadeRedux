@@ -488,6 +488,12 @@ bool MeshModelClass::Needs_Vertex_Normals(void)
 	return CurMatDesc->Do_Mappers_Need_Normals();
 }
 
+MeshVertexNormalUse MeshModelClass::Get_Vertex_Normal_Use(void)
+{
+	const bool prelit = Get_Flag(MeshModelClass::PRELIT_MASK) != 0;
+	return Mesh_Vertex_Normal_Use(prelit, prelit && CurMatDesc->Do_Mappers_Need_Normals(), Prelit_Vertex_Normals_On());
+}
+
 struct TriangleSide
 {
 	Vector3 loc1;

@@ -56,6 +56,7 @@
 #include "wwstring.h"
 #include "rinfo.h"
 #include "meshgeometry.h"
+#include "meshvertexnormals.h"
 #include "meshmatdesc.h"
 #include "dx8list.h"
 
@@ -216,6 +217,9 @@ public:
 
 	// Determine whether any rendering feature used by this mesh requires vertex normals
 	bool							Needs_Vertex_Normals(void);
+	// Whether its draws carry vertex normals and what for (meshvertexnormals.h): prelit meshes carry their stored
+	// normals for surface detail only (DETAIL), never for the lighting.
+	MeshVertexNormalUse		Get_Vertex_Normal_Use(void);
 
 	void							Init_For_NPatch_Rendering();
 	const GapFillerClass*	Get_Gap_Filler() const { return GapFiller; }

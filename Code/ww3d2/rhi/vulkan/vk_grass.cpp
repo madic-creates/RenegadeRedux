@@ -502,7 +502,7 @@ void Device::Grass_Record_Draw(UINT first_vertex, UINT num_vertices, UINT min_in
 	draw.World = w;
 	if (lit && draw.Type < 0) {
 		draw.Lit = true;
-		draw.NormalOffset = (FVF & D3DFVF_NORMAL) ? 12 : 0;
+		draw.NormalOffset = Lit_Normal_In_Fvf() ? 12 : 0;		// (not a prelit mesh's detail-only normal)
 		draw.VertexColorOffset = (FVF & D3DFVF_DIFFUSE) ? 12 + ((FVF & D3DFVF_NORMAL) ? 12 : 0) + ((FVF & D3DFVF_PSIZE) ? 4 : 0) : 0;
 		if (!blend && draw.UvOffset != 0 && Scatter_Needs_Light(draw.Key)) {
 			draw.Lighting = Grass_Draw_Lighting();

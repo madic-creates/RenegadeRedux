@@ -352,6 +352,10 @@ public:
 	// units, not animated level objects). Ray tracing counts them as static occluders even when they are lit at
 	// run time, like Glacier's mountain and ice cave.
 	virtual void SetDrawLevel(bool) {}
+	// Whether the vertex normals of the draws that follow (until changed) are for surface detail only: prelit meshes carry
+	// their stored normals (meshvertexnormals.h) for SurfaceWear's edge mask, but their light is baked. The backend treats
+	// such a draw as one without normals for everything else (vertex lighting, ray tracing, bump maps, grass placement).
+	virtual void SetDrawDetailNormal(bool) {}
 	// The following draws (until called with nullptr) belong to a vehicle with this ground contact (rhi_vehicle_dirt.h): the
 	// backend puts dust and mud on its lower part (RhiEnhancement::VEHICLE_DIRT). The data is copied.
 	virtual void SetDrawDirt(const RhiVehicleDirt * /*dirt*/) {}

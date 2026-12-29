@@ -148,6 +148,7 @@ protected:
 	unsigned													passes;
 	unsigned													uv_coordinate_channels;
 	bool														sorting;
+	bool														DetailNormals = false;	// Has_Detail_Normals
 	bool														AnythingToRender;
 	bool														AnyDelayedPassesToRender;
 
@@ -205,6 +206,11 @@ public:
 	virtual bool Check_If_Mesh_Fits(MeshModelClass* mmc)=0;
 
 	inline unsigned Get_FVF() const { return FVF; }
+	// Holds prelit meshes whose normal is for surface detail only (meshvertexnormals.h). They get containers of their own,
+	// apart from lit meshes of the same FVF, so the vertex and index buffers are laid out as before the normals came
+	// (scatter seeds and other per-buffer keys stay the same).
+	inline bool Has_Detail_Normals() const { return DetailNormals; }
+	inline void Set_Detail_Normals(bool detail) { DetailNormals = detail; }
 
 	inline void Add_Visible_Texture_Category(DX8TextureCategoryClass * tex_category,int pass)
 	{

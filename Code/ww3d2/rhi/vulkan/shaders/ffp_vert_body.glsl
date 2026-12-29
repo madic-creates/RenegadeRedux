@@ -76,6 +76,9 @@ void main()
 			normal = normalize(normal);
 		}
 	}
+	// A prelit mesh's stored normal (VS_DETAIL_NORMAL) goes to ffp.frag for surface detail only; lighting and texgen keep
+	// the zero normal they had before.
+	vec3 detail_normal = ((vs_flags.x & VS_DETAIL_NORMAL) != 0) ? mat3(normal_matrix) * in_normal : normal;
 
 	vec4 diffuse;
 	vec4 specular;
@@ -160,7 +163,7 @@ void main()
 	out_tex0 = Texture_Coords(0, position, normal);
 	out_tex1 = Texture_Coords(1, position, normal);
 	out_view_position = position;
-	out_view_normal = normal;
+	out_view_normal = detail_normal;
 	vec3 welded = mat3(normal_matrix) * in_welded_normal.xyz;
 	out_pn_normal = vec4(dot(welded, welded) > 1e-12 ? normalize(welded) : vec3(0.0), in_welded_normal.w);
 	out_motion = (motion_delta * vec4(in_position, 1.0)).xyz + in_vertex_motion;
