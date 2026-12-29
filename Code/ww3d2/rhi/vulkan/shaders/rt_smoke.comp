@@ -73,6 +73,7 @@ layout(buffer_reference, std430, buffer_reference_align = 16) buffer SmokeRef
 	vec4 ambient;		// rgb global ambient (sky)
 	vec4 shape;			// x = noise frequency (per metre), y = coverage scale, z = erosion, w = billow contrast
 	vec4 fire;			// x = game time (s), y = strength of the heat shimmer, z, w = address of the noise table (uint bits)
+	vec4 flash;			// x = share of the blast light's plume occlusion by day (OPENW3D_SMOKE_FLASH_SHADOW_DAY), y = rim by day, zw unused
 	uint blue[1024];	// 64 x 64 blue noise tile, a byte per texel, four to a uint (vk_blue_noise.h)
 	SmokeParticle particles[];
 };
@@ -313,10 +314,13 @@ void prepass(SmokeRef smoke, int count)
 	// scales the flash after the clamp below, which every particle in reach of a blast at night would hit otherwise.
 	vec3 flash = vec3(0.0);
 	float flash_open = 0.0, flash_through = 0.0;
-	// A dark place only (Field at dusk, ref ~0.8): by day (Hourglass, ref ~1.4) the cloud is lit from all round and the
-	// blast light is not clamped, so it keeps the old look (and the marches are skipped).
+	// Full in a dark place, the old fade up to ref 1.2 (Field at dusk sits inside it); in full daylight (Hourglass, ref ~1.4) the share flash.x
+	// (OPENW3D_SMOKE_FLASH_SHADOW_DAY, vk_smoke_flash.h Smoke_Flash_Weight): 0 = the old daytime look, where the blast light
+	// reached every particle in reach unshaded and the whole cloud glowed as an even cream wall (the marches are skipped).
 	float daylight = smoothstep(0.9, 1.2, ref);
-	float flash_shadow = daylight < 1.0 ? smoke.ambient.w : 0.0;
+	float sunny = smoothstep(1.2, 1.4, ref);
+	float flash_weight = max(1.0 - daylight, smoke.flash.x * sunny);
+	float flash_shadow = flash_weight > 0.0 ? smoke.ambient.w : 0.0;
 	int dynamic_first = int(rt_lights_header.x);
 	int dynamic_count = int(rt_previous_eye.w);
 	for (int k = 0; k < dynamic_count; ++k) {
@@ -333,7 +337,7 @@ void prepass(SmokeRef smoke, int count)
 			}
 		}
 	}
-	float lit = flash_open > 1e-5 ? mix(flash_through / flash_open, 1.0, daylight) : 1.0;
+	float lit = flash_open > 1e-5 ? mix(1.0, flash_through / flash_open, flash_weight) : 1.0;
 	// (With FIRE no brighter than lit particles get: near a lamp at night smoke was a white blot.)
 	smoke.particles[i].sun_light = vec4(vec3(min(luma(sun_light) / ref, FIRE != 0 ? 1.5 : 3.0)), peak);
 	// The smoke of explosions (a little glow) is as dark as the place: bright haze in the night otherwise.
@@ -349,13 +353,15 @@ void prepass(SmokeRef smoke, int count)
 	// Smoke in reach of a blast (with fire on: explosions) is lit by the fire far more than by the dusk around it, and
 	// the clamps above made every such particle the same: an even pale cloud. The plume between it and the blast shades
 	// it as a whole (light, sun and the glow floor of the march), down to RIM where none of the blast's light gets
-	// through, so the fire side glows and the rim and far side stay dark (by day lit is 1: unchanged). Not the fire
+	// through, so the fire side glows and the rim and far side stay dark (by day as far as flash.x lets it). Not the fire
 	// particles themselves (dust rings are kind 4 and are smoke).
 	float kind = smoke.particles[i].fire.x;
 	if (FIRE != 0 && flash_open > 1e-5 && (kind < 0.5 || kind > 3.5)) {
+		// By day (sunny) the rim keeps more (flash.y, vk_smoke_flash.h SMOKE_FLASH_DAY_RIM: the sky lights the dust from all
+		// round) and the sun's share is not shaded: the sun reaches it past the blast.
 		const float RIM = 0.3;
-		float shade = mix(RIM, 1.0, lit);
-		smoke.particles[i].sun_light.rgb *= shade;
+		float shade = mix(mix(RIM, smoke.flash.y, sunny), 1.0, lit);
+		smoke.particles[i].sun_light.rgb *= mix(shade, 1.0, sunny);
 		smoke.particles[i].light *= shade;
 	}
 }

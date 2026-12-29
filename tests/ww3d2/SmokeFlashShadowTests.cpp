@@ -43,6 +43,27 @@ int main()
 	Check(std::fabs(Smoke_Flash_Transmittance(2.0f, 0.5f) - Smoke_Flash_Transmittance(1.0f, 1.0f)) < 1e-6f,
 		"strength scales the optical depth");
 
+	// By day (OPENW3D_SMOKE_FLASH_SHADOW_DAY): on by default, 0 keeps the old daytime look, clamped to [0, 1].
+	Check(Smoke_Flash_Shadow_Day(nullptr) == SMOKE_FLASH_SHADOW_DAY_DEFAULT, "day factor default without the env");
+	Check(SMOKE_FLASH_SHADOW_DAY_DEFAULT > 0.0f, "occlusion runs by day by default");
+	Check(Smoke_Flash_Shadow_Day("0") == 0.0f, "day 0 is the old daytime look");
+	Check(Smoke_Flash_Shadow_Day("0.5") == 0.5f, "day 0.5");
+	Check(Smoke_Flash_Shadow_Day("3") == 1.0f, "day clamped high");
+	Check(Smoke_Flash_Shadow_Day("-1") == 0.0f, "day clamped low");
+	// The weight by the place's light level ref: full in the dark, the old fade up to ref 1.2 whatever the day factor
+	// (Field at dusk unchanged), the day factor in full daylight (Hourglass ~1.4); day 0 is the old fade everywhere.
+	Check(Smoke_Flash_Weight(0.5f, 0.0f) == 1.0f, "dark: full occlusion with day 0");
+	Check(Smoke_Flash_Weight(0.5f, 1.0f) == 1.0f, "dark: full occlusion with day 1");
+	for (float ref = 0.5f; ref <= 1.2f; ref += 0.05f) {
+		Check(Smoke_Flash_Weight(ref, 1.0f) == Smoke_Flash_Weight(ref, 0.0f), "up to ref 1.2 the day factor changes nothing");
+		Check(std::fabs(Smoke_Flash_Weight(ref, 0.0f) - (1.0f - Smoke_Smoothstep(0.9f, 1.2f, ref))) < 1e-6f, "the old fade");
+	}
+	Check(Smoke_Flash_Weight(1.5f, 0.0f) == 0.0f, "day 0 in full daylight: none (old look)");
+	Check(Smoke_Flash_Weight(1.4f, 1.0f) == 1.0f, "day 1 in full daylight: as at night");
+	Check(std::fabs(Smoke_Flash_Weight(1.5f, 0.6f) - 0.6f) < 1e-6f, "in full daylight the day factor");
+	Check(SMOKE_FLASH_DAY_RIM > SMOKE_FLASH_NIGHT_RIM && SMOKE_FLASH_DAY_RIM < 1.0f, "by day the rim keeps more, still darker than the core");
+	Check(Smoke_Flash_Weight(1.3f, 1.0f) > 0.0f && Smoke_Flash_Weight(1.3f, 1.0f) < 1.0f, "phases in between 1.2 and 1.4");
+
 	if (Failures == 0) {
 		std::cout << "SmokeFlashShadowTests: all passed\n";
 	}

@@ -18,7 +18,7 @@ struct Fire			// rt_smoke.comp SmokeParticle
 };
 layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer Fires
 {
-	vec4 header[4];
+	vec4 header[5];
 	uint blue[1024];		// rt_smoke.comp SmokeRef blue[] (the march offset's blue noise tile)
 	Fire fires[];
 };

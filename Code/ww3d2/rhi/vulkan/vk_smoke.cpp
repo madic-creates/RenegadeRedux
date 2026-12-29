@@ -49,7 +49,7 @@ VkPipeline Rt_Compute_Pipeline(VkDevice device, VkPipelineLayout layout, const u
 namespace {
 
 const uint32_t SMOKE_MAX_PARTICLES = 1024;	// rt_smoke.comp MAX_PARTICLES
-const size_t SMOKE_HEADER = 64 + BLUE_NOISE_WORDS * 4;	// info, ambient, shape, fire, blue noise tile
+const size_t SMOKE_HEADER = 80 + BLUE_NOISE_WORDS * 4;	// info, ambient, shape, fire, flash, blue noise tile
 const size_t SMOKE_PARTICLE = 80;		// rt_smoke.comp SmokeParticle
 
 float Env_Float(const char *name, float value, float low, float high)
@@ -90,8 +90,9 @@ bool Device::Create_Smoke_Pipeline(void)
 	SmokeErosion = Env_Float("OPENW3D_SMOKE_EROSION", SmokeErosion, 0.0f, 1.5f);
 	SmokeContrast = Env_Float("OPENW3D_SMOKE_CONTRAST", SmokeContrast, 0.0f, 1.0f);
 	SmokeFlashShadow = Smoke_Flash_Shadow(getenv("OPENW3D_SMOKE_FLASH_SHADOW"));
-	Log("RT: volumetric smoke pipeline (%d steps, density %.2f, albedo %.2f, flash shadow %.2f)%c", steps, SmokeDensity, SmokeAlbedo,
-		SmokeFlashShadow, 10);
+	SmokeFlashShadowDay = Smoke_Flash_Shadow_Day(getenv("OPENW3D_SMOKE_FLASH_SHADOW_DAY"));
+	Log("RT: volumetric smoke pipeline (%d steps, density %.2f, albedo %.2f, flash shadow %.2f, by day %.2f)%c", steps, SmokeDensity,
+		SmokeAlbedo, SmokeFlashShadow, SmokeFlashShadowDay, 10);
 	return true;
 }
 
@@ -175,8 +176,8 @@ void Device::Rt_Smoke_Pass(VkCommandBuffer cmd)
 	if (frame.Smoke.Buffer == VK_NULL_HANDLE) {
 		Rt_Create_Buffer(bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true, 16, frame.Smoke);
 		if (frame.Smoke.Mapped != nullptr) {
-			// The march offset's blue noise tile after the header's four vec4 (rt_smoke.comp SmokeRef blue[]); it never changes.
-			Blue_Noise_Pack(Blue_Noise_Tile(), reinterpret_cast<uint32_t *>(frame.Smoke.Mapped + 64));
+			// The march offset's blue noise tile after the header's five vec4 (rt_smoke.comp SmokeRef blue[]); it never changes.
+			Blue_Noise_Pack(Blue_Noise_Tile(), reinterpret_cast<uint32_t *>(frame.Smoke.Mapped + 80));
 		}
 	}
 	RtPassConstants constants;
@@ -203,6 +204,10 @@ void Device::Rt_Smoke_Pass(VkCommandBuffer cmd)
 	header[13] = FireShimmer;
 	const uint32_t noise[2] = { uint32_t(FireNoise.Address), uint32_t(FireNoise.Address >> 32) };
 	memcpy(header + 14, noise, sizeof(noise));
+	header[16] = SmokeFlashShadowDay;	// rt_smoke.comp flash.x: share of the blast light's occlusion by day
+	header[17] = SMOKE_FLASH_DAY_RIM;	// rt_smoke.comp flash.y: the share a cloud's rim keeps by day (0.3 at night)
+	header[18] = 0.0f;
+	header[19] = 0.0f;
 	float *out = reinterpret_cast<float *>(frame.Smoke.Mapped + SMOKE_HEADER);
 	for (const RhiVolumeParticle &p : RtSmokeParticles) {
 		memcpy(out + 0, p.Position, 12);

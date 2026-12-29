@@ -1971,6 +1971,17 @@ td-1feec3 (docs/RHI_DESIGN.md "Glass reflection"). C&C_Hourglass in daylight, th
 
 The prepass grows by 0.12 to 0.13 ms (one optical-depth sum over the particles per particle and dynamic light in reach); the march is unchanged. Frame +0.1 ms, within the issue's estimate (0.05 to 0.15 ms). By day (`ref` at or above 1.2) the occlusion is skipped, so it costs nothing there. Runs `td-2810fe_fight_s<0|1>_r<1|2>` in `~/renegade-captures/td-2810fe/`.
 
+## Blast light through the smoke by day (OPENW3D_SMOKE_FLASH_SHADOW_DAY) (2026-12-29)
+
+`docs/RHI_DESIGN.md` "Volumetric smoke: blast light through the plume by day". The heavy fight of the `effects_day` set on C&C_Hourglass (`OPENW3D_CAPTURE_BLASTS` with its eight explosions, one every 5 steps, repeating, `OPENW3D_CAPTURE_EFFECTS_AT="-15 -115"`, `--views tests/render/visual_set/effects_day.views`), cross build, own INI (DLSS 67 % of 3440x1440, RT and volumetric smoke on), `rrtest.py bench --seconds 30`. One build, `OPENW3D_SMOKE_FLASH_SHADOW_DAY=0` (old daytime look) and `1` (default), two runs each, alternating:
+
+| run | frame avg ms | p99 | RT total ms | smoke prepass ms | smoke march ms |
+|---|---:|---:|---:|---:|---:|
+| day 0 r1 / r2 | 14.55 / 14.75 | 17.9 / 17.7 | 11.98 / 12.36 | 0.16 / 0.16 | 5.35 / 5.65 |
+| day 1 r1 / r2 | 14.69 / 14.78 | 17.7 / 18.7 | 12.24 / 12.15 | 0.28 / 0.29 | 5.44 / 5.36 |
+
+The prepass grows by 0.12 to 0.13 ms during big blasts (the optical-depth sums towards each dynamic light now also run by day), as at night; the march is unchanged (its spread between runs is larger than any change). Frame +0.1 ms on average, within the issue's estimate (0.1 to 0.3 ms); no blast, no cost. Summaries in `~/renegade-captures/td-428dc6/bench/` (runs `td-428dc6_bench_d<0|1>_r<1|2>`).
+
 ## Water edge seam and swash (2026-12-29)
 
 `docs/RHI_DESIGN.md` "Water edge without a dark seam, swashing shore foam". Exe of the branch against the same tree with the two shaders of main (`renegade_td-593f88_before.exe`), C&C_Islands, camera held at `islands_shore_water` (`islands.views`), 40 s, two runs each, RT at the reference settings of the player's INI:

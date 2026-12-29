@@ -1019,6 +1019,7 @@ private:
 	float SmokeErosion = 1.0f;		// OPENW3D_SMOKE_EROSION: how much the noise eats into it
 	float SmokeContrast = 0.9f;		// OPENW3D_SMOKE_CONTRAST: density / brightness variation of the billows
 	float SmokeFlashShadow = 1.0f;	// OPENW3D_SMOKE_FLASH_SHADOW: blast light dimmed by the plume between (0 = off, vk_smoke_flash.h)
+	float SmokeFlashShadowDay = 1.0f;	// OPENW3D_SMOKE_FLASH_SHADOW_DAY: share of that occlusion by day (0 = the old daytime look)
 	uint32_t SmokeFrames = 0;
 bool SmokeHalf = false;			// last frame marched at half resolution (vk_smoke_half.h hysteresis)
 	std::vector<RhiVolumeParticle> RtSmokeParticles;	// this frame's, from AddVolumeParticles
