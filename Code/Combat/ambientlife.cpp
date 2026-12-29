@@ -94,6 +94,11 @@ IMPACT_SAME_SURFACE( GLASS );
 IMPACT_SAME_SURFACE( CLOTH );
 IMPACT_SAME_SURFACE( TIBERIUM_FIELD );
 IMPACT_SAME_SURFACE( FOLIAGE_PERMEABLE );
+IMPACT_SAME_SURFACE( WATER_PERMEABLE );
+IMPACT_SAME_SURFACE( TIBERIUM_WATER );
+IMPACT_SAME_SURFACE( TIBERIUM_WATER_PERMEABLE );
+IMPACT_SAME_SURFACE( UNDERWATER_DIRT );
+IMPACT_SAME_SURFACE( UNDERWATER_TIBERIUM_DIRT );
 #undef IMPACT_SAME_SURFACE
 static_assert( int( IMPACT_HITTER_BULLET ) == int( SurfaceEffectsManager::HITTER_TYPE_BULLET ), "bullet" );
 static_assert( int( IMPACT_HITTER_BULLET_SHOTGUN ) == int( SurfaceEffectsManager::HITTER_TYPE_BULLET_SHOTGUN ), "shotgun" );
@@ -112,6 +117,7 @@ TextureClass * PuffTexture = nullptr;		// soft round puff (dust), white
 TextureClass * SparkTexture = nullptr;		// hot point with a glow, white
 TextureClass * LeafTexture = nullptr;		// 2x2: four leaves of different shape and colour
 TextureClass * BirdTexture = nullptr;		// 2x2: a bird's silhouette, wings up, level, down, level
+TextureClass * WispTexture = nullptr;		// ragged, soft puff with no edge (impact dust): overlapping ones read as one cloud
 TextureClass * ChipTexture = nullptr;		// 2x2: four small angular shards (impact chips, clods, splinters), white
 TextureClass * RingTexture = nullptr;		// a strip, soft across its width: the ring on water (a line loop, u across the line)
 
@@ -262,6 +268,20 @@ void Make_Textures( void )
 		c[2] = 0.11f;
 		c[3] = 1.0f - Smooth( -0.015f, 0.02f, shape );
 	} );
+	// Wisp: density falls off from the middle all the way to the rim, broken up by two octaves of noise that also bend
+	// the falloff, so no circle shows and a few overlapping wisps make one ragged cloud.
+	WispTexture = Make_Texture( 128, []( float u, float v, float * c ) {
+		float x, y;
+		int cell;
+		Tri_Picture( u, v, 1, x, y, cell );
+		const float r = std::sqrt( x * x + y * y );
+		const float n1 = Value_Noise( u * 5.0f + 11.0f, v * 5.0f + 5.0f );
+		const float n2 = Value_Noise( u * 14.0f + 3.0f, v * 14.0f + 17.0f );
+		const float n = 0.65f * n1 + 0.35f * n2;
+		const float fall = 1.0f - Smooth( 0.0f, 1.0f, r + 0.45f * ( n - 0.5f ) );
+		c[0] = c[1] = c[2] = 0.85f + 0.15f * n;
+		c[3] = fall * fall * ( 0.35f + 0.65f * Smooth( 0.25f, 0.75f, n ) ) * 1.4f;
+	} );
 	// Shards: irregular polygons (five corners at uneven radii), a lighter face and a darker one so they glint as they spin.
 	ChipTexture = Make_Texture( 128, []( float u, float v, float * c ) {
 		float x, y;
@@ -297,6 +317,7 @@ void Release_Textures( void )
 	REF_PTR_RELEASE( SparkTexture );
 	REF_PTR_RELEASE( LeafTexture );
 	REF_PTR_RELEASE( BirdTexture );
+	REF_PTR_RELEASE( WispTexture );
 	REF_PTR_RELEASE( ChipTexture );
 	REF_PTR_RELEASE( RingTexture );
 }
@@ -952,7 +973,7 @@ void Impact_Hit( int surface_type, int hitter_type, const Matrix3D & tm )
 		mist.SizeEnd = IMPACT_MIST_SIZE_END * size;
 		mist.SizeRandom = 0.15f * size;
 		mist.Spin = 0.2f;
-		mist.Texture = PuffTexture;
+		mist.Texture = WispTexture;
 		Matrix3D place( true );
 		place.Set_Translation( point + up * ( 0.1f * size ) );
 		ImpactLeads.Add( Make_Emitter( mist ), place );
@@ -976,13 +997,13 @@ void Impact_Hit( int surface_type, int hitter_type, const Matrix3D & tm )
 	dust.Color = dust_color;
 	dust.ColorEnd = dust_color;
 	dust.ColorRandom.Set( 0.04f, 0.04f, 0.04f );
-	dust.OpacityPeak = package == ImpactPackage::WOOD ? 0.55f : 0.8f;
+	dust.OpacityPeak = package == ImpactPackage::WOOD ? 0.6f : 0.9f;
 	dust.OpacityRise = 0.05f;
 	dust.SizeStart = IMPACT_DUST_SIZE_START * size;
 	dust.SizeEnd = IMPACT_DUST_SIZE_END * size;
 	dust.SizeRandom = 0.15f * size;
 	dust.Spin = 0.25f;
-	dust.Texture = PuffTexture;
+	dust.Texture = WispTexture;
 
 	// Chips, clods or splinters on ballistic paths, spinning.
 	EmitterSetup chips;
@@ -1046,7 +1067,7 @@ void AmbientLife::Update( CameraClass * camera )
 	}
 	Make_Textures();
 	if ( PuffTexture == nullptr || SparkTexture == nullptr || LeafTexture == nullptr || BirdTexture == nullptr ||
-		ChipTexture == nullptr || RingTexture == nullptr ) {
+		WispTexture == nullptr || ChipTexture == nullptr || RingTexture == nullptr ) {
 		WasOn = false;
 		ImpactsWereOn = false;
 		return;

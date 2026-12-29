@@ -35,6 +35,11 @@ int main()
 	Check(Impact_Package(IMPACT_SURFACE_SNOW) == ImpactPackage::SNOW, "snow: powder");
 	Check(Impact_Package(IMPACT_SURFACE_ICE) == ImpactPackage::SNOW, "ice: powder");
 	Check(Impact_Package(IMPACT_SURFACE_WATER) == ImpactPackage::WATER, "water: spray and ring");
+	Check(Impact_Package(IMPACT_SURFACE_WATER_PERMEABLE) == ImpactPackage::WATER, "water that bullets pass (the Islands sea): spray and ring");
+	Check(Impact_Package(IMPACT_SURFACE_TIBERIUM_WATER) == ImpactPackage::WATER, "Tiberium water: spray and ring");
+	Check(Impact_Package(IMPACT_SURFACE_TIBERIUM_WATER_PERMEABLE) == ImpactPackage::WATER, "Tiberium water bullets pass: spray and ring");
+	Check(Impact_Package(IMPACT_SURFACE_UNDERWATER_DIRT) == ImpactPackage::NONE, "no dust from the sea floor under the water");
+	Check(Impact_Package(IMPACT_SURFACE_UNDERWATER_TIBERIUM_DIRT) == ImpactPackage::NONE, "nor from Tiberium sea floor");
 	Check(Impact_Package(IMPACT_SURFACE_LIGHT_METAL) == ImpactPackage::NONE, "light metal keeps the sparks");
 	Check(Impact_Package(IMPACT_SURFACE_HEAVY_METAL) == ImpactPackage::NONE, "heavy metal keeps the sparks");
 	Check(Impact_Package(IMPACT_SURFACE_FLESH) == ImpactPackage::NONE, "nothing on flesh");

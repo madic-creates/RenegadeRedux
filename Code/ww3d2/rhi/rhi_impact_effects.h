@@ -50,6 +50,11 @@ enum ImpactSurface {
 	IMPACT_SURFACE_CLOTH = 15,
 	IMPACT_SURFACE_TIBERIUM_FIELD = 16,
 	IMPACT_SURFACE_FOLIAGE_PERMEABLE = 17,
+	IMPACT_SURFACE_WATER_PERMEABLE = 27,				// water bullets pass through (the C&C_Islands sea): the splash, then the floor
+	IMPACT_SURFACE_TIBERIUM_WATER = 28,
+	IMPACT_SURFACE_TIBERIUM_WATER_PERMEABLE = 29,
+	IMPACT_SURFACE_UNDERWATER_DIRT = 30,
+	IMPACT_SURFACE_UNDERWATER_TIBERIUM_DIRT = 31,
 };
 
 // What a surface throws back at a bullet.
@@ -76,8 +81,11 @@ inline ImpactPackage Impact_Package(int surface)
 		case IMPACT_SURFACE_WOOD:            return ImpactPackage::WOOD;
 		case IMPACT_SURFACE_SNOW:
 		case IMPACT_SURFACE_ICE:             return ImpactPackage::SNOW;
-		case IMPACT_SURFACE_WATER:           return ImpactPackage::WATER;
-		default:                             return ImpactPackage::NONE;
+		case IMPACT_SURFACE_WATER:
+		case IMPACT_SURFACE_WATER_PERMEABLE:
+		case IMPACT_SURFACE_TIBERIUM_WATER:
+		case IMPACT_SURFACE_TIBERIUM_WATER_PERMEABLE: return ImpactPackage::WATER;
+		default:                             return ImpactPackage::NONE;		// (also the sea floor under water: the splash was on the surface)
 	}
 }
 
@@ -116,7 +124,10 @@ inline void Impact_Dust_Color(int surface, float rgb[3])
 		case IMPACT_SURFACE_WOOD:           r = 0.74f; g = 0.62f; b = 0.46f; break;
 		case IMPACT_SURFACE_SNOW:
 		case IMPACT_SURFACE_ICE:            r = 0.95f; g = 0.97f; b = 1.00f; break;
-		case IMPACT_SURFACE_WATER:          r = 0.92f; g = 0.95f; b = 0.97f; break;
+		case IMPACT_SURFACE_WATER:
+		case IMPACT_SURFACE_WATER_PERMEABLE: r = 0.92f; g = 0.95f; b = 0.97f; break;
+		case IMPACT_SURFACE_TIBERIUM_WATER:
+		case IMPACT_SURFACE_TIBERIUM_WATER_PERMEABLE: r = 0.80f; g = 0.95f; b = 0.78f; break;
 		default: break;
 	}
 	rgb[0] = r;
@@ -127,7 +138,7 @@ inline void Impact_Dust_Color(int surface, float rgb[3])
 inline void Impact_Chip_Color(int surface, float rgb[3])
 {
 	Impact_Dust_Color(surface, rgb);
-	const float shade = surface == IMPACT_SURFACE_WOOD ? 0.85f : (surface == IMPACT_SURFACE_SNOW || surface == IMPACT_SURFACE_ICE ? 0.95f : 0.45f);
+	const float shade = surface == IMPACT_SURFACE_WOOD ? 0.85f : (surface == IMPACT_SURFACE_SNOW || surface == IMPACT_SURFACE_ICE ? 0.95f : 0.38f);
 	rgb[0] *= shade;
 	rgb[1] *= shade;
 	rgb[2] *= shade;
@@ -165,7 +176,7 @@ constexpr float IMPACT_DUST_SIZE_START = 0.30f;		// the burst's puffs when born 
 constexpr float IMPACT_DUST_SIZE_END = 0.95f;		// ... and when they fade
 constexpr float IMPACT_DUST_LIFE = 1.0f;
 constexpr float IMPACT_DUST_SPEED = 1.6f;			// m/s off the surface
-constexpr float IMPACT_CHIP_SIZE = 0.07f;
+constexpr float IMPACT_CHIP_SIZE = 0.10f;
 constexpr float IMPACT_CHIP_LIFE = 0.8f;
 constexpr float IMPACT_CHIP_SPEED = 4.5f;
 constexpr float IMPACT_SPRAY_SPEED = 5.0f;			// m/s up: the column's top at v^2 / 2g ~ 1.3 m
