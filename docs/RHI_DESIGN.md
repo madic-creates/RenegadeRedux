@@ -2743,6 +2743,30 @@ Follow-up of "Sun shadow maps without ray tracing" and "Sun shadow maps at night
 - **Field:** `C&C_Field` is night-flagged (`RhiWeather::night`, as the haze and night share see it), so the day share does not touch it: the non-RT Field and interior views are bit-identical before/after. Its non-RT vs RT difference (`field_shadow_wall`) is not from the shadow maps (almost no shadow-map shade in that view; the RT relight darkens the door and walls).
 - **Result** (parent vs this, same non-RT reference settings as the night section; `~/renegade-captures/td-1a0092/`, `ratio_table.txt`, `sidebyside/`, `rendiff/`): shade/sun ratio `islands_nod_ref` 0.16 -> 0.44 (RT 0.49), `islands_wf_exterior` left 0.25 -> 0.70 (RT 0.69), right 0.22 -> 0.61 (RT 0.56), `islands_gdi_ref` 0.21 -> 0.50 (RT 0.64). The silo's roof and the faces in its own shadow come up as well, as in RT. Non-RT changes are limited to shaded areas: Islands, geo_islands, geo_vehicles_day (the ground under and beside the vehicles) and readability_day (the shade of the weapons factory in the far views). The enemy in shade (`rd_day_soldier_shade`, soldier 60x140+1690+630 vs the wall beside him) keeps the same luma contrast, 0.49 before and after (the wall is not an up-facing receiver). RT set: identical except `field_obelisk` at run noise (0.009 mean).
 
+## Field `field_shadow_wall`: where the non-RT vs RT gap comes from (2026-12-29)
+
+Follow-up of "Sun shadow maps by day", which left `field_shadow_wall` open: is it Field's night flag keeping the day share away, or does the RT relight differ? Investigation only, no code change.
+
+- **Day share vs night share:** on a night-flagged level the shadow maps take `SHADOW_NIGHT_PRELIT_SHARE`, by day `SHADOW_DAY_PRELIT_SHARE`; both are 0.4. Giving Field the day share would change nothing.
+- **The shadow maps hardly touch this view:** non-RT with `OPENW3D_SHADOW_NIGHT_SHARE=1` (old full strength) moves only the shaded floor behind the ramp, 63.7 -> 62.1; every other region is identical. RT with `--rt-shadows off` is at run noise against RT default.
+- **Measured** (mean grey, 3440x1440, regions in `~/renegade-captures/td-6c9e02/regions.py`, same non-RT reference settings as above; RT = `--upscaler dlss --render-scale 0.67 --visual-defaults`):
+
+| run | ramp slope | floor behind ramp | ramp inner wall | door (upper) |
+|---|---|---|---|---|
+| non-RT | 94.1 | 63.7 | 79.0 | 86.2 |
+| RT default | 126.4 | 95.4 | 46.2 | 54.2 |
+| RT, relight off | 92.5 | 61.6 | 57.1 | 54.8 |
+| RT, `OPENW3D_RT_RELIGHT_AVERTED=0` | 115.9 | 93.9 | 61.3 | 54.2 |
+| RT, AO off | 130.8 | 94.1 | 37.9 | 75.9 |
+| RT, GI off | 126.3 | 95.4 | 46.3 | 65.1 |
+| RT, shadows off | 127.5 | 93.7 | 45.8 | 53.8 |
+| RT, all RT passes off | 94.1 | 63.7 | 79.0 | 86.2 |
+
+- **Cause:** all of it comes from the RT lighting passes (all passes off is bit-identical to non-RT in these regions), none from the shadows. The **relight** lifts the moonlit ground and the ramp's slope (+32 grey) and, through the sun-averted contrast (td-022461, td-8aaf15), darkens the ramp's inner wall, which faces away from the moon (61 -> 46). **RT AO** darkens the door in its recess (76 -> 54), and the **GI**'s negative night bounce takes another 11 from it. So the RT look has up-facing surfaces brighter than the walls, the non-RT bake the other way round.
+- **Not changed:** these are the RT path's intended effects (the averted contrast is a user decision of 2026-12-28), and the non-RT path has no per-pixel moon direction or occlusion term to copy them with a share. A non-RT analogue of the relight would be a new feature (td-794739, waiting on a user decision), not a shadow-map tuning.
+- **Open:** with AO off the ramp's inner wall gets darker (46 -> 38) rather than brighter; not followed up (the relight and composite run on AO's output, and the exposure differs per run).
+- Captures and side by sides (`sidebyside/field_shadow_wall_nort_relightoff_averted0_rt.jpg`, `field_shadow_wall_rt_ao_gi_passes.jpg`), region table and run scripts: `~/renegade-captures/td-6c9e02/`.
+
 ## Volumetric smoke: blast light through the plume (2026-12-29)
 
 At night a heavy explosion on Field (`effects` set, `seq_001` to `seq_005`) was a pale cream cloud of even brightness from the core to the rim that hid the orange fireball. In the smoke prepass (`rt_smoke.comp`) each dynamic light (blasts, muzzle flashes) was added per particle with a distance falloff only, then divided by the place's light level and clamped: every particle in reach hit the clamp. Field counts as dusk to the prepass (sun colour 0.53, `ref` about 0.8), so the sky term too sat near its clamp, and most of the cloud's particles are plain smoke (no glow), which the explosion-smoke darkening (`place`, glow 0.1 to 0.5) does not touch. Occluding only the flash took the yellow tint out but left the cloud as bright (tuning runs `fx_s*`).
