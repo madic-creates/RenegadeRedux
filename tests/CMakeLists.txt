@@ -145,6 +145,10 @@ w3d_add_test(ww3d2_haze_tests
     SOURCES ww3d2/HazeTests.cpp)
 target_include_directories(ww3d2_haze_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan")
 
+w3d_add_test(ww3d2_sun_shaft_tests
+    SOURCES ww3d2/SunShaftTests.cpp)
+target_include_directories(ww3d2_sun_shaft_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan")
+
 w3d_add_test(ww3d2_smoke_time_tests
     SOURCES ww3d2/SmokeTimeTests.cpp)
 target_include_directories(ww3d2_smoke_time_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan")

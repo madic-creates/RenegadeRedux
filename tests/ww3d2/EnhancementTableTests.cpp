@@ -88,7 +88,7 @@ int main()
 				CHECK(envs.insert(info.env).second);
 			}
 		}
-		CHECK(with_env == 37);
+		CHECK(with_env == 38);
 	}
 
 	// New rows of the visual upgrade, appended in this order.
@@ -110,7 +110,8 @@ int main()
 	CHECK(int(RhiEnhancement::AMBIENT_LIFE) == int(RhiEnhancement::HD_HUD) + 1);
 	CHECK(int(RhiEnhancement::METAL_GLINT) == int(RhiEnhancement::AMBIENT_LIFE) + 1);
 	CHECK(int(RhiEnhancement::VIEWMODEL_SUN_FADE) == int(RhiEnhancement::METAL_GLINT) + 1);
-	CHECK(int(RhiEnhancement::VIEWMODEL_SUN_FADE) + 1 == int(RhiEnhancement::COUNT));
+	CHECK(int(RhiEnhancement::SUN_SHAFTS) == int(RhiEnhancement::VIEWMODEL_SUN_FADE) + 1);
+	CHECK(int(RhiEnhancement::SUN_SHAFTS) + 1 == int(RhiEnhancement::COUNT));
 	Check_Row(RhiEnhancement::FILMIC, "Filmic", "--filmic", true);
 	Check_Row(RhiEnhancement::CLOUDS, "Clouds", "--clouds", true);
 	Check_Row(RhiEnhancement::AERIAL_HAZE, "AerialHaze", "--aerial-haze", true);
@@ -212,6 +213,12 @@ int main()
 		std::strcmp(Rhi_Enhancement_Info(RhiEnhancement::VIEWMODEL_SUN_FADE).env, "OPENW3D_VIEWMODEL_SUN_FADE") == 0);
 	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::VIEWMODEL_SUN_FADE).needs_ray_query);
 	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::VIEWMODEL_SUN_FADE).restart);
+	// Screen-space sun shafts (vk_sun_shafts.h, 2026-12-29): on by default, RT and raster, made with the HDR resources.
+	Check_Row(RhiEnhancement::SUN_SHAFTS, "SunShafts", "--sun-shafts", true);
+	CHECK(Rhi_Enhancement_Info(RhiEnhancement::SUN_SHAFTS).env != nullptr &&
+		std::strcmp(Rhi_Enhancement_Info(RhiEnhancement::SUN_SHAFTS).env, "OPENW3D_SUN_SHAFTS") == 0);
+	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::SUN_SHAFTS).needs_ray_query);
+	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::SUN_SHAFTS).restart);
 
 	// Flag lookup.
 	CHECK(Rhi_Enhancement_By_Flag("--ssao") != nullptr && Rhi_Enhancement_By_Flag("--ssao")->which == RhiEnhancement::SCREEN_SPACE_AO);

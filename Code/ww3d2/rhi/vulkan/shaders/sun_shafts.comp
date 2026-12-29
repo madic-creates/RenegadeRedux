@@ -1,0 +1,91 @@
+#version 450
+
+// Screen-space sun shafts (RhiEnhancement::SUN_SHAFTS, vk_sun_shafts.cpp / vk_sun_shafts.h). Three modes of one shader:
+//   mode 0 (half render resolution): the mask = sky pixels (depth at the far plane) x their brightness (capped, minus a
+//     threshold) x a glow around the sun; geometry is 0.
+//   mode 1 (half render resolution): for each pixel, the mask along the line toward the sun's screen position, so
+//     pixels behind a cliff edge or a gap see rays. Per-pixel noise offset along the line against banding.
+//   mode 2 (render resolution): the world image plus the shafts (bilinear from the half-res image) x tint x weight,
+//     clamped for readability.
+// Same pass with and without ray tracing, after the aerial haze, before bloom and tone mapping.
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform sampler2D scene;		// point clamp, render size, RGBA16F
+layout(set = 0, binding = 1) uniform sampler2D depth;		// point clamp, render size
+layout(set = 0, binding = 2, rgba16f) uniform writeonly image2D result;
+layout(set = 0, binding = 3) uniform sampler2D shafts;		// mode 1: the mask, mode 2: the shafts; linear clamp, half size
+
+layout(push_constant) uniform Constants
+{
+	vec4 size;		// xy = render size, zw = output size of this mode
+	vec4 sun;		// xy = sun screen uv (0..1, may lie outside), z = aspect (width / height), w = mode
+	vec4 tint;		// rgb = tint x strength x frame weight, w = max add per pixel
+	vec4 params;	// x = samples, y = length (share of the way to the sun), z = decay per sample, w = frame noise offset
+	vec4 mask;		// x = sky brightness cap, y = glow radius (screen heights), z = debug (1: shafts only), w = sky threshold
+} pc;
+
+// Interleaved gradient noise (Jimenez 2014).
+float ign(vec2 p)
+{
+	return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+}
+
+// The sky's share of one render pixel: 0 behind geometry, else its luminance (capped, minus the threshold).
+float sky_value(ivec2 q)
+{
+	q = min(q, ivec2(pc.size.xy) - 1);
+	if (texelFetch(depth, q, 0).r < 0.999999) {
+		return 0.0;		// geometry blocks the sun
+	}
+	float l = dot(texelFetch(scene, q, 0).rgb, vec3(0.2126, 0.7152, 0.0722));
+	return l > 0.0 ? max(min(l, pc.mask.x) - pc.mask.w, 0.0) : 0.0;		// also catches NaN
+}
+
+void main()
+{
+	ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+	if (p.x >= int(pc.size.z) || p.y >= int(pc.size.w)) {
+		return;
+	}
+	if (pc.sun.w < 0.5) {
+		// Mode 0: the mask at half resolution, the mean of the 2x2 render pixels times the glow around the sun.
+		ivec2 q = 2 * p;
+		float sky = 0.25 * (sky_value(q) + sky_value(q + ivec2(1, 0)) + sky_value(q + ivec2(0, 1)) + sky_value(q + ivec2(1, 1)));
+		vec2 uv = (vec2(p) + 0.5) / pc.size.zw;
+		vec2 d = (uv - pc.sun.xy) * vec2(pc.sun.z, 1.0);
+		float r = length(d) / pc.mask.y;
+		imageStore(result, p, vec4(sky * exp(-r * r), 0.0, 0.0, 1.0));
+		return;
+	}
+	if (pc.sun.w < 1.5) {
+		// Mode 1: the radial blur of the mask (binding 3, linear) toward the sun, at half resolution.
+		vec2 uv = (vec2(p) + 0.5) / pc.size.zw;
+		int samples = int(pc.params.x);
+		vec2 step = (pc.sun.xy - uv) * pc.params.y / float(samples);
+		float offset = fract(ign(vec2(p)) + pc.params.w);
+		float sum = 0.0;
+		float weight = 1.0;
+		for (int i = 0; i < samples; ++i) {
+			vec2 s = uv + step * (float(i) + offset);
+			if (all(greaterThanEqual(s, vec2(0.0))) && all(lessThan(s, vec2(1.0)))) {
+				sum += textureLod(shafts, s, 0.0).r * weight;
+			}
+			weight *= pc.params.z;
+		}
+		imageStore(result, p, vec4(vec3(sum / float(samples)), 1.0));
+		return;
+	}
+	// Mode 2: the world image plus the shafts (binding 3, linear, half size).
+	vec4 c = texelFetch(scene, p, 0);
+	vec2 uv = (vec2(p) + 0.5) / pc.size.xy;
+	vec3 add = min(texture(shafts, uv).rgb * pc.tint.rgb, vec3(pc.tint.w));
+	if (any(isnan(add))) {
+		add = vec3(0.0);
+	}
+	if (pc.mask.z > 0.5) {
+		imageStore(result, p, vec4(add, c.a));
+		return;
+	}
+	imageStore(result, p, vec4(c.rgb + add, c.a));
+}

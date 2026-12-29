@@ -124,6 +124,8 @@ constexpr uint32_t Live_Enhancement_Rebuild(RhiEnhancement which)
 		case RhiEnhancement::METAL_GLINT:        return 0;
 		// The game reads it at each lighting update of the first-person weapon (wwphys phys.cpp); nothing for the device.
 		case RhiEnhancement::VIEWMODEL_SUN_FADE: return 0;
+		// ShaftsOn and the shaft pipeline are made with the HDR resources (vk_sun_shafts.cpp, from Create_Hdr_Resources).
+		case RhiEnhancement::SUN_SHAFTS:         return REBUILD_HDR;
 		default:                                 return 0;
 	}
 }

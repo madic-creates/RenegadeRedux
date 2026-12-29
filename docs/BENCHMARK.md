@@ -1880,3 +1880,17 @@ No measurable cost. RT off (`--rt-* off --rt-relight off`, also with `--bump-map
 ## Volumetric fog: no history across a camera cut (2026-12-29)
 
 `docs/RHI_DESIGN.md`, "Volumetric fog: no history across a camera cut". The change is one comparison per frame on the CPU (`Fog_History_Reusable`); no pass, ray or image was added, so no bench run was made. Image check: `capture-set` of the visual test set with `--volumetric-fog on` and `off` (`--fov 110`), parent vs this, `diff-set` reports in `~/renegade-captures/td-b7e7d7/rendiff/`.
+
+## Screen-space sun shafts (SunShafts) (2026-12-29)
+
+C&C_Islands, cross build of branch `td/td-0e2ed5`, 3440x1440 output, reference settings `--upscaler dlss --render-scale 0.67 --visual-defaults` plus `--volumetric-fog off` (2293x960 render), benches 45 s with the camera held at one view of the visual test set (`--views`), same exe with `--sun-shafts off` and `on`. "Pass" is the `shafts` mark of `OPENW3D_RT_PROFILE` (GPU time of the three dispatches, mask + blur at half resolution and the add).
+
+| place | path | off avg / p99 ms | on avg / p99 ms | pass ms |
+|---|---|---:|---:|---:|
+| `islands_sky_sun` (sun in view) | RT | 5.82 / 6.0 | 5.97 / 6.1 | 0.15 |
+| `islands_sky_sun` (sun in view) | non-RT | 5.50 / 5.7 | 5.70 / 5.9 | 0.15 |
+| `islands_beach_n` (sun behind) | RT | 4.40 / 4.6 | 4.40 / 4.5 | skipped |
+
+- The first version (blur sampling depth and colour at full resolution, 40 samples) cost 0.25 ms in the sun view (RT 5.82 -> 6.06 ms); a separate half-resolution mask brought the pass to 0.16 ms, 32 samples instead of 40 to 0.15 ms, with no visible change.
+- With the sun behind the camera, far off screen, below the horizon or at night the pass is not dispatched: no cost. In frames where the volumetric fog runs it is skipped too.
+- Runs `td-0e2ed5_bench_*` (first version and the off rows), `td-0e2ed5_bench2_*` (mask, 40 samples), `td-0e2ed5_bench3_*` (final) under `build/rrtest/`, copies of the summaries in `~/renegade-captures/td-0e2ed5/bench/`.

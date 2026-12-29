@@ -95,13 +95,16 @@ bool Device::Rebuild_Hdr(RhiApplyResult &result)
 	// Pipelines, the haze, the bloom chain and HdrOutput (Hdr_Ensure makes the images again next frame). Create_Hdr_Resources
 	// leaves HazeOn alone when HDR is off, so both start from off.
 	Destroy_Hdr_Resources();
-	HdrOn = HazeOn = false;
+	HdrOn = HazeOn = ShaftsOn = false;
 	Create_Hdr_Resources();
 	uint64_t failed = 0;
 	if (Enhancement_Wanted(RhiEnhancement::HDR) && !HdrOn) {
 		failed |= Enhancement_Bit(RhiEnhancement::HDR);
 	} else if (HdrOn && Enhancement_Wanted(RhiEnhancement::AERIAL_HAZE) && !HazeOn) {
 		failed |= Enhancement_Bit(RhiEnhancement::AERIAL_HAZE);
+	}
+	if (HdrOn && Enhancement_Wanted(RhiEnhancement::SUN_SHAFTS) && !ShaftsOn) {
+		failed |= Enhancement_Bit(RhiEnhancement::SUN_SHAFTS);
 	}
 	return Fail_Enhancements(result, failed);
 }

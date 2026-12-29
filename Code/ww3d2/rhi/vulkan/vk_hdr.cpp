@@ -32,6 +32,7 @@
 **          whole range instead of the shoulder, then the level's colour grade (vk_filmic.h Level_Grade by
 **          Rhi_Get_Level_Name). Off: the old output bit for bit.
 **   aerial haze (RhiEnhancement::AERIAL_HAZE, vk_haze.cpp): before the bloom, distance and height haze over the scene.
+**   sun shafts (RhiEnhancement::SUN_SHAFTS, vk_sun_shafts.cpp): after the haze, screen-space rays toward the sun.
 ** Compute passes on the upscaler's push-descriptor layout (ComputeLayout); no ray tracing needed.
 */
 
@@ -114,6 +115,7 @@ bool Device::Create_Hdr_Resources(void)
 		return true;
 	}
 	Create_Haze_Resources();		// vk_haze.cpp: needs the HDR image
+	Create_Shaft_Resources();		// vk_sun_shafts.cpp: needs the HDR image
 	Create_Ssao_Resources();		// vk_ssao.cpp: works on the HDR image in place
 	Create_Contact_Resources();		// vk_contact_shadows.cpp: in place too
 	Create_Headlight_Resources();	// vk_headlights.cpp: in place too
@@ -132,6 +134,7 @@ void Device::Destroy_Hdr_Resources(void)
 		}
 	}
 	Destroy_Haze_Resources();
+	Destroy_Shaft_Resources();
 	Destroy_Ssao_Resources();
 	Destroy_Contact_Resources();
 	Destroy_Headlight_Resources();
@@ -225,8 +228,10 @@ void Device::Hdr_Resolve(VkCommandBuffer cmd)
 		return;
 	}
 	Barrier_All(cmd);
-	// Aerial haze first: it is part of the scene that blooms and is tone mapped (vk_haze.cpp).
-	GpuImage &scene = Haze_Pass(cmd);
+	// Aerial haze first: it is part of the scene that blooms and is tone mapped (vk_haze.cpp). Then the sun shafts over
+	// it (vk_sun_shafts.cpp); both skip frames where the volumetric fog ran (Haze_Pass clears the flag).
+	const bool fog_ran = VolumetricInFrame;
+	GpuImage &scene = Shaft_Pass(cmd, Haze_Pass(cmd), fog_ran);
 	// Bloom chain.
 	GpuImage *bloom = nullptr;
 	if (HdrBloomStrength > 0.0f) {

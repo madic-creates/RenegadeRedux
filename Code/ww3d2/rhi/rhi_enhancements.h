@@ -64,6 +64,10 @@ enum class RhiEnhancement {
 	// quarter second when its centre ray changes its verdict, instead of the whole gun snapping between sunlit and unlit.
 	// Read by the game at each lighting update of the weapon; nothing for the device.
 	VIEWMODEL_SUN_FADE,
+	// Screen-space sun shafts (vk_sun_shafts.cpp / vk_sun_shafts.h): rays past cliffs, buildings and trees when looking
+	// toward the sun, a radial blur over the sky near the sun at half render resolution, added before bloom. RT and raster
+	// alike; needs HDR; skipped in frames where the volumetric fog runs (it draws the real shafts).
+	SUN_SHAFTS,
 	COUNT
 };
 
@@ -115,6 +119,7 @@ inline constexpr RhiEnhancementInfo RhiEnhancementTable[] = {
 	{ RhiEnhancement::AMBIENT_LIFE,        "AmbientLife",       "--ambient-life",       "OPENW3D_AMBIENT_LIFE",    true,  false, false },
 	{ RhiEnhancement::METAL_GLINT,         "MetalGlint",        "--metal-glint",        "OPENW3D_METAL_GLINT",     true,  false, false },
 	{ RhiEnhancement::VIEWMODEL_SUN_FADE,  "ViewModelSunFade",  "--viewmodel-sun-fade", "OPENW3D_VIEWMODEL_SUN_FADE", true, false, false },
+	{ RhiEnhancement::SUN_SHAFTS,          "SunShafts",         "--sun-shafts",         "OPENW3D_SUN_SHAFTS",      true,  false, false },
 };
 
 static_assert(sizeof(RhiEnhancementTable) / sizeof(RhiEnhancementTable[0]) == size_t(RhiEnhancement::COUNT),

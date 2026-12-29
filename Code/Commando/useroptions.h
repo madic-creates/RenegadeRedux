@@ -139,6 +139,7 @@ class cUserOptions
 		static cRegistryInt AmbientLife;			// rhi_enhancements.h AMBIENT_LIFE (rhi_ambient_life.h, Combat/ambientlife.cpp)
 		static cRegistryInt MetalGlint;				// rhi_enhancements.h METAL_GLINT (rhi_metal_glint.h, vk_traces.cpp)
 		static cRegistryInt ViewModelSunFade;		// rhi_enhancements.h VIEWMODEL_SUN_FADE (wwphys sun_test.h)
+		static cRegistryInt SunShafts;				// rhi_enhancements.h SUN_SHAFTS (vk_sun_shafts.h)
 		static cRegistryInt RockDisplacementHeight;	// cm, 35..100 (default 70)
 		static cRegistryInt ContactShadows;			// rhi_enhancements.h CONTACT_SHADOWS, vk_contact_shadows.h
 		static cRegistryInt Headlights;				// rhi_enhancements.h HEADLIGHTS, vk_headlights.h

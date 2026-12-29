@@ -606,6 +606,17 @@ private:
 	bool Create_Haze_Resources(void);
 	void Destroy_Haze_Resources(void);
 	GpuImage &Haze_Pass(VkCommandBuffer cmd);
+	// Screen-space sun shafts (vk_sun_shafts.cpp, RhiEnhancement::SUN_SHAFTS, OPENW3D_SUN_SHAFTS): only with HDR, after the
+	// haze in Hdr_Resolve; skipped in frames where the volumetric fog ran.
+	bool ShaftsOn = false;
+	float ShaftStrength = 0.0f;			// vk_sun_shafts.h SUN_SHAFT_STRENGTH, OPENW3D_SUN_SHAFT_STRENGTH
+	VkPipeline ShaftPipeline = VK_NULL_HANDLE;
+	GpuImage ShaftMask;					// half render size RGBA16F (r: the sky mask)
+	GpuImage ShaftHalf;					// half render size RGBA16F (the blurred shafts)
+	GpuImage ShaftOutput;				// render size RGBA16F
+	bool Create_Shaft_Resources(void);
+	void Destroy_Shaft_Resources(void);
+	GpuImage &Shaft_Pass(VkCommandBuffer cmd, GpuImage &input, bool fog_ran);
 	// Screen-space AO without ray tracing (vk_ssao.cpp, RhiEnhancement::SCREEN_SPACE_AO, vk_ssao.h): only with HDR and when
 	// the RT AO does not run; after the world pass, before the RT passes, haze and tone mapping, in place on SceneColor.
 	bool SsaoActive = false;			// option on, HDR on, no RT AO (Ssao_Active)

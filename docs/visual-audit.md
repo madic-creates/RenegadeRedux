@@ -60,7 +60,7 @@ Judged by eye on the side-by-sides of `vu_base_rt` against `td-839446_vu_final` 
 3. Partly, by VU-06: the barracks floor is lit from the doorway and the hall reads less flat (`int_barracks_e`, `int_barracks_door_in`); the ceiling lights and screens still light little around them.
 4. Fixed by VU-05: far rocks and the sea horizon fade into haze (`islands_distance_haze`, `islands_beach_n`), on both paths.
 5. Fixed by VU-03: sunlit clouds with structure on Islands, faint clouds on the Field night sky (`islands_sky_sun`, `field_sky`), on both paths.
-6. Open: no light shafts in the snow cave or at Field's lamps (`snow_overhang_light`). Only VU-04 (volumetric fog) gives them, and it stays an option, off by default.
+6. Open: no light shafts in the snow cave or at Field's lamps (`snow_overhang_light`). Only VU-04 (volumetric fog) gives them, and it stays an option, off by default. Since 2026-12-29 screen-space sun shafts (`SunShafts`, on by default, RHI_DESIGN "Screen-space sun shafts") give rays toward a sun in or near the view, RT and raster, including light streaming down from the snow cave's sky openings; Field's lamps (night) still have none.
 7. Partly, by VU-06 and VU-18: the night is darker and cooler with deeper blacks, but the street lamps still throw no pool of light on the ground (`field_sky`, `field_gdi_ref_sun`).
 8. Fixed by VU-09 (RT) and VU-12 (non-RT): reflections of rocks and sky, a foam line along the beach, a less saturated sea (`islands_shore_water`).
 9. Partly, by VU-10: the material response is on, but in the test views the metal hardly catches the low sun (`islands_wf_exterior`, `islands_gdi_ref`); the difference between concrete and painted panels is small.
