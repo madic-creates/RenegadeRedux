@@ -38,8 +38,22 @@ namespace {
 
 constexpr float NO_FALLOFF_RANGE = 100.0f;	// metres a light without far attenuation reaches in the bake
 
+// Where a mesh's colour comes from; read on the game thread once its textures have loaded (they load on demand: on the
+// first frame of a level most are not yet, so the copy asks them to load and waits up to TEXTURE_WAIT_FRAMES frames).
+struct MaterialSource
+{
+	TextureClass *Albedo = nullptr;		// referenced while waiting
+	TextureClass *Light = nullptr;		// the lightmap of the multi-texture or multi-pass modes, without vertex colours
+	float Bake[3] = { 1.0f, 1.0f, 1.0f };
+	bool BakeKnown = false;			// vertex colours
+};
+
+constexpr int TEXTURE_WAIT_FRAMES = 240;
+
 struct BakeJob
 {
+	std::vector<MaterialSource> Sources;
+	int WaitFrames = 0;
 	RhiProbeBakeScene Scene;
 	std::string Level;
 	std::string Path;
@@ -53,7 +67,7 @@ struct BakeJob
 	int Threads = 0;
 };
 
-enum class State { IDLE, BAKING, HANDED, NONE };
+enum class State { IDLE, WAITING, BAKING, HANDED, NONE };
 
 State Current = State::IDLE;
 std::string CurrentLevel;
@@ -104,31 +118,44 @@ bool Colour_Mean(const unsigned *colours, int count, float rgb[3])
 struct CopyStats
 {
 	int Meshes = 0;
-	int TexturedMeans = 0;
+	int Hidden = 0, Translucent = 0, Empty = 0;	// skipped meshes (hidden: mostly the inactive LODs of an HLOD)
+	int NotInitialized = 0;						// textures asked to load
 };
 
-void Copy_Mesh(MeshClass *mesh, RhiProbeBakeScene &scene, CopyStats &stats)
+void Copy_Mesh(MeshClass *mesh, RhiProbeBakeScene &scene, std::vector<MaterialSource> &sources, CopyStats &stats)
 {
 	MeshModelClass *model = mesh->Peek_Model();
-	if (model == nullptr || mesh->Is_Translucent() || !mesh->Is_Not_Hidden_At_All()) return;
+	if (model == nullptr) return;
+	if (mesh->Is_Translucent()) { ++stats.Translucent; return; }
+	if (!mesh->Is_Not_Hidden_At_All()) { ++stats.Hidden; return; }
 	const int polys = model->Get_Polygon_Count();
 	const int verts = model->Get_Vertex_Count();
-	if (polys <= 0 || verts <= 0) return;
+	if (polys <= 0 || verts <= 0) { ++stats.Empty; return; }
+
 	const Vector3 *vertex = model->Get_Vertex_Array();
 	const TriIndex *poly = static_cast<MeshGeometryClass *>(model)->Get_Polygon_Array();
 	if (vertex == nullptr || poly == nullptr) return;
 
 	// What the prelit draw shows, on average: texture x bake (vertex colours, or the lightmap of the multi-texture or
-	// multi-pass modes). Unknown parts count as mid grey (albedo) and white (bake).
-	float albedo[3] = { 0.5f, 0.5f, 0.5f }, bake[3] = { 1.0f, 1.0f, 1.0f };
-	if (Texture_Mean(model->Peek_Texture(0, 0, 0), albedo)) ++stats.TexturedMeans;
-	if (!Colour_Mean(model->Get_DCG_Array(0), verts, bake)) {
-		if (!Texture_Mean(model->Peek_Texture(0, 0, 1), bake) && model->Get_Pass_Count() > 1) {
-			Texture_Mean(model->Peek_Texture(0, 1, 0), bake);
+	// multi-pass modes). Unknown parts count as mid grey (albedo) and white (bake). Filled in by Fill_Colors.
+	MaterialSource source;
+	source.Albedo = model->Peek_Texture(0, 0, 0);
+	source.BakeKnown = Colour_Mean(model->Get_DCG_Array(0), verts, source.Bake);
+	if (!source.BakeKnown) {
+		source.Light = model->Peek_Texture(0, 0, 1);
+		if (source.Light == nullptr && model->Get_Pass_Count() > 1) source.Light = model->Peek_Texture(0, 1, 0);
+	}
+	for (TextureClass *t : { source.Albedo, source.Light }) {
+		if (t == nullptr) continue;
+		t->Add_Ref();
+		if (!t->Is_Initialized()) {
+			++stats.NotInitialized;
+			t->Init();
 		}
 	}
-	const uint32_t material = uint32_t(scene.Colors.size() / 3);
-	for (int c = 0; c < 3; ++c) scene.Colors.push_back(albedo[c] * bake[c]);
+	const uint32_t material = uint32_t(sources.size());
+	sources.push_back(source);
+	for (int c = 0; c < 3; ++c) scene.Colors.push_back(0.5f);
 
 	const Matrix3D &tm = mesh->Get_Transform();
 	const uint32_t two_sided = model->Get_Flag(MeshGeometryClass::TWO_SIDED) ? 1u : 0u;
@@ -151,17 +178,17 @@ void Copy_Mesh(MeshClass *mesh, RhiProbeBakeScene &scene, CopyStats &stats)
 	++stats.Meshes;
 }
 
-void Copy_Render_Object(RenderObjClass *obj, RhiProbeBakeScene &scene, CopyStats &stats, int depth)
+void Copy_Render_Object(RenderObjClass *obj, RhiProbeBakeScene &scene, std::vector<MaterialSource> &sources, CopyStats &stats, int depth)
 {
 	if (obj == nullptr || depth > 16) return;
 	if (obj->Class_ID() == RenderObjClass::CLASSID_MESH) {
-		Copy_Mesh(static_cast<MeshClass *>(obj), scene, stats);
+		Copy_Mesh(static_cast<MeshClass *>(obj), scene, sources, stats);
 		return;
 	}
 	const int count = obj->Get_Num_Sub_Objects();
 	for (int i = 0; i < count; ++i) {
 		RenderObjClass *sub = obj->Get_Sub_Object(i);
-		Copy_Render_Object(sub, scene, stats, depth + 1);
+		Copy_Render_Object(sub, scene, sources, stats, depth + 1);
 		if (sub != nullptr) sub->Release_Ref();
 	}
 }
@@ -258,6 +285,16 @@ void Run_Job(BakeJob *job)
 	job->Done = true;
 }
 
+void Release_Sources(BakeJob &job)
+{
+	for (MaterialSource &m : job.Sources) {
+		if (m.Albedo != nullptr) m.Albedo->Release_Ref();
+		if (m.Light != nullptr) m.Light->Release_Ref();
+		m.Albedo = m.Light = nullptr;
+	}
+	job.Sources.clear();
+}
+
 void Start(const std::string &level)
 {
 	PhysicsSceneClass *scene = COMBAT_SCENE;
@@ -272,7 +309,7 @@ void Start(const std::string &level)
 		PhysClass *obj = it.Peek_Obj();
 		// Doors and elevators move: no light is baked against them.
 		if (obj == nullptr || obj->As_StaticAnimPhysClass() != nullptr) continue;
-		Copy_Render_Object(obj->Peek_Model(), job->Scene, stats, 0);
+		Copy_Render_Object(obj->Peek_Model(), job->Scene, job->Sources, stats, 0);
 		++objects;
 	}
 	RefPhysListIterator lights = scene->Get_Static_Light_Iterator();
@@ -290,14 +327,41 @@ void Start(const std::string &level)
 	job->Hash = Scene_Hash(job->Scene, level);
 	job->Path = std::string("Data/Cache/relit/") + Light_Probe_Cache_Name(level.c_str(), job->Hash);
 	const double copy_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-	Log("Relit probes: %s: copied %d static objects, %d meshes (%d with a texture mean), %zu triangles, %zu lights, ambient %.3f %.3f %.3f in %.1f ms (game thread)",
-		level.c_str(), objects, stats.Meshes, stats.TexturedMeans, job->Scene.Triangles.size(), job->Scene.Lights.size(),
-		ambient.X, ambient.Y, ambient.Z, copy_ms);
-	if (job->Scene.Triangles.empty()) {
+	Log("Relit probes: %s: copied %d static objects, %d meshes (skipped: %d hidden, %d translucent, %d empty), %zu triangles, %zu lights, ambient %.3f %.3f %.3f in %.1f ms (game thread), %d textures asked to load",
+		level.c_str(), objects, stats.Meshes, stats.Hidden, stats.Translucent, stats.Empty, job->Scene.Triangles.size(),
+		job->Scene.Lights.size(), ambient.X, ambient.Y, ambient.Z, copy_ms, stats.NotInitialized);
+	Job = std::move(job);
+	if (Job->Scene.Triangles.empty()) {
+		Release_Sources(*Job);
 		Current = State::NONE;
 		return;
 	}
-	Job = std::move(job);
+	Current = State::WAITING;
+}
+
+// Game thread, every frame while WAITING: once every texture has loaded (or after TEXTURE_WAIT_FRAMES), the colours are
+// filled in and the job starts.
+void Wait_For_Textures(void)
+{
+	bool ready = true;
+	for (const MaterialSource &m : Job->Sources) {
+		for (TextureClass *t : { m.Albedo, m.Light }) {
+			if (t != nullptr && !t->Is_Initialized()) ready = false;
+		}
+	}
+	if (!ready && ++Job->WaitFrames < TEXTURE_WAIT_FRAMES) return;
+	int albedo_means = 0, light_means = 0, vertex_bakes = 0;
+	for (size_t i = 0; i < Job->Sources.size(); ++i) {
+		const MaterialSource &m = Job->Sources[i];
+		float albedo[3] = { 0.5f, 0.5f, 0.5f }, bake[3] = { m.Bake[0], m.Bake[1], m.Bake[2] };
+		if (Texture_Mean(m.Albedo, albedo)) ++albedo_means;
+		if (m.BakeKnown) ++vertex_bakes;
+		else if (Texture_Mean(m.Light, bake)) ++light_means;
+		for (int c = 0; c < 3; ++c) Job->Scene.Colors[i * 3 + c] = albedo[c] * bake[c];
+	}
+	Log("Relit probes: %s: colours of %zu meshes after %d frames: %d texture means, %d vertex-colour bakes, %d lightmap bakes",
+		Job->Level.c_str(), Job->Sources.size(), Job->WaitFrames, albedo_means, vertex_bakes, light_means);
+	Release_Sources(*Job);
 	Worker = std::thread(Run_Job, Job.get());
 	Current = State::BAKING;
 }
@@ -337,6 +401,10 @@ void LightProbeBake::Update(void)
 		if (Bake_Wanted()) Start(CurrentLevel);
 		return;
 	}
+	if (Current == State::WAITING && Job) {
+		Wait_For_Textures();
+		return;
+	}
 	if (Current == State::BAKING && Job && Job->Done) {
 		Worker.join();
 		if (Job->Ok) {
@@ -359,6 +427,7 @@ void LightProbeBake::Update(void)
 void LightProbeBake::Reset(void)
 {
 	Cancel_And_Join();
+	if (Job) Release_Sources(*Job);	// still waiting for textures: give them back
 	if (Current == State::HANDED) {
 		if (RhiDevice *device = Device()) device->SetLightProbes(nullptr);
 	}
