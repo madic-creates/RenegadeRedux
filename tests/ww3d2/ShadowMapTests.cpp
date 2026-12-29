@@ -160,15 +160,27 @@ int main()
 	Check(Shadow_Prelit_Factor(1.0f, 1.0f, RT_SHADOW_FLOOR) == RT_SHADOW_FLOOR, "full strength stops at the floor");
 	Check(Shadow_Prelit_Factor(0.0f, RT_SHADOW_STRENGTH, RT_SHADOW_FLOOR) == 1.0f, "unblocked unchanged");
 
+	// Day: the sun shadow removes the sun's share of the bake, not the sky's, so grass in a building's shadow reads as deep but
+	// open shade (Islands Nod refinery: 0.15 of the sunlit grass at full strength, RT 0.5), never the floor.
+	{
+		const float day_shade = Shadow_Prelit_Factor(1.0f, Shadow_Prelit_Strength(false), RT_SHADOW_FLOOR);
+		Check(SHADOW_DAY_PRELIT_SHARE > 0.0f && SHADOW_DAY_PRELIT_SHARE < 1.0f, "day: a share of the RT strength");
+		Check(Shadow_Prelit_Strength(false) < RT_SHADOW_STRENGTH, "day: less than the full RT strength");
+		Check(day_shade > RT_SHADOW_FLOOR + 0.1f, "day: a fully blocked bake keeps the sky light, well above the floor");
+		Check(day_shade <= 0.75f, "day: a building's shadow stays clearly visible (on screen 0.44 of the sunlit grass at 0.72)");
+		Check(Shadow_Prelit_Strength(false, SHADOW_NIGHT_PRELIT_SHARE, 1.0f) == RT_SHADOW_STRENGTH, "day share 1: the old full strength");
+		Check(Shadow_Prelit_Strength(false, SHADOW_NIGHT_PRELIT_SHARE, 2.0f) == RT_SHADOW_STRENGTH && Shadow_Prelit_Strength(false, SHADOW_NIGHT_PRELIT_SHARE, -1.0f) == 0.0f, "day share clamped to 0..1");
+		Check(Shadow_Prelit_Strength(true, SHADOW_NIGHT_PRELIT_SHARE, 0.0f) == Shadow_Prelit_Strength(true), "the day share leaves the night alone");
+	}
+
 	// Night (the light is the moon's): the bake under a street lamp is mostly lamp light and ambient, so the moon's shadow takes
-	// only a share of it; by day the sun dominates the bake and keeps the full strength.
-	Check(Shadow_Prelit_Strength(false) == RT_SHADOW_STRENGTH, "day: full prelit strength");
+	// only a share of it.
 	Check(Shadow_Prelit_Strength(true) > 0.0f && Shadow_Prelit_Strength(true) < RT_SHADOW_STRENGTH * 0.5f, "night: the moon shades the bake by less than half the sun's strength");
 	Check(Shadow_Prelit_Factor(1.0f, Shadow_Prelit_Strength(true), RT_SHADOW_FLOOR) > 0.6f, "night: fully blocked bake keeps most of its lamp light");
 	Check(Shadow_Prelit_Factor(1.0f, Shadow_Prelit_Strength(true), RT_SHADOW_FLOOR) < 0.85f, "night: a moon shadow stays visible");
 	Check(Shadow_Prelit_Strength(true, 1.0f) == RT_SHADOW_STRENGTH, "night share 1: the old full strength");
 	Check(Shadow_Prelit_Strength(true, 2.0f) == RT_SHADOW_STRENGTH && Shadow_Prelit_Strength(true, -1.0f) == 0.0f, "night share clamped to 0..1");
-	Check(Shadow_Prelit_Strength(false, 0.0f) == RT_SHADOW_STRENGTH, "the night share leaves the day alone");
+	Check(Shadow_Prelit_Strength(false, 0.0f) == Shadow_Prelit_Strength(false), "the night share leaves the day alone");
 
 	// Grass and scatter rubble lie on the ground and carry its baked colour: they take a wall's shadow as up-facing prelit
 	// receivers, like the ground under them (before, they stayed bright in it).

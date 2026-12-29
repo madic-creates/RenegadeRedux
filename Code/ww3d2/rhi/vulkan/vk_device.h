@@ -33,6 +33,7 @@
 #include "vk_prebuild_claims.h"
 #include "vk_background_job.h"
 #include "vk_rt_defaults.h"
+#include "vk_shadowmap.h"
 #include "vk_filmic.h"
 #include "vk_eye_adapt.h"
 #include "vk_rt_skin_refit.h"
@@ -704,6 +705,7 @@ private:
 	};
 	bool ShadowMapsOption = false;		// the option (ShadowMaps, --shadow-maps)
 	bool ShadowMapsActive = false;		// option on and no RT sun shadows (Shadow_Maps_Active)
+	float ShadowDayShare = SHADOW_DAY_PRELIT_SHARE;	// share of the RT strength on prelit receivers by day (OPENW3D_SHADOW_DAY_SHARE)
 	bool ShadowMapValid = false;		// the map holds last frame's casters and ShadowLight matches it
 	bool ShadowLinearFilter = true;		// D16 comparison with linear filtering (hardware 2 x 2 PCF)
 	int ShadowMapSize = 0;				// texels per side of each layer (1: the dummy while inactive)

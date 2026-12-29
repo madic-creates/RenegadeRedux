@@ -151,17 +151,23 @@ inline float Shadow_Prelit_Factor(float blocked, float strength, float floor)
 	return std::max(1.0f - strength * blocked, floor);
 }
 
-// The strength of the shadow on prelit receivers. By day the sun dominates the bake, so a sun shadow darkens nearly all of
-// it. At night (the level's light is the moon's, RhiWeather::night) the bake is mostly the level's lamps and ambient light,
+// The strength of the shadow on prelit receivers. By day the sun shadow removes the sun's direct share of the bake; the sky
+// light and bounce stay (clear-day shade sits at a third to a half of the sunlit brightness). The bake does not say how much
+// of it came from the sun, and the full RT strength (0.7, floor 0.3) on the legacy gamma colours plus the filmic toe put grass
+// in a building's shadow at 0.15 of the sunlit grass on screen (Islands Nod refinery), where the RT path, which fills the
+// shade with GI, AO and the relight, shows 0.5. By day the shadow maps take SHADOW_DAY_PRELIT_SHARE of the RT strength (0.4:
+// a fully blocked bake keeps 0.72, on screen 0.44 of the sunlit grass). day_share: OPENW3D_SHADOW_DAY_SHARE overrides it
+// (0..1, 1 = the old full strength by day). At night (the level's light is the moon's, RhiWeather::night) the bake is mostly the level's lamps and ambient light,
 // which no moon shadow touches: at full strength a moon shadow put the foot of every street lamp on Field at 0.3 of its bake
 // (lamp foot 17 against moonlit ground 34). The moon then takes SHADOW_NIGHT_PRELIT_SHARE of the strength: a fully blocked
 // pixel keeps about 0.72 of its bake, so moon shadows stay visible and lamp pools stay lit. Lit (dynamically lit) receivers
 // are unchanged: their moon light is computed, not baked. share: OPENW3D_SHADOW_NIGHT_SHARE overrides it (0..1, 1 = the
 // old full strength at night).
 constexpr float SHADOW_NIGHT_PRELIT_SHARE = 0.4f;
-inline float Shadow_Prelit_Strength(bool night, float share = SHADOW_NIGHT_PRELIT_SHARE)
+constexpr float SHADOW_DAY_PRELIT_SHARE = 0.4f;
+inline float Shadow_Prelit_Strength(bool night, float night_share = SHADOW_NIGHT_PRELIT_SHARE, float day_share = SHADOW_DAY_PRELIT_SHARE)
 {
-	return night ? RT_SHADOW_STRENGTH * std::min(std::max(share, 0.0f), 1.0f) : RT_SHADOW_STRENGTH;
+	return RT_SHADOW_STRENGTH * std::min(std::max(night ? night_share : day_share, 0.0f), 1.0f);
 }
 
 // Grass and scatter rubble (vk_grass.cpp, grass.frag, scatter.frag) lie on the ground and carry its baked colour, so they

@@ -99,11 +99,12 @@ float Luma(const D3DCOLORVALUE &c)
 	return 0.299f * c.r + 0.587f * c.g + 0.114f * c.b;
 }
 
-// Shadow_Prelit_Strength of this frame: night from the level's weather, the share overridable by OPENW3D_SHADOW_NIGHT_SHARE.
-float Prelit_Strength(bool night)
+// Shadow_Prelit_Strength of this frame: night from the level's weather, the shares overridable by OPENW3D_SHADOW_NIGHT_SHARE
+// and OPENW3D_SHADOW_DAY_SHARE (Device::ShadowDayShare).
+float Prelit_Strength(bool night, float day_share)
 {
 	static const float share = getenv("OPENW3D_SHADOW_NIGHT_SHARE") != nullptr ? float(atof(getenv("OPENW3D_SHADOW_NIGHT_SHARE"))) : SHADOW_NIGHT_PRELIT_SHARE;
-	return Shadow_Prelit_Strength(night, share);
+	return Shadow_Prelit_Strength(night, share, day_share);
 }
 
 } // namespace
@@ -113,6 +114,10 @@ void Device::Read_Shadow_Map_Option(void)
 	ShadowMapsOption = Rhi_Get_Enhancement(RhiEnhancement::SHADOW_MAPS);
 	if (const char *env = getenv("OPENW3D_SHADOW_MAPS")) {
 		ShadowMapsOption = atoi(env) != 0;
+	}
+	ShadowDayShare = SHADOW_DAY_PRELIT_SHARE;
+	if (const char *env = getenv("OPENW3D_SHADOW_DAY_SHARE")) {
+		ShadowDayShare = std::min(std::max(float(atof(env)), 0.0f), 1.0f);
 	}
 }
 
@@ -169,7 +174,7 @@ bool Device::Create_Shadow_Resources(void)
 	} else if (!ShadowMapsActive) {
 		Log("Sun shadow maps: off (ray traced sun shadows run)%c", 10);
 	} else {
-		Log("Sun shadow maps: on (%d cascades over %.0f m, %s filtering)%c", SHADOW_CASCADES, SHADOW_DISTANCE, ShadowLinearFilter ? "linear" : "nearest", 10);
+		Log("Sun shadow maps: on (%d cascades over %.0f m, %s filtering, day share %.2f)%c", SHADOW_CASCADES, SHADOW_DISTANCE, ShadowLinearFilter ? "linear" : "nearest", ShadowDayShare, 10);
 	}
 	return true;
 }
@@ -583,7 +588,7 @@ void Device::Shadow_Prepare_State(void)
 		data.offsets[c] = ShadowOffsets[c];
 	}
 	data.splits[3] = ShadowSplits[SHADOW_CASCADES - 1] * (1.0f - SHADOW_FADE);
-	data.params[0] = Prelit_Strength(WeatherValid && Weather.night);
+	data.params[0] = Prelit_Strength(WeatherValid && Weather.night, ShadowDayShare);
 	data.params[1] = RT_SHADOW_FLOOR;
 	data.params[2] = 1.0f / float(std::max(ShadowMapSize, 1));
 	data.params[3] = SHADOW_ROOF_MARGIN / (2.0f * SHADOW_DISTANCE + SHADOW_ROOF_REACH);
@@ -641,7 +646,7 @@ bool Device::Shadow_Post_World_Descriptors(VkDescriptorImageInfo &map, VkDescrip
 		}
 		data.roof = Multiply4(inverse_view, ShadowRoof);
 		data.splits[3] = ShadowSplits[SHADOW_CASCADES - 1] * (1.0f - SHADOW_FADE);
-		data.params[0] = Prelit_Strength(WeatherValid && Weather.night);
+		data.params[0] = Prelit_Strength(WeatherValid && Weather.night, ShadowDayShare);
 		data.params[1] = RT_SHADOW_FLOOR;
 		data.params[2] = 1.0f / float(std::max(ShadowMapSize, 1));
 		data.params[3] = SHADOW_ROOF_MARGIN / (2.0f * SHADOW_DISTANCE + SHADOW_ROOF_REACH);

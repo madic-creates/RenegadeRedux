@@ -1945,6 +1945,10 @@ td-1feec3 (docs/RHI_DESIGN.md "Glass reflection"). C&C_Hourglass in daylight, th
 
 `docs/RHI_DESIGN.md` "Sun shadow maps at night: the moon shades only its share of the bake". One float of the shadow state is chosen by the level's night flag (`Shadow_Prelit_Strength`); no pass, sample or draw was added, so no bench run was made. Image check: `capture-set` non-RT (islands, field, snow, interior, rain) and RT (islands, field, interior), parent vs this, `diff-set` reports and side by sides in `~/renegade-captures/td-563d38/`.
 
+## Sun shadow maps by day (2026-12-29)
+
+`docs/RHI_DESIGN.md` "Sun shadow maps by day: the sun shades only its share of the bake". One float of the shadow state changes by day (`Shadow_Prelit_Strength`); no pass, sample or draw was added. One non-RT bench run each on C&C_Islands (`rrtest.py bench`, default 30 s, `--upscaler dlss --render-scale 0.67 --visual-defaults` with RT passes, volumetric fog and sun shafts off, render 2293x960), parent vs this: frame avg 5.53 vs 5.55 ms, p50 5.50 vs 5.50 ms, world raster 2.23 vs 2.23 ms; within run-to-run spread, no cost. Image check: `capture-set` non-RT and RT (islands, field, interior, geo_islands, geo_vehicles_day, readability_day), `diff-set` reports and side by sides in `~/renegade-captures/td-1a0092/`.
+
 ## Blast light through the smoke (OPENW3D_SMOKE_FLASH_SHADOW) (2026-12-29)
 
 `docs/RHI_DESIGN.md` "Volumetric smoke: blast light through the plume". The heavy fight of the `effects` set (`OPENW3D_CAPTURE_BLASTS` one blast every 5 steps, repeating, `OPENW3D_CAPTURE_EFFECTS_AT="45 -27"`, `--views tests/render/visual_set/effects.views`), cross build, own INI (DLSS 67 % of 3440x1440, render 2293x960, RT and volumetric smoke on), `rrtest.py bench --seconds 30`. One build, `OPENW3D_SMOKE_FLASH_SHADOW=0` (old) and `1` (default), two runs each, alternating:
