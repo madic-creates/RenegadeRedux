@@ -144,11 +144,11 @@ Make rooms take their light from their visible sources at a usable brightness.
 - Modify: `Code/Combat/CMakeLists.txt` or the right target list
 - Test: placement and ray-count logic as portable functions in `rhi_light_probes.h` or a small header next to the bake, cases in `LightProbeTests.cpp` (a closed box gives probes inside valid and outside none; a probe in a wall is invalid)
 
-- [ ] **Step 1: Tests first** for placement and validity on synthetic geometry (portable ray callback). Expect failures, implement, expect pass.
-- [ ] **Step 2: Bake in the game:** at level load, read the cache (`Data/Cache/relit/<level>_<hash>.probes`); if missing or stale, start the bake in the background and hand the probes to the device when done (`SetLightProbes`). Log bake time and probe count to the game log file in the game folder (memory note: stderr is lost under Proton).
-- [ ] **Step 3:** Run on Islands, Field, the snow map and an interior-heavy level; record bake times and probe counts in the td log. If a bake takes over 60 s, reduce rays or add a coarser first pass and record it.
-- [ ] **Step 4:** Kill-safety: interrupt the game during a bake (quit to menu, then exit), confirm no partial cache file is read on the next start.
-- [ ] **Step 5:** RHI_DESIGN section (bake method, time, cache), commit.
+- [x] **Step 1: Tests first** for placement and validity on synthetic geometry (portable ray callback). Expect failures, implement, expect pass.
+- [x] **Step 2: Bake in the game:** at level load, read the cache (`Data/Cache/relit/<level>_<hash>.probes`); if missing or stale, start the bake in the background and hand the probes to the device when done (`SetLightProbes`). Log bake time and probe count to the game log file in the game folder (memory note: stderr is lost under Proton).
+- [x] **Step 3:** Run on Islands, Field, the snow map and an interior-heavy level; record bake times and probe counts in the td log. If a bake takes over 60 s, reduce rays or add a coarser first pass and record it.
+- [ ] **Step 4:** Kill-safety: interrupt the game during a bake (quit to menu, then exit), confirm no partial cache file is read on the next start. (Covered by code and tests, not by an interrupted game run: bakes finish in under 0.6 s, too fast to interrupt by hand; `Reset` cancels and joins at unload and exit, the write is temp file + rename, `LightProbeTests` checks that a lone temp file is never read.)
+- [x] **Step 5:** RHI_DESIGN section (bake method, time, cache), commit.
 
 ### Task 9: Non-RT shading from probes
 
