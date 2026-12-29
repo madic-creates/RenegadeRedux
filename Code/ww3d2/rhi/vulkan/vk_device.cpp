@@ -534,9 +534,17 @@ bool Device::Create_Device_Objects(void)
 		VkPhysicalDeviceFeatures2 query = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
 		query.pNext = &f12_query;
 		vkGetPhysicalDeviceFeatures2(Ctx->Physical, &query);
+		// Subgroup arithmetic in compute: rt_relight.comp averages the sky share over the subgroup (sun-averted contrast). Every
+		// GPU with ray queries has it; checked so a module with the capability is never made where it is missing.
+		VkPhysicalDeviceSubgroupProperties subgroup = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES };
+		VkPhysicalDeviceProperties2 properties2 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2 };
+		properties2.pNext = &subgroup;
+		vkGetPhysicalDeviceProperties2(Ctx->Physical, &properties2);
+		const bool subgroup_arithmetic = (subgroup.supportedStages & VK_SHADER_STAGE_COMPUTE_BIT) != 0 &&
+			(subgroup.supportedOperations & VK_SUBGROUP_FEATURE_ARITHMETIC_BIT) != 0;
 		RayTracingSupported = wanted && has(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME) && has(VK_KHR_RAY_QUERY_EXTENSION_NAME) &&
 			has(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME) && as_query.accelerationStructure && rq_query.rayQuery &&
-			f12_query.bufferDeviceAddress && f12_query.shaderSampledImageArrayNonUniformIndexing;
+			f12_query.bufferDeviceAddress && f12_query.shaderSampledImageArrayNonUniformIndexing && subgroup_arithmetic;
 		if (RayTracingSupported) {
 			extensions.push_back(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME);
 			extensions.push_back(VK_KHR_RAY_QUERY_EXTENSION_NAME);

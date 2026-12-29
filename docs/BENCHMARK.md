@@ -1838,3 +1838,14 @@ C&C_Islands, 30 s `--capture-play`, 3440x1440 output, same build with `OPENW3D_A
 ## First-person weapon sun fade (ViewModelSunFade) (2026-12-29)
 
 C&C_Islands, 30 s `--capture-play`, 3440x1440 output (2293x960 render), RT off (`OPENW3D_RT=0`), the player strafing in and out of the hangar shade four times (`OPENW3D_CAPTURE_PLAYER_AT="-106 35 135"`, `OPENW3D_PLAY_INPUT` left/right 2 s each), same build with `OPENW3D_VIEWMODEL_SUN_FADE=0` and `1`: off 5.46 ms average (p50 5.50, p99 5.80), on 5.43 ms (p50 5.40, p99 5.70); CPU in draws 0.22 / 0.23 ms. Within noise: the fade recomputes one light environment per frame for a quarter second after each change of the sun verdict. Runs `td-85c481_bench_fade<0|1>`, copies in `~/renegade-captures/td-85c481/bench/`.
+
+## Backlit faces keep some sky (2026-12-29)
+
+`docs/RHI_DESIGN.md` "Backlit faces keep some sky": sky share of the sun-averted rule averaged over the subgroup, sky fill 0.5, floor 0.4. Cross build of branch `td/td-8aaf15` (exe `renegade_td-8aaf15.exe`) against the same tree with main's `rt_relight.comp` (exe `renegade_td-8aaf15_main.exe`, the shader is the only difference), reference settings `--upscaler dlss --render-scale 0.67 --visual-defaults`, Islands at `islands_beach_n`, benches 60 s, two runs each. Runs under `~/renegade-captures/td-8aaf15/`.
+
+| run | frame avg ms | p99 ms | RT total ms | relight rays ms | relight filter ms |
+|---|---:|---:|---:|---:|---:|
+| main 1 / 2 | 4.40 / 4.40 | 4.50 / 4.50 | 3.59 / 3.60 | 0.17 / 0.18 | 0.31 / 0.31 |
+| this 1 / 2 | 4.40 / 4.39 | 4.50 / 4.50 | 3.60 / 3.58 | 0.18 / 0.17 | 0.31 / 0.31 |
+
+No measurable cost. RT off (`--rt-* off --rt-relight off`, also with `--bump-maps off`, and `OPENW3D_RT=0`): the two exes differ in 0.5 % of the pixels by at most 8/255, spread evenly over the frame as grain and edge shimmer, also with `OPENW3D_RT=0`, where no relighting code runs. The logs show the first pipelines of the two exes built one frame apart (frame 47 vs 48), which shifts the temporal noise phase; the same exe under a second name and repeated runs of one exe are bit-identical. Not a rendering change.

@@ -137,6 +137,27 @@ int main()
 	Check(Rt_Relight_Averted(false, "0.5") == 0.5f, "override wins over the switch");
 	Check(Rt_Relight_Averted(true, "99") == RT_RELIGHT_AVERTED_MAX, "override clamped to max");
 	Check(Rt_Relight_Averted(true, "-1") == 0.0f, "override clamped to 0");
+	// Sky fill and floor (2026-12-29): backlit faces keep part of the sky dome they see, so they read as deep shade with their
+	// texture, not as black cut-outs.
+	Check(Rt_Averted_Scale(RT_RELIGHT_AVERTED, -1.0f, 1.0f, 0.4f) == 0.4f, "floor parameter used");
+	Check(Rt_Averted_Indirect(0.3f, 0.7f, 1.0f, RT_RELIGHT_AVERTED_SKY) == 1.0f, "not averted: indirect unchanged");
+	Check(Rt_Averted_Indirect(0.3f, 0.7f, 0.25f, 0.0f) == 0.25f, "sky fill 0: sky scaled like the bounce (2026-12-28 rule)");
+	Check(Rt_Averted_Indirect(0.3f, 0.7f, 0.25f, 1.0f) == 0.3f + 0.7f * 0.25f, "sky fill 1: the sky stays, the bounce goes");
+	{
+		// A backlit wall on open ground: half its rays see the sky, the other half the sunlit ground, which bounces about three
+		// times the sky's light. It keeps clearly more than under the 2026-12-28 rule (floor 0.25, no sky fill: a quarter) but
+		// at most half of the unscaled light, so it stays clearly darker (the user's 2026-12-28 decision).
+		const float scale = Rt_Averted_Scale(RT_RELIGHT_AVERTED, -1.0f, 0.5f);
+		const float sky = 0.25f, bounce = 0.75f;
+		const float kept = Rt_Averted_Indirect(sky, bounce, scale, RT_RELIGHT_AVERTED_SKY);
+		const float old_rule = Rt_Averted_Indirect(sky, bounce, Rt_Averted_Scale(RT_RELIGHT_AVERTED, -1.0f, 0.5f, 0.25f), 0.0f);
+		Check(kept >= 1.5f * old_rule, "backlit wall keeps clearly more than under the old rule (texture readable)");
+		Check(kept <= 0.5f * (sky + bounce), "backlit wall keeps at most half of its unscaled indirect light (clearly darker)");
+	}
+	Check(RT_RELIGHT_AVERTED_SKY >= 0.0f && RT_RELIGHT_AVERTED_SKY <= 1.0f, "sky fill default in 0..1");
+	Check(Rt_Relight_Averted_Share(nullptr, 0.25f) == 0.25f, "no override: default");
+	Check(Rt_Relight_Averted_Share("0.4", 0.25f) == 0.4f, "override");
+	Check(Rt_Relight_Averted_Share("7", 0.25f) == 1.0f && Rt_Relight_Averted_Share("-1", 0.25f) == 0.0f, "override clamped to 0..1");
 
 	// AO spares emissive light (SSAO and RT AO): the emissive share of a lit vertex, carried in the HDR scene's alpha.
 	const float none[3] = { 0.0f, 0.0f, 0.0f };

@@ -1,6 +1,7 @@
 #version 460
 #extension GL_EXT_ray_query : require
 #extension GL_GOOGLE_include_directive : require
+#extension GL_KHR_shader_subgroup_arithmetic : require	// (sun-averted sky share; part of RayTracingSupported, vk_device.cpp)
 
 #include "rt_common.glsl"
 #include "skin.glsl"
@@ -36,6 +37,8 @@ layout(constant_id = 2) const float SUN_ANGLE = 0.02;
 layout(constant_id = 3) const float BUMP = 8.0;
 layout(constant_id = 4) const int DETAIL_ONLY = 0;
 layout(constant_id = 5) const float AVERTED = 1.0;		// sun-averted contrast (vk_rt_defaults.h RT_RELIGHT_AVERTED); 0 off
+layout(constant_id = 6) const float AVERTED_FLOOR = 0.4;	// its floor (RT_RELIGHT_AVERTED_FLOOR)
+layout(constant_id = 7) const float AVERTED_SKY = 0.5;		// share of the sky term it leaves alone (RT_RELIGHT_AVERTED_SKY)
 
 layout(set = 0, binding = 0) uniform sampler2D scene_depth;
 layout(set = 0, binding = 1) uniform accelerationStructureEXT scene;
@@ -185,7 +188,7 @@ float averted_scale(float facing, float open)
 {
 	float averted = smoothstep(0.0, 1.0, clamp(-facing / 0.2, 0.0, 1.0));
 	float sky = clamp(open * 2.0, 0.0, 1.0);
-	return max(1.0 - AVERTED * averted * sky, 0.25);
+	return max(1.0 - AVERTED * averted * sky, AVERTED_FLOOR);
 }
 
 // The surface detail of rock: its relief's normal comes from the draw. 'sun' is how much of the sun gets here.
@@ -323,8 +326,8 @@ void main()
 	// One bounce (and the sky).
 	vec3 t_axis, b_axis;
 	basis(normal, t_axis, b_axis);
-	vec3 radiance = vec3(0.0);
-	int open = 0;		// rays that reached the sky
+	vec3 radiance = vec3(0.0);	// bounce off surfaces
+	int open = 0;		// rays that reached the sky (each brings 'sky')
 	for (int i = 0; i < SAMPLES; ++i) {
 		vec2 r = random2(p, uint(128 + i));
 		float s = sqrt(r.x);
@@ -336,7 +339,6 @@ void main()
 		rayQueryInitializeEXT(q, scene, gl_RayFlagsCullBackFacingTrianglesEXT, RT_CASTS, origin, 0.01, direction, RANGE);
 		RT_PROCEED(q)
 		if (rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT) {
-			radiance += sky;
 			++open;
 			continue;
 		}
@@ -385,8 +387,15 @@ void main()
 	// none and keep theirs), so the side away from the sun reads darker, as a shaded side does.
 	// (the lower of the shading and the geometric normal's facing: walls whose vertex normals lean towards the sun while the
 	// triangle faces away get no sun above, so they count as turned away too)
+	// AVERTED_SKY of the sky the face sees is spared (vk_rt_defaults.h Rt_Averted_Indirect): a backlit face reads as deep shade lit
+	// by the sky dome, with its texture, not as a black cut-out.
 	float sun_side = pc.sun.w > 0.5 ? min(facing, dot(geometric, pc.sun.xyz)) : 1.0;
-	light += radiance / float(SAMPLES) * averted_scale(sun_side, float(open) / float(SAMPLES));
+	// The sky share is the mean over the subgroup (the relit pixels of an 8x4 block), not the pixel's own rays: with one bounce
+	// ray a pixel's own count is 0 or 1, so the rule only ever hit sky rays (open = 1) and never the bounce (open = 0). The block's
+	// mean barely depends on the pixel's own ray, so the scale falls on sky and bounce alike.
+	float open_share = subgroupAdd(float(open) / float(SAMPLES)) / subgroupAdd(1.0);
+	float scale = averted_scale(sun_side, open_share);
+	light += (sky * float(open) * (scale + (1.0 - scale) * AVERTED_SKY) + radiance * scale) / float(SAMPLES);
 	if (is_rock) {
 		detail = rock_detail(rock, normal, sun_here, luma(sky) * 0.6 + 0.05, lights);
 	}

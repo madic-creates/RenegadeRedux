@@ -256,18 +256,41 @@ inline int Rt_Relight_Samples(bool temporal, int override_samples)
 // OPENW3D_RT_RELIGHT_AVERTED sets the strength (0 off).
 constexpr float RT_RELIGHT_AVERTED = 1.0f;
 constexpr float RT_RELIGHT_AVERTED_MAX = 1.5f;
-// Readability: an averted face keeps at least this share of its indirect light at any strength.
-constexpr float RT_RELIGHT_AVERTED_FLOOR = 0.25f;
+// Readability: an averted face keeps at least this share of its indirect light at any strength. OPENW3D_RT_RELIGHT_AVERTED_FLOOR
+// overrides it (0..1). 0.25 until 2026-12-29: backlit fronts on Islands went near-black (docs/RHI_DESIGN.md "Backlit faces keep
+// some sky").
+constexpr float RT_RELIGHT_AVERTED_FLOOR = 0.4f;
+// Sky fill of averted faces: the share of the sky term (bounce rays that reached the sky) the averted rule leaves alone. 0 = the
+// sky is scaled like the bounce (the 2026-12-28 rule); 1 = only the bounce off lit surfaces is scaled. On Islands the sky is most
+// of an averted face's light, so 1 undoes nearly all of the contrast; 0.5 keeps it clearly darker while it shows its texture.
+// OPENW3D_RT_RELIGHT_AVERTED_SKY overrides it (0..1).
+constexpr float RT_RELIGHT_AVERTED_SKY = 0.5f;
 
 // strength: AVERTED; facing: dot(normal, towards the sun) (1 when there is no sun); open: share of the bounce rays that
-// reached the sky (0 indoors). Turned away by 0.2 or more counts fully; half the hemisphere open (a wall on open ground)
-// counts fully.
-inline float Rt_Averted_Scale(float strength, float facing, float open)
+// reached the sky (0 indoors); floor: AVERTED_FLOOR. Turned away by 0.2 or more counts fully; half the hemisphere open (a wall
+// on open ground) counts fully.
+inline float Rt_Averted_Scale(float strength, float facing, float open, float floor = RT_RELIGHT_AVERTED_FLOOR)
 {
 	const float t = std::min(std::max(-facing / 0.2f, 0.0f), 1.0f);
 	const float averted = t * t * (3.0f - 2.0f * t);
 	const float sky = std::min(std::max(open * 2.0f, 0.0f), 1.0f);
-	return std::max(1.0f - strength * averted * sky, RT_RELIGHT_AVERTED_FLOOR);
+	return std::max(1.0f - strength * averted * sky, floor);
+}
+
+// The indirect light of a face after the averted rule: sky = the sum of the bounce rays that reached the sky, bounce = the
+// sum of the others, scale = Rt_Averted_Scale, sky_keep = AVERTED_SKY (rt_relight.comp, the same formula).
+inline float Rt_Averted_Indirect(float sky, float bounce, float scale, float sky_keep)
+{
+	return sky * (scale + (1.0f - scale) * sky_keep) + bounce * scale;
+}
+
+// A 0..1 tuning override (OPENW3D_RT_RELIGHT_AVERTED_FLOOR, OPENW3D_RT_RELIGHT_AVERTED_SKY): nullptr = not set, the default.
+inline float Rt_Relight_Averted_Share(const char *env, float fallback)
+{
+	if (env == nullptr) {
+		return fallback;
+	}
+	return std::min(std::max(float(atof(env)), 0.0f), 1.0f);
 }
 
 // The strength this run uses: the switch (RayTracedSunContrast), overridden by OPENW3D_RT_RELIGHT_AVERTED (nullptr = not set),
