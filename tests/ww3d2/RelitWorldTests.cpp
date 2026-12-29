@@ -321,6 +321,35 @@ int main()
 			"tint packing clamps to 0..2");
 	}
 
+	// Sun-averted contrast at night (td rd_night_soldier_shade): in Relit world at night the moon is not the key light, so the
+	// averted contrast (made against sunlit bounce) keeps only RELIT_NIGHT_AVERTED of its strength; the share rides in the
+	// night push constant's flag byte (128 + share x 127, so the plain night tint with share 1 stays 255).
+	{
+		Check(Relit_Night_Averted(true, true, nullptr) == RELIT_NIGHT_AVERTED, "Relit world at night: the night share");
+		Check(RELIT_NIGHT_AVERTED >= 0.0f && RELIT_NIGHT_AVERTED < 1.0f, "night share weakens the averted contrast");
+		Check(Relit_Night_Averted(true, false, nullptr) == 1.0f, "day: full averted contrast");
+		Check(Relit_Night_Averted(false, true, nullptr) == 1.0f, "Relit world off: full averted contrast (off renders as the parent)");
+		Check(Near(Relit_Night_Averted(true, true, "0.5"), 0.5f), "env override at night");
+		Check(Relit_Night_Averted(true, false, "0.5") == 1.0f, "env override only at night");
+		Check(Near(Relit_Night_Averted(true, true, "7"), 1.0f) && Near(Relit_Night_Averted(true, true, "-1"), 0.0f), "env clamped to 0..1");
+		for (const char *bad : { "abc", "", "nan", "0.5x" }) {
+			Check(Relit_Night_Averted(true, true, bad) == RELIT_NIGHT_AVERTED, "night averted garbage ignored");
+		}
+
+		const RelitRgb tint = Relit_Night_Tint(true, true, nullptr);
+		Check(Relit_Pack_Night_Tint(tint, 1.0f) == Relit_Pack_Night_Tint(tint), "share 1 packs as the plain tint");
+		const uint32_t none = Relit_Pack_Night_Tint(tint, 0.0f);
+		Check((none >> 24) == 128u, "share 0: flag byte 128 (still >= 0.5 unorm: the tint applies)");
+		Check((none & 0xFFFFFFu) == (Relit_Pack_Night_Tint(tint) & 0xFFFFFFu), "share leaves the tint bytes alone");
+		Check(std::fabs(Relit_Unpack_Night_Averted(Relit_Pack_Night_Tint(tint, 0.5f)) - 0.5f) < 0.005f, "share unpacks within a byte step");
+		Check(Relit_Unpack_Night_Averted(none) == 0.0f && Relit_Unpack_Night_Averted(Relit_Pack_Night_Tint(tint)) == 1.0f, "share 0 and 1 exact");
+		Check(Relit_Unpack_Night_Averted(0u) == 1.0f, "nothing packed (day, off): full averted contrast");
+		Check(Relit_Pack_Night_Tint({ 1.0f, 1.0f, 1.0f }, 0.0f) != 0u, "neutral tint with a night share still packs (the shader must see the share)");
+		Check((Relit_Pack_Night_Tint({ 1.0f, 1.0f, 1.0f }, 0.0f) & 0xFFFFFFu) == (128u | 128u << 8 | 128u << 16), "neutral tint packs as 1 per channel");
+		Check(Near(Relit_Night_Averted_Scale(0.4f, 0.0f), 1.0f) && Near(Relit_Night_Averted_Scale(0.4f, 1.0f), 0.4f) &&
+			Near(Relit_Night_Averted_Scale(0.4f, 0.5f), 0.7f), "averted scale weakened by the share: mix(1, scale, share)");
+	}
+
 	// Non-RT probe shading of a prelit pixel (plan Task 9, ffp.frag mirrors Relit_Probe_Shade): light = (sun x N.L x the
 	// shadow map's visibility + probe irradiance) x tint x gain, the albedo recovered as in the RT path, mixed with today's
 	// colour (scene x the prelit shadow factor) by the blend.

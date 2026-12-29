@@ -281,6 +281,15 @@ inline RelitRgb Relit_World_Light(RelitRgb scene, RelitRgb bake, RelitRgb light,
 // overrides it (normalised the same way).
 constexpr RelitRgb RELIT_NIGHT_TINT = { 1.0f, 1.07f, 1.4f };
 
+// Sun-averted contrast at night (docs/RHI_DESIGN.md "Relit world: averted contrast at night"): the relight darkens the indirect
+// light of faces turned away from the sun (vk_rt_defaults.h Rt_Averted_Scale), made against sunlit bounce that the per-screen
+// exposure had evened out. At night the moon is not the key light (the bake was lamps and ambient), and in Relit world the
+// moon-averted walls of C&C_Field's Nod base came out darker than the bake behind the units in their shade
+// (rd_night_soldier_shade: unit contrast 0.30 -> 0.22; without the averted term 0.29). In Relit world at night the averted
+// contrast keeps this share of its effect (0 = none); by day and with Relit world off it is unchanged. OPENW3D_RELIT_NIGHT_AVERTED
+// (0..1) overrides it.
+constexpr float RELIT_NIGHT_AVERTED = 0.0f;
+
 namespace relit_detail {
 
 // "r,g,b" (spaces allowed): three finite numbers >= 0 with a positive luminance; false otherwise.
@@ -333,17 +342,47 @@ inline RelitRgb Relit_Night_Tint(bool relit_world, bool night, const char *env)
 	return { tint.r / luma, tint.g / luma, tint.b / luma };
 }
 
-// The tint for the relight's push constant (rt_relight.comp unpackUnorm4x8): bytes r, g, b = tint / 2 (0..2), a = 255 when
-// it applies; 0 for a neutral tint, which the shader leaves untouched (the light then is bit-identical to no tint).
-inline uint32_t Relit_Pack_Night_Tint(RelitRgb tint)
+// The share of the sun-averted contrast the relight keeps: 1 unless Relit world is on and the level is at night; then
+// RELIT_NIGHT_AVERTED or env (OPENW3D_RELIT_NIGHT_AVERTED, nullptr = not set; garbage ignored), clamped to 0..1.
+inline float Relit_Night_Averted(bool relit_world, bool night, const char *env)
 {
-	if (tint.r == 1.0f && tint.g == 1.0f && tint.b == 1.0f) {
+	if (!relit_world || !night) {
+		return 1.0f;
+	}
+	float value = RELIT_NIGHT_AVERTED;
+	if (relit_detail::Env_Number(env, value)) {
+		value = std::min(std::max(value, 0.0f), 1.0f);
+	}
+	return value;
+}
+
+// The averted scale (Rt_Averted_Scale) weakened by the night share: mix(1, scale, share). rt_relight.comp mirrors it.
+inline float Relit_Night_Averted_Scale(float scale, float share)
+{
+	return 1.0f + (scale - 1.0f) * share;
+}
+
+// The tint and the averted share for the relight's push constant (rt_relight.comp unpackUnorm4x8): bytes r, g, b = tint / 2
+// (0..2), a = 128 + share x 127 when it applies (so a >= 0.5 as unorm is the flag, and share 1 gives 255); 0 for a neutral
+// tint with share 1, which the shader leaves untouched (the light then is bit-identical to no tint, the averted contrast full).
+inline uint32_t Relit_Pack_Night_Tint(RelitRgb tint, float averted = 1.0f)
+{
+	const float share = std::min(std::max(relit_detail::Finite_Or(averted, 1.0f), 0.0f), 1.0f);
+	if (tint.r == 1.0f && tint.g == 1.0f && tint.b == 1.0f && share == 1.0f) {
 		return 0u;
 	}
 	const auto byte = [](float c) {
 		return uint32_t(std::lround(std::min(std::max(relit_detail::Finite_Or(c, 1.0f) * 0.5f, 0.0f), 1.0f) * 255.0f));
 	};
-	return byte(tint.r) | byte(tint.g) << 8 | byte(tint.b) << 16 | 255u << 24;
+	return byte(tint.r) | byte(tint.g) << 8 | byte(tint.b) << 16 | uint32_t(128 + std::lround(share * 127.0f)) << 24;
+}
+
+// The averted share back from the packed value (rt_relight.comp: (a x 255 - 128) / 127 when the flag is set): 1 when nothing
+// is packed.
+inline float Relit_Unpack_Night_Averted(uint32_t packed)
+{
+	const uint32_t a = packed >> 24;
+	return a >= 128u ? float(a - 128u) / 127.0f : 1.0f;
 }
 
 // In Relit world the baked light image's alpha carries the surface detail factor (0..2 in steps of 1/127, so 1 is exact) and the texture's

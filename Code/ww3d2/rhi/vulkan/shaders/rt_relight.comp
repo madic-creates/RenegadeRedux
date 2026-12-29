@@ -387,7 +387,7 @@ void main()
 	}
 
 	// Relit world at night: the moon and the sky take the bake's moonlight blue (vk_relit_world.h Relit_Night_Tint,
-	// Relit_Pack_Night_Tint: rgb / 2 as bytes, a = 1 when it applies). The level lights keep their colour. The detail factor
+	// Relit_Pack_Night_Tint: rgb / 2 as bytes, a >= 0.5 when it applies). The level lights keep their colour. The detail factor
 	// above stays on the untinted luminance.
 	float sky_luma = luma(sky);		// (the rock detail below, untinted)
 	uint tint_bits = floatBitsToUint(pc.params.w);
@@ -397,6 +397,9 @@ void main()
 	if (tinted) {
 		sky *= tint_packed.rgb * 2.0;
 	}
+	// The share of the sun-averted contrast kept at night (vk_relit_world.h Relit_Night_Averted, Relit_Unpack_Night_Averted:
+	// the flag byte is 128 + share x 127); 1 by day and with Relit world off.
+	float averted_share = tinted ? clamp((tint_packed.w * 255.0 - 128.0) / 127.0, 0.0, 1.0) : 1.0;
 
 	// Sun.
 	vec3 light = vec3(0.0);
@@ -502,6 +505,7 @@ void main()
 	// mean barely depends on the pixel's own ray, so the scale falls on sky and bounce alike.
 	float open_share = subgroupAdd(float(open) / float(SAMPLES)) / subgroupAdd(1.0);
 	float scale = averted_scale(sun_side, open_share);
+	scale = 1.0 + (scale - 1.0) * averted_share;		// (vk_relit_world.h Relit_Night_Averted_Scale)
 	light += (sky * float(open) * (scale + (1.0 - scale) * AVERTED_SKY) + radiance * scale) / float(SAMPLES);
 	if (is_rock) {
 		detail = rock_detail(rock, normal, sun_here, sky_luma * 0.6 + 0.05, lights);

@@ -3562,8 +3562,12 @@ void Device::Rt_Relight_Passes(VkCommandBuffer cmd)
 	// The rays' own copy: params.w (unused by rt_relight.comp) carries the night tint of the moon and sky in Relit world
 	// (vk_relit_world.h Relit_Night_Tint; 0 = none, also with the option off). The filter and apply keep the exposure there.
 	RtPassConstants rays = constants;
+	// Its flag byte also carries the share of the sun-averted contrast kept at night (Relit_Night_Averted).
 	static const char *night_tint_env = getenv("OPENW3D_RELIT_NIGHT_TINT");
-	const uint32_t night_tint = Relit_Pack_Night_Tint(Relit_Night_Tint(RelitRelight.full_colour, WeatherValid && Weather.night, night_tint_env));
+	static const char *night_averted_env = getenv("OPENW3D_RELIT_NIGHT_AVERTED");
+	const bool relit_night = WeatherValid && Weather.night;
+	const uint32_t night_tint = Relit_Pack_Night_Tint(Relit_Night_Tint(RelitRelight.full_colour, relit_night, night_tint_env),
+		Relit_Night_Averted(RelitRelight.full_colour, relit_night, night_averted_env));
 	memcpy(&rays.params[3], &night_tint, 4);
 	Rt_Dispatch(cmd, RtRelightPipeline, &rays, RtRelight[0], SceneColor, relief, &RtRelightBaked);
 	Rt_Mark(cmd, "relight rays", true);
