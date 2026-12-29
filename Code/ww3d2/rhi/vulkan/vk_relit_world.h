@@ -682,8 +682,26 @@ inline RelitRgb Relit_Probe_Light(const RelitProbePixel &p)
 	return { channel(p.sun.r, probe.r, bake.r, p.tint.r), channel(p.sun.g, probe.g, bake.g, p.tint.g), channel(p.sun.b, probe.b, bake.b, p.tint.b) };
 }
 
+// The roll-off of brightened pixels (rt_relight_finish.glsl rt_relight_finish_knee, without the reactive mask): above
+// knee = max(today's brightness, knee_floor) the brightness the new light adds approaches knee + 0.35; all channels scale
+// alike, so the hue stays. Non-finite inputs count as 0.
+inline RelitRgb Relit_Knee_Rolloff(RelitRgb today, RelitRgb lit, float knee_floor)
+{
+	using relit_detail::Finite_Or;
+	lit = { Finite_Or(lit.r, 0.0f), Finite_Or(lit.g, 0.0f), Finite_Or(lit.b, 0.0f) };
+	const float before = Finite_Or(Relit_Luma({ Finite_Or(today.r, 0.0f), Finite_Or(today.g, 0.0f), Finite_Or(today.b, 0.0f) }), 0.0f);
+	const float after = Relit_Luma(lit), knee = std::max(before, Finite_Or(knee_floor, 0.5f));
+	if (after > knee) {
+		const float scale = (knee + 0.35f * (1.0f - std::exp(-(after - knee) / 0.35f))) / after;
+		lit = { lit.r * scale, lit.g * scale, lit.b * scale };
+	}
+	return lit;
+}
+
 // The pixel's colour: the Relit world colour (Relit_World_Light with Relit_Probe_Light) mixed with today's (scene x the prelit
-// shadow factor) by the blend. The shadow maps shade only the sun term of the relit colour; the prelit share
+// shadow factor) by the blend, then rolled off above the knee like the RT relight (rt_relight_apply.comp: knee floor 0.5 ..
+// RELIT_KNEE by the blend; without it the L1 probes spread the many overhead lamps of the C&C_Field rooms onto the walls
+// and wash them out, td-a4e495). The shadow maps shade only the sun term of the relit colour; the prelit share
 // (Shadow_Prelit_Strength) is applied to today's side alone.
 inline RelitRgb Relit_Probe_Shade(const RelitProbePixel &p)
 {
@@ -691,11 +709,13 @@ inline RelitRgb Relit_Probe_Shade(const RelitProbePixel &p)
 	const RelitRgb relit = Relit_World_Light(p.scene, p.bake, Relit_Probe_Light(p), p.texture_saturation);
 	const float shadow = Finite_Or(p.prelit_shadow, 1.0f);
 	const float blend = std::min(std::max(Finite_Or(p.blend, 1.0f), 0.0f), 1.0f);
-	const auto mix = [&](float today, float relit_c) {
-		const float t = Finite_Or(today, 0.0f) * shadow;
+	const auto today = [&](float scene) { return Finite_Or(scene, 0.0f) * shadow; };
+	const auto mix = [&](float scene, float relit_c) {
+		const float t = today(scene);
 		return t + (Finite_Or(relit_c, t) - t) * blend;
 	};
-	return { mix(p.scene.r, relit.r), mix(p.scene.g, relit.g), mix(p.scene.b, relit.b) };
+	const RelitRgb mixed = { mix(p.scene.r, relit.r), mix(p.scene.g, relit.g), mix(p.scene.b, relit.b) };
+	return Relit_Knee_Rolloff({ today(p.scene.r), today(p.scene.g), today(p.scene.b) }, mixed, 0.5f + (RELIT_KNEE - 0.5f) * blend);
 }
 
 } // namespace vkrhi

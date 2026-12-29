@@ -440,8 +440,28 @@ int main()
 		half.blend = 0.5f;
 		Check(std::fabs(Relit_Probe_Shade(half).r - 0.5f * (0.6f + 0.175f)) < 1e-5f, "probe shade: blend mixes the two colours");
 		RelitProbePixel gained = p;
-		gained.gain = 2.0f;
-		Check(std::fabs(Relit_Probe_Shade(gained).r - 1.2f) < 1e-5f, "probe shade: gain scales the light");
+		gained.gain = 1.25f;
+		Check(std::fabs(Relit_Probe_Shade(gained).r - 0.75f) < 1e-5f, "probe shade: gain scales the light (below the knee)");
+		// Roll-off of brightened pixels as in the RT relight (rt_relight_finish.glsl, td-a4e495): above max(today's brightness,
+		// the knee mixed from 0.5 to RELIT_KNEE by the blend) the added brightness approaches knee + 0.35.
+		RelitProbePixel bright = p;
+		bright.gain = 2.0f;		// 1.2 unrolled
+		const float rolled = RELIT_KNEE + 0.35f * (1.0f - std::exp(-(1.2f - RELIT_KNEE) / 0.35f));
+		const RelitRgb knee_lit = Relit_Probe_Shade(bright);
+		Check(std::fabs(knee_lit.r - rolled) < 1e-5f && std::fabs(knee_lit.b - rolled) < 1e-5f, "probe shade: brightened pixel rolled off above the knee");
+		Check(knee_lit.r < RELIT_KNEE + 0.35f, "probe shade: roll-off stays below knee + 0.35");
+		Check(std::fabs(Relit_Knee_Rolloff({ 0.3f, 0.3f, 0.3f }, { 0.6f, 0.6f, 0.6f }, RELIT_KNEE).g - 0.6f) < 1e-7f, "knee: below the knee untouched");
+		const RelitRgb kept = Relit_Knee_Rolloff({ 1.0f, 1.0f, 1.0f }, { 0.9f, 0.9f, 0.9f }, RELIT_KNEE);
+		Check(std::fabs(kept.r - 0.9f) < 1e-7f, "knee: a pixel darker than today's bright one is not rolled off");
+		const RelitRgb above_today = Relit_Knee_Rolloff({ 1.0f, 1.0f, 1.0f }, { 1.5f, 1.5f, 1.5f }, RELIT_KNEE);
+		Check(std::fabs(above_today.r - (1.0f + 0.35f * (1.0f - std::exp(-0.5f / 0.35f)))) < 1e-5f, "knee: starts at today's brightness when that is higher");
+		const RelitRgb hue = Relit_Knee_Rolloff({ 0.1f, 0.1f, 0.1f }, { 2.0f, 1.0f, 0.5f }, RELIT_KNEE);
+		Check(std::fabs(hue.r / hue.g - 2.0f) < 1e-5f && std::fabs(hue.g / hue.b - 2.0f) < 1e-5f, "knee: keeps the hue (scales all channels)");
+		const RelitRgb nan_safe = Relit_Knee_Rolloff({ std::nanf(""), 0.1f, 0.1f }, { std::nanf(""), 2.0f, 2.0f }, RELIT_KNEE);
+		Check(std::isfinite(nan_safe.r) && nan_safe.r == 0.0f && std::isfinite(nan_safe.g) && Relit_Luma(nan_safe) <= RELIT_KNEE + 0.35f, "knee: NaN counts as 0, brightness rolled off");
+		RelitProbePixel bright_half = bright;
+		bright_half.blend = 0.0f;
+		Check(std::fabs(Relit_Probe_Shade(bright_half).r - 0.25f * 0.7f) < 1e-7f, "probe shade: blend 0 untouched by the roll-off");
 		RelitProbePixel night = p;
 		night.tint = { 0.8f, 1.0f, 1.5f };
 		const RelitRgb blue = Relit_Probe_Shade(night);

@@ -998,7 +998,8 @@ layout(location = 7) in vec4 in_rock_normal;		// smooth (vk_rocks.cpp, vk_terrai
 #endif
 #include "sky_clouds.glsl"
 
-// vk_relit_world.h Relit_Luma, Relit_Saturation, Relit_Chroma_Clamp, Relit_World_Light, Relit_Probe_Light, Relit_Probe_Shade
+// vk_relit_world.h Relit_Luma, Relit_Saturation, Relit_Chroma_Clamp, Relit_World_Light, Relit_Probe_Light, Relit_Probe_Shade,
+// Relit_Knee_Rolloff
 // (line by line; a change there goes here too). RELIT_RATIO_MAX 8, RELIT_BAKE_FLOOR 0.04, RELIT_CHROMA_MAX 2,
 // RELIT_GAIN_MIN / MAX 0.125 / 8.
 float Relit_Saturation(vec3 c)
@@ -1065,7 +1066,15 @@ vec3 Relit_Probe_Pixel(vec3 scene, float prelit_shadow, vec3 stage0_texture, out
 	}
 	shaded = true;
 	vec3 today = scene * prelit_shadow;
-	return mix(today, relit_rgb, clamp(relit.y, 0.0, 1.0));
+	float blend = clamp(relit.y, 0.0, 1.0);
+	vec3 lit = mix(today, relit_rgb, blend);
+	// Relit_Knee_Rolloff (rt_relight_finish.glsl): roll brightened pixels off above max(today's brightness, 0.5 .. RELIT_KNEE 0.8).
+	const vec3 LUMA = vec3(0.299, 0.587, 0.114);
+	float before = dot(today, LUMA), after = dot(lit, LUMA), knee = max(before, mix(0.5, 0.8, blend));
+	if (after > knee) {
+		lit *= (knee + 0.35 * (1.0 - exp(-(after - knee) / 0.35))) / after;
+	}
+	return lit;
 }
 
 void main()
