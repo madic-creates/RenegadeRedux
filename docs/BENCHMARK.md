@@ -1968,3 +1968,18 @@ The prepass grows by 0.12 to 0.13 ms (one optical-depth sum over the particles p
 The water pass grows by 0.06 ms (the up probe where the refracted ray found nothing; a first version that probed every pixel deeper than 0.6 m cost 0.11 ms). Non-RT (`OPENW3D_RT=0`): frame 5.44 / 5.43 ms, unchanged (the swash is a few ALU per water pixel).
 
 Image check (`capture-set` islands, rain, waterfall, snow, RT and `OPENW3D_RT=0`, `rendiff` via `diff-set`): column x=2300 across the waterline of `islands_shore_water` (6x2 px means, y=1240 to 1252): before 195 158 55 44 75 134 155, after 194 195 196 197 169 137 150; the seam is gone, the lowest value left is the anti-aliased edge of the beach that was there before as well. Views with water change at the shore foam (`islands_shore_water`, `rain_shore_water` 0.43 % of pixels above 8/255); every other view stays within the noise of two binaries (at most 0.13 % of pixels above 8/255, scattered single pixels over grass and distant sea; two builds of this branch are bit-identical there). A held-camera sequence (`OPENW3D_CAPTURE_SEQUENCE="60 8 30"`, `OPENW3D_CAPTURE_SEQUENCE_VIEW=1`) shows the foam band widening and narrowing between frames. Runs `td-593f88_<before|after5>_rt`, `td-593f88_<before|after>_raster`, `td-593f88_seq_*`, `td-593f88_bench5_*`; copies, side-by-sides and rendiff reports in `~/renegade-captures/td-593f88/`.
+
+## Shoreline wet sand band (2026-12-29)
+
+`docs/RHI_DESIGN.md` "Shoreline: wet sand band from the distance to the water". One exe, band off (`OPENW3D_SHORE_WET=0`) against on, C&C_Islands, camera held at `islands_shore_water` (`20 -150 3 60 -200 0`), 40 s, the player's INI (RT reference settings), two runs each RT, one each `OPENW3D_RT=0`:
+
+| run | frame avg ms | p99 ms | RT total ms | world raster ms |
+|---|---:|---:|---:|---:|
+| off r1 / r2 | 7.16 / 7.09 | 8.9 / 8.5 | 5.41 / 5.39 | 1.45 / 1.43 |
+| on r1 / r2 | 7.15 / 7.14 | 7.8 / 7.4 | 5.39 / 5.39 | 1.48 / 1.47 |
+| on, map on the worker | 7.14 | 7.9 | 5.38 | 1.46 |
+| off / on, `OPENW3D_RT=0` | 5.44 / 5.45 | 5.7 / 5.7 | | |
+
+The world raster pass grows by about 0.03 ms (the band's few ALU and one texture read on prelit ground near water); the frame average stays within the run-to-run spread. The distance map (656 x 656, chamfer transform plus texels) takes 2.1 to 2.4 ms and is made on a worker thread (render thread: the upload only); it is remade only while new seabed turns up (4 maps in the 40 s run). The transform alone went from 3.6 to 1.4 ms (native, -O2) by working per row: first from the row before, then along it.
+
+Image check (`capture-set` islands, rain, snow, waterfall RT; islands, rain `OPENW3D_RT=0`; band off against on, `diff-set`): final build (`on3`): `islands_shore_water` 5.2 % (RT) and 5.0 % (raster) of pixels above 8/255, `rain_shore_water` 5.0 / 4.9 %: the band along the waterline. `islands_distance_haze` 0.29 / 0.22 % and `islands_foliage` 0.23 / 0.15 %: distant shores and the grass's own noise (a difference image shows only those). Snow and waterfall within noise (snow bit-identical but for a few pixels). Noise reference: two band-on runs of Islands differ by a mean error of about 1.5 everywhere, with no pixel above 8/255. A held-camera sequence (`OPENW3D_CAPTURE_SEQUENCE="60 8 30"`, `OPENW3D_CAPTURE_SEQUENCE_VIEW=1`, RT and raster) shows the band's upper edge moving with the foam, the strip next to the water wet in every frame. The timing table was measured before the always-wet strip was added (one more smoothstep per pixel). Runs `td-2ec96a_<off|on|on3>_<rt|raster>`, `td-2ec96a_seq3_*`, `td-2ec96a_bench_*` under `build/rrtest/`; copies, side-by-sides and rendiff reports in `~/renegade-captures/td-2ec96a/`.

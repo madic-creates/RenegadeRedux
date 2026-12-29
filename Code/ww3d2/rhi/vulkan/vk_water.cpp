@@ -34,6 +34,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 
 namespace vkrhi {
@@ -518,7 +519,8 @@ void Device::Fall_Build_Spray(const FallMesh &fall, std::vector<FallVertex> &out
 }
 
 /*
-** Raster water (vk_water_raster.h): is this draw a water plane? Its vertices in world space, measured once per draw (the
+** Raster water (vk_water_raster.h): is this draw a water plane? (Asked on both water paths: the shore's wet sand, vk_shore.h,
+** takes the water bodies' levels from the planes found here.) Its vertices in world space, measured once per draw (the
 ** key holds the buffer, its version, the range and the world matrix); sorted draws get new buffers, but water is few.
 */
 bool Device::Water_Raster_Plane(uint64_t key, const uint8_t *vertices, UINT stride, UINT count)
@@ -547,9 +549,155 @@ bool Device::Water_Raster_Plane(uint64_t key, const uint8_t *vertices, UINT stri
 			}
 		}
 		plane = finite && Water_Raster_Surface(std::max(hi[0] - lo[0], hi[1] - lo[1]), hi[2] - lo[2]);
+		if (plane && ShoreBodies.size() < 64) {
+			const size_t before = ShoreBodies.size();
+			Shore_Add_Body(ShoreBodies, lo[0], lo[1], hi[0], hi[1], (lo[2] + hi[2]) * 0.5f);		// (vk_shore.h: a river's middle)
+			Log("Shore: water plane %.1f..%.1f x %.1f..%.1f at z %.2f..%.2f (%s, %zu bodies)%c", lo[0], hi[0], lo[1], hi[1], lo[2], hi[2],
+				ShoreBodies.size() > before ? "new body" : "merged", ShoreBodies.size(), 10);
+		}
 	}
 	WaterPlanes.emplace(key, plane);
 	return plane;
+}
+
+/*
+** Wet sand along shores (vk_shore.h): the distance map. A prelit draw's triangles, where they lie under a water body's
+** level, mark their cells as water; Shore_Update_Map turns that into the distance to the water per cell.
+*/
+void Device::Shore_Reset(void)
+{
+	if (ShoreMapJob.valid()) {
+		ShoreMapJob.wait();		// (its texels belong to the old level)
+		ShoreMapJob = {};
+	}
+	Destroy_Image_Deferred(ShoreMap);
+	ShoreSeenDraws.clear();
+	ShoreSeeds.clear();
+	ShoreMapSize[0] = ShoreMapSize[1] = 0;
+	ShoreMapBodies = 0;
+	ShoreMapDirty = false;
+}
+
+void Device::Shore_Note_Ground(uint64_t key, const FallGeometry &g)
+{
+	if (ShoreBodies.empty()) {
+		return;
+	}
+	if (ShoreMapBodies != ShoreBodies.size()) {
+		// Lay the grid out over all bodies' boxes (again, when a body was added: the draws are looked at once more).
+		float lo[2] = { 1e30f, 1e30f }, hi[2] = { -1e30f, -1e30f };
+		for (const ShoreBody &body : ShoreBodies) {
+			for (int axis = 0; axis < 2; ++axis) {
+				lo[axis] = std::min(lo[axis], body.Lo[axis] - SHORE_MARGIN - SHORE_MAP_RANGE);
+				hi[axis] = std::max(hi[axis], body.Hi[axis] + SHORE_MARGIN + SHORE_MAP_RANGE);
+			}
+		}
+		ShoreMapCell = std::max(1.0f, std::max(hi[0] - lo[0], hi[1] - lo[1]) / float(SHORE_MAP_CELLS));
+		for (int axis = 0; axis < 2; ++axis) {
+			ShoreMapOrigin[axis] = lo[axis];
+			ShoreMapSize[axis] = std::min(int(std::ceil((hi[axis] - lo[axis]) / ShoreMapCell)), SHORE_MAP_CELLS);
+		}
+		ShoreSeeds.assign(size_t(ShoreMapSize[0]) * size_t(ShoreMapSize[1]), 0);
+		ShoreSeenDraws.clear();
+		ShoreMapBodies = ShoreBodies.size();
+		ShoreMapDirty = true;
+	}
+	if (!ShoreSeenDraws.insert(key).second || g.Stride < 12 || g.Indices == nullptr) {
+		return;
+	}
+	if (ShoreSeenDraws.size() > 200000) {
+		ShoreSeenDraws.clear();		// (dynamic buffers that keep changing: start over rather than grow)
+	}
+	size_t v[3];
+	for (size_t t = 0; t < g.IndexCount / 3; ++t) {
+		if (!Fall_Triangle(g, t, v)) {
+			continue;
+		}
+		const Vec p[3] = { Fall_Position(g, v[0]), Fall_Position(g, v[1]), Fall_Position(g, v[2]) };
+		const float a[3] = { p[0].x, p[0].y, p[0].z }, b[3] = { p[1].x, p[1].y, p[1].z }, c[3] = { p[2].x, p[2].y, p[2].z };
+		for (const ShoreBody &body : ShoreBodies) {
+			const float lo_x = std::min(a[0], std::min(b[0], c[0])), hi_x = std::max(a[0], std::max(b[0], c[0]));
+			const float lo_y = std::min(a[1], std::min(b[1], c[1])), hi_y = std::max(a[1], std::max(b[1], c[1]));
+			const float lo_z = std::min(a[2], std::min(b[2], c[2]));
+			if (lo_x > body.Hi[0] + SHORE_MARGIN || hi_x < body.Lo[0] - SHORE_MARGIN || lo_y > body.Hi[1] + SHORE_MARGIN || hi_y < body.Lo[1] - SHORE_MARGIN ||
+				lo_z < body.Level - 30.0f || !std::isfinite(lo_x + hi_x + lo_y + hi_y + lo_z)) {
+				continue;
+			}
+			if (Shore_Mark_Triangle(ShoreSeeds, ShoreMapSize[0], ShoreMapSize[1], ShoreMapOrigin[0], ShoreMapOrigin[1], ShoreMapCell, a, b, c, body.Level) > 0) {
+				ShoreMapDirty = true;
+			}
+		}
+	}
+}
+
+Device::ShoreMapTexels Device::Shore_Make_Map(std::vector<uint8_t> seeds, int w, int h, float origin_x, float origin_y, float cell)
+{
+	const auto start = std::chrono::steady_clock::now();
+	ShoreMapTexels map = { {}, { w, h }, { origin_x, origin_y }, cell, 0.0 };
+	std::vector<float> distance;
+	Shore_Distance_Field(seeds, w, h, cell, distance);
+	map.Texels.resize(distance.size() * 4);
+	for (size_t i = 0; i < distance.size(); ++i) {
+		const uint8_t t = Shore_Map_Texel(distance[i]);
+		map.Texels[i * 4] = map.Texels[i * 4 + 1] = map.Texels[i * 4 + 2] = t;
+		map.Texels[i * 4 + 3] = 255;
+	}
+	map.Ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+	return map;
+}
+
+/*
+** Once per shore draw: upload a finished map, start a new one when new seabed turned up (on the worker, one at a time, at most
+** every SHORE_MAP_FRAMES frames). Render capture stills (SetSpreadWorkAtOnce) make it at once, once a frame: they capture a
+** view a few frames after the camera jumped there, and the map would still lack that view's seabed.
+*/
+void Device::Shore_Update_Map(void)
+{
+	if (ShoreMapJob.valid() && (GrassPlantAtOnce || ShoreMapJob.wait_for(std::chrono::seconds(0)) == std::future_status::ready)) {
+		Shore_Upload_Map(ShoreMapJob.get());
+		ShoreMapJob = {};
+	}
+	if (!ShoreMapDirty || ShoreMapJob.valid() || FrameNumber < ShoreMapNextBuild || ShoreMapSize[0] <= 0 || ShoreMapSize[1] <= 0) {
+		return;
+	}
+	ShoreMapDirty = false;
+	ShoreMapNextBuild = FrameNumber + (GrassPlantAtOnce ? 1 : SHORE_MAP_FRAMES);
+	if (GrassPlantAtOnce) {
+		Shore_Upload_Map(Shore_Make_Map(ShoreSeeds, ShoreMapSize[0], ShoreMapSize[1], ShoreMapOrigin[0], ShoreMapOrigin[1], ShoreMapCell));
+		return;
+	}
+	ShoreMapJob = std::async(std::launch::async, &Device::Shore_Make_Map, ShoreSeeds, ShoreMapSize[0], ShoreMapSize[1], ShoreMapOrigin[0],
+		ShoreMapOrigin[1], ShoreMapCell);
+}
+
+void Device::Shore_Upload_Map(const ShoreMapTexels &map)
+{
+	const int w = map.Size[0], h = map.Size[1];
+	if (w <= 0 || h <= 0 || map.Texels.size() != size_t(w) * size_t(h) * 4) {
+		return;
+	}
+	// A new image each time: the frames in flight still read the old one.
+	GpuImage image;
+	if (!Create_Image(image, VK_FORMAT_B8G8R8A8_UNORM, unsigned(w), unsigned(h), 1, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT)) {
+		return;
+	}
+	Upload_Level(image, 0, D3DFMT_A8R8G8B8, map.Texels.data(), unsigned(w) * 4, unsigned(w), unsigned(h));
+	Destroy_Image_Deferred(ShoreMap);
+	ShoreMap = image;
+	ShoreShownOrigin[0] = map.Origin[0];
+	ShoreShownOrigin[1] = map.Origin[1];
+	ShoreShownExtent[0] = float(w) * map.Cell;
+	ShoreShownExtent[1] = float(h) * map.Cell;
+	if (const char *dump = getenv("OPENW3D_SHORE_MAP_DUMP")) {		// a PGM of the map (rows from the lowest y), for checking
+		if (FILE *file = fopen(dump, "wb")) {
+			fprintf(file, "P5 %d %d 255\n", w, h);
+			for (size_t i = 0; i < size_t(w) * size_t(h); ++i) {
+				fputc(map.Texels[i * 4], file);
+			}
+			fclose(file);
+		}
+	}
+	Log("Shore: distance map %dx%d, %.1f m cells, origin %.1f %.1f, made in %.2f ms%c", w, h, map.Cell, map.Origin[0], map.Origin[1], map.Ms, 10);
 }
 
 void Device::Rt_Water_Pass(VkCommandBuffer cmd)

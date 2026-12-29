@@ -126,8 +126,19 @@ struct DrawConstants
 
 	Vec4 detail;				// close-range detail tile (vk_detail.h, ffp.frag DETAIL): strength (0 off), tiles per metre, fine scale, 1 / fade end
 	Vec4 detail_sheen;			// additive sheen of dark polished floors (vk_detail.h Detail_Sheen): amount (0 none), 0, 0, 0
+
+	// Wet sand along shores (vk_shore.h, ffp.frag Shore_Wet): strength (0 off), time (s), debug view, reach of the band from the water (m) | the water bodies' levels (world z,
+	// SHORE_NO_LEVEL unused) | their boxes (lo x, lo y, hi x, hi y) | rgb sky colour | world direction towards the sun, w 1 valid |
+	// rgb sun colour; inverse_view is valid when shore.x > 0
+	Vec4 shore;
+	Vec4 shore_level;
+	Vec4 shore_box[SHORE_MAX_BODIES];
+	Vec4 shore_sky;
+	Vec4 shore_sun;
+	Vec4 shore_sun_color;
+	Vec4 shore_map;				// the distance map (particle_depth): origin x, y, 1 / its size in x, y (metres); 0: none
 };
-static_assert(sizeof(DrawConstants) == 64 * 5 + 16 * 13 + 16 * 11 + 112 * 4 + 64 + 16 + 64 + 48 + 48 + 48 + 16 + 16, "DrawConstants must match the std140 layout");
+static_assert(sizeof(DrawConstants) == 64 * 5 + 16 * 13 + 16 * 11 + 112 * 4 + 64 + 16 + 64 + 48 + 48 + 48 + 16 + 16 + 16 * 10, "DrawConstants must match the std140 layout");
 
 // Inverse of a rigid (rotation + translation) D3D row-vector matrix.
 D3DMATRIX Rigid_Inverse(const D3DMATRIX &m)
@@ -1761,8 +1772,10 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 	// Raster water (vk_water_raster.h): where the ray traced water does not run, the level's water planes get waves, the
 	// reflected sky, depth colour, shore foam and the sun's glint in ffp.frag (special material 9). The same surfaces as the
 	// ray traced pass picks (vk_raytrace.cpp): not dynamically lit, animated texture coordinates, large, flat and level.
+	// The planes are found on the ray traced path too: the shore's wet sand (vk_shore.h) takes the water bodies' levels from them.
 	bool water_raster = false;
-	if (fall == nullptr && sky_draw == 0 && !rock && Water_Raster_Active(WaterWanted, WaterOn) && World_Redirect() && HaveWorldCamera &&
+	bool water_plane = false;
+	if (fall == nullptr && sky_draw == 0 && !rock && WaterWanted && World_Redirect() && HaveWorldCamera &&
 		type == D3DPT_TRIANGLELIST && (FVF & D3DFVF_POSITION_MASK) == D3DFVF_XYZ && DrawLighting != RhiDrawLighting::DYNAMIC &&
 		Textures[0] != nullptr && Textures[0]->GetType() == D3DRTYPE_TEXTURE && !Debug_Draw() && TraceMode != RhiTraceMode::SHADOW_ONLY &&
 		(StageStates[0][D3DTSS_TEXTURETRANSFORMFLAGS] != 0 || StageStates[1][D3DTSS_TEXTURETRANSFORMFLAGS] != 0) &&
@@ -1777,7 +1790,8 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 		for (uint32_t value : world) {
 			key = Hash(key, value);
 		}
-		water_raster = Water_Raster_Plane(key, Stream->Storage.Data.data() + vertex_begin, StreamStride, num_vertices);
+		water_plane = Water_Raster_Plane(key, Stream->Storage.Data.data() + vertex_begin, StreamStride, num_vertices);
+		water_raster = water_plane && Water_Raster_Active(WaterWanted, WaterOn);
 		if (water_raster && (++WaterRasterDraws == 1 || WaterRasterDraws % 5000 == 0)) {
 			const Texture *texture = static_cast<Texture *>(Textures[0]);
 			Log("Raster water: %u draws (%s; blend %u src %u dst %u zwrite %u, lighting %d, stages %u/%u)%c", WaterRasterDraws, texture->Name.c_str(),
@@ -2272,6 +2286,67 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 		c.material_sun_color = { SunColor[0], SunColor[1], SunColor[2], WeatherValid && Weather.night ? 1.0f : 0.0f };
 		c.motion_misc.w = 0.0f;		// (no ground detail on it)
 	}
+	// Wet sand along shores (vk_shore.h, ffp.frag Shore_Wet): the level's own prelit ground and buildings get the water bodies
+	// around the camera; the shader wets only level ground near a body's level. Not the water itself, the sky, waterfalls,
+	// tiberium or additive draws.
+	bool shore_map = false;
+	if (ShoreStrength > 0.0f && WaterWanted && !ShoreBodies.empty() && !water_plane && fall == nullptr && sky_draw == 0 &&
+		DrawLighting == RhiDrawLighting::BAKED && World_Redirect() && HaveWorldCamera && type == D3DPT_TRIANGLELIST && !Debug_Draw() &&
+		TraceMode != RhiTraceMode::SHADOW_ONLY && memcmp(&view, &WorldView, sizeof(D3DMATRIX)) == 0 &&
+		!(RenderStates[D3DRS_ALPHABLENDENABLE] != 0 && RenderStates[D3DRS_DESTBLEND] == D3DBLEND_ONE) &&
+		!(Textures[0] != nullptr && Textures[0]->GetType() == D3DRTYPE_TEXTURE && (static_cast<Texture *>(Textures[0])->Crystal ||
+			static_cast<Texture *>(Textures[0])->Tiberium))) {
+		c.inverse_view = Rigid_Inverse(view);
+		if ((FVF & D3DFVF_POSITION_MASK) == D3DFVF_XYZ && Indices != nullptr) {
+			// (The index range belongs to the key: a mesh draws its polygons in one draw per texture over the same vertices, and
+			// the seabed under a beach is often not the first of them.)
+			uint64_t key = Hash(Hash(Hash(Hash(Hash(Hash(Stream->Storage.Id, Stream->Storage.Version), vertex_begin), num_vertices),
+				Indices->Storage.Id), index_begin), index_count);
+			uint32_t bits[12];
+			for (int row = 0; row < 4; ++row) {
+				memcpy(&bits[row * 3], &world.m[row][0], 12);
+			}
+			for (uint32_t value : bits) {
+				key = Hash(key, value);
+			}
+			FallGeometry geometry = {};
+			geometry.Vertices = Stream->Storage.Data.data() + vertex_begin;
+			geometry.Stride = StreamStride;
+			geometry.Count = num_vertices;
+			geometry.Indices = Indices != nullptr ? Indices->Storage.Data.data() + index_begin : nullptr;
+			geometry.IndexSize = index_size;
+			geometry.IndexCount = index_count;
+			geometry.MinIndex = min_index;
+			geometry.World = &world;
+			geometry.Uv = geometry.Color = -1;
+			Shore_Note_Ground(key, geometry);
+		}
+		Shore_Update_Map();
+		shore_map = ShoreMap.View != VK_NULL_HANDLE && particle_kind == 0 && fall == nullptr && !water_depth;
+		c.shore_map = shore_map ? Vec4{ ShoreShownOrigin[0], ShoreShownOrigin[1], 1.0f / ShoreShownExtent[0], 1.0f / ShoreShownExtent[1] } :
+			Vec4{ 0.0f, 0.0f, 0.0f, 0.0f };
+		if (ShorePickedFrame != FrameNumber) {
+			ShorePickedFrame = FrameNumber;
+			ShorePickedCount = Shore_Pick(ShoreBodies, c.inverse_view._41, c.inverse_view._42, ShorePicked);
+		}
+		float levels[SHORE_MAX_BODIES];
+		for (int i = 0; i < SHORE_MAX_BODIES; ++i) {
+			const bool used = i < ShorePickedCount;
+			levels[i] = used ? ShorePicked[i].Level : SHORE_NO_LEVEL;
+			c.shore_box[i] = used ? Vec4{ ShorePicked[i].Lo[0], ShorePicked[i].Lo[1], ShorePicked[i].Hi[0], ShorePicked[i].Hi[1] } : Vec4{ 0.0f, 0.0f, 0.0f, 0.0f };
+		}
+		const float fallback_horizon[3] = { 0.55f, 0.60f, 0.68f }, fallback_sky[3] = { 0.30f, 0.42f, 0.60f };
+		const float *horizon = WeatherValid ? Weather.horizon : fallback_horizon;
+		const float *zenith = WeatherValid ? Weather.sky : fallback_sky;
+		static const int shore_debug = getenv("OPENW3D_SHORE_WET_DEBUG") ? atoi(getenv("OPENW3D_SHORE_WET_DEBUG")) : 0;
+		static const float shore_reach = getenv("OPENW3D_SHORE_WET_DISTANCE") ?
+			std::min(std::max(float(atof(getenv("OPENW3D_SHORE_WET_DISTANCE"))), 2.0f), 6.0f) : SHORE_WET_DISTANCE;
+		c.shore = { ShoreStrength, Rt_Wave_Time(), float(shore_debug), shore_reach };
+		c.shore_level = { levels[0], levels[1], levels[2], levels[3] };
+		c.shore_sky = { horizon[0] * 0.6f + zenith[0] * 0.4f, horizon[1] * 0.6f + zenith[1] * 0.4f, horizon[2] * 0.6f + zenith[2] * 0.4f, 0.0f };
+		c.shore_sun = { SunDirection[0], SunDirection[1], SunDirection[2], SunValid && !(WeatherValid && Weather.night) ? 1.0f : 0.0f };
+		c.shore_sun_color = { SunColor[0], SunColor[1], SunColor[2], 0.0f };
+	}
 	memcpy(constants_ptr, &c, sizeof(c));
 
 	/*
@@ -2396,6 +2471,9 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 		normal_info = { PointClamp, CloudBlue.View != VK_NULL_HANDLE ? CloudBlue.View : DummyTexture.View, VK_IMAGE_LAYOUT_GENERAL };		// (sky_clouds.glsl CLOUD_BLUE)
 	}
 	VkDescriptorImageInfo particle_depth_info = { PointClamp, particle_kind != 0 || fall != nullptr || water_depth ? ParticleDepth.View : DummyTexture.View, VK_IMAGE_LAYOUT_GENERAL };
+	if (shore_map) {
+		particle_depth_info = { LinearClamp, ShoreMap.View, VK_IMAGE_LAYOUT_GENERAL };		// (the shore's distance map, vk_shore.h)
+	}
 	VkDescriptorImageInfo shadow_map_info;
 	VkDescriptorBufferInfo shadow_state_info;
 	Shadow_Descriptors(constants_offset, shadow_map_info, shadow_state_info);

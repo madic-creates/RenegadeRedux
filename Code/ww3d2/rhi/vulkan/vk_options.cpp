@@ -341,6 +341,10 @@ void Device::Read_Surface_Flags(void)
 	if (const char *clarity = getenv("OPENW3D_WATER_CLARITY")) {
 		WaterClarity = std::min(std::max(float(atof(clarity)), 0.0f), 50.0f);
 	}
+	ShoreStrength = 1.0f;		// (vk_shore.h: wet sand along shores, part of the Water option)
+	if (const char *shore = getenv("OPENW3D_SHORE_WET")) {
+		ShoreStrength = std::min(std::max(float(atof(shore)), 0.0f), 2.0f);
+	}
 	DetailOn = Rhi_Get_Enhancement(RhiEnhancement::DETAIL_TEXTURES);
 	if (const char *detail = getenv("OPENW3D_DETAIL_TEXTURES")) {
 		DetailOn = atoi(detail) != 0;

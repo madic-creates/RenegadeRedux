@@ -78,6 +78,17 @@ layout(set = 0, binding = 0, std140) uniform DrawState
 	vec4 detail;
 	// Additive sheen of dark polished floors (vk_detail.h Detail_Sheen, ffp.frag): x amount (0: none), yzw 0
 	vec4 detail_sheen;
+
+	// Wet sand along shores (vk_shore.h, ffp.frag Shore_Wet): x strength (0: off), y time (s), z debug view, w reach of the band from the water (m) | the water bodies' levels (world z) |
+	// their boxes (lo x, lo y, hi x, hi y) | rgb sky colour | world direction towards the sun, w 1 valid | rgb sun colour;
+	// inverse_view is valid when shore.x > 0
+	vec4 shore;
+	vec4 shore_level;
+	vec4 shore_box[4];
+	vec4 shore_sky;
+	vec4 shore_sun;
+	vec4 shore_sun_color;
+	vec4 shore_map;			// the shore's distance map (particle_depth, vk_shore.h): origin x, y, 1 / its size in x, y (m); z 0: none
 };
 
 // vs_flags.x bits

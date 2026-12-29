@@ -260,6 +260,7 @@ void Device::Destroy_Weather(void)
 {
 	Destroy_Weather_Pass();
 	Destroy_Clouds();
+	Shore_Reset();
 	WetOn = false;
 }
 

@@ -26,6 +26,7 @@
 #include "vk_soft_particles.h"
 #include "vk_detail.h"
 #include "vk_water_raster.h"
+#include "vk_shore.h"
 #include "vk_pipeline_manifest.h"
 #include "vk_displace.h"
 #include "vk_ceiling_fixture.h"
@@ -45,6 +46,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <future>
 #include <list>
 #include <array>
 #include <unordered_map>
@@ -1351,6 +1353,34 @@ private:
 	// traced water is not running (Water_Raster_Active). The water planes it found, by draw (Water_Raster_Plane).
 	bool WaterWanted = false;
 	std::unordered_map<uint64_t, bool> WaterPlanes;
+	// Wet sand along shores (vk_shore.h, ffp.frag Shore_Wet): the water bodies of this level, gathered from the water planes
+	// Water_Raster_Plane finds (on both water paths), and the strength (OPENW3D_SHORE_WET, 0 off).
+	std::vector<ShoreBody> ShoreBodies;
+	float ShoreStrength = 1.0f;
+	ShoreBody ShorePicked[SHORE_MAX_BODIES] = {};		// the nearest bodies, once per frame (Shore_Pick)
+	int ShorePickedCount = 0;
+	uint64_t ShorePickedFrame = ~0ull;
+	// The distance map (vk_shore.h SHORE_MAP_*, ffp.frag through particle_depth): over all bodies' boxes, which cells have
+	// ground under a body's water, from the triangles of the prelit draws (each draw once); the distances as a texture.
+	std::unordered_set<uint64_t> ShoreSeenDraws;
+	std::vector<uint8_t> ShoreSeeds;
+	float ShoreMapOrigin[2] = {};
+	float ShoreMapCell = 1.0f;
+	int ShoreMapSize[2] = {};
+	size_t ShoreMapBodies = 0;		// bodies the grid was laid out for
+	bool ShoreMapDirty = false;
+	uint64_t ShoreMapNextBuild = 0;
+	// The texels are made on a worker (Shore_Make_Map: ~1.5 ms for C&C_Islands, so no hitch while new ground turns up) and
+	// uploaded on the render thread; the map as uploaded has its own origin and size (a new body can change the layout).
+	struct ShoreMapTexels { std::vector<uint8_t> Texels; int Size[2]; float Origin[2]; float Cell; double Ms; };
+	static ShoreMapTexels Shore_Make_Map(std::vector<uint8_t> seeds, int w, int h, float origin_x, float origin_y, float cell);
+	std::future<ShoreMapTexels> ShoreMapJob;
+	GpuImage ShoreMap;
+	float ShoreShownOrigin[2] = {};
+	float ShoreShownExtent[2] = { 1.0f, 1.0f };
+	void Shore_Update_Map(void);
+	void Shore_Upload_Map(const ShoreMapTexels &map);
+	void Shore_Reset(void);
 	unsigned WaterRasterDraws = 0;		// logged
 	bool Water_Raster_Plane(uint64_t key, const uint8_t *vertices, UINT stride, UINT count);
 	bool Create_Water_Pipeline(void);
@@ -1418,6 +1448,7 @@ private:
 	FallMesh *Fall_Find(const FallGeometry &geometry, bool creek);
 	void Fall_Measure(FallMesh &fall);
 	void Fall_Test_Ground(uint64_t key, const FallGeometry &geometry, bool water);	// key 0: a sorted draw
+	void Shore_Note_Ground(uint64_t key, const FallGeometry &geometry);	// vk_shore.h: a prelit draw's ground under water
 	void Fall_Build_Spray(const FallMesh &fall, std::vector<FallVertex> &out, size_t &foam_vertices) const;
 	std::vector<FallVertex> FallSpray;		// scratch
 	// Mist and foam follow the last piece of their sheet: drawn before the next other draw.

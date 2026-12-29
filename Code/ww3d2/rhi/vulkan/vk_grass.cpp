@@ -374,6 +374,9 @@ void Device::LevelChanged(void)
 	Tree_Clear();
 	Grass_Clear();
 	Traces_Clear();
+	ShoreBodies.clear();		// (the next level's water planes are found again by their draws)
+	WaterPlanes.clear();
+	Shore_Reset();
 	// The old level's walls would stay in the ray traced scene for RT_PERSIST_FRAMES more frames.
 	RtPersistent.clear();
 	RtPersistentViews.clear();

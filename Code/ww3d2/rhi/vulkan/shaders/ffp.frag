@@ -630,6 +630,61 @@ vec4 Water_Raster(vec4 base, float sun_shadow)
 	return any(isnan(result)) || any(isinf(result)) ? base : result;
 }
 
+// Wet sand along shores (vk_shore.h, keep in step; docs/RHI_DESIGN.md "Shoreline: wet sand band"): level ground within a few
+// metres of the water, measured across the ground (the distance map in particle_depth: ground under a body's level is water),
+// is darker and glossier. The band's inner edge reaches further up the beach and back with the swash of the shore foam
+// (Shore_Swash, the same phase along the shore), its top edge is ragged. Not up a cliff (SHORE_DISTANCE_MAX_HEIGHT above the
+// nearest body's level), not on walls and dock sides. The sky's colour stands in for the reflection, plus the sun's glint.
+vec3 Shore_Wet(vec3 color, float sun_shadow)
+{
+	vec3 world = (inverse_view * vec4(in_view_position, 1.0)).xyz;
+	vec3 face = cross(dFdx(world), dFdy(world));		// (uniform control flow: shore.x is per draw)
+	float face_length = length(face);
+	float level_ground = face_length > 1e-12 ? smoothstep(0.75, 0.9, abs(face.z) / face_length) : 0.0;
+	float height = 1e9;
+	for (int i = 0; i < 4; ++i) {
+		vec4 box = shore_box[i];
+		if (all(greaterThanEqual(world.xy, box.xy - 20.0)) && all(lessThanEqual(world.xy, box.zw + 20.0))) {		// SHORE_MARGIN + SHORE_MAP_RANGE
+			float h = world.z - shore_level[i];
+			height = abs(h) < abs(height) ? h : height;
+		}
+	}
+	float distance = shore_map.z > 0.0 ? texture(particle_depth, (world.xy - shore_map.xy) * shore_map.zw).r * 16.0 : 99.0;		// SHORE_MAP_RANGE
+	if (shore.z > 2.5) {		// OPENW3D_SHORE_WET_DEBUG=3: the map (red < 1 m, yellow < 4 m, white < 8 m), dim above the height limit
+		return vec3(distance < 1.0 ? 1.0 : 0.0, distance < 4.0 ? 1.0 : 0.0, distance < 8.0 ? 1.0 : 0.0) * (height < 1.6 ? 1.0 : 0.3);
+	}
+	if (distance > 8.0 || height > 1.6 || height < -3.0 || level_ground <= 0.0) {		// SHORE_DISTANCE_MAX_HEIGHT + fade
+		return shore.z > 0.5 ? color * 0.5 : color;
+	}
+	float swash = Shore_Swash(world.xy, shore.y);
+	float ragged = Value_Noise(world.xy * 1.7) - 0.5;
+	// Shore_Distance_Wetness: SHORE_WET_DISTANCE (shore.w) +- SHORE_SWASH_DISTANCE, a ragged edge, fading over SHORE_DISTANCE_FADE;
+	// within SHORE_ALWAYS_WET wet whatever the swash.
+	float reach = shore.w + 1.0 * (2.0 * swash - 1.0) + ragged * 0.8 + (Value_Noise(world.xy * 0.45 + 5.0) - 0.5) * 1.0;
+	float wet = max(smoothstep(0.0, 1.0, (reach - distance) / 1.0), smoothstep(0.0, 1.0, 1.5 + 1.0 - distance + ragged * 0.6));
+	wet *= 1.0 - smoothstep(1.2, 1.6, height);		// SHORE_DISTANCE_MAX_HEIGHT
+	float amount = clamp(wet * level_ground * shore.x, 0.0, 1.0);
+	if (shore.z > 0.5) {		// OPENW3D_SHORE_WET_DEBUG=1: the wetness in red
+		return mix(color * 0.5, vec3(1.0, 0.0, 0.0), amount);
+	}
+	if (amount <= 0.001) {
+		return color;
+	}
+	float lum = Luma(color);
+	vec3 result = color * mix(1.0, 0.62, amount);		// Shore_Darken (SHORE_DARKEN)
+	// Gloss: the sky at grazing angles, the sun's glint where the sun reaches.
+	vec3 eye = (inverse_view * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+	vec3 v = normalize(world - eye);
+	float grazing = pow(1.0 - clamp(-v.z, 0.0, 1.0), 5.0);
+	result = mix(result, shore_sky.rgb * clamp(0.25 + lum * 2.0, 0.0, 1.0), amount * (0.03 + 0.30 * grazing));
+	if (shore_sun.w > 0.5) {
+		vec3 r = reflect(v, vec3(0.0, 0.0, 1.0));
+		float glint = pow(max(dot(r, normalize(shore_sun.xyz)), 0.0), 60.0) * (0.05 + 0.6 * grazing);
+		result += shore_sun_color.rgb * glint * amount * sun_shadow;
+	}
+	return any(isnan(result)) || any(isinf(result)) ? color : result;
+}
+
 // The level's own tiberium crystals: a few large triangles with a painted picture. The picture says where the
 // crystal is bright (and, on "tiber_02", what is crystal at all: green); each triangle is cut into smaller facets.
 vec4 Crystal_Mesh(void)
@@ -1032,6 +1087,9 @@ void main()
 		if (!isnan(sheen) && !isinf(sheen)) {
 			color.rgb = max(color.rgb + vec3(sheen), vec3(0.0));
 		}
+	}
+	if (shore.x > 0.0) {
+		color.rgb = Shore_Wet(color.rgb, sun_shadow);
 	}
 	color.rgb *= sun_shadow;
 	if (MATERIALS && material.y < 0.0) {
