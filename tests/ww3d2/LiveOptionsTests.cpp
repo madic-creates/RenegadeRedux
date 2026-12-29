@@ -155,6 +155,8 @@ int main()
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::VIEWMODEL_SHADOWS), true) == 0);
 	// Eye adaptation: the HDR resolve reads the switch every frame; nothing rebuilt.
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::EYE_ADAPTATION), true) == 0);
+	// Per-map colour looks: the HDR resolve reads the switch every frame; nothing rebuilt.
+	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::LEVEL_GRADES), true) == 0);
 	{
 		RhiOptionState high = a;
 		high.rock_displacement_height = 100;

@@ -1703,7 +1703,7 @@ static const DialogResource dialog_IDD_CONFIG_ENHANCEMENTS = {
 // and its note under it (row 112): "Needs Bump maps" while Bump maps is off. Terrain mapping (row 124), Contact shadows
 // beside it (middle column), HD movies (right column). Skin shading (row 136), Impact craters beside it (middle column),
 // Vehicle headlights (right column). HD HUD (row 148), Ambient life beside it (middle column), Metal glint (right column).
-// Sun-averted contrast of RT level lighting (row 160), Weapon sun fade beside it (middle column), Sun shafts (right column). Weapon shadows (row 172), Eye adaptation beside it (middle column). Last row bottom 172 + 10 = 182, forced note 184..194, i.e. dialog
+// Sun-averted contrast of RT level lighting (row 160), Weapon sun fade beside it (middle column), Sun shafts (right column). Weapon shadows (row 172), Eye adaptation beside it (middle column), Level colour looks (right column). Last row bottom 172 + 10 = 182, forced note 184..194, i.e. dialog
 // y 59 + 194 = 253, inside the 400x300 options screen and the tab control (59..255).
 static const DialogResourceControl controls_IDD_CONFIG_VISUAL_UPGRADE[] = {
 	{ CONTROL_BUTTON,     4,   0,  84,  10, IDC_FILMIC_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Filmic look") },
@@ -1769,6 +1769,8 @@ static const DialogResourceControl controls_IDD_CONFIG_VISUAL_UPGRADE[] = {
 	{ CONTROL_BUTTON,     4, 172,  84,  10, IDC_VIEWMODEL_SHADOWS_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Weapon shadows") },
 	// Eye adaptation (EyeAdaptation, vk_eye_adapt.h): the exposure follows the scene's brightness (dark rooms open up).
 	{ CONTROL_BUTTON,    92, 172,  84,  10, IDC_EYE_ADAPTATION_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Eye adaptation") },
+	// Per-map colour looks (LevelGrades, vk_level_look.h): each map family's own grade after the filmic look.
+	{ CONTROL_BUTTON,   180, 172,  84,  10, IDC_LEVEL_GRADES_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Level colour looks") },
 	{ CONTROL_STATIC,     0, 184, 265,  10, IDC_FORCED_NOTE, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("Greyed out: set by the command line or an environment variable.") },
 };
 static const DialogResource dialog_IDD_CONFIG_VISUAL_UPGRADE = {

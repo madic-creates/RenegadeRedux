@@ -421,6 +421,17 @@ Histogram + adapt passes and the gain in the tone map (`docs/RHI_DESIGN.md`, "Ey
 
 - RT: 6.165 vs 6.156 ms average of the runs, i.e. within the run-to-run scatter (0.07 ms between the two off runs). Non-RT: +0.04 ms in one pair, also within that scatter. The work is one 574x240 sample grid (a quarter of the render size in each direction) and one 64-thread group; the issue's estimate was 0.03 to 0.06 ms.
 
+## Per-map colour looks (2026-12-29)
+
+The level look stage in the tone map (`docs/RHI_DESIGN.md`, "Per-map colour looks"). Same build both ways (`OPENW3D_LEVEL_GRADES=0` vs default on), cross build, `--visual-defaults --smooth-vehicles on` (DLSS 67 % of 3440x1440), `rrtest.py bench --seconds 30`, C&C_Field spawn (night look), runs alternating off/on. Run names `bench_<0|1>_r<n>` under `~/renegade-captures/td-ba4afb/`.
+
+| run | avg ms | p99 ms |
+|---|---:|---:|
+| RT, off (two runs) | 6.222 / 6.192 | 6.6 / 6.5 |
+| RT, on (two runs) | 6.210 / 6.250 | 6.5 / 6.8 |
+
+- 6.207 vs 6.230 ms average of the runs (+0.02 ms), inside the run-to-run scatter (0.03 ms between the two off runs). The stage is a few dozen ALU instructions per pixel in the existing tone map dispatch, no extra pass, image or texture read; the issue's estimate for a LUT tap was 0.05 ms. Non-RT runs the same pass.
+
 ## Weapon lights without RT (2026-12-29)
 
 Muzzle flashes and explosions through the headlights' screen-space pass without ray tracing (`docs/RHI_DESIGN.md`, "Weapon lights without RT"). Cross build, `OPENW3D_RT=0`, `--visual-defaults --smooth-vehicles on` (DLSS 67 % of 3440x1440, render 2293x960), `rrtest.py bench --seconds 30`. Fight = the heavy fight of the `effects` set (`--views tests/render/visual_set/effects.views`, `OPENW3D_CAPTURE_BLASTS` of that entry, one blast every 5 steps, `OPENW3D_CAPTURE_EFFECTS_AT="45 -27"`); spawn = the default views of C&C_Field. Base = main `c0e868be` (`renegade_td-1b941d_base.exe`), new = this change. Run names `td-1b941d_<fight|spawn>_<base|new|p2|noshadow>_r<n>` under `build/rrtest/`.

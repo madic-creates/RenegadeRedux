@@ -130,6 +130,8 @@ constexpr uint32_t Live_Enhancement_Rebuild(RhiEnhancement which)
 		case RhiEnhancement::VIEWMODEL_SHADOWS:  return 0;
 		// The HDR resolve reads it every frame (vk_hdr.cpp); its pipelines are made with the HDR resources either way.
 		case RhiEnhancement::EYE_ADAPTATION:     return 0;
+		// The HDR resolve reads it every frame (vk_hdr.cpp Update_Level_Look); no pipeline of its own.
+		case RhiEnhancement::LEVEL_GRADES:       return 0;
 		default:                                 return 0;
 	}
 }

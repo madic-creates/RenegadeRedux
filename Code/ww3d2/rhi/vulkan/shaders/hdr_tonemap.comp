@@ -9,6 +9,8 @@
 // shoulder (same channel-max scaling), then the level's grade: saturation, contrast around display mid-grey (GRADE_PIVOT), white
 // balance and a black floor; the white blend is weaker (vk_filmic.h HDR_WHITE_BLEND, in params.w) and the "white is
 // white" mix looks at the scene's light without the bloom. With grade.w = 0 the output is the old one bit for bit.
+// Per-map look (look1.z = 1, RhiEnhancement::LEVEL_GRADES, vk_level_look.h), after the grade: hue-selective saturation and
+// split toning, both fading out for vivid colours (team colours, tiberium, screens). With look1.z = 0 it is skipped.
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
@@ -23,6 +25,10 @@ layout(push_constant) uniform Constants
 	vec4 params;	// x = bloom strength, y = shoulder start, z = exposure, w = white blend (vk_filmic.h HDR_WHITE_BLEND)
 	vec4 grade;		// x = contrast, y = saturation, z = black floor, w = filmic curve on (1) / off (0)
 	vec4 balance;	// xyz = white balance gains, w = eye adaptation on (1): scene and bloom x 2^eye.x
+	vec4 look0;		// look: saturation of the red, yellow, green, cyan bands
+	vec4 look1;		// x, y = saturation of the blue and magenta bands, z = look on (1) / off (0)
+	vec4 shadow;	// rgb = shade tint (luma 1)
+	vec4 light;		// rgb = light tint (luma 1)
 } pc;
 
 // vk_filmic.h Filmic_Curve: u / (u + E), u = x (x + D); f(0.18) = 0.18, f(1) = 0.8, asymptote 1.
@@ -30,6 +36,40 @@ const float FILMIC_D = 0.179649;
 const float FILMIC_E = 0.294912;
 // vk_filmic.h GRADE_PIVOT: display mid-grey, the pivot of the grade's contrast.
 const float GRADE_PIVOT = 0.46;
+
+// vk_level_look.h: chroma where the look fades out, luma range of the split toning.
+const float LOOK_PROTECT_LOW = 0.45;
+const float LOOK_PROTECT_HIGH = 0.70;
+const float LOOK_SPLIT_LOW = 0.2;
+const float LOOK_SPLIT_HIGH = 0.9;
+
+// vk_level_look.h Apply_Look.
+vec3 look(vec3 c)
+{
+	float mx = max(c.r, max(c.g, c.b));
+	float mn = min(c.r, min(c.g, c.b));
+	float keep = 1.0 - smoothstep(LOOK_PROTECT_LOW, LOOK_PROTECT_HIGH, mx - mn);
+	float d = max(mx - mn, 1e-6);
+	float h;
+	if (mx == c.r) {
+		h = (c.g - c.b) / d;
+		if (h < 0.0) {
+			h += 6.0;
+		}
+	} else if (mx == c.g) {
+		h = (c.b - c.r) / d + 2.0;
+	} else {
+		h = (c.r - c.g) / d + 4.0;
+	}
+	float bands[6] = float[6](pc.look0.x, pc.look0.y, pc.look0.z, pc.look0.w, pc.look1.x, pc.look1.y);
+	int band = int(h) % 6;
+	float f = h - float(int(h));
+	float sat = mix(bands[band], bands[(band + 1) % 6], f);
+	float s = 1.0 + (sat - 1.0) * keep;
+	float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
+	vec3 tint = mix(pc.shadow.rgb, pc.light.rgb, smoothstep(LOOK_SPLIT_LOW, LOOK_SPLIT_HIGH, luma));
+	return clamp((vec3(luma) + (c - vec3(luma)) * s) * (vec3(1.0) + (tint - vec3(1.0)) * keep), 0.0, 1.0);
+}
 
 float filmic(float x)
 {
@@ -85,6 +125,9 @@ void main()
 		mapped = GRADE_PIVOT * pow(mapped / GRADE_PIVOT, vec3(pc.grade.x));
 		mapped = clamp(mapped * pc.balance.rgb, 0.0, 1.0);
 		mapped = pc.grade.z + (1.0 - pc.grade.z) * mapped;
+		if (pc.look1.z > 0.5) {
+			mapped = look(mapped);
+		}
 	}
 	imageStore(result, p, vec4(clamp(mapped, 0.0, 1.0), c.a));
 }

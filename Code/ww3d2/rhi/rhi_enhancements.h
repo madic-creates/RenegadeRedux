@@ -76,6 +76,10 @@ enum class RhiEnhancement {
 	// (interiors lift over about a second, a doorway to a bright exterior over-exposes for a moment). Needs HDR; read by the
 	// device every frame.
 	EYE_ADAPTATION,
+	// Per-map colour looks (vk_level_look.h, vk_hdr.cpp): after the filmic grade, hue-selective saturation and split toning
+	// authored per map family, vivid colours (team colours, tiberium, screens) kept, rain cooler and flatter.
+	// Part of the filmic pass (needs HDR and FILMIC); read by the device every frame.
+	LEVEL_GRADES,
 	COUNT
 };
 
@@ -130,6 +134,7 @@ inline constexpr RhiEnhancementInfo RhiEnhancementTable[] = {
 	{ RhiEnhancement::SUN_SHAFTS,          "SunShafts",         "--sun-shafts",         "OPENW3D_SUN_SHAFTS",      true,  false, false },
 	{ RhiEnhancement::VIEWMODEL_SHADOWS,   "ViewModelShadows",  "--viewmodel-shadows",  "OPENW3D_VIEWMODEL_SHADOWS", true, false, false },
 	{ RhiEnhancement::EYE_ADAPTATION,      "EyeAdaptation",     "--eye-adaptation",     "OPENW3D_EYE_ADAPTATION",  true,  false, false },
+	{ RhiEnhancement::LEVEL_GRADES,        "LevelGrades",       "--level-grades",       "OPENW3D_LEVEL_GRADES",    true,  false, false },
 };
 
 static_assert(sizeof(RhiEnhancementTable) / sizeof(RhiEnhancementTable[0]) == size_t(RhiEnhancement::COUNT),

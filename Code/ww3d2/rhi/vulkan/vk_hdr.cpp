@@ -31,6 +31,8 @@
 **   filmic (RhiEnhancement::FILMIC, default on, OPENW3D_FILMIC): the tone map uses an ACES-style curve over the
 **          whole range instead of the shoulder, then the level's colour grade (vk_filmic.h Level_Grade by
 **          Rhi_Get_Level_Name). Off: the old output bit for bit.
+**   level look (RhiEnhancement::LEVEL_GRADES, vk_level_look.h): in the tone map after the grade, the map family's
+**          hue-selective saturation and split toning, blended towards the overcast look by the rain.
 **   aerial haze (RhiEnhancement::AERIAL_HAZE, vk_haze.cpp): before the bloom, distance and height haze over the scene.
 **   sun shafts (RhiEnhancement::SUN_SHAFTS, vk_sun_shafts.cpp): after the haze, screen-space rays toward the sun.
 **   eye adaptation (RhiEnhancement::EYE_ADAPTATION, vk_eye_adapt.h): after the haze and the shafts, a luminance histogram of the scene
@@ -40,6 +42,7 @@
 
 #include "vk_device.h"
 #include "vk_filmic.h"
+#include "vk_level_look.h"
 #include "vk_rt_exposure.h"
 #include "hdr_bloom_down_comp.h"
 #include "hdr_bloom_up_comp.h"
@@ -71,7 +74,8 @@ struct HdrConstants
 	float size[4];
 	float params[4];
 	float grade[4];		// tone map: contrast, saturation, black floor, filmic on (1) / off (0)
-	float balance[4];	// tone map: white balance rgb, spare
+	float balance[4];	// tone map: white balance rgb, eye adaptation on
+	float look[16];		// tone map: level look (vk_level_look.h), look1.z = 0: off
 };
 
 } // namespace
@@ -104,6 +108,9 @@ bool Device::Create_Hdr_Resources(void)
 	FilmicSaturation = Env_Float("OPENW3D_GRADE_SATURATION", -1.0f, -1.0f, 2.0f);
 	FilmicContrast = Env_Float("OPENW3D_GRADE_CONTRAST", -1.0f, -1.0f, 2.0f);
 	FilmicLevel.assign(1, '\x01');		// no level matches: the first frame picks the grade
+	LookStrength = Env_Float("OPENW3D_LEVEL_GRADES_STRENGTH", 1.0f, 0.0f, 2.0f);
+	LookLevel.assign(1, '\x01');
+	LookWeather = -1.0f;
 	VkFormatProperties props;
 	vkGetPhysicalDeviceFormatProperties(Ctx->Physical, VK_FORMAT_R16G16B16A16_SFLOAT, &props);
 	const VkFormatFeatureFlags needed = VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT | VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT |
@@ -168,7 +175,8 @@ bool Device::Hdr_Ensure(GpuImage &image, unsigned width, unsigned height)
 }
 
 void Device::Hdr_Dispatch(VkCommandBuffer cmd, VkPipeline pipeline, GpuImage &input, VkSampler sampler, GpuImage *second, GpuImage &output,
-	const float size[4], const float params[4], const float grade[4], const float balance[4], GpuImage *depth, GpuImage *extra)
+	const float size[4], const float params[4], const float grade[4], const float balance[4], GpuImage *depth, GpuImage *extra,
+	const float look[16])
 {
 	Init_Layout(cmd, input);
 	Init_Layout(cmd, output);
@@ -206,6 +214,10 @@ void Device::Hdr_Dispatch(VkCommandBuffer cmd, VkPipeline pipeline, GpuImage &in
 	if (balance != nullptr) {
 		std::copy(balance, balance + 4, constants.balance);
 	}
+	std::fill(constants.look, constants.look + 16, 0.0f);
+	if (look != nullptr) {
+		std::copy(look, look + 16, constants.look);
+	}
 	vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
 	vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, ComputeLayout, 0, count, writes);
 	vkCmdPushConstants(cmd, ComputeLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(constants), &constants);
@@ -235,6 +247,33 @@ void Device::Update_Filmic_Grade(void)
 	FilmicBalance[3] = 0.0f;
 	Log("Filmic: grade for '%s': exposure %.2f, contrast %.2f, saturation %.2f, balance %.2f %.2f %.2f, black floor %.3f%c", level,
 		FilmicExposure, FilmicGrade[0], FilmicGrade[1], FilmicBalance[0], FilmicBalance[1], FilmicBalance[2], FilmicGrade[2], 10);
+}
+
+// The level's colour look (vk_level_look.h): the map family's look, blended towards the overcast look by the rain, scaled by OPENW3D_LEVEL_GRADES_STRENGTH. Logged when the level or the weather blend (in steps of 0.05) changes.
+const float *Device::Update_Level_Look(void)
+{
+	if (!Enhancement_Wanted(RhiEnhancement::LEVEL_GRADES) || LookStrength <= 0.0f) {
+		return nullptr;
+	}
+	const char *level = Rhi_Get_Level_Name();
+	const float weather = WeatherValid ? std::round(Look_Weather_Blend(Weather.rain) * 20.0f) / 20.0f : 0.0f;
+	if (LookLevel == level && LookWeather == weather) {
+		return LookConstants;
+	}
+	LookLevel = level;
+	LookWeather = weather;
+	const Look look = Look_Mix(NEUTRAL_LOOK, Look_Mix(Level_Look(level), OVERCAST_LOOK, weather), LookStrength);
+	float shadow[3], light[3];
+	Look_Tint(look.shadow_tint, shadow);
+	Look_Tint(look.highlight_tint, light);
+	const float constants[16] = { look.hue_saturation[LOOK_RED], look.hue_saturation[LOOK_YELLOW], look.hue_saturation[LOOK_GREEN],
+		look.hue_saturation[LOOK_CYAN], look.hue_saturation[LOOK_BLUE], look.hue_saturation[LOOK_MAGENTA], 1.0f, 0.0f,
+		shadow[0], shadow[1], shadow[2], 0.0f, light[0], light[1], light[2], 0.0f };
+	std::copy(constants, constants + 16, LookConstants);
+	Log("Level look for '%s': weather %.2f, strength %.2f, saturation %.2f %.2f %.2f %.2f %.2f %.2f, shade %.3f %.3f %.3f, light %.3f %.3f %.3f%c",
+		level, weather, LookStrength, constants[0], constants[1], constants[2], constants[3], constants[4], constants[5], shadow[0], shadow[1],
+		shadow[2], light[0], light[1], light[2], 10);
+	return LookConstants;
 }
 
 void Device::Hdr_Resolve(VkCommandBuffer cmd)
@@ -309,7 +348,8 @@ void Device::Hdr_Resolve(VkCommandBuffer cmd)
 	}
 	balance[3] = adapt ? 1.0f : 0.0f;
 	Hdr_Dispatch(cmd, TonemapPipeline, scene, PointClamp, bloom != nullptr ? bloom : &scene, HdrOutput, size, params,
-		filmic ? FilmicGrade : nullptr, balance, nullptr, EyeState.Image != VK_NULL_HANDLE ? &EyeState : &scene);
+		filmic ? FilmicGrade : nullptr, balance, nullptr, EyeState.Image != VK_NULL_HANDLE ? &EyeState : &scene,
+		filmic ? Update_Level_Look() : nullptr);
 	Copy_Image(cmd, HdrOutput, SceneColor);
 	Barrier_All(cmd);
 }

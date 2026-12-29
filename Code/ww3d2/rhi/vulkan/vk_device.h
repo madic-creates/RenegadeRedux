@@ -594,6 +594,12 @@ private:
 	std::string FilmicLevel;			// map the grade below was picked for
 	float FilmicGrade[4] = {}, FilmicBalance[4] = {}, FilmicExposure = 1.0f;
 	void Update_Filmic_Grade(void);
+	// Per-map colour look after the grade (vk_level_look.h, RhiEnhancement::LEVEL_GRADES, OPENW3D_LEVEL_GRADES).
+	float LookStrength = 1.0f;			// OPENW3D_LEVEL_GRADES_STRENGTH: 0 = neutral, 1 = the authored look
+	std::string LookLevel;				// map and weather blend the constants below were made for
+	float LookWeather = -1.0f;
+	float LookConstants[16] = {};		// hdr_tonemap.comp look0, look1, shadow, light
+	const float *Update_Level_Look(void);	// nullptr: off
 	VkPipeline BloomDownPipeline = VK_NULL_HANDLE, BloomUpPipeline = VK_NULL_HANDLE, TonemapPipeline = VK_NULL_HANDLE;
 	GpuImage BloomDown[HDR_BLOOM_LEVELS], BloomUp[HDR_BLOOM_LEVELS], HdrOutput;
 	bool Create_Hdr_Resources(void);
@@ -601,7 +607,7 @@ private:
 	bool Hdr_Ensure(GpuImage &image, unsigned width, unsigned height);
 	void Hdr_Dispatch(VkCommandBuffer cmd, VkPipeline pipeline, GpuImage &input, VkSampler sampler, GpuImage *second, GpuImage &output,
 		const float size[4], const float params[4], const float grade[4] = nullptr, const float balance[4] = nullptr, GpuImage *depth = nullptr,
-		GpuImage *extra = nullptr);
+		GpuImage *extra = nullptr, const float look[16] = nullptr);
 	void Hdr_Resolve(VkCommandBuffer cmd);
 	// Eye adaptation (vk_eye_adapt.h, RhiEnhancement::EYE_ADAPTATION, OPENW3D_EYE_ADAPTATION): with HDR, before the bloom.
 	VkPipeline EyeHistogramPipeline = VK_NULL_HANDLE, EyeAdaptPipeline = VK_NULL_HANDLE;
