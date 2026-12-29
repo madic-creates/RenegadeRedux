@@ -91,7 +91,7 @@ int main()
 				CHECK(envs.insert(info.env).second);
 			}
 		}
-		CHECK(with_env == 41);
+		CHECK(with_env == 42);
 	}
 
 	// New rows of the visual upgrade, appended in this order.
@@ -117,7 +117,8 @@ int main()
 	CHECK(int(RhiEnhancement::VIEWMODEL_SHADOWS) == int(RhiEnhancement::SUN_SHAFTS) + 1);
 	CHECK(int(RhiEnhancement::EYE_ADAPTATION) == int(RhiEnhancement::VIEWMODEL_SHADOWS) + 1);
 	CHECK(int(RhiEnhancement::LEVEL_GRADES) == int(RhiEnhancement::EYE_ADAPTATION) + 1);
-	CHECK(int(RhiEnhancement::LEVEL_GRADES) + 1 == int(RhiEnhancement::COUNT));
+	CHECK(int(RhiEnhancement::IMPACT_EFFECTS) == int(RhiEnhancement::LEVEL_GRADES) + 1);
+	CHECK(int(RhiEnhancement::IMPACT_EFFECTS) + 1 == int(RhiEnhancement::COUNT));
 	Check_Row(RhiEnhancement::FILMIC, "Filmic", "--filmic", true);
 	Check_Row(RhiEnhancement::CLOUDS, "Clouds", "--clouds", true);
 	Check_Row(RhiEnhancement::AERIAL_HAZE, "AerialHaze", "--aerial-haze", true);
@@ -207,6 +208,12 @@ int main()
 		std::strcmp(Rhi_Enhancement_Info(RhiEnhancement::AMBIENT_LIFE).env, "OPENW3D_AMBIENT_LIFE") == 0);
 	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::AMBIENT_LIFE).needs_ray_query);
 	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::AMBIENT_LIFE).restart);
+	// Impact effects (rhi_impact_effects.h, 2026-12-29): on by default, game-side emitters made at each hit.
+	Check_Row(RhiEnhancement::IMPACT_EFFECTS, "ImpactEffects", "--impact-effects", true);
+	CHECK(Rhi_Enhancement_Info(RhiEnhancement::IMPACT_EFFECTS).env != nullptr &&
+		std::strcmp(Rhi_Enhancement_Info(RhiEnhancement::IMPACT_EFFECTS).env, "OPENW3D_IMPACT_EFFECTS") == 0);
+	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::IMPACT_EFFECTS).needs_ray_query);
+	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::IMPACT_EFFECTS).restart);
 	// Metal glint (rhi_metal_glint.h, 2026-12-28): on by default, the trace pass reads it every frame.
 	Check_Row(RhiEnhancement::METAL_GLINT, "MetalGlint", "--metal-glint", true);
 	CHECK(Rhi_Enhancement_Info(RhiEnhancement::METAL_GLINT).env != nullptr &&

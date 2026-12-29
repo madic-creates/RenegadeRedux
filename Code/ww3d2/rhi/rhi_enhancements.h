@@ -80,6 +80,10 @@ enum class RhiEnhancement {
 	// authored per map family, vivid colours (team colours, tiberium, screens) kept, rain cooler and flatter.
 	// Part of the filmic pass (needs HDR and FILMIC); read by the device every frame.
 	LEVEL_GRADES,
+	// Impact effects (rhi_impact_effects.h, Combat/ambientlife.cpp): a bullet hit gets a package of its surface next to the
+	// game's own emitter (dust and chips on stone, a kick of earth, splinters, powder, a spray column and a ring on water).
+	// Game-side particle emitters made at each hit; nothing for the device.
+	IMPACT_EFFECTS,
 	COUNT
 };
 
@@ -135,6 +139,7 @@ inline constexpr RhiEnhancementInfo RhiEnhancementTable[] = {
 	{ RhiEnhancement::VIEWMODEL_SHADOWS,   "ViewModelShadows",  "--viewmodel-shadows",  "OPENW3D_VIEWMODEL_SHADOWS", true, false, false },
 	{ RhiEnhancement::EYE_ADAPTATION,      "EyeAdaptation",     "--eye-adaptation",     "OPENW3D_EYE_ADAPTATION",  true,  false, false },
 	{ RhiEnhancement::LEVEL_GRADES,        "LevelGrades",       "--level-grades",       "OPENW3D_LEVEL_GRADES",    true,  false, false },
+	{ RhiEnhancement::IMPACT_EFFECTS,      "ImpactEffects",     "--impact-effects",     "OPENW3D_IMPACT_EFFECTS",  true,  false, false },
 };
 
 static_assert(sizeof(RhiEnhancementTable) / sizeof(RhiEnhancementTable[0]) == size_t(RhiEnhancement::COUNT),

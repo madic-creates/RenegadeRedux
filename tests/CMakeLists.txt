@@ -405,6 +405,11 @@ w3d_add_test(ww3d2_ambient_life_tests
     SOURCES ww3d2/AmbientLifeTests.cpp)
 target_include_directories(ww3d2_ambient_life_tests PRIVATE "${code_dir}/ww3d2/rhi")
 
+# Impact effects: package per surface, scale by weapon and distance, limits, the ring on water (portable, header only).
+w3d_add_test(ww3d2_impact_effects_tests
+    SOURCES ww3d2/ImpactEffectsTests.cpp)
+target_include_directories(ww3d2_impact_effects_tests PRIVATE "${code_dir}/ww3d2/rhi")
+
 w3d_add_test(ww3d2_sharpen_tests
     SOURCES ww3d2/SharpenTests.cpp)
 target_include_directories(ww3d2_sharpen_tests PRIVATE "${code_dir}/ww3d2/rhi/vulkan")

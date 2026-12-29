@@ -157,6 +157,7 @@ cRegistryInt cUserOptions::SunShafts(								APPLICATION_SUB_KEY_NAME_OPTIONS,	E
 cRegistryInt cUserOptions::ViewModelShadows(					APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(VIEWMODEL_SHADOWS));
 cRegistryInt cUserOptions::EyeAdaptation(						APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(EYE_ADAPTATION));
 cRegistryInt cUserOptions::LevelGrades(							APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(LEVEL_GRADES));
+cRegistryInt cUserOptions::ImpactEffects(						APPLICATION_SUB_KEY_NAME_OPTIONS,	ENHANCEMENT_OPTION(IMPACT_EFFECTS));
 cRegistryInt cUserOptions::RockDisplacementHeight(				APPLICATION_SUB_KEY_NAME_OPTIONS,	"RockDisplacementHeight",			DEFAULT_ROCK_DISPLACEMENT_HEIGHT);
 cRegistryInt cUserOptions::SharpenStrength(						APPLICATION_SUB_KEY_NAME_OPTIONS,	"SharpenStrength",					DEFAULT_SHARPEN_STRENGTH);
 cRegistryInt cUserOptions::ClarityStrength(						APPLICATION_SUB_KEY_NAME_OPTIONS,	"ClarityStrength",					DEFAULT_CLARITY_STRENGTH);
@@ -193,7 +194,7 @@ cRegistryInt &cUserOptions::Enhancement_Option(RhiEnhancement which)
 		&Filmic, &Clouds, &AerialHaze, &ShadowMaps, &ScreenSpaceAO, &Materials, &DetailTextures, &Lens,
 		&Sharpen, &GroundClutter, &SmoothVehicles, &RockDisplacement, &SharpHudText, &TerrainMapping, &SmoothCharacters,
 		&ContactShadows, &HdMovies, &SkinShading, &Headlights, &ImpactCraters,
-		&SmoothBuildings, &HdHud, &AmbientLife, &MetalGlint, &ViewModelSunFade, &SunShafts, &ViewModelShadows, &EyeAdaptation, &LevelGrades,
+		&SmoothBuildings, &HdHud, &AmbientLife, &MetalGlint, &ViewModelSunFade, &SunShafts, &ViewModelShadows, &EyeAdaptation, &LevelGrades, &ImpactEffects,
 	};
 	static_assert(sizeof(options) / sizeof(options[0]) == size_t(RhiEnhancement::COUNT), "one option per enhancement");
 	return *options[int(which)];

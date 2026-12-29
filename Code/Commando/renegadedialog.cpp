@@ -1771,7 +1771,10 @@ static const DialogResourceControl controls_IDD_CONFIG_VISUAL_UPGRADE[] = {
 	{ CONTROL_BUTTON,    92, 172,  84,  10, IDC_EYE_ADAPTATION_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Eye adaptation") },
 	// Per-map colour looks (LevelGrades, vk_level_look.h): each map family's own grade after the filmic look.
 	{ CONTROL_BUTTON,   180, 172,  84,  10, IDC_LEVEL_GRADES_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Level colour looks") },
-	{ CONTROL_STATIC,     0, 184, 265,  10, IDC_FORCED_NOTE, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("Greyed out: set by the command line or an environment variable.") },
+	// Impact effects (ImpactEffects, rhi_impact_effects.h): dust and chips, a kick of earth, spray and a ring on water at bullet hits.
+	// Beside it the forced note, shortened to one line to keep the tab inside the tab control (row 184, bottom 194).
+	{ CONTROL_BUTTON,     4, 184,  84,  10, IDC_IMPACT_EFFECTS_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Impact effects") },
+	{ CONTROL_STATIC,    92, 184, 173,  10, IDC_FORCED_NOTE, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("Greyed out: set by a flag or environment variable.") },
 };
 static const DialogResource dialog_IDD_CONFIG_VISUAL_UPGRADE = {
 	(int)RenegadeDialogID::IDD_CONFIG_VISUAL_UPGRADE,

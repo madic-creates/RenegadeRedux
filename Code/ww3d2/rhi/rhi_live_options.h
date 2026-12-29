@@ -132,6 +132,8 @@ constexpr uint32_t Live_Enhancement_Rebuild(RhiEnhancement which)
 		case RhiEnhancement::EYE_ADAPTATION:     return 0;
 		// The HDR resolve reads it every frame (vk_hdr.cpp Update_Level_Look); no pipeline of its own.
 		case RhiEnhancement::LEVEL_GRADES:       return 0;
+		// The game reads it at each bullet hit (Combat/ambientlife.cpp) and drops its impact emitters when it is off.
+		case RhiEnhancement::IMPACT_EFFECTS:     return 0;
 		default:                                 return 0;
 	}
 }

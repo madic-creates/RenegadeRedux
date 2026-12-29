@@ -143,6 +143,7 @@ class cUserOptions
 		static cRegistryInt ViewModelShadows;		// rhi_enhancements.h VIEWMODEL_SHADOWS (wwphys sun_test.h, vk_rt_instance.h)
 		static cRegistryInt EyeAdaptation;			// rhi_enhancements.h EYE_ADAPTATION (vk_eye_adapt.h)
 		static cRegistryInt LevelGrades;			// rhi_enhancements.h LEVEL_GRADES (vk_level_look.h)
+		static cRegistryInt ImpactEffects;			// rhi_enhancements.h IMPACT_EFFECTS (rhi_impact_effects.h, Combat/ambientlife.cpp)
 		static cRegistryInt RockDisplacementHeight;	// cm, 35..100 (default 70)
 		static cRegistryInt ContactShadows;			// rhi_enhancements.h CONTACT_SHADOWS, vk_contact_shadows.h
 		static cRegistryInt Headlights;				// rhi_enhancements.h HEADLIGHTS, vk_headlights.h
