@@ -1000,6 +1000,8 @@ private:
 	RelitRelightConstants RelitRelight = Relit_Relight_Constants(false, 1.0f, 0.0f);
 	std::string RelitWorldLevel;	// the level RelitRelight was evaluated for; cleared to re-evaluate (and log)
 	bool RelitWorldLevelSet = false;
+	bool RelitPacked = false;		// the relight pipelines were made with RELIT_WORLD (baked alpha = detail and saturation packed)
+	int RelitDebug = 0;				// OPENW3D_RELIT_DEBUG: relit pixels' 1 albedo, 2 new light x gain, 3 bake (Relit world on)
 	float SunColor[3] = { 1.0f, 1.0f, 1.0f };	// SetSunColor
 	// Volumetric fog (vk_volumetric.cpp, --volumetric-fog / OPENW3D_VOLUMETRIC).
 	VkPipeline RtVolumetricPipeline = VK_NULL_HANDLE;

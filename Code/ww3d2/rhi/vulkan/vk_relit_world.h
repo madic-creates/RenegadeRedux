@@ -259,20 +259,21 @@ inline RelitRgb Relit_World_Light(RelitRgb scene, RelitRgb bake, RelitRgb light,
 }
 
 // In Relit world the baked light image's alpha carries the surface detail factor (0..2 in steps of 1/127, so 1 is exact) and the texture's
-// saturation (0..1, 7 steps) as one integer up to 2047, exact in a half float (rt_relight.comp writes it,
+// saturation (0..1, 7 steps of its square root, finer near grey where the limit is tight) as one integer up to 2047, exact in a half float (rt_relight.comp writes it,
 // rt_relight_apply.comp reads it). NaN detail packs as 1, NaN saturation as 1 (unknown: no chroma limit).
 inline float Relit_Pack_Detail(float detail, float saturation)
 {
 	const float d = std::min(std::max(relit_detail::Finite_Or(detail, 1.0f), 0.0f), 2.0f);
 	const float s = std::min(std::max(relit_detail::Finite_Or(saturation, 1.0f), 0.0f), 1.0f);
-	return std::round(d * 127.0f) * 8.0f + std::round(s * 7.0f);
+	return std::round(d * 127.0f) * 8.0f + std::round(std::sqrt(s) * 7.0f);
 }
 
 inline void Relit_Unpack_Detail(float packed, float &detail, float &saturation)
 {
 	const float q = std::floor(packed / 8.0f);
 	detail = q / 127.0f;
-	saturation = (packed - q * 8.0f) / 7.0f;
+	const float root = (packed - q * 8.0f) / 7.0f;
+	saturation = root * root;
 }
 
 } // namespace vkrhi

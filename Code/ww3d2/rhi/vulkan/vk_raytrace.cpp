@@ -515,6 +515,7 @@ bool Device::Create_Rt_Resources(void)
 	RtGiRange = env_float("OPENW3D_RT_GI_RANGE", RtGiRange, 1.0f, 200.0f);
 	RtGiDebug = env_int("OPENW3D_RT_GI_DEBUG", 0, 0, 2);
 	RtRelightDebug = env_int("OPENW3D_RT_RELIGHT_DEBUG", 0, 0, 4);
+	RelitDebug = env_int("OPENW3D_RELIT_DEBUG", 0, 0, 3);
 	RtRelightDetailOnly = env_int("OPENW3D_RT_RELIGHT_DETAIL_ONLY", 1, 0, 1) != 0;
 	RtDenoisePasses = env_int("OPENW3D_RT_DENOISE", RtDenoisePasses, 0, 5);
 	RtSunAngle = env_float("OPENW3D_RT_SUN_ANGLE", RtSunAngle, 0.0f, 0.2f);
@@ -592,16 +593,19 @@ bool Device::Create_Relight_Pipelines(void)
 	RtRelightAverted = Rt_Relight_Averted(Rhi_Get_Ray_Traced_Sun_Contrast(), getenv("OPENW3D_RT_RELIGHT_AVERTED"));
 	RtRelightAvertedFloor = Rt_Relight_Averted_Share(getenv("OPENW3D_RT_RELIGHT_AVERTED_FLOOR"), RT_RELIGHT_AVERTED_FLOOR);
 	RtRelightAvertedSky = Rt_Relight_Averted_Share(getenv("OPENW3D_RT_RELIGHT_AVERTED_SKY"), RT_RELIGHT_AVERTED_SKY);
-	struct { int32_t samples; float range; float sun_angle; float bump; int32_t detail_only; float averted, averted_floor, averted_sky; } relight_data =
-		{ RtRelightSamples, RtGiRange, RtSunAngle, RtRelightBump, 0, RtRelightAverted, RtRelightAvertedFloor, RtRelightAvertedSky };
-	const VkSpecializationMapEntry relight_entries[8] = { { 0, 0, 4 }, { 1, 4, 4 }, { 2, 8, 4 }, { 3, 12, 4 }, { 4, 16, 4 }, { 5, 20, 4 }, { 6, 24, 4 }, { 7, 28, 4 } };
-	const VkSpecializationInfo relight_spec = { 8, relight_entries, sizeof(relight_data), &relight_data };
+	// Relit world: the relight packs the texture's saturation with the detail factor (RELIT_WORLD; the apply unpacks it while
+	// RelitPacked says these pipelines do). Read here, not from RelitWorldOn: a live apply makes these before the flags are
+	// read again (vk_options.cpp Groups).
+	RelitPacked = RtLayout != VK_NULL_HANDLE && Enhancement_Wanted(RhiEnhancement::RELIT_WORLD);
+	struct { int32_t samples; float range; float sun_angle; float bump; int32_t detail_only; float averted, averted_floor, averted_sky; int32_t relit_world; } relight_data =
+		{ RtRelightSamples, RtGiRange, RtSunAngle, RtRelightBump, 0, RtRelightAverted, RtRelightAvertedFloor, RtRelightAvertedSky, RelitPacked ? 1 : 0 };
+	const VkSpecializationMapEntry relight_entries[9] = { { 0, 0, 4 }, { 1, 4, 4 }, { 2, 8, 4 }, { 3, 12, 4 }, { 4, 16, 4 }, { 5, 20, 4 }, { 6, 24, 4 }, { 7, 28, 4 }, { 8, 32, 4 } };
+	const VkSpecializationInfo relight_spec = { 9, relight_entries, sizeof(relight_data), &relight_data };
 	RtRelightPipeline = Rt_Compute_Pipeline(Dev, RtLayout, rt_relight_comp_spv, sizeof(rt_relight_comp_spv), &relight_spec);
 	relight_data.detail_only = 1;
+	relight_data.relit_world = 0;		// (the surface detail alone writes no baked image)
 	RtRelightDetailInPlace = Rt_Compute_Pipeline(Dev, RtLayout, rt_relight_comp_spv, sizeof(rt_relight_comp_spv), &relight_spec);
-	// (Relit world becomes a specialization of these in the plan's Task 3; the log shows a live switch made them again)
-	Log("RT relight pipelines made: %d samples, Relit world %s%c", RtRelightSamples,
-		Enhancement_Wanted(RhiEnhancement::RELIT_WORLD) ? "on" : "off", 10);
+	Log("RT relight pipelines made: %d samples, Relit world %s%c", RtRelightSamples, RelitPacked ? "on" : "off", 10);
 	return RtGiPipeline != VK_NULL_HANDLE && RtRelightPipeline != VK_NULL_HANDLE && RtRelightDetailInPlace != VK_NULL_HANDLE;
 }
 
@@ -3418,7 +3422,7 @@ void Device::Rt_Relight_Passes(VkCommandBuffer cmd)
 	if (!light_images()) {
 		return;
 	}
-	Update_Relit_World_Level();		// (used by the Relit world apply, plan Task 3; nothing renders differently yet)
+	Update_Relit_World_Level();		// (the Relit world apply's gain and blend)
 	constants.params[0] = RtRelightStrength;
 	constants.params[1] = float(RtRelightDebug);
 	memcpy(&constants.params[2], &RtGlobalAmbient, 4);		// raw D3DCOLOR bits: radiance of rays that miss (sky)
@@ -3439,10 +3443,17 @@ void Device::Rt_Relight_Passes(VkCommandBuffer cmd)
 		current ^= 1;
 	}
 	Rt_Mark(cmd, "relight filter", true);
+	// The apply has no use for the sun: in Relit world it carries the level's gain and blend (rt_relight_apply.comp). Its
+	// share is 0 while the pipelines were made for Relit world but the option is off (the detail still comes packed).
+	RtPassConstants apply = constants;
+	apply.sun[0] = RelitRelight.gain;
+	apply.sun[1] = RelitRelight.full_colour ? RelitRelight.blend : 0.0f;
+	apply.sun[2] = RelitPacked ? 1.0f : 0.0f;
+	apply.sun[3] = RelitRelight.full_colour ? float(RelitDebug) : 0.0f;
 	if (Rt_In_Place() && RtRelightDebug == 0) {
-		Rt_Dispatch(cmd, RtRelightApplyInPlace, &constants, SceneColor, SceneColor, RtRelight[current], &RtRelightBaked);
+		Rt_Dispatch(cmd, RtRelightApplyInPlace, &apply, SceneColor, SceneColor, RtRelight[current], &RtRelightBaked);
 	} else {
-		Rt_Dispatch(cmd, RtRelightApplyPipeline, &constants, RtOutput, SceneColor, RtRelight[current], &RtRelightBaked);
+		Rt_Dispatch(cmd, RtRelightApplyPipeline, &apply, RtOutput, SceneColor, RtRelight[current], &RtRelightBaked);
 		Copy_Image(cmd, RtOutput, SceneColor);
 		Barrier_All(cmd);
 	}

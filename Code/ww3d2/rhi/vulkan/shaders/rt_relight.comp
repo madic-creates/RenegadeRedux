@@ -19,7 +19,8 @@
 //     the sky (the engine's global ambient).
 // Output:
 //   result          rgb = new light, a = view distance (-1: pixel not relit)
-//   baked (extra)   rgb = baked light (interpolated vertex colour), a = surface detail factor
+//   baked (extra)   rgb = baked light (interpolated vertex colour), a = surface detail factor (Relit world: packed
+//                   with the texture's saturation, RELIT_WORLD)
 // Surface detail (generated material map): the texture's luminance as a height map gives a bumped normal
 // (central differences at the pixel's mip level, tangents from the triangle's UVs). The factor is the
 // unshadowed direct light (sun + the cell's lights) with the bumped normal over that with the smooth one,
@@ -39,6 +40,10 @@ layout(constant_id = 4) const int DETAIL_ONLY = 0;
 layout(constant_id = 5) const float AVERTED = 1.0;		// sun-averted contrast (vk_rt_defaults.h RT_RELIGHT_AVERTED); 0 off
 layout(constant_id = 6) const float AVERTED_FLOOR = 0.4;	// its floor (RT_RELIGHT_AVERTED_FLOOR)
 layout(constant_id = 7) const float AVERTED_SKY = 0.5;		// share of the sky term it leaves alone (RT_RELIGHT_AVERTED_SKY)
+// Relit world (vk_relit_world.h, docs/RHI_DESIGN.md "Relit world: RT colour and absolute exposure"): the baked image's alpha
+// carries the detail factor and the texture's saturation at the pixel packed together (Relit_Pack_Detail), for the
+// chroma clamp of rt_relight_apply.comp. 0: today's output, alpha = detail.
+layout(constant_id = 8) const int RELIT_WORLD = 0;
 
 layout(set = 0, binding = 0) uniform sampler2D scene_depth;
 layout(set = 0, binding = 1) uniform accelerationStructureEXT scene;
@@ -202,6 +207,39 @@ float rock_detail(vec4 rock, vec3 n, float sun, float ambient, CellLights lights
 	return isnan(f) ? 1.0 : f;
 }
 
+// The texture's saturation ((max - min) / max) at the pixel, at its mip level (as bumped_normal picks it); 1 (unknown: no
+// chroma limit) without UVs. Relit world only.
+float texture_saturation(RtMaterial m, uvec3 tri, vec3 w, vec3 e1, vec3 e2, vec3 world, float depth, vec2 p)
+{
+	if ((m.flags & RT_MATERIAL_UV) == 0u) {
+		return 1.0;
+	}
+	RtUvRef uvs = RtUvRef(m.uvs);
+	vec2 uv0 = uvs.v[tri.x], uv1 = uvs.v[tri.y], uv2 = uvs.v[tri.z];
+	vec2 d1 = uv1 - uv0, d2 = uv2 - uv0;
+	float det = d1.x * d2.y - d2.x * d1.y;
+	float lod = 0.0;
+	ivec2 size = textureSize(rt_textures[nonuniformEXT(m.texture)], 0);
+	if (abs(det) >= 1e-10) {
+		float lu = length((e1 * d2.y - e2 * d1.y) / det), lv = length((e2 * d1.x - e1 * d2.x) / det);
+		if (lu >= 1e-6 && lv >= 1e-6) {
+			float footprint = length(world_at(p + vec2(1.0, 0.0), depth) - world);
+			lod = log2(max(footprint * max(float(size.x) / lu, float(size.y) / lv), 1.0));
+		}
+	}
+	vec3 c = textureLod(rt_textures[nonuniformEXT(m.texture)], uv0 * w.x + uv1 * w.y + uv2 * w.z, lod).rgb;
+	float high = max(max(c.r, c.g), c.b), low = min(min(c.r, c.g), c.b);
+	return high > 1e-6 ? (high - low) / high : 0.0;
+}
+
+// vk_relit_world.h Relit_Pack_Detail (mirrored; tested there).
+float relit_pack_detail(float detail, float saturation)
+{
+	float d = clamp(isnan(detail) || isinf(detail) ? 1.0 : detail, 0.0, 2.0);
+	float s = clamp(isnan(saturation) || isinf(saturation) ? 1.0 : saturation, 0.0, 1.0);
+	return round(d * 127.0) * 8.0 + round(sqrt(s) * 7.0);
+}
+
 void none(ivec2 p)
 {
 	if (DETAIL_ONLY != 0) {
@@ -292,9 +330,10 @@ void main()
 		imageStore(result, p, vec4(rt_relight_finish(p, color.rgb, color.rgb * detail), color.a));
 		return;
 	}
+	float saturation = RELIT_WORLD != 0 ? texture_saturation(m, tri, w, e1, e2, world, depth, vec2(p)) : 1.0;
 	if (pc.params.x <= 0.0) {
 		imageStore(result, p, vec4(baked, distance));
-		imageStore(baked_out, p, vec4(baked, detail));
+		imageStore(baked_out, p, vec4(baked, RELIT_WORLD != 0 ? relit_pack_detail(detail, saturation) : detail));
 		return;
 	}
 
@@ -400,5 +439,5 @@ void main()
 		detail = rock_detail(rock, normal, sun_here, luma(sky) * 0.6 + 0.05, lights);
 	}
 	imageStore(result, p, vec4(light, distance));
-	imageStore(baked_out, p, vec4(baked, detail));
+	imageStore(baked_out, p, vec4(baked, RELIT_WORLD != 0 ? relit_pack_detail(detail, saturation) : detail));
 }

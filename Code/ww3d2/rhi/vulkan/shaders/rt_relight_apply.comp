@@ -12,6 +12,12 @@
 // overall brightness and the new light redistributes it (shadows, light pools, bounce).
 // Debug view 1: the new light (half scale); 2: the ratio (grey = unchanged, 0.5 per unit); 3: the baked light;
 // 4: the surface detail factor (grey = 1).
+// Relit world (sun.z = 1; vk_relit_world.h, docs/RHI_DESIGN.md "Relit world: RT colour and absolute exposure"): full colour
+// instead of luminance only: albedo = colour / bake per channel (bake floored, the albedo's saturation limited against the
+// texture's, which rt_relight.comp packed into the baked image's alpha with the detail factor), times the new light in
+// absolute engine units times the level's gain (sun.x) instead of the per-screen exposure, at most RELIT_RATIO_MAX x the
+// colour; mixed with today's result by the level's blend (sun.y). Its debug views (sun.w, OPENW3D_RELIT_DEBUG): 1 the
+// albedo, 2 the new light x gain (half scale), 3 the bake (half scale).
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
@@ -30,9 +36,59 @@ layout(push_constant) uniform Constants
 	mat4 inverse_vp;
 	vec4 eye;
 	vec4 render;		// width, height
-	vec4 sun;
+	vec4 sun;			// (no sun here) Relit world: x = gain, y = blend, z = 1 (else 0), w = its debug view
 	vec4 params;		// x = strength, y = debug view, w = exposure
 } pc;
+
+// vk_relit_world.h (mirrored line by line; tested there): RELIT_* constants, Relit_Ratio, Relit_Chroma_Clamp,
+// Relit_World_Light, Relit_Unpack_Detail.
+const float RELIT_RATIO_MAX = 8.0;
+const float RELIT_BAKE_FLOOR = 0.04;
+const float RELIT_CHROMA_MAX = 2.0;
+
+vec3 finite_or(vec3 v, float fallback)
+{
+	return vec3(isnan(v.r) || isinf(v.r) ? fallback : v.r, isnan(v.g) || isinf(v.g) ? fallback : v.g,
+		isnan(v.b) || isinf(v.b) ? fallback : v.b);
+}
+
+vec3 relit_ratio(vec3 light, vec3 bake)
+{
+	vec3 ratio = clamp(light / max(bake, vec3(RELIT_BAKE_FLOOR)), 0.0, RELIT_RATIO_MAX);
+	bvec3 bad = bvec3(isnan(light.r) || isinf(light.r) || isnan(bake.r) || isinf(bake.r),
+		isnan(light.g) || isinf(light.g) || isnan(bake.g) || isinf(bake.g),
+		isnan(light.b) || isinf(light.b) || isnan(bake.b) || isinf(bake.b));
+	return mix(ratio, vec3(1.0), bad);
+}
+
+vec3 relit_chroma_clamp(vec3 albedo, float texture_saturation)
+{
+	albedo = max(finite_or(albedo, 0.0), vec3(0.0));
+	float limit = clamp(RELIT_CHROMA_MAX * (isnan(texture_saturation) ? 1.0 : texture_saturation), 0.0, 1.0);
+	float high = max(max(albedo.r, albedo.g), albedo.b), low = min(min(albedo.r, albedo.g), albedo.b);
+	if (high <= 1e-6 || high - low <= limit * high) {
+		return albedo;
+	}
+	float luma = dot(albedo, vec3(0.299, 0.587, 0.114));
+	float k = limit * luma / ((high - low) - limit * (high - luma));
+	return vec3(luma) + (albedo - vec3(luma)) * k;
+}
+
+vec3 relit_world_light(vec3 scene, vec3 bake, vec3 light, float texture_saturation, out vec3 albedo)
+{
+	vec3 ratio = relit_ratio(light, bake);
+	vec3 floored = max(finite_or(bake, 0.0), vec3(RELIT_BAKE_FLOOR));
+	albedo = relit_chroma_clamp(finite_or(scene, 0.0) / floored, texture_saturation);
+	return albedo * floored * ratio;
+}
+
+void relit_unpack_detail(float packed, out float detail, out float saturation)
+{
+	float q = floor(packed / 8.0);
+	detail = q / 127.0;
+	float root = (packed - q * 8.0) / 7.0;
+	saturation = root * root;
+}
 
 void main()
 {
@@ -49,17 +105,32 @@ void main()
 	vec4 baked_detail = imageLoad(baked_light, p);
 	vec3 baked = baked_detail.rgb;
 	float detail = found ? baked_detail.a : 1.0;	// surface detail from the texture (rt_relight.comp)
+	bool relit_world = pc.sun.z > 0.5;
+	float saturation = 1.0;
+	if (relit_world && found) {
+		relit_unpack_detail(baked_detail.a, detail, saturation);
+	}
 	const vec3 LUMA = vec3(0.299, 0.587, 0.114);
 	const float floor_light = 0.04;
 	float new_luma = dot(max(light.rgb, vec3(0.0)), LUMA);
 	float baked_luma = dot(baked, LUMA);
-	if (found && pc.params.x > 0.0 && (p.x & 3) == 0 && (p.y & 3) == 0) {
+	// (Relit world at full blend does not use the exposure: no sums, the readback keeps the last value)
+	if (found && pc.params.x > 0.0 && (p.x & 3) == 0 && (p.y & 3) == 0 && !(relit_world && pc.sun.y >= 1.0)) {
 		// log2 average (geometric mean): bright spots do not dominate. Offset by 8, 1/256 steps.
 		atomicAdd(stats.new_sum, uint((log2(min(new_luma, 8.0) + floor_light) + 8.0) * 256.0));
 		atomicAdd(stats.baked_sum, uint((log2(min(baked_luma, 8.0) + floor_light) + 8.0) * 256.0));
 		atomicAdd(stats.samples, 1u);
 	}
 	vec3 ratio = vec3(found ? clamp((new_luma * pc.params.w + floor_light) / (baked_luma + floor_light), 0.0, 4.0) : 1.0);
+	vec3 albedo = vec3(0.0);
+	vec3 relit_light = max(light.rgb, vec3(0.0)) * pc.sun.x;
+	vec3 relit_lit = relit_world && found ? relit_world_light(color.rgb, baked, relit_light, saturation, albedo) : color.rgb;
+	int relit_debug = relit_world ? int(pc.sun.w + 0.5) : 0;
+	if (relit_debug > 0) {
+		vec3 shown = relit_debug == 1 ? albedo : (relit_debug == 2 ? relit_light * 0.5 : baked * 0.5);
+		imageStore(result, p, vec4(found ? clamp(shown, 0.0, 1.0) : color.rgb * 0.3, 1.0));
+		return;
+	}
 	int debug = int(pc.params.y + 0.5);
 	if (debug > 0) {
 		vec3 dim = color.rgb * 0.3;
@@ -67,6 +138,10 @@ void main()
 		imageStore(result, p, vec4(found ? clamp(shown, 0.0, 1.0) : dim, 1.0));
 		return;
 	}
-	color.rgb = rt_relight_finish(p, color.rgb, color.rgb * mix(vec3(1.0), ratio, pc.params.x) * detail);
+	vec3 lit = color.rgb * mix(vec3(1.0), ratio, pc.params.x) * detail;
+	if (relit_world && found && pc.sun.y > 0.0) {
+		lit = mix(lit, mix(color.rgb, relit_lit, pc.params.x) * detail, pc.sun.y);
+	}
+	color.rgb = rt_relight_finish(p, color.rgb, lit);
 	imageStore(result, p, color);
 }
