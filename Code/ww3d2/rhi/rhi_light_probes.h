@@ -213,7 +213,7 @@ inline RhiLightProbe *Light_Probes_At(RhiLightProbes &probes, int i, int j, int 
 inline void Light_Probe_Position(const RhiLightProbes &probes, int i, int j, int k, float pos[3])
 {
 	const int index[3] = { i, j, k };
-	for (int a = 0; a < 3; ++a) pos[a] = probes.Origin[a] + index[a] * probes.Spacing;
+	for (int a = 0; a < 3; ++a) pos[a] = probes.Origin[a] + float(index[a]) * probes.Spacing;
 }
 
 // Irradiance at world position pos on a surface with unit normal n: trilinear over the 8 surrounding probes, each weighted by
