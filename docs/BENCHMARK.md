@@ -190,7 +190,7 @@ Off in the user's INI, so measured the other way round (user settings plus the f
 | Feature on | Switch | Frame | Cost | Pass that changes |
 |---|---|---:|---:|---|
 | Volumetric fog (quality 3) with clouds | `--volumetric-fog on` | 7.31 ms | **2.15 ms (41.6 %)** | `fog` 1.62 ms, `weather` 0.11 ms, rest raster |
-| Depth of field | `--depth-of-field on` | 5.32 ms | 0.16 ms | post |
+| Depth of field (removed 2026-12-29, RHI_DESIGN "Depth of field removed") | `--depth-of-field on` | 5.32 ms | 0.16 ms | post |
 | Motion blur | `--motion-blur on` | 5.29 ms | 0.12 ms | post |
 | Water (and wet surfaces, waterfalls) | `--water on` | 5.16 ms | 0.01 ms | no water at the spawn |
 
@@ -381,7 +381,7 @@ Time of `Device::Apply_Options` per option (the `options: applied ... in <ms> ms
 | Detail textures | 0.2 | 0.2 |
 | Sharpening | skipped | skipped |
 | Motion blur | skipped | skipped |
-| Depth of field | skipped | skipped |
+| Depth of field (removed 2026-12-29) | skipped | skipped |
 | RT AO strength 100 <-> 30 | 0.2 | 0.2 |
 | Smooth silhouettes | 0.2 | 0.3 |
 | Filmic | 0.2 | 0.2 |

@@ -868,7 +868,7 @@ output, so the menu calls it "Internal HDR, bloom". RT water is on by default to
 | Option | Registry | Command line | Environment |
 |---|---|---|---|
 | Motion blur | `MotionBlur` (0) | `--motion-blur` | `OPENW3D_MOTION_BLUR` (strength 0..2), `OPENW3D_MOTION_BLUR_CAMERA` (camera share 0..1, default 0), `OPENW3D_MOTION_BLUR_DEBUG` |
-| Depth of field | `DepthOfField` (0) | `--depth-of-field` | `OPENW3D_DOF` (strength 0..2), `OPENW3D_DOF_CONTEXT` (`play`/`scoped`/`cinematic` forces the mode, `always` = far blur in play too), `OPENW3D_DOF_DEBUG` |
+| Depth of field (**removed 2026-12-29**, see "Depth of field removed") | `DepthOfField` (0) | `--depth-of-field` | `OPENW3D_DOF` (strength 0..2), `OPENW3D_DOF_CONTEXT` (`play`/`scoped`/`cinematic` forces the mode, `always` = far blur in play too), `OPENW3D_DOF_DEBUG` |
 | Pipeline cache on disk | always on | | `OPENW3D_PIPELINE_CACHE=0` disables |
 | Pipeline prebuild at level load | always on | | `OPENW3D_PIPELINE_PREBUILD=0` disables (manifest still recorded); `OPENW3D_PIPELINE_PREBUILD_WAIT=0`: a draw compiles a pipeline itself even if a worker is compiling it |
 | Session pipeline manifest (test) | | | `OPENW3D_PIPELINE_MANIFEST_OUT=<file>` writes the pipelines this session built (`rrtest.py default-manifest`) |
@@ -892,14 +892,14 @@ output, so the menu calls it "Internal HDR, bloom". RT water is on by default to
   the device, so the cache is saved ~180 frames after the last new pipeline (and at shutdown), via a
   temporary file and an atomic rename. Measured: 18 pipelines took 12.9 ms the first run, 0.9 ms the
   second.
-- **Motion blur and depth of field** (`vk_post.cpp`, `post_focus.comp`, `post_dof.comp`,
+- **Motion blur and depth of field** (depth of field **removed 2026-12-29**, see "Depth of field removed (2026-12-29)"; the depth of field text below is history) (`vk_post.cpp`, `post_focus.comp`, `post_dof.comp`,
   `post_mblur.comp`, `post_common.glsl`): both off by default, read every frame (the options apply at
   once). They run on the finished world image at the output resolution: after the HDR resolve and the
   upscaler (whose history stays unblurred), before the HUD, which stays sharp.
   - Distance from depth uses the world projection (`_33 / _34`, `_43`): the game's projection is
     right-handed (`_34 = -1`). Pixels closer than 1.5 m (first-person weapon, own model) are never
     blurred or smeared, since they move with the camera.
-  - Depth of field: only through a scope (sniper, also a scripted one) and in in-engine cutscenes (camera on a host
+  - Depth of field (removed 2026-12-29): only through a scope (sniper, also a scripted one) and in in-engine cutscenes (camera on a host
     model); in plain play nothing blurs, so far targets stay readable. The game sets the view mode every frame
     (`Rhi_Set_View_Mode`, `rhi_view_mode.h`, from `CCameraClass::Draw_Sniper` / `Is_In_Cinematic` in
     `CombatManager::Render`); `vk_post.h` has the shapes and their tests. Autofocus on the screen centre (nine taps,
@@ -2972,3 +2972,11 @@ Follow-up of "Screen-space contact shadows". Without RT every wall-mounted MCT p
 - **Bisect** (non-RT reference flags, `~/renegade-captures/td-9c5cd7/bisect/`): `OPENW3D_SSAO=0` changes the patch by nothing (56.2 of 78.3 on the open wall), `OPENW3D_CONTACT_SHADOWS=0` takes it to 74.8. `OPENW3D_CONTACT_LIGHTS=0..3` give 74.8 too, 4 brings the patch back: the fourth picked lamp is the MCT's own glow light, 0.2 m in front of the panel face. Every wall pixel within ~1.5 m marched toward it and hit the panel right next to the lamp, so the panel drew a magnified shadow of itself on the wall and floor. Physically a point lamp there would do that, but the level's lamp stands for the panel's glow, and the bake already holds the room's shading. SSAO is not involved.
 - **Change** (`vk_contact_shadows.h`, `contact_shadows.comp`): a local light's march covers at most `CONTACT_LIGHT_REACH` = 0.5 of the way to the lamp (`Contact_Light_Length`): only occluders nearer the receiver than the lamp cast, an occluder nearer the lamp throws a magnified shadow, not a contact one. Lamps from 2 m on keep the full 1 m. That alone left a ring along the rim of the wide panel (-17 %), so a hit on a surface within `CONTACT_LIGHT_FIXTURE_INNER` = 1.0 m of the lamp no longer counts, fading in up to `CONTACT_LIGHT_FIXTURE` = 1.5 m (`Contact_Light_Fixture`, the lamp's fixture). The sun's march is unchanged. Unit tested in `tests/ww3d2/ContactShadowTests.cpp` (the MCT geometry, the fixture fade, far lamps unchanged).
 - **Result** (`~/renegade-captures/td-9c5cd7/regions.txt`, side-by-sides in `sidebyside/`): `int_wf_mct` patch 56.2 -> 74.8 against 78.3 (-4 %, the same as with contact shadows off), `int_ref_mct` 35.4 -> 50.8 against 48.0 (the smudge gone), `int_ref_corridor` loses the panel's hard outline on wall and floor. `int_nodref_mct`: the band on the floor under the console 32.4 -> 34.2, as with contact shadows off (34.7); the rest of its darkness (-20 % against the open floor) is the console's overhang in the bake and SSAO, not this bug. Rendiff of the whole non-RT set (`rendiff/nort/summary.md`): only interior views change; `islands_shadow_wall` and `field_shadow_wall` are bit-identical, `field_nod_shadow_corner` 0.007 mean error, the `geo_vday_*` views identical or 0.012. RT set (interior, islands, field): unchanged (26 of 29 views identical, two barracks views 0.006 / 0.011, run noise), as the pass does not run while RT sun shadows do. Cost: within run noise (`docs/BENCHMARK.md`).
+
+## Depth of field removed (2026-12-29)
+
+- **Decision (user, 2026-12-29):** depth of field is removed, not tuned. In the M01 intro cutscene the autofocus on the screen centre picked the wrong distance and the cutscene band blurred almost the whole frame, so the scene was barely visible; fixing it would have needed a different focus model (per shot, from the cinematic's own targets) and new bands. The scope look had the same autofocus weakness.
+- **What is gone:** `post_dof.comp` and `post_focus.comp` (the autofocus only served depth of field), `RhiEnhancement::DEPTH_OF_FIELD` with its INI key `DepthOfField`, `--depth-of-field`, `OPENW3D_DOF`, `OPENW3D_DOF_CONTEXT`, `OPENW3D_DOF_DEBUG`, the Enhancements checkbox (Motion blur, Max detail LOD and Explosion debris moved up one row), the view mode hook (`rhi_view_mode.h`, `Rhi_Set_View_Mode`; nothing else read it) and the DoF shape tests in `PostEffectsTests.cpp`. The "Motion blur and depth of field" text in "Third set (2026-12-09)" is history.
+- **Motion blur** is unchanged: `Post_Motion_Blur` (was `Post_Blur_Dof`) runs `post_mblur.comp` into one RGBA16F image (`PostColor`, was a ping-pong pair), same push constants and bindings 0..3. Captures with motion blur on (TAAU, a tank driving across): 0.001 % of pixels above 8/255 against the old build, the grain between two binaries.
+- **Old INIs:** a `DepthOfField` key in a player's `openw3d.ini` is simply never read (options are read key by key); a run with `DepthOfField=1` starts and renders normally, no warning. The installer's template INI no longer has the key.
+- **Captures** (`~/renegade-captures/td-e29814/`): the M01 cutscene, before with depth of field on, is sharp now (up to 30 % of pixels changed); the forced scope look on Field views (up to 19 %); the real scope at the Field spawn was already sharp (it faces a wall inside the focus band) and is bit-identical.
