@@ -405,6 +405,33 @@ int main()
 			"NaN: 1");
 	}
 
+	// Level-light bake bound (rt_relight.comp mirrors Relit_Level_Light_Factor): the W3D level lights at a pixel send at most
+	// RELIT_LEVEL_BAKE x its bake (luminance, bake floored at RELIT_BAKE_FLOOR). C&C_Field weapons factory: lamps 0.86x its dark bake.
+	{
+		Check(RELIT_LEVEL_BAKE > 0.0f, "level-light bound on by default");
+		// Measured (td-770ed1): 0.5 brings int_wf_mct 1.76 -> 1.00 of today with every Field room at 0.95 or more; 0.3 drops
+		// int_hon_mct to 0.87, 1 leaves the factory at 1.31.
+		Check(RELIT_LEVEL_BAKE >= 0.4f && RELIT_LEVEL_BAKE <= 0.7f, "level-light bound inside the measured window");
+		Check(Relit_Level_Bake(false, nullptr) == 0.0f, "Relit world off: no bound (off renders as the parent)");
+		Check(Near(Relit_Level_Bake(true, nullptr), RELIT_LEVEL_BAKE), "Relit world on: the constant");
+		Check(Near(Relit_Level_Bake(true, "1.5"), 1.5f), "env override");
+		Check(Relit_Level_Bake(false, "1.5") == 0.0f, "env only in Relit world");
+		Check(Near(Relit_Level_Bake(true, "0"), 0.0f), "env 0: none");
+		Check(Near(Relit_Level_Bake(true, "99"), 16.0f) && Near(Relit_Level_Bake(true, "-1"), 0.0f), "env clamped to 0..16");
+		for (const char *bad : { "abc", "", "nan", "1.5x" }) {
+			Check(Near(Relit_Level_Bake(true, bad), RELIT_LEVEL_BAKE), "level bound garbage ignored");
+		}
+		// Relit_Level_Light_Factor(total, bake luma, bound): the factor on the level light.
+		Check(Near(Relit_Level_Light_Factor(4.0f, 0.5f, 0.0f), 1.0f), "no bound: 1");
+		Check(Near(Relit_Level_Light_Factor(0.2f, 0.5f, 0.5f), 1.0f), "under the bound: 1");
+		Check(Near(Relit_Level_Light_Factor(0.25f, 0.5f, 0.5f), 1.0f), "at the bound: 1");
+		Check(Near(Relit_Level_Light_Factor(1.0f, 0.5f, 0.5f), 0.25f), "over: brought to bound x bake");
+		Check(Near(Relit_Level_Light_Factor(0.0f, 0.5f, 0.5f), 1.0f), "no light: 1");
+		Check(Near(Relit_Level_Light_Factor(1.0f, 0.0f, 0.5f), RELIT_BAKE_FLOOR * 0.5f), "black bake: floored");
+		Check(Near(Relit_Level_Light_Factor(NAN, 0.5f, 0.5f), 1.0f) && Near(Relit_Level_Light_Factor(INFINITY, 0.5f, 0.5f), 1.0f) &&
+			Near(Relit_Level_Light_Factor(1.0f, NAN, 0.5f), 1.0f) && Near(Relit_Level_Light_Factor(1.0f, 0.5f, NAN), 1.0f), "non-finite: 1");
+	}
+
 	// Non-RT probe shading of a prelit pixel (plan Task 9, ffp.frag mirrors Relit_Probe_Shade): light = (sun x N.L x the
 	// shadow map's visibility + probe irradiance) x tint x gain, the albedo recovered as in the RT path, mixed with today's
 	// colour (scene x the prelit shadow factor) by the blend.

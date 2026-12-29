@@ -52,6 +52,9 @@ layout(constant_id = 12) const float NIGHT_MOON = 1.0;	// (10 and 11 are rt_tile
 // Relit world by day: the share of indirect light a sun-facing pixel under the sky keeps where its sun ray is blocked (vk_relit_world.h
 // "Cast shadows by day", RELIT_CAST_SHADE; 1 = off). Not applied where the night tint applies.
 layout(constant_id = 13) const float CAST_SHADE = 1.0;
+// Relit world: the level lights send a pixel at most this x its bake (vk_relit_world.h RELIT_LEVEL_BAKE, Relit_Level_Light_Factor;
+// 0 = no bound, as with Relit world off).
+layout(constant_id = 14) const float LEVEL_BAKE = 0.0;
 
 layout(set = 0, binding = 0) uniform sampler2D scene_depth;
 layout(set = 0, binding = 1) uniform accelerationStructureEXT scene;
@@ -254,6 +257,15 @@ float cast_shade_scale(float facing, float open, float sun_visible, float keep)
 	return isnan(f) ? 1.0 : f;
 }
 
+// vk_relit_world.h Relit_Level_Light_Factor (mirrored; tested there): the factor on the level light whose unshadowed sum is 'total'.
+float level_light_factor(float total, float bake_luma, float bound)
+{
+	if (isnan(total) || isinf(total) || isnan(bake_luma) || isinf(bake_luma) || !(bound > 0.0) || !(total > 0.0)) {
+		return 1.0;
+	}
+	return min(bound * max(bake_luma, 0.04) / total, 1.0);		// (0.04: RELIT_BAKE_FLOOR)
+}
+
 float averted_scale(float facing, float open)
 {
 	float averted = smoothstep(0.0, 1.0, clamp(-facing / 0.2, 0.0, 1.0));
@@ -439,7 +451,7 @@ void main()
 		vec3 to_light = rt_lights[lights.chosen].position.xyz - origin;
 		float range = length(to_light) - 0.3;	// short of the lamp itself
 		if (range <= 0.05 || !blocked(origin, to_light / (range + 0.3), range)) {
-			light += lights.color * (lights.total / lights.weight);
+			light += lights.color * (lights.total / lights.weight) * level_light_factor(lights.total, luma(baked), LEVEL_BAKE);
 		}
 	}
 

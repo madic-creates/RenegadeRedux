@@ -523,6 +523,41 @@ inline float Relit_Cast_Shade_Scale(float facing, float open, float sun_visible,
 	return 1.0f - (1.0f - std::min(std::max(keep, 0.0f), 1.0f)) * toward * sky * shadowed;
 }
 
+// Level-light bake bound (RT relight only; docs/RHI_DESIGN.md "Relit world: level-light bake bound"). The W3D level lights are
+// used in absolute units, and in most rooms they send a fraction of what the bake shows (C&C_Field barracks under 0.1x the
+// bake, Hand of Nod 0.24x, refinery 0.46x; the rest is bounce, sky and the glowing surfaces). The weapons factory's bake is
+// dark against its lamps (eight near-white lamps of 0.9 at 2..8 m): they alone sent 0.86x its bake, with Relit world on the
+// room's new light was 1.55x its bake and nearly every pixel of its pale walls hit the apply's roll-off (rt_relight_finish
+// .glsl), so it read flat and pale at 1.76x today's frame mean at any glowing-surface gain (td-5d798a, td-770ed1). The light
+// the level lights send to a pixel (its unshadowed luminance) is at most RELIT_LEVEL_BAKE x the pixel's bake (luminance,
+// floored at RELIT_BAKE_FLOOR): the bake holds where the lamps were meant to light and how much, the traced shadows and pools
+// stay below it. OPENW3D_RELIT_LEVEL_BAKE (0 = no bound, up to 16) overrides it, read when the relight pipelines are made
+// (specialization constant). Relit world off: no bound.
+constexpr float RELIT_LEVEL_BAKE = 0.5f;
+
+inline float Relit_Level_Bake(bool relit_world, const char *env)
+{
+	if (!relit_world) {
+		return 0.0f;
+	}
+	float value = RELIT_LEVEL_BAKE;
+	if (relit_detail::Env_Number(env, value)) {
+		value = std::min(std::max(value, 0.0f), 16.0f);
+	}
+	return value;
+}
+
+// The factor on a pixel's level light (rt_relight.comp mirrors it): 'total' is the cell's lights' unshadowed luminance at the
+// pixel, 'bake_luma' the pixel's bake luminance, 'bound' Relit_Level_Bake. min(bound x max(bake, RELIT_BAKE_FLOOR) / total, 1);
+// 1 for bound <= 0, no light and non-finite inputs.
+inline float Relit_Level_Light_Factor(float total, float bake_luma, float bound)
+{
+	if (!std::isfinite(total) || !std::isfinite(bake_luma) || !std::isfinite(bound) || !(bound > 0.0f) || !(total > 0.0f)) {
+		return 1.0f;
+	}
+	return std::min(bound * std::max(bake_luma, RELIT_BAKE_FLOOR) / total, 1.0f);
+}
+
 // In Relit world the baked light image's alpha carries the surface detail factor (0..2 in steps of 1/127, so 1 is exact) and the texture's
 // saturation (0..1, 7 steps of its square root, finer near grey where the limit is tight) as one integer up to 2047, exact in a half float (rt_relight.comp writes it,
 // rt_relight_apply.comp reads it). NaN detail packs as 1, NaN saturation as 1 (unknown: no chroma limit).

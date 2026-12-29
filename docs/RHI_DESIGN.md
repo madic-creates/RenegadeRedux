@@ -3112,6 +3112,27 @@ At `RELIT_EMISSIVE_GAIN` 4 the C&C_Field refinery rooms washed out (Relit world 
   Sweep on main `3b99d7f0`; rebased on `45ff6732` (relight changes) the same exe without and with the roll-off gives `sd_fld_int_ref_wall` 2.21 -> 1.57, `int_ref_corridor` 1.53 -> 1.32, `int_ref_mct` 1.45 -> 1.27, `int_nodref_mct` 1.34 -> 1.29, `int_npwr_door` 1.49 -> 1.34, `int_npwr_mct` 1.11 -> 0.97, `int_gpwr_door` 1.26 -> 1.08, `int_gpwr_mct` 0.61 both. Run-to-run grain is about 0.05 on these views. At 0.25 the refinery keeps its green screen glow and strip-light pools but loses the white flood; what is left over 1 is the rest of the relight (gain 1 still gives 1.41 on the wall). The spec's 80 % interior floor holds everywhere it held before; `int_gpwr_mct` stays the known exception (0.56 on main, no light reaches its wall).
 - **Not the glowing surfaces:** `int_wf_mct` 1.61 at gain 4 and 1.59 at gain 1: the weapons factory's brightening comes from elsewhere (td-770ed1).
 
+## Relit world: level-light bake bound (2026-12-29)
+
+With Relit world on, the C&C_Field weapons factory (`int_wf_mct`) came out 1.6..1.76x today's frame mean, flat and pale, at any glowing-surface gain (1.59 at gain 1, td-5d798a). It was not the glowing surfaces, the moon (`OPENW3D_RELIT_NIGHT_MOON` at its minimum: no change) or the night sky (`OPENW3D_RELIT_NIGHT_SKY_BAKE` 0.01: no change). The Relit debug views show the room's new light at 1.55x its bake (barracks 1.0, refinery 1.13, Hand of Nod 0.82) with the albedo in line with the other rooms; with the level lights nearly off the factory falls to 0.69. So the W3D level lights carry most of it: eight near-white lamps (0.9, 2..8 m) send 0.86x the factory's dark bake, where the refinery's send 0.46x, the Hand of Nod's 0.24x and the barracks' under 0.1x. On pale walls that much light puts nearly every pixel on the apply's roll-off (`rt_relight_finish.glsl`, from max(old brightness, `RELIT_KNEE`)), which is why the room read flat. A soft cap on a pixel's summed level light (the curve of `Relit_Glow_Roll_Off`) did nothing (cap 1.5: 1.76 -> 1.71): the per-pixel sums are moderate, the bake is what is low.
+
+- **Bound** (`vk_relit_world.h` `Relit_Level_Light_Factor`, mirrored in `rt_relight.comp` `level_light_factor`; `RelitWorldTests`): in Relit world the level light a pixel gets (the cell's unshadowed luminance, which the picked light's estimate is scaled to) is at most `RELIT_LEVEL_BAKE` x the pixel's bake luminance (floored at `RELIT_BAKE_FLOOR`). The bake holds where Westwood meant the lamps to light and how much; the traced shadows and pools stay below it. Specialization constant 14 of the relight (0 = no bound, as with Relit world off); `OPENW3D_RELIT_LEVEL_BAKE` overrides (0..16). Cost: a few ALU per pixel, no rays.
+- **Value** `RELIT_LEVEL_BAKE` 0.5. Frame means on/off, reference RT flags, night, Field rooms of td-5d798a against an off run of the same exe (`~/renegade-captures/td-770ed1/`, `sweep_bound.txt`):
+
+| View | no bound | 1 | 0.5 | 0.3 |
+|---|---|---|---|---|
+| `int_wf_mct` | 1.76 | 1.31 | 1.00 | 0.87 |
+| `int_ref_corridor` | 1.72 | 1.64 | 1.36 | 1.21 |
+| `int_ref_mct` | 1.69 | 1.63 | 1.37 | 1.21 |
+| `sd_fld_int_ref_wall` | 1.59 | 1.50 | 1.27 | 1.15 |
+| `int_nodref_mct` | 1.46 | 1.46 | 1.35 | 1.21 |
+| `int_atr_door` | 1.24 | 1.11 | 1.01 | 0.97 |
+| `int_atr_mct` | 1.10 | 1.02 | 0.95 | 0.90 |
+| `int_hon_mct` | 1.04 | 1.04 | 0.96 | 0.87 |
+| `int_barracks_n` | 1.20 | 1.19 | 1.19 | 1.12 |
+
+  At 0.5 the factory keeps its grey walls and shading instead of the pale flood, and the refinery keeps its warm lamp pool, softer. The other barracks views and `sd_fld_int_floor` move by at most 0.02; the Hourglass power plants (no level lights near them) are unchanged (`final_hg.txt`). 0.3 takes the Hand of Nod MCT towards the spec's 80 % floor (0.87) for little gain; 1 leaves the factory at 1.31. Only Field (night) and Hourglass were measured; day interiors on other maps get the same bound.
+
 ## Relit world: RT verification of the whole set (2026-12-29)
 
 Task 6 of `docs/plans/2026-12-29-relit-world.md`: the whole visual set with RT, Relit world off vs on, same exe (main `54bbaa83`), reference settings, player INI (`PrelitMode=0`). Captures, side-by-sides (`sidebyside/`, `sidebyside_cine/`), frame means of every view (`frame_means.txt`), region numbers (`metrics_off_on.txt`) and the run script in `~/renegade-captures/td-1f7901/`.
