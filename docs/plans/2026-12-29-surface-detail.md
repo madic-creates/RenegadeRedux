@@ -202,18 +202,20 @@ git commit -m "Surface wear: worn bevelled edges and grime in cavities on static
 - Produces: roughness ranges that separate the seven classes the issue names: concrete (0.75 to 0.95), painted metal (0.40 to 0.70), bare metal (0.25 to 0.55), rubber (0.80 to 0.95), glass (unchanged, `GLASS_ROUGHNESS`), sand (0.85 to 1.0), rock (0.70 to 0.95), as the starting values; within a texture the roughness follows the height (`ROUGH_CAVITY_GAIN`: grooves up to +0.1, crests down to -0.05) on top of today's busy-detail term. A category the issue names that no rule yields today (for example painted metal on buildings, which falls under `metal` or `unknown`) gets a rule or overrides by name, found from the categories `materials.json` reports for the textures of the `surface_close` views.
 - Version: `hd_version.txt` to the next free number, `MATERIALS_SAME_FROM` to it.
 
-- [ ] **Step 1: Survey.** List the textures in the `surface_close` views (the capture log names the drawn textures) with their current category and average roughness from `materials.json`; write the table to `~/renegade-captures/<id>/survey.md`. Note which of the seven classes are missing or mixed up.
-- [ ] **Step 2: Write the failing tests** in `tests/linux/test_hd_materials.py`: one stem per class lands in its class and its average roughness inside the class range; `test_cavity_rougher` (a concrete picture with a groove: roughness in the groove above the crest); existing tests unchanged.
-- [ ] **Step 3: Run them to verify they fail:** `python -I -m unittest tests/linux/test_hd_materials.py`; expected: FAIL.
-- [ ] **Step 4: Implement** the ranges, the rules or overrides and the height term; bump the version.
-- [ ] **Step 5: Run the tests to verify they pass**, then `python -I -m unittest discover tests/linux`.
-- [ ] **Step 6: Standard verification** with `<part>` = `rough`: before = the HD set of Task 2, after = the remade set (same exe, two `OPENW3D_HD_TEXTURES_DIR` copies), flags `$REF --materials on`. Expected: concrete stays matte, painted panels show a soft sheen, bare metal a sharper highlight, sand and rock matte with sheen only on worn crests. Report the changed-pixel share per close-up; if under 2 %, say so in the td log and the RHI_DESIGN section (constraint "Material map visibility").
-- [ ] **Step 7: Commit**
+- [x] **Step 1: Survey.** List the textures in the `surface_close` views (the capture log names the drawn textures) with their current category and average roughness from `materials.json`; write the table to `~/renegade-captures/<id>/survey.md`. Note which of the seven classes are missing or mixed up.
+- [x] **Step 2: Write the failing tests** in `tests/linux/test_hd_materials.py`: one stem per class lands in its class and its average roughness inside the class range; `test_cavity_rougher` (a concrete picture with a groove: roughness in the groove above the crest); existing tests unchanged.
+- [x] **Step 3: Run them to verify they fail:** `python -I -m unittest tests/linux/test_hd_materials.py`; expected: FAIL.
+- [x] **Step 4: Implement** the ranges, the rules or overrides and the height term; bump the version.
+- [x] **Step 5: Run the tests to verify they pass**, then `python -I -m unittest discover tests/linux`.
+- [x] **Step 6: Standard verification** (benches deferred to the regression batch: no game code changed) with `<part>` = `rough`: before = the HD set of Task 2, after = the remade set (same exe, two `OPENW3D_HD_TEXTURES_DIR` copies), flags `$REF --materials on`. Expected: concrete stays matte, painted panels show a soft sheen, bare metal a sharper highlight, sand and rock matte with sheen only on worn crests. Report the changed-pixel share per close-up; if under 2 %, say so in the td log and the RHI_DESIGN section (constraint "Material map visibility").
+- [x] **Step 7: Commit**
 
 ```bash
 git add setup/hd tests/linux docs/BENCHMARK.md docs/RHI_DESIGN.md
 git commit -m "HD material maps: roughness ranges per material class (concrete, painted and bare metal, rubber, sand, rock) and rougher cavities from the generated height"
 ```
+
+Built (td-fdc127): classes as above with `paintmetal` and `rubber` as new categories, relief depths kept (paintmetal 0.4 cm), the height term; also fixed the RGBA downscale that made 880 of 1333 maps all zero (most of the visible change). Captures in `~/renegade-captures/td-fdc127/`, numbers in `docs/RHI_DESIGN.md` "Roughness per material class".
 
 ### Task 7: All parts together, setup cost and audit update
 

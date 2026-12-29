@@ -36,14 +36,15 @@ ALBEDO_PX = 17               # median window of the albedo (odd)
 BANDS = ((1, 0.5), (4, 1.0), (16, 0.6))     # (blur radius px, weight) of the band-pass; each band is blur(prev) - blur(r)
 GROOVE_PX = 5                # black-hat window (odd): dark lines up to about 4 px wide
 GROOVE_WEIGHT = 0.6
-GROOVE_CATEGORIES = ('rock', 'concrete', 'floor', 'polished', 'metal', 'rust', 'roof', 'unknown')
+GROOVE_CATEGORIES = ('rock', 'concrete', 'floor', 'polished', 'metal', 'paintmetal', 'rust', 'roof', 'unknown')
 LOG_EPS = 0.05               # log(lum + eps): dark noise does not explode
 
 # Relief depth in cm per hd_materials category (0 = flat: no map, no parallax). Starting values of the plan
 # (docs/plans/2026-12-29-surface-detail.md Task 2), tuned against the close-ups in its Tasks 3 and 4.
 DEPTH_CM = {
     'rock': 3.0, 'dirt': 1.2, 'sand': 0.6, 'snow': 0.8, 'ice': 0.3, 'concrete': 0.8, 'floor': 0.5, 'polished': 0.15,
-    'roof': 1.2, 'wood': 0.6, 'metal': 0.4, 'rust': 0.6, 'trim': 0.2, 'plastic': 0.2, 'fabric': 0.4,
+    'roof': 1.2, 'wood': 0.6, 'metal': 0.4, 'paintmetal': 0.4, 'rust': 0.6, 'trim': 0.2, 'plastic': 0.2, 'rubber': 0.2,
+    'fabric': 0.4,
     'grass': 0.0,            # grass draws are the grass system's
     'painted': 0.0, 'character': 0.0, 'skin': 0.0, 'glass': 0.0, 'screen': 0.0, 'effect': 0.0, 'water': 0.0,
     'unknown': 0.4,
@@ -116,19 +117,27 @@ def resize_wrap(im, size, resample):
     return big.resize(size, resample, box=(p, p, p + w, p + h))
 
 
-def analyse(im, stem, category):
-    """(RGBA uint8 HxWx4 map or None, stats {depth_cm, relief}) of a texture (PIL picture) of an hd_materials category.
-    None when the category is flat (DEPTH_CM 0): no map is written for it."""
-    depth = float(DEPTH_CM.get(category, 0.0))
-    if depth <= 0.0:
-        return None, {'depth_cm': 0.0, 'relief': 0.0}
+def picture_height(im, category):
+    """Height field 0..1 (float32) of a texture (PIL picture) at the analysis size (ANALYSIS_SIZE on its largest side,
+    so the filter sizes mean the same for an original and an HD picture). hd_materials takes it for the roughness."""
     im = im.convert('RGB')
     w, h = im.size
     s = ANALYSIS_SIZE / max(w, h)
     aw, ah = max(4, round(w * s)), max(4, round(h * s))
     if (aw, ah) != (w, h):
         im = resize_wrap(im, (aw, ah), Image.LANCZOS if s < 1 else Image.BICUBIC)
-    hf = height_field(np.asarray(im).astype(np.float32) / 255.0, category)
+    return height_field(np.asarray(im).astype(np.float32) / 255.0, category)
+
+
+def analyse(im, stem, category, hf=None):
+    """(RGBA uint8 HxWx4 map or None, stats {depth_cm, relief}) of a texture (PIL picture) of an hd_materials category.
+    None when the category is flat (DEPTH_CM 0): no map is written for it. hf: its picture_height, if already made."""
+    depth = float(DEPTH_CM.get(category, 0.0))
+    if depth <= 0.0:
+        return None, {'depth_cm': 0.0, 'relief': 0.0}
+    w, h = im.size
+    hf = picture_height(im, category) if hf is None else hf
+    ah, aw = hf.shape
     o = min(1.0, NRM_SIZE / max(w, h))
     ow, oh = max(1, round(w * o)), max(1, round(h * o))
     if (ow, oh) != (aw, ah):

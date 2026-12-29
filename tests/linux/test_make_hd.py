@@ -232,9 +232,11 @@ class CompressionChoice(unittest.TestCase):
         # version 23 added the height and normal maps (Data/HD/normals, hd_height.py), made with the material maps: they
         # are made again by the CPU-only remake, the textures stay
         # version 24 changed only the meshes (kinked bevel corners, footprints kept at bottom rims): textures and maps stay current
-        self.assertEqual(self.m.VERSION, 24)
+        # version 25 changed only the material maps and normals (roughness per material class, cavities rougher): they are
+        # made again by the CPU-only remake, the textures stay
+        self.assertEqual(self.m.VERSION, 25)
         self.assertEqual(self.m.TEXTURES_SAME_FROM, 9)
-        self.assertEqual(self.m.MATERIALS_SAME_FROM, 23)
+        self.assertEqual(self.m.MATERIALS_SAME_FROM, 25)
         self.assertEqual(self.m.REPAIR_FROM, 9)
 
 
@@ -436,10 +438,10 @@ class NormalMaps(unittest.TestCase):
         m = self.m
         real = m.hd_height.analyse
 
-        def flaky(im, stem, cat):
+        def flaky(im, stem, cat, hf=None):
             if stem == "cc_conc2":
                 raise ValueError("broken")
-            return real(im, stem, cat)
+            return real(im, stem, cat, hf)
         with tempfile.TemporaryDirectory() as d:
             mat, stat = os.path.join(d, "materials"), os.path.join(d, "mat")
             os.makedirs(mat)
@@ -453,6 +455,29 @@ class NormalMaps(unittest.TestCase):
             lines = (Path(nrm) / "normals.txt").read_text().splitlines()[1:]
             self.assertEqual([l.split("\t")[0] for l in lines], ["cc_conc1"])
             self.assertFalse(os.path.exists(os.path.join(nrm, "cc_conc2_nrm.png")))
+
+    def test_height_made_once_and_its_failure_costs_only_the_maps_term(self):
+        # make_hd.material makes the height field once for the roughness and the normal map; a failing one leaves the
+        # material map (without the height term) and costs the normal map only
+        m = self.m
+        real = m.hd_height.picture_height
+        calls = []
+
+        def counted(im, cat):
+            calls.append(cat)
+            return real(im, cat)
+        with tempfile.TemporaryDirectory() as d:
+            mat, stat = os.path.join(d, "materials"), os.path.join(d, "mat")
+            os.makedirs(mat)
+            os.makedirs(stat)
+            with mock.patch.object(m.hd_height, "picture_height", side_effect=counted):
+                m.material(self.concrete(), "cc_conc1", mat, stat, "original", "test")
+            self.assertEqual(calls, ["concrete"])
+            with mock.patch.object(m.hd_height, "picture_height", side_effect=ValueError("broken")):
+                m.material(self.concrete(), "cc_conc2", mat, stat, "original", "test")
+            self.assertEqual(sorted(m.collect_stats(stat)), ["cc_conc1", "cc_conc2"])
+            self.assertTrue(os.path.exists(os.path.join(mat, "cc_conc2_mat.png")))
+            self.assertFalse(os.path.exists(os.path.join(d, "normals", "cc_conc2_nrm.png")))
 
     def make_set(self, root, version):
         hd = Path(root) / "game" / "Data" / "HD"

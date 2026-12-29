@@ -113,7 +113,7 @@ class NameRuleTests(unittest.TestCase):
             ("gdi_trim", "trim"), ("gdi_gold", "trim"), ("lv8_trim", "trim"),
             ("gdi_cmnt", "concrete"), ("ref_cemnt", "concrete"), ("hnd_cmnt", "concrete"),
             ("l02_ice", "ice"), ("d_bh_s_snow1", "snow"), ("cht_cornsnow", "snow"), ("l03_bchsnd", "sand"), ("snd", "sand"),
-            ("v_treads", "metal"), ("18_v_treads", "metal"), ("v_nod_apc_whl", "plastic"), ("wheel3", "plastic"),
+            ("v_treads", "metal"), ("18_v_treads", "metal"), ("v_nod_apc_whl", "rubber"), ("wheel3", "rubber"),
             ("smoke01", "effect"), ("expl-lg01", "effect"), ("w_muzzleflash1", "effect"), ("19_bmflare1", "effect"),
             ("v_reflect_01", "effect"), ("v_blurblade", "effect"),
             ("c_havoc", "character"), ("c_nod_en_body", "character"), ("f_hm_gdi_wrists", "character"),
@@ -141,14 +141,14 @@ class NameRuleTests(unittest.TestCase):
     def test_rubber_tyre_treads_are_not_metal(self):
         # buggy, APC and car tyre treads carry 'trd' like tank treads, but they are rubber
         for stem in ("v_nod_bgy_trd", "v_nod_apc_trd", "v_auto_trd"):
-            self.assertEqual(self.cat(stem), "plastic", stem)
+            self.assertEqual(self.cat(stem), "rubber", stem)
             self.assertEqual(self.hm.classify_name(stem)[2], 0.0, stem)
-            self.assertEqual(self.hm.classify_name(stem)[1], (0.70, 0.92), stem)     # the tyre range
+            self.assertEqual(self.hm.classify_name(stem)[1], (0.80, 0.95), stem)     # the tyre range
 
     def test_overrides_take_the_matching_or_general_rule(self):
         # an override to metal or plastic is not a tread or a tyre unless its name says so
         for stem in ("shp_beam", "cht_beamweb", "pwr_mtl_beam01", "nod_detail"):
-            self.assertEqual(self.hm.classify_name(stem), ("metal", (0.30, 0.65), 0.85, "metal"), stem)
+            self.assertEqual(self.hm.classify_name(stem), ("metal", (0.25, 0.55), 0.85, "metal"), stem)
         self.assertEqual(self.hm.classify_name("dsp_plastdrum"), ("plastic", (0.45, 0.80), 0.0, None))
         # walked-on metal keeps its floor treatment
         for stem in ("walkway", "hpad_floor1", "17_ramp_floor"):
@@ -280,8 +280,8 @@ class NeighbourTests(unittest.TestCase):
         self.assertEqual(self.hm.classify_name("zzq_hatch", "painted")[0], "painted")
         self.assertEqual(self.hm.classify_name("zzq_hatch", "metal")[2], 0.85)
         self.assertEqual(self.hm.classify_name("zzq_hatch")[0], "unknown")
-        # the category's general rule, not its first (treads are metal, tyres plastic: their own ranges)
-        self.assertEqual(self.hm.classify_name("zzq_hatch", "metal")[1], (0.30, 0.65))
+        # the category's general rule, not its first (treads are metal: their own range)
+        self.assertEqual(self.hm.classify_name("zzq_hatch", "metal")[1], (0.25, 0.55))
         self.assertEqual(self.hm.classify_name("zzq_hatch", "plastic")[1], (0.45, 0.80))
         for cat in self.hm.SURFACE:
             self.assertEqual(self.hm.classify_name("zzq_hatch", cat)[0], cat)
@@ -519,6 +519,117 @@ class AnalyseTests(unittest.TestCase):
             self.assertEqual(stats["skin"], 0.0)
             self.assertEqual(float(out[..., 3].max()), 0.0)
         self.assertGreater(self.hm.analyse(self.picture((200, 140, 110)), "civ1_head")[1]["skin"], 0.9)
+
+    # The seven classes of the surface detail plan (docs/plans/2026-12-29-surface-detail.md Task 6): (stem, category,
+    # roughness range of the class, a picture of the class (rgb, noise amplitude)).
+    CLASSES = [
+        ("ref_cemnt", "concrete", (0.75, 0.95), ((150, 148, 142), 10)),
+        ("ref_red", "paintmetal", (0.40, 0.70), ((170, 30, 25), 4)),
+        ("ref_side", "paintmetal", (0.40, 0.70), ((120, 121, 124), 5)),
+        ("gd_metl", "metal", (0.25, 0.55), ((130, 132, 135), 3)),
+        ("wheel3", "rubber", (0.80, 0.95), ((30, 29, 28), 6)),
+        ("v_nod_apc_whl", "rubber", (0.80, 0.95), ((35, 34, 33), 6)),
+        ("snd", "sand", (0.85, 1.00), ((210, 190, 140), 12)),
+        ("grn_rck2", "rock", (0.70, 0.95), ((110, 105, 95), 14)),
+    ]
+
+    def test_material_classes_and_their_ranges(self):
+        for stem, cat, (lo, hi), (rgb, amp) in self.CLASSES:
+            name_cat, rng, _, _ = self.hm.classify_name(stem)
+            self.assertEqual(name_cat, cat, stem)
+            self.assertEqual(rng, (lo, hi), stem)
+            _, stats = self.hm.analyse(self.picture(rgb, amp=amp), stem)
+            self.assertEqual(stats["category"], cat, stem)
+            self.assertGreaterEqual(stats["roughness"], lo, stem)
+            self.assertLessEqual(stats["roughness"], hi, stem)
+        # glass keeps its smooth range (no relief, no height term)
+        self.assertEqual(self.hm.classify_name("l05_stnglss")[1], (0.05, 0.20))
+        _, stats = self.hm.analyse(self.picture((90, 110, 120), amp=4), "l05_stnglss")
+        self.assertEqual(stats["category"], "glass")
+        self.assertLessEqual(stats["roughness"], 0.20)
+
+    def test_classes_are_ordered(self):
+        # bare metal is the glossiest, painted panels between it and concrete, rubber, sand and rock the mattest
+        r = {stem: self.hm.analyse(self.picture(rgb, amp=amp), stem)[1]["roughness"]
+             for stem, _, _, (rgb, amp) in self.CLASSES}
+        self.assertLess(r["gd_metl"], r["ref_red"])
+        self.assertLess(r["ref_red"], r["ref_cemnt"])
+        self.assertLess(r["ref_cemnt"], r["snd"])
+
+    def test_building_paint_is_no_metal(self):
+        # painted building panels: the paint (the colour that covers the picture, grey or red) has no metal, and dark
+        # panel lines are not the rubber of a vehicle atlas
+        for rgb, stem in (((170, 30, 25), "ref_red"), ((120, 121, 124), "ref_side")):
+            out, stats = self.hm.analyse(self.picture(rgb, amp=4), stem)
+            self.assertLess(stats["metalness"], 0.05, stem)
+        a = np.asarray(self.picture((120, 121, 124), 128, amp=4)).copy()
+        a[:, 60:64, :3] = 30
+        out, _ = self.hm.analyse(Image.fromarray(a, "RGBA"), "ref_side")
+        self.assertLess(out[..., 0][16:112, 61:63].mean(), 0.80)
+
+    def groove_picture(self, line, size=256):
+        a = np.asarray(self.picture((150, 148, 142), size, amp=3)).copy()
+        for x in range(32, size, 64):
+            a[:, x:x + 4, :3] = line
+        return Image.fromarray(a, "RGBA")
+
+    def test_cavity_rougher(self):
+        # concrete with grooves (dark lines, cavities of the generated height): rougher in the groove than without the
+        # height term, by at most ROUGH_CAVITY_GAIN; the flat concrete between them about unchanged
+        im = self.groove_picture(80)
+        with_h, _ = self.hm.analyse(im, "ref_cemnt")
+        with mock.patch.object(self.hm, "ROUGH_CAVITY_GAIN", 0.0), mock.patch.object(self.hm, "ROUGH_CREST_GAIN", 0.0):
+            without, _ = self.hm.analyse(im, "ref_cemnt")
+        groove = (slice(16, 240), slice(33, 35))
+        flat = (slice(16, 240), slice(48, 80))
+        rise = float(with_h[..., 0][groove].mean() - without[..., 0][groove].mean())
+        self.assertGreater(rise, 0.03)
+        self.assertLessEqual(rise, self.hm.ROUGH_CAVITY_GAIN + 1e-6)
+        self.assertLess(abs(float(with_h[..., 0][flat].mean() - without[..., 0][flat].mean())), 0.03)
+        self.assertGreater(with_h[..., 0][groove].mean(), with_h[..., 0][flat].mean())
+
+    def test_worn_crests_smoother(self):
+        # a raised bright line (a crest of the height) on rock is a little smoother than without the height term
+        im = self.groove_picture(220)
+        with_h, _ = self.hm.analyse(im, "grn_rck2")
+        with mock.patch.object(self.hm, "ROUGH_CAVITY_GAIN", 0.0), mock.patch.object(self.hm, "ROUGH_CREST_GAIN", 0.0):
+            without, _ = self.hm.analyse(im, "grn_rck2")
+        crest = (slice(16, 240), slice(33, 35))
+        fall = float(without[..., 0][crest].mean() - with_h[..., 0][crest].mean())
+        self.assertGreater(fall, 0.01)
+        self.assertLessEqual(fall, self.hm.ROUGH_CREST_GAIN + 1e-6)
+
+    def test_height_made_once_gives_the_same_map(self):
+        # make_hd.material makes the height field once for the roughness and the normal map
+        im = self.groove_picture(80)
+        hh = self.hm.hd_height
+        alone, _ = self.hm.analyse(im, "ref_cemnt")
+        shared, _ = self.hm.analyse(im, "ref_cemnt", None, hh.picture_height(im, "concrete"))
+        self.assertTrue(np.array_equal(alone, shared))
+
+    def test_downscaled_map_keeps_its_channels_where_alpha_is_zero(self):
+        # the map's alpha is the glass or skin flag, 0 on most pictures: a downscale (maps larger than MAX_SIZE) must not
+        # premultiply by it (Pillow does for RGBA), or roughness, metalness and AO all come out 0
+        arr = np.zeros((512, 512, 4), np.float32)
+        arr[..., 0], arr[..., 1], arr[..., 2] = 0.8, 0.3, 0.9
+        arr[:256, :, 3] = 1.0
+        with tempfile.TemporaryDirectory() as d:
+            path = str(Path(d) / "x_mat.png")
+            self.assertEqual(self.hm.write_png(arr, self.hm.MAX_SIZE, path), (256, 256))
+            out = np.asarray(Image.open(path).convert("RGBA")).astype(np.int32)
+        for c, v in ((0, 0.8), (1, 0.3), (2, 0.9)):
+            self.assertLessEqual(int(np.abs(out[..., c] - round(v * 255)).max()), 1, c)
+        self.assertEqual(int(out[:120, :, 3].min()), 255)
+        self.assertEqual(int(out[136:, :, 3].max()), 0)
+
+    def test_flat_categories_have_no_height_term(self):
+        # vehicles, glass, characters: no relief (hd_height.DEPTH_CM 0), so no height term in their roughness
+        im = self.groove_picture(80)
+        for stem in ("v_gdi_medtnk", "l05_stnglss", "c_havoc"):
+            with_h, _ = self.hm.analyse(im, stem)
+            with mock.patch.object(self.hm, "ROUGH_CAVITY_GAIN", 0.0), mock.patch.object(self.hm, "ROUGH_CREST_GAIN", 0.0):
+                without, _ = self.hm.analyse(im, stem)
+            self.assertTrue(np.array_equal(with_h, without), stem)
 
 
 class MaterialsIndexTests(unittest.TestCase):

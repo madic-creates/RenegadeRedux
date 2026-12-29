@@ -33,9 +33,16 @@ Output (Data/HD/materials/):
   materials.json   the same plus source, size and pixel statistics
 
 """
-import argparse, json, os, struct, sys
+import argparse, importlib.util, json, os, struct, sys
 import numpy as np
 from PIL import Image
+
+try:
+    import hd_height
+except ImportError:         # loaded by file path (the tests): its neighbour by file path too
+    _spec = importlib.util.spec_from_file_location('hd_height', os.path.join(os.path.dirname(__file__), 'hd_height.py'))
+    hd_height = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(hd_height)
 
 MAX_SIZE = 256
 ANALYSIS_SIZE = 512          # textures are analysed at most this large (detail scale stays comparable)
@@ -74,8 +81,8 @@ RULES = [
     ('screen',    ('scrn', 'screen', 'monitor', 'holo', 'disp', 'cptr', 'terminal', 'blips', 'numbers', 'static',
                    'mainframe', '^mct_', '^com-', 'mviescrn', 'nodscr'), (0.10, 0.35), 0.0, None),
     ('rust',      ('rust', 'dmg', 'damage', 'burn', 'rubble', 'debris'), (0.80, 1.00), 0.15, 'metal'),
-    # (bgy_trd, apc_trd, auto_trd: the buggy, APC and car tyre treads, OVERRIDES to plastic that pick this rule)
-    ('plastic',   ('whl', 'wheel', 'tire', 'tyre', 'rubber', 'bgy_trd', 'apc_trd', 'auto_trd'), (0.70, 0.92), 0.0, None),
+    # (bgy_trd, apc_trd, auto_trd: the buggy, APC and car tyre treads, OVERRIDES to rubber that pick this rule)
+    ('rubber',    ('whl', 'wheel', 'tire', 'tyre', 'rubber', 'bgy_trd', 'apc_trd', 'auto_trd'), (0.80, 0.95), 0.0, None),
     ('metal',     ('tread', '<trd', '_trd', 'treadz'), (0.50, 0.80), 0.7, 'metal'),
     ('glass',     ('glass', 'glas', 'glss', '<gls', 'windw', 'window', 'windo'), (0.05, 0.20), 0.0, None),
     ('painted',   ('^v_', '^vdx_', '^18v_', '^18_v_', '^w_', '^f_gm_', '^f_cm_', 'humvee', 'orca', 'apache', 'c130',
@@ -93,7 +100,7 @@ RULES = [
     ('dirt',      ('tibgrnd', 'mud', 'drt', 'dirt', 'gravel', 'grvl', 'scree', 'grnd', 'ground', 'earth', 'dust'),
      (0.88, 1.00), 0.0, None),
     ('rock',      ('rock', 'rck', 'cliff', 'mtn', 'mnt', 'mountn', 'mount', 'cave', 'cbble', 'boulder', 'stone', 'brick',
-                   'brk', 'limestn', 'stn'), (0.75, 0.95), 0.0, None),
+                   'brk', 'limestn', 'stn'), (0.70, 0.95), 0.0, None),
     ('grass',     ('grass', 'gras', 'grs'), (0.85, 0.98), 0.0, None),
     ('roof',      ('shingle', 'shng', 'roof'), (0.80, 0.97), 0.0, None),
     ('fabric',    ('cloth', 'fabric', 'carpet', 'rug', 'flag', 'tent', 'canvas', 'uniform', 'bed', 'couch', 'chair',
@@ -106,7 +113,10 @@ RULES = [
                    'grill', 'rail', 'duct', 'hull', 'deck', 'vent', 'fan', 'grid', 'locker', 'lck', 'elev', 'crane',
                    'ladder', 'barel', 'barrel', 'drum', 'gun', 'cannon', 'cann', 'missile', 'missle', 'rocket', 'shell',
                    'bulet', 'bolt', 'chain', 'razorw', 'cable', 'door', 'lathe', 'oven', 'stove', 'fridge', 'micro',
-                   'brushed', 'blade'), (0.30, 0.65), 0.85, 'metal'),
+                   'brushed', 'blade'), (0.25, 0.55), 0.85, 'metal'),
+    # painted metal of buildings (wall and roof panels, corrugated sheet; mostly by OVERRIDES): a soft sheen, metal only on
+    # bare grey parts, none on the paint (the colours that cover the picture, grey included)
+    ('paintmetal', ('corrug',), (0.40, 0.70), 0.6, 'painted'),
     ('polished',  ('tile', 'tle', 'marble', 'marbl', 'polish', 'ceramic', 'porcelain', 'sink', 'toilet', 'terraflr', 'redflr',
                    'alienflr'), (0.35, 0.65), 0.0, None),
     # other floors: worn concrete, linoleum, plates and tiles alike; where they fall in the range goes by their grain
@@ -145,6 +155,13 @@ GLASS_REGIONS = {
     'v_nod_apache_m': _APACHE_CANOPY,
 }
 GLASS_ROUGHNESS = 0.05
+# Roughness follows the generated height (hd_height.picture_height, the relief of the normal maps) in the categories with
+# a relief (hd_height.DEPTH_CM > 0): cavities collect dirt and dust, rougher by up to ROUGH_CAVITY_GAIN; worn crests are
+# polished by feet, wheels and weather, smoother by up to ROUGH_CREST_GAIN. Full effect at ROUGH_HEIGHT_SPAN from the flat
+# height 0.5 (a groove of the 2002 paint's dark lines reaches about 0.2).
+ROUGH_CAVITY_GAIN = 0.10
+ROUGH_CREST_GAIN = 0.05
+ROUGH_HEIGHT_SPAN = 0.3
 # grate / grill metal is perforated: keep it rougher; floors, decks, walkways, ramps, ladders and ship hulls are walked on,
 # weathered or painted steel: rougher still, and only half metal (no mirror in the ray traced reflections)
 ROUGH_METAL_WORDS = ('grate', 'grill', 'mesh', 'diamond', 'tread', 'trd')
@@ -177,12 +194,27 @@ OVERRIDES = {
     'l01-balus02': 'wood',
     'l01-balus03': 'wood',
     'l01-balus04': 'wood',
-    'v_nod_bgy_trd': 'plastic',     # buggy, APC and car tyre treads: rubber, not tank tread metal
-    'v_nod_apc_trd': 'plastic',
-    'v_auto_trd': 'plastic',
+    'v_nod_bgy_trd': 'rubber',      # buggy, APC and car tyre treads: rubber, not tank tread metal
+    'v_nod_apc_trd': 'rubber',
+    'v_auto_trd': 'rubber',
     'hpad_floor1': 'metal',         # diamond plate floors
     '17_ramp_floor': 'metal',
     'flrb0003': 'effect',           # a red flare
+    # painted metal panels of the buildings (survey of the surface close-ups, ~/renegade-captures/td-fdc127/survey.md):
+    # unknown names and metal by neighbours (their relief depth stays 0.4 cm: hd_height.DEPTH_CM; the panelled interior walls
+    # named 'wall', concrete at 0.8 cm, stay concrete so their parallax depth does not change)
+    'ref_corg': 'paintmetal',       # the refineries' corrugated sheet
+    'ref_red': 'paintmetal',
+    'ref_side': 'paintmetal',       # Nod refinery panels
+    'pwr_band': 'paintmetal',
+    'pwr_red': 'paintmetal',        # (concrete by neighbours before, 0.8 cm relief)
+    'tpl_front': 'paintmetal',      # Temple of Nod
+    'tpl_side': 'paintmetal',
+    'gdi_con': 'paintmetal',        # yellow panels with hazard stripes
+    'gdi_slt': 'paintmetal',
+    'con_01': 'paintmetal',
+    'hnd_ceiling': 'paintmetal',
+    'ob_ribs': 'paintmetal',
 }
 
 CATEGORY_NAMES = sorted({r[0] for r in RULES} | {UNKNOWN[0]})
@@ -259,7 +291,7 @@ def name_categories(stem):
 # the skin channel. Names in OVERRIDES keep their
 # category; a name whose first match is not a SURFACE category (a vehicle's v_, rust, an effect) is not ambiguous.
 # Each different set of textures counts once (the LODs and damage states of a model repeat their meshes).
-SURFACE = ('fabric', 'plastic', 'metal', 'painted', 'grass', 'snow', 'sand', 'concrete', 'dirt', 'rock',
+SURFACE = ('fabric', 'plastic', 'metal', 'painted', 'paintmetal', 'grass', 'snow', 'sand', 'concrete', 'dirt', 'rock',
            'roof', 'wood', 'polished', 'floor')
 AMBIGUOUS_SURFACE = ('fabric', 'plastic', 'metal', 'concrete', 'dirt', 'rock', 'roof', 'wood', 'polished', 'floor',
                      'grass', 'snow', 'sand')
@@ -467,8 +499,30 @@ def paint_coat(rgb, mask, r):
     return _ramp(share, 0.12, 0.24).astype(np.float32)
 
 
-def analyse(im, stem, hint=None):
-    """(RGBA float map, stats) of a texture; hint: its category by neighbouring usage (neighbour_hints) or None."""
+def height_roughness(im, cat, shape, hf=None):
+    """Roughness offset per texel (float32, shape h, w) from the generated height of a texture (PIL picture; hf: its
+    hd_height.picture_height if already made): positive in cavities, negative on crests (ROUGH_CAVITY_GAIN,
+    ROUGH_CREST_GAIN); zeros for categories without relief."""
+    if (ROUGH_CAVITY_GAIN <= 0 and ROUGH_CREST_GAIN <= 0) or hd_height.DEPTH_CM.get(cat, 0.0) <= 0.0:
+        return np.zeros(shape, np.float32)
+    if hf is None:
+        try:
+            hf = hd_height.picture_height(im, cat)
+        except Exception as e:      # noqa: BLE001  (the height costs only this term, never the map)
+            print('WARNING: no height field for the roughness:', type(e).__name__, e, flush=True)
+            return np.zeros(shape, np.float32)
+    if hf.shape != shape:
+        hf = np.asarray(Image.fromarray(hf, 'F').resize((shape[1], shape[0]), Image.BOX if hf.shape[0] > shape[0]
+                                                         else Image.BILINEAR), np.float32)
+    d = (hf - 0.5) / ROUGH_HEIGHT_SPAN
+    return (ROUGH_CAVITY_GAIN * np.clip(-d, 0, 1) - ROUGH_CREST_GAIN * np.clip(d, 0, 1)).astype(np.float32)
+
+
+def analyse(im, stem, hint=None, height=None):
+    """(RGBA float map, stats) of a texture; hint: its category by neighbouring usage (neighbour_hints) or None; height:
+    its hd_height.picture_height for the category classify_name(stem, hint) gives, if already made (make_hd.material
+    makes it once for this and the normal map)."""
+    source = im
     w, h = im.size
     scale = min(1.0, ANALYSIS_SIZE / max(w, h))
     if scale < 1.0:
@@ -495,6 +549,9 @@ def analyse(im, stem, hint=None):
     rough = hi - (hi - lo) * smooth
     # very dark texels read as grime/shadowed cavities: a bit rougher
     rough = np.clip(rough + 0.08 * np.clip(0.15 - lum, 0, 0.15) / 0.15, 0.02, 1.0)
+    # cavities of the generated height rougher, worn crests smoother (on top of the busy-ness: a groove's edges are busy
+    # already, so it may pass the rough end of the class range)
+    rough = np.clip(rough + height_roughness(source, cat, lum.shape, height), 0.02, 1.0)
 
     # metal-looking pixels: neutral grey (steel's faint blue tint still counts; a clear tint is paint), mid-bright, not
     # white (white is paint, plastic or a light: the metals' albedo in these pictures is a mid grey) and smooth
@@ -514,6 +571,10 @@ def analyse(im, stem, hint=None):
         coat = np.zeros_like(lum)
         if stem.lower().startswith(WEAPON_PREFIXES):
             bright = np.clip((lum - 0.04) / 0.12, 0, 1)
+        elif cat == 'paintmetal':
+            # building panels: the paint coats as on vehicles; no tyres, dark texels are panel lines and grime
+            coat = paint_coat(rgb, alpha > 0.5, r1)
+            bright = np.clip((blur(lum, r1) - 0.12) / 0.12, 0, 1)
         else:
             # the colours that cover much of a vehicle's atlas are its paint, also when they are grey (Nod's grey and its
             # grey camouflage); bare metal is in the small parts (guns, pipes, hatches) of other greys
@@ -587,6 +648,10 @@ def write_png(arr, size, path):
     scale = min(1.0, size / max(w, h))
     img = Image.fromarray(np.clip(arr * 255 + 0.5, 0, 255).astype(np.uint8), 'RGBA')
     if scale < 1.0:
-        img = img.resize((max(1, round(w * scale)), max(1, round(h * scale))), Image.BOX)
+        # each channel on its own: Pillow premultiplies RGBA by its alpha when it resizes, and the alpha here is the glass
+        # or skin flag (0 on most pictures), which turned roughness, metalness and AO to 0 in every downscaled map
+        # (until HD version 25)
+        size = (max(1, round(w * scale)), max(1, round(h * scale)))
+        img = Image.merge('RGBA', [c.resize(size, Image.BOX) for c in img.split()])
     img.save(path, optimize=True)
     return img.size

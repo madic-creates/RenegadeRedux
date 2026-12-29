@@ -88,6 +88,12 @@ face; a bottom rim on the ground pins its corners, so the bevel tapers to nothin
 cuts the footprint away (the bare ground showed as a light wedge at the Islands refinery buttress); at other open rims
 the strips' middles stay in the rim's plane and a corner held on a line stays on it; textures of version 9 and material
 and normal maps of version 23 stay current.
+Version 25 changed only the material maps and normals: roughness per material class (bare metal 0.25 to 0.55, painted
+building panels a class of their own, paintmetal 0.40 to 0.70, mostly by name in hd_materials.OVERRIDES; tyres rubber 0.80
+to 0.95; rock 0.70 to 0.95), rougher in the cavities of the generated height and smoother on its crests
+(hd_materials.ROUGH_CAVITY_GAIN), and maps larger than 256 px no longer come out all zero (the RGBA downscale premultiplied by
+the glass/skin alpha); version 9 textures and version 24 meshes stay current, the maps and normals are made
+again (MATERIALS_SAME_FROM, CPU only).
 
 Prints "PROGRESS <done> <total> <stage>" lines (also written to --progress <file>, last line only).
 Exit code 0: done. 2: no usable Vulkan GPU for the upscaler: the monitor repair is written, no HD
@@ -111,7 +117,7 @@ with open(os.path.join(HERE, 'hd_version.txt')) as _f:
     _v = _f.read().split()
 VERSION, REPAIR_FROM = int(_v[0]), int(_v[2])       # textures of REPAIR_FROM .. VERSION - 1 need only a repair
 TEXTURES_SAME_FROM = 9          # textures of this version and later are the same as VERSION's (9: BC7 for painted textures)
-MATERIALS_SAME_FROM = 23        # material maps of this version and later are the same as VERSION's (23: normal maps)
+MATERIALS_SAME_FROM = 25        # material maps of this version and later are the same as VERSION's (25: roughness classes)
 
 SCALE = 4
 MAX_OUT = 2048
@@ -473,10 +479,10 @@ def normals_dir(mat_dir):
     return os.path.join(os.path.dirname(os.path.abspath(mat_dir)), 'normals')
 
 
-def normal(im, stem, nrm_dir, stat_dir, category):
-    """The height and normal map of one texture (hd_height.py) and its stats in <stat_dir>/<stem>.json. A flat category
-    writes no map (and removes one of an older category)."""
-    arr, stats = hd_height.analyse(im, stem, category)
+def normal(im, stem, nrm_dir, stat_dir, category, hf=None):
+    """The height and normal map of one texture (hd_height.py; hf: its height field, if already made) and its stats in
+    <stat_dir>/<stem>.json. A flat category writes no map (and removes one of an older category)."""
+    arr, stats = hd_height.analyse(im, stem, category, hf)
     os.makedirs(nrm_dir, exist_ok=True)
     os.makedirs(stat_dir, exist_ok=True)
     png = os.path.join(nrm_dir, stem + '_nrm.png')
@@ -495,12 +501,20 @@ def normal(im, stem, nrm_dir, stat_dir, category):
 def material(im, stem, mat_dir, stat_dir, kind, source, hint=None):
     """The material map of one texture, its height and normal map (normals_dir, stats in <stat_dir>_nrm), then its stats
     in <stat_dir>/<stem>.json (last: a resumed run takes the texture as done). A failed normal map costs only that map."""
-    arr, stats = hd_materials.analyse(im, stem, hint)
+    # the height field once, for the roughness (cavities, crests) and the normal map; a failed one costs only both uses
+    hf = None
+    category = hd_materials.classify_name(stem, hint)[0]
+    if hd_height.DEPTH_CM.get(category, 0.0) > 0.0:
+        try:
+            hf = hd_height.picture_height(im, category)
+        except Exception as e:      # noqa: BLE001
+            print('WARNING: no height field for', stem, type(e).__name__, e, flush=True)
+    arr, stats = hd_materials.analyse(im, stem, hint, hf)
     tmp = os.path.join(mat_dir, stem + '_mat.tmp.png')
     size = hd_materials.write_png(arr, MAT_SIZE, tmp)
     os.replace(tmp, os.path.join(mat_dir, stem + '_mat.png'))
     try:
-        normal(im, stem, normals_dir(mat_dir), stat_dir + '_nrm', stats['category'])
+        normal(im, stem, normals_dir(mat_dir), stat_dir + '_nrm', stats['category'], hf)
     except Exception as e:      # noqa: BLE001
         print('WARNING: no normal map for', stem, type(e).__name__, e, flush=True)
     stats.update(source=source, kind=kind, size=list(size), mtime=0)
