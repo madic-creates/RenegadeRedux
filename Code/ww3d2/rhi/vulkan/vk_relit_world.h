@@ -423,6 +423,37 @@ inline float Relit_Night_Moon(const char *env)
 	return relit_detail::Env_Number(env, value) ? std::min(std::max(value, RELIT_NIGHT_MOON_MIN), RELIT_NIGHT_MOON_MAX) : RELIT_NIGHT_MOON;
 }
 
+// Night light on the probe path (non-RT; docs/RHI_DESIGN.md "Relit world: night readability on the probe path"). The probes
+// hold sky, level lights and bounce in one term, so the sky bound above cannot be applied to the sky alone: on C&C_Field at
+// night the probes' sky lit the shaded walls behind the night units brighter than the bake (rd_night_tank_shade unit contrast
+// 0.64 -> 0.15, the wall 31 -> 45) and filled the moonlit shade around the lamp pools. At night the whole probe term is at
+// most RELIT_NIGHT_PROBE_BAKE x the pixel's own bake (luminance, Relit_Night_Sky_Factor): the bake holds the lamp pools and
+// the dark shade, so neither is lit past it; the direct moon takes RELIT_NIGHT_MOON as on RT. The bound brought the Field
+// night rooms from 1.26..1.95x today's frame mean to 0.97..1.15x (td-24bfe5). OPENW3D_RELIT_NIGHT_PROBE_BAKE
+// (0 = no bound) overrides it, read once.
+constexpr float RELIT_NIGHT_PROBE_BAKE = 1.0f;
+// The floor: at night the probe light is at least this x the bake (luminance); the gap is filled with the bake's colour.
+// The probes' 4 m grid misses the street lamps' small pools that the bake paints on the walls (rd_night_tank_shade: the
+// wall behind the hull lost the pool of the lamp beside it), so the shade behind the night units came out darker than
+// today. With floor and bound both 1 the night probe term keeps the bake's brightness and takes the probes' colour; the
+// moon's direction comes from the direct term and the shadow maps. Measured (td-24bfe5, unit contrast against off):
+// floor 0 soldier 0.75 / tank 0.90, 0.8 0.78 / 0.63 (the wall rises towards the hull), 1.0 1.13 / 1.10.
+// OPENW3D_RELIT_NIGHT_PROBE_FLOOR (0..1, 0 = none) overrides it, read once.
+constexpr float RELIT_NIGHT_PROBE_FLOOR = 1.0f;
+
+inline float Relit_Night_Probe_Floor(const char *env)
+{
+	float value = RELIT_NIGHT_PROBE_FLOOR;
+	return relit_detail::Env_Number(env, value) ? std::min(std::max(value, 0.0f), 1.0f) : RELIT_NIGHT_PROBE_FLOOR;
+}
+
+// The probe bound: env (nullptr = not set; garbage ignored) clamped to 0..RELIT_NIGHT_SKY_BAKE_MAX, else the constant.
+inline float Relit_Night_Probe_Bake(const char *env)
+{
+	float value = RELIT_NIGHT_PROBE_BAKE;
+	return relit_detail::Env_Number(env, value) ? std::min(std::max(value, 0.0f), RELIT_NIGHT_SKY_BAKE_MAX) : RELIT_NIGHT_PROBE_BAKE;
+}
+
 // The factor on a pixel's sky term at night (rt_relight.comp mirrors it): min(1, bound x bake / sky) in luminance, sky being
 // the sky light the pixel gets (the sky colour x the share of its block's rays that reach the sky x the averted weight), so a
 // wall that sees half the sky is not cut twice; 1 with the bound off (0 or less) and for non-finite inputs; no sky light
@@ -616,19 +647,33 @@ struct RelitProbePixel
 	float gain;					// Relit_World_Gain of the level
 	float blend;				// Relit_World_Blend of the level
 	float prelit_shadow;		// today's shadow factor of the pixel (Shadow_Prelit_Factor, faded): the blend's bake side only
+	float moon = 1.0f;			// the direct sun term's strength (Relit_Night_Moon at night, 1 by day)
+	float probe_bound = 0.0f;	// the probe light at most this x the bake (Relit_Night_Probe_Bake at night, 0 = no bound)
+	float probe_floor = 0.0f;	// the probe light at least this x the bake, the gap in the bake's colour (Relit_Night_Probe_Floor at night)
 };
 
-// The new light of a probe-shaded pixel: (sun x N.L x visibility + probe) x tint x gain. Non-finite inputs count as 0 (gain
-// as 1, visibility as 1).
+// The new light of a probe-shaded pixel: ((sun x N.L x visibility x moon + probe x bound factor) x tint + bake x fill) x gain,
+// the bound factor Relit_Night_Sky_Factor(bake, probe, probe_bound) in luminance (1 with no bound), the fill what lifts the
+// bounded probe light to probe_floor x the bake (luminance, 0 with no floor); the fill is the bake's lamp light the probes
+// missed, so it keeps the bake's colour and takes no night tint (lamps stay warm, as on RT). Non-finite inputs count as 0 (gain, moon and
+// visibility as 1).
 inline RelitRgb Relit_Probe_Light(const RelitProbePixel &p)
 {
 	using relit_detail::Finite_Or;
-	const float direct = std::max(Finite_Or(p.n_dot_l, 0.0f), 0.0f) * std::min(std::max(Finite_Or(p.sun_visible, 1.0f), 0.0f), 1.0f);
+	const float direct = std::max(Finite_Or(p.n_dot_l, 0.0f), 0.0f) * std::min(std::max(Finite_Or(p.sun_visible, 1.0f), 0.0f), 1.0f) *
+		std::max(Finite_Or(p.moon, 1.0f), 0.0f);
 	const float gain = std::min(std::max(Finite_Or(p.gain, 1.0f), RELIT_GAIN_MIN), RELIT_GAIN_MAX);
-	const auto channel = [&](float sun, float probe, float tint) {
-		return (std::max(Finite_Or(sun, 0.0f), 0.0f) * direct + std::max(Finite_Or(probe, 0.0f), 0.0f)) * std::max(Finite_Or(tint, 1.0f), 0.0f) * gain;
+	const RelitRgb probe = { std::max(Finite_Or(p.probe.r, 0.0f), 0.0f), std::max(Finite_Or(p.probe.g, 0.0f), 0.0f),
+		std::max(Finite_Or(p.probe.b, 0.0f), 0.0f) };
+	const RelitRgb bake = { Finite_Or(p.bake.r, 0.0f), Finite_Or(p.bake.g, 0.0f), Finite_Or(p.bake.b, 0.0f) };
+	const float bake_luma = std::max(Relit_Luma(bake), 0.0f);
+	const float bound = Relit_Night_Sky_Factor(bake_luma, Relit_Luma(probe), Finite_Or(p.probe_bound, 0.0f));
+	const float gap = std::max(std::min(std::max(Finite_Or(p.probe_floor, 0.0f), 0.0f), 1.0f) * bake_luma - Relit_Luma(probe) * bound, 0.0f);
+	const float fill = bake_luma > 1e-6f ? gap / bake_luma : 0.0f;
+	const auto channel = [&](float sun, float probe_c, float bake_c, float tint) {
+		return ((std::max(Finite_Or(sun, 0.0f), 0.0f) * direct + probe_c * bound) * std::max(Finite_Or(tint, 1.0f), 0.0f) + std::max(bake_c, 0.0f) * fill) * gain;
 	};
-	return { channel(p.sun.r, p.probe.r, p.tint.r), channel(p.sun.g, p.probe.g, p.tint.g), channel(p.sun.b, p.probe.b, p.tint.b) };
+	return { channel(p.sun.r, probe.r, bake.r, p.tint.r), channel(p.sun.g, probe.g, bake.g, p.tint.g), channel(p.sun.b, probe.b, bake.b, p.tint.b) };
 }
 
 // The pixel's colour: the Relit world colour (Relit_World_Light with Relit_Probe_Light) mixed with today's (scene x the prelit

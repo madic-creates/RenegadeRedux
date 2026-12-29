@@ -2340,9 +2340,9 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 		const RelitBakeSource bake = Rt_Bake_Source((FVF & D3DFVF_DIFFUSE) != 0);
 		if (bake.kind != RelitBake::NONE) {
 			c.relit = { bake.kind == RelitBake::LIGHTMAP ? 2.0f : 1.0f, RelitProbeBlend, RelitProbeGain, float(RelitDebug) };
-			c.relit_sun = { SunDirection[0], SunDirection[1], SunDirection[2], SunValid ? 1.0f : 0.0f };
-			c.relit_sun_color = { SunColor[0], SunColor[1], SunColor[2], 0.0f };
-			c.relit_tint = { RelitProbeTint[0], RelitProbeTint[1], RelitProbeTint[2], 0.0f };
+			c.relit_sun = { SunDirection[0], SunDirection[1], SunDirection[2], SunValid ? 1.0f + RelitProbeFloor : 0.0f };
+			c.relit_sun_color = { SunColor[0], SunColor[1], SunColor[2], RelitProbeMoon };
+			c.relit_tint = { RelitProbeTint[0], RelitProbeTint[1], RelitProbeTint[2], RelitProbeBound };
 			c.inverse_view = Rigid_Inverse(view);
 		}
 	}

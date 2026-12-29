@@ -1039,9 +1039,17 @@ vec3 Relit_Probe_Pixel(vec3 scene, float prelit_shadow, vec3 stage0_texture, out
 		return scene;
 	}
 	float n_dot_l = relit_sun.w > 0.5 ? dot(world_n, relit_sun.xyz) : 0.0;
-	float direct = max(n_dot_l, 0.0) * clamp(g_sun_visible, 0.0, 1.0);
+	float direct = max(n_dot_l, 0.0) * clamp(g_sun_visible, 0.0, 1.0) * max(relit_sun_color.w, 0.0);
 	float gain = clamp(relit.z, 0.125, 8.0);
-	vec3 light = (max(relit_sun_color.rgb, vec3(0.0)) * direct + max(probe, vec3(0.0))) * max(relit_tint.rgb, vec3(0.0)) * gain;
+	probe = max(probe, vec3(0.0));
+	// At night the probe light is at most relit_tint.w x the bake (luminance; Relit_Night_Sky_Factor, 0 = no bound).
+	const vec3 LUMA = vec3(0.299, 0.587, 0.114);
+	// It is at least floor x the bake, the gap in the bake's colour, untinted (Relit_Night_Probe_Floor; relit_sun.w = 1 + floor).
+	float bake_luma = max(dot(bake, LUMA), 0.0);
+	float bound = relit_tint.w > 0.0 ? min(relit_tint.w * bake_luma / max(dot(probe, LUMA), 1e-4), 1.0) : 1.0;
+	float probe_floor = clamp(relit_sun.w - 1.0, 0.0, 1.0);
+	float fill = bake_luma > 1e-6 ? max(probe_floor * bake_luma - dot(probe, LUMA) * bound, 0.0) / bake_luma : 0.0;
+	vec3 light = ((max(relit_sun_color.rgb, vec3(0.0)) * direct + probe * bound) * max(relit_tint.rgb, vec3(0.0)) + max(bake, vec3(0.0)) * fill) * gain;
 	// Relit_World_Light
 	vec3 floored = max(bake, vec3(0.04));
 	vec3 ratio = clamp(light / floored, vec3(0.0), vec3(8.0));

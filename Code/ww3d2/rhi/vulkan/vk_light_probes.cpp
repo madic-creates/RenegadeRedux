@@ -8,7 +8,8 @@
 **
 ** Prelit draws use the probes (RELIT_PROBES pipelines, relit constants per draw) while Relit world is wanted, the RT relight
 ** does not run (RT GPUs trace instead) and the sun shadow maps run (they give the sun term its visibility). Per level gain and
-** blend as the RT path (vk_relit_world.h), the night tint on sun and probes (Relit_Night_Tint).
+** blend as the RT path (vk_relit_world.h), the night tint on sun and probes (Relit_Night_Tint), at night the moon strength
+** (Relit_Night_Moon) and the probe light bounded by the bake (Relit_Night_Probe_Bake).
 */
 
 #include "vk_device.h"
@@ -111,6 +112,15 @@ void Device::Update_Relit_Probe_Frame(void)
 	RelitProbeTint[0] = tint.r;
 	RelitProbeTint[1] = tint.g;
 	RelitProbeTint[2] = tint.b;
+	// At night the direct moon at RT's strength and the probe light bounded by the bake (vk_relit_world.h
+	// Relit_Night_Probe_Bake: the probes' sky lit the shade past the night bake).
+	const bool night = WeatherValid && Weather.night;
+	static const float moon = Relit_Night_Moon(getenv("OPENW3D_RELIT_NIGHT_MOON"));
+	static const float bound = Relit_Night_Probe_Bake(getenv("OPENW3D_RELIT_NIGHT_PROBE_BAKE"));
+	RelitProbeMoon = night ? moon : 1.0f;
+	RelitProbeBound = night ? bound : 0.0f;
+	static const float floor_value = Relit_Night_Probe_Floor(getenv("OPENW3D_RELIT_NIGHT_PROBE_FLOOR"));
+	RelitProbeFloor = night ? floor_value : 0.0f;
 }
 
 } // namespace vkrhi

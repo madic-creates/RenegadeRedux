@@ -102,7 +102,8 @@ layout(set = 0, binding = 0, std140) uniform DrawState
 
 	// Relit world without ray tracing (vk_relit_world.h Relit_Probe_Shade, ffp.frag RELIT_PROBES): x the draw's bake (0 not
 	// relit, 1 vertex colour, 2 the lightmap stage 0), y the level's blend, z its gain, w OPENW3D_RELIT_DEBUG | world direction
-	// towards the sun, w 1 valid | rgb sun colour | rgb night tint (Relit_Night_Tint, 1 by day); inverse_view is valid when
+	// towards the sun, w 1 + the night probe floor (Relit_Night_Probe_Floor) when valid, 0 not | rgb sun colour, w the direct term's strength (Relit_Night_Moon at night, 1 by day) | rgb night
+	// tint (Relit_Night_Tint, 1 by day), w the probe light's bound x bake (Relit_Night_Probe_Bake at night, 0 = none); inverse_view is valid when
 	// relit.x > 0
 	vec4 relit;
 	vec4 relit_sun;

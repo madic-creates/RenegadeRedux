@@ -445,6 +445,51 @@ int main()
 		night.tint = { 0.8f, 1.0f, 1.5f };
 		const RelitRgb blue = Relit_Probe_Shade(night);
 		Check(std::fabs(blue.r - 0.6f * 0.8f) < 1e-5f && std::fabs(blue.b - 0.6f * 1.5f) < 1e-5f, "probe shade: night tint on sun and probes");
+		// Night on the probe path (td night readability): the probe light at most RELIT_NIGHT_PROBE_BAKE x the pixel's bake
+		// (luminance), the direct moon times the moon strength; by day (bound 0, moon 1) nothing changes.
+		Check(p.moon == 1.0f && p.probe_bound == 0.0f, "probe shade: no moon scale and no bound unless set");
+		RelitProbePixel bounded = shaded;	// probe 0.2 in the shadow, bake 0.5
+		bounded.probe = { 0.8f, 0.8f, 0.8f };
+		bounded.probe_bound = 1.0f;
+		Check(std::fabs(Relit_Probe_Shade(bounded).g - 0.25f) < 1e-5f, "probe shade: night bound keeps the probe light at the bake (albedo 0.5 x 0.5)");
+		bounded.probe = { 0.2f, 0.2f, 0.2f };
+		Check(std::fabs(Relit_Probe_Shade(bounded).g - 0.1f) < 1e-5f, "probe shade: probe light below the bound untouched");
+		bounded.probe = { 0.8f, 0.8f, 0.8f };
+		bounded.probe_bound = 0.5f;
+		Check(std::fabs(Relit_Probe_Shade(bounded).g - 0.125f) < 1e-5f, "probe shade: the bound scales the cap");
+		RelitProbePixel moonlit = p;
+		moonlit.moon = 0.5f;
+		Check(std::fabs(Relit_Probe_Shade(moonlit).r - 0.5f * (0.5f + 0.2f)) < 1e-5f, "probe shade: the moon strength scales the direct term only");
+		RelitProbePixel lamp = p;	// a lamp pool: bake 0.5 above the sky the probe brings, sun term not bounded
+		lamp.probe_bound = 1.0f;
+		Check(std::fabs(Relit_Probe_Shade(lamp).r - lit.r) < 1e-6f, "probe shade: sun term and probe below the bake untouched by the bound");
+		RelitProbePixel floored = shaded;	// probe 0.2 in the shadow, bake 0.5: a lamp pool the probes miss
+		floored.probe_floor = 0.8f;
+		Check(std::fabs(Relit_Probe_Shade(floored).g - 0.5f * 0.4f) < 1e-5f, "probe shade: night floor lifts the probe light to floor x bake");
+		floored.probe = { 0.0f, 0.0f, 0.0f };
+		floored.bake = { 0.5f, 0.25f, 0.5f };
+		floored.scene = { 0.25f, 0.125f, 0.25f };
+		const RelitRgb lamp_fill = Relit_Probe_Shade(floored);
+		Check(std::isfinite(lamp_fill.r) && std::fabs(lamp_fill.g / lamp_fill.r - 0.5f) < 1e-4f, "probe shade: no probe light: the floor fills in the bake's colour");
+		floored = shaded;
+		floored.probe = { 0.0f, 0.0f, 0.0f };
+		floored.probe_floor = 1.0f;
+		floored.tint = { 0.5f, 1.0f, 2.0f };
+		const RelitRgb warm = Relit_Probe_Shade(floored);
+		Check(std::fabs(warm.r - 0.25f) < 1e-5f && std::fabs(warm.b - 0.25f) < 1e-5f, "probe shade: the fill is the bake's lamp light, not tinted");
+		floored = shaded;
+		floored.probe_floor = 0.2f;
+		Check(std::fabs(Relit_Probe_Shade(floored).g - 0.1f) < 1e-5f, "probe shade: probe light above the floor untouched");
+		Check(p.probe_floor == 0.0f, "probe shade: no floor unless set");
+		Check(Near(Relit_Night_Probe_Floor(nullptr), RELIT_NIGHT_PROBE_FLOOR) && Near(Relit_Night_Probe_Floor("0.5"), 0.5f) &&
+			Near(Relit_Night_Probe_Floor("-1"), 0.0f) && Near(Relit_Night_Probe_Floor("9"), 1.0f) && Near(Relit_Night_Probe_Floor("x"), RELIT_NIGHT_PROBE_FLOOR),
+			"night probe floor: env override, clamps to 0..1, garbage ignored");
+		Check(RELIT_NIGHT_PROBE_FLOOR <= RELIT_NIGHT_PROBE_BAKE, "night probe floor not above the bound");
+		Check(RELIT_NIGHT_PROBE_BAKE > 0.0f, "night probe bound on by default");
+		Check(Near(Relit_Night_Probe_Bake(nullptr), RELIT_NIGHT_PROBE_BAKE) && Near(Relit_Night_Probe_Bake("0"), 0.0f) &&
+			Near(Relit_Night_Probe_Bake("1.5"), 1.5f) && Near(Relit_Night_Probe_Bake("-2"), 0.0f) &&
+			Near(Relit_Night_Probe_Bake("99"), RELIT_NIGHT_SKY_BAKE_MAX) && Near(Relit_Night_Probe_Bake("abc"), RELIT_NIGHT_PROBE_BAKE),
+			"night probe bound: env override, 0 = off, clamps, garbage ignored");
 		RelitProbePixel green_bake = p;
 		green_bake.scene = { 0.1f, 0.25f, 0.1f };		// grey 0.5 under a green bake (0.2, 0.5, 0.2)
 		green_bake.bake = { 0.2f, 0.5f, 0.2f };

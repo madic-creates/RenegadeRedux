@@ -1043,6 +1043,9 @@ private:
 	float RelitProbeGain = 1.0f;
 	float RelitProbeBlend = 1.0f;
 	float RelitProbeTint[3] = { 1.0f, 1.0f, 1.0f };
+	float RelitProbeMoon = 1.0f;		// direct term's strength (Relit_Night_Moon at night)
+	float RelitProbeFloor = 0.0f;		// probe light at least this x the bake (Relit_Night_Probe_Floor at night)
+	float RelitProbeBound = 0.0f;		// probe light at most this x the bake (Relit_Night_Probe_Bake at night, 0 = none)
 	void Release_Relit_Probe_Buffer(bool deferred);		// deferred: the probe buffer only (level change); else both (draw resources gone)
 	bool Upload_Relit_Probe_Words(const std::vector<uint32_t> &words, RtBuffer &out);
 	VkDescriptorBufferInfo Relit_Probe_Descriptor(void);
