@@ -475,6 +475,7 @@ One row per part of the surface detail plan, against the baseline above (same se
 
 | Part | Toggle (default) | GPU ms worst / Islands / Field (RT, non-RT) | CPU ms | Setup time / disk | Date | Build |
 |---|---|---|---|---|---|---|
+| Generated normal maps (Task 3) | GeneratedNormalMaps (on) | deferred to the regression batch | deferred | 57 s CPU remake (with the material maps) / 317 MB `normals/` (td-1b2916) | 2026-12-29 | td/td-19e708 (exe of the issue branch) |
 
 ## Volumetric smoke against particle count (2026-12-25)
 

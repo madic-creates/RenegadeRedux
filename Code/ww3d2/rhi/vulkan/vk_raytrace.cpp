@@ -290,8 +290,11 @@ struct RtMaterial
 	uint32_t albedo_uvs[2];	// RT_MATERIAL_LIGHTMAP: float2 UVs of the albedo (stage 1) per vertex
 	uint32_t albedo;		// RT_MATERIAL_LIGHTMAP: slot in rt_textures[] of the albedo (stage 1); 'texture' is the lightmap
 	float bake_scale[3];	// RT_MATERIAL_LIGHTMAP: the lit material's colour the lightmap is multiplied with (Relit_Lit_Bake_Scale)
+	int32_t normal_texture;	// slot in rt_textures[] of the setup's normal map of the relit picture (Generated normal maps; -1 none)
+	float parallax_depth;	// its relief depth (m; 0 none)
+	uint32_t pad[2];		// (std430: the struct's stride is a multiple of its vec4 alignment)
 };
-static_assert(sizeof(RtMaterial) == 176, "std430 layout of rt_common.glsl");
+static_assert(sizeof(RtMaterial) == 192, "std430 layout of rt_common.glsl");
 const uint32_t RT_MATERIAL_ALPHA = 1, RT_MATERIAL_UV = 2, RT_MATERIAL_COLOR = 4, RT_MATERIAL_DYNAMIC = 8, RT_MATERIAL_NORMAL = 16,
 	RT_MATERIAL_GI = 32, RT_MATERIAL_DIFFUSE_VERTEX = 64, RT_MATERIAL_AMBIENT_VERTEX = 128, RT_MATERIAL_CONTAINS_EYE = 256,
 	RT_MATERIAL_RELIGHT = 512, RT_MATERIAL_VIEW_MODEL = 1024, RT_MATERIAL_LIGHTMAP = 2048;
@@ -1295,6 +1298,17 @@ bool Device::Rt_Record_Draw(D3DPRIMITIVETYPE type, INT base_vertex, UINT min_ind
 		}
 	}
 	record.BumpScale = record.Bake == RelitBake::LIGHTMAP ? albedo_texture->BumpScale : texture != nullptr ? texture->BumpScale : 1.0f;
+	// Generated normal maps: the relight bends its normal by the setup's map of the relit picture (Prepare_Textures made it)
+	// instead of the picture's luminance; the parallax (a later task) reads its depth.
+	{
+		const int stage = record.Bake == RelitBake::LIGHTMAP ? 1 : 0;
+		const Texture *picture = stage == 1 ? albedo_texture : texture;
+		if (DrawRtNormalMap[stage] != nullptr && DrawRtNormalMap[stage]->View != VK_NULL_HANDLE && picture != nullptr &&
+			has_uv && StageStates[stage][D3DTSS_TEXTURETRANSFORMFLAGS] == 0) {
+			record.NormalMap = DrawRtNormalMap[stage]->View;
+			record.ParallaxDepth = picture->Normal_Depth_Cm() * 0.01f;
+		}
+	}
 	record.Skin = texture != nullptr && Skin_Active(SkinOn, texture->Skin) ? texture->Skin : 0.0f;
 	// Material pass: shiny surfaces by texture name get glossy reflections.
 	if (record.Reflect == 0 && RtGlossy && texture != nullptr && texture->SurfaceClass != 0 && !alpha) {
@@ -1359,6 +1373,9 @@ bool Device::Rt_Record_Draw(D3DPRIMITIVETYPE type, INT base_vertex, UINT min_ind
 		}
 		if (record.GlassMap != VK_NULL_HANDLE) {
 			RtPersistentViews.insert(record.GlassMap);
+		}
+		if (record.NormalMap != VK_NULL_HANDLE) {
+			RtPersistentViews.insert(record.NormalMap);
 		}
 		return false;
 	}
@@ -2759,6 +2776,18 @@ void Device::Rt_Write_Materials(std::vector<RtInstanceRecord> &records, std::vec
 		}
 		material.sun_ratio = record.SunRatio;
 		material.bump_scale = record.BumpScale;
+		material.normal_texture = -1;
+		if (record.NormalMap != VK_NULL_HANDLE && b.HasUv && (record.Bake != RelitBake::LIGHTMAP || material.albedo != 0)) {
+			auto slot = texture_slot.find(record.NormalMap);
+			if (slot != texture_slot.end()) {
+				material.normal_texture = int32_t(slot->second);
+			} else if (textures.size() < RT_TEXTURES) {
+				material.normal_texture = int32_t(textures.size());
+				texture_slot.emplace(record.NormalMap, uint32_t(material.normal_texture));
+				textures.push_back(record.NormalMap);
+			}
+			material.parallax_depth = material.normal_texture >= 0 ? record.ParallaxDepth : 0.0f;
+		}
 		material.flags |= Skin_Pack(record.Skin);		// (vk_skin.h, skin.glsl Skin_Unpack: bits 16-23)
 		memcpy(material.to_world, record.Transform.matrix, sizeof(material.to_world));
 		if (record.Gi) {
@@ -3123,6 +3152,10 @@ void Device::Rt_Forget_Dead_Views(void)
 			}
 			if (entry.second.Record.GlassMap == view) {
 				entry.second.Record.GlassMap = VK_NULL_HANDLE;
+			}
+			if (entry.second.Record.NormalMap == view) {
+				entry.second.Record.NormalMap = VK_NULL_HANDLE;
+				entry.second.Record.ParallaxDepth = 0.0f;
 			}
 		}
 	}

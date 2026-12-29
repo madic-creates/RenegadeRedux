@@ -686,6 +686,16 @@ void Device::Track_Texture(Texture *texture, bool alive)
 	}
 }
 
+// GeneratedNormalMaps flipped (Read_Surface_Flags): every texture's normal map is made again on its next draw, from the
+// other source. Main thread, between frames (the images go the deferred way; kept RT instances forget their views).
+void Device::Drop_Normal_Maps(void)
+{
+	std::lock_guard<std::mutex> lock(LiveMutex);
+	for (Texture *texture : LiveTextures) {
+		texture->Drop_Normal_Map();
+	}
+}
+
 void Device::Track_Surface(Surface *surface, bool alive)
 {
 	std::lock_guard<std::mutex> lock(LiveMutex);

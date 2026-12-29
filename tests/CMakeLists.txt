@@ -529,3 +529,8 @@ target_include_directories(ww3d2_hd_hud_tests PRIVATE "${code_dir}/ww3d2")
 w3d_add_test(ww3d2_dds_bc7_tests
     SOURCES ww3d2/DdsBc7Tests.cpp)
 target_include_directories(ww3d2_dds_bc7_tests PRIVATE "${code_dir}/ww3d2")
+
+# Generated normal maps: one line of Data\HD\normals\normals.txt (hdnormal_line.h; header only, portable).
+w3d_add_test(ww3d2_hd_normal_line_tests
+    SOURCES ww3d2/HdNormalLineTests.cpp)
+target_include_directories(ww3d2_hd_normal_line_tests PRIVATE "${code_dir}/ww3d2")

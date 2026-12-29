@@ -173,9 +173,18 @@ public:
 
 	// Makes sure the GPU image exists and holds the current CPU contents (main thread, outside rendering).
 	void Prepare_For_Sampling(void);
-	// Generated normal map (surface detail, OPENW3D_BUMP): the texture's luminance as a height map, made
-	// once on first use. Null if the texture has none (render targets, glass, tiny, no CPU copy).
-	GpuImage *Get_Normal_Map(float strength);
+	// Normal map (surface detail, OPENW3D_BUMP), made once on first use. generated (GeneratedNormalMaps): the setup's map of
+	// the texture (Data\HD\normals\<stem>_nrm.png, hdtexture.h Find_Normal_Map; RGB normal, A height) where normals.txt
+	// lists one; otherwise the texture's luminance as a height map. Null if the texture has none (render targets, glass,
+	// tiny, no CPU copy).
+	GpuImage *Get_Normal_Map(float strength, bool generated);
+	// The setup's normal map only (the RT relight's surface detail, RtMaterial.normal_texture): null when the texture has
+	// none or its normal map was made from the luminance. Main thread, outside rendering (it may upload).
+	GpuImage *Get_Generated_Normal_Map(float strength);
+	// Drops the normal map made so far (the GeneratedNormalMaps option flipped): the next use makes it again.
+	void Drop_Normal_Map(void);
+	bool Normal_Is_Generated(void) const { return NormalState == 1 && NormalGenerated; }
+	float Normal_Depth_Cm(void) const { return NormalGenerated ? NormalDepthCm : 0.0f; }	// relief depth of the setup's map
 	// Mean colour of the texels (vehicle dirt: the map's ground colour, rhi_vehicle_dirt.h), from a small mip level, made
 	// once; false if unknown.
 	bool Get_Mean_Color(float rgb[3]);
@@ -221,6 +230,9 @@ private:
 	GpuImage Gpu;
 	GpuImage NormalGpu;
 	int NormalState = 0;	// 0 not tried, 1 made, -1 none
+	bool NormalGenerated = false;	// NormalGpu is the setup's map (Data\HD\normals), not the luminance estimate
+	float NormalDepthCm = 0.0f;		// its relief depth (normals.txt)
+	int NormalListed = -1;			// normals.txt lists the texture: -1 not looked up yet, 0 no, 1 yes
 	GpuImage MaterialGpu;
 	int MaterialState = 0;	// 0 not tried, 1 made, -1 none
 	int GlowState = 0;		// 0 not tried, 1 known, -1 none
@@ -908,6 +920,8 @@ private:
 		bool Gi = false;			// dynamically lit with the FFP ambient term ray traced indirect lighting replaces
 		uint32_t GiFlags = 0;		// RT_MATERIAL_*_VERTEX: material colours taken from the vertex colour
 		float BumpScale = 1.0f;
+		VkImageView NormalMap = VK_NULL_HANDLE;	// the setup's normal map of the relit picture (Generated normal maps; RtMaterial.normal_texture)
+		float ParallaxDepth = 0.0f;	// its relief depth (m; RtMaterial.parallax_depth)
 		float SunRatio = 0.0f;		// sunlit dynamic draws: sun diffuse / the rest of the draw's light
 		float Skin = 0.0f;			// skin share of its picture (vk_skin.h; 0 with SkinShading off): RtMaterial.flags bits 16-23
 		float Diffuse[3] = {}, Ambient[3] = {};	// FFP material diffuse, ambient term (global ambient x material ambient)
@@ -1869,6 +1883,8 @@ private:
 	void Destroy_Particle_Lighting(void);
 	void Rt_Update_Particle_Set(void);
 	GpuImage *DrawNormalMap = nullptr;	// this draw's (Prepare_Textures)
+	// The setup's normal maps of stage 0 and 1's pictures for the RT relight (Prepare_Textures, Rt_Record_Draw); null without.
+	GpuImage *DrawRtNormalMap[2] = {};
 	GpuImage *DrawMaterialMap = nullptr;	// this draw's generated material map (Prepare_Textures, MaterialsOn)
 	// Close-range detail tiles (vk_detail.h, Data\HD\detail\<name>.png), read on first use (main thread, outside rendering);
 	// nullptr when the file is missing or cannot be read. Kept until the device goes (Destroy_Detail_Tiles).
@@ -1879,6 +1895,11 @@ private:
 	VkSampler DetailSampler = VK_NULL_HANDLE;	// trilinear, 16x anisotropic, repeat
 	GpuImage *DrawDetailTile = nullptr;		// this draw's detail tile (Prepare_Textures, DetailOn)
 	float BumpStrength = 1.0f;	// OPENW3D_BUMP / --bump: generated normal maps on lit surfaces (0 off)
+	// GeneratedNormalMaps (OPENW3D_GENERATED_NORMAL_MAPS): the setup's per-texture normal maps in place of the luminance
+	// estimate where they exist (Texture::Get_Normal_Map); a flip drops the made ones (Drop_Normal_Maps).
+	bool GeneratedNormalMapsOn = true;
+	bool GeneratedNormalMapsRead = false;	// read once: later reads compare with it
+	void Drop_Normal_Maps(void);
 	VkDeviceSize UniformAlignment = 256;
 	VkPipeline BoundPipeline = VK_NULL_HANDLE;
 	DrawStateShadow DrawShadow;	// dynamic state and index bind the draw path recorded last (vk_draw_state.h)

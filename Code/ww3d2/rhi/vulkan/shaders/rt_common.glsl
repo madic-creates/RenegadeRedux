@@ -76,6 +76,9 @@ struct RtMaterial	// vk_raytrace.cpp RtMaterial
 	uvec2 albedo_uvs;	// RT_MATERIAL_LIGHTMAP: float2 UV of the albedo (stage 1) per vertex
 	uint albedo;		// RT_MATERIAL_LIGHTMAP: slot in rt_textures[] of the albedo (stage 1)
 	float bake_r, bake_g, bake_b;	// RT_MATERIAL_LIGHTMAP: the lit material's colour the lightmap is multiplied with
+	int normal_texture;	// slot in rt_textures[] of the setup's normal map of the relit picture (Generated normal maps; -1 none)
+	float parallax_depth;	// its relief depth (m; 0 none)
+	uint pad0, pad1;
 };
 
 // Grass blades (vk_grass.cpp) are not in the scene: their pixels are lit like the ground below them.

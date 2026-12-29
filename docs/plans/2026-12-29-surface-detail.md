@@ -113,14 +113,16 @@ git commit -m "HD generator: height and normal maps per texture (normals/<stem>_
 - Produces: `Texture::Get_Normal_Map` loads `<stem>_nrm.png` (decoded with `vk_png.h`, mips box-filtered as today, height kept in alpha) when the option is on and a map exists; otherwise today's luminance map. The luminance disk cache key must include which source was used.
 - Produces: `RtMaterial.normal_texture` (index into `rt_textures`, -1 none) and `RtMaterial.parallax_depth` (metres; 0 none); `rt_relight.comp` `bumped_normal` samples that map at the pixel's UV instead of the four luminance taps when `normal_texture >= 0`.
 
-- [ ] **Step 1: Write the failing tests:** `HdNormalLineTests` (valid line, missing relief column, junk, depth 0); `EnhancementTableTests` row as above; `LiveOptionsTests` switching `GENERATED_NORMAL_MAPS` needs no pipeline rebuild (texture rename only).
-- [ ] **Step 2: Run them to verify they fail** (test gate with `-R "HdNormalLine|EnhancementTable|LiveOptions"`); expected: compile error / FAIL.
-- [ ] **Step 3: Implement** the lookup, the load path, the RT material fields and the relight sampling, the option row, INI, flag, env, checkbox.
-- [ ] **Step 4: Run the tests to verify they pass**, then the whole gate.
-- [ ] **Step 5: Live check.** Toggle on/off on Apply on Islands with Bump maps on, RT and non-RT, validation on (`--env OPENW3D_VK_VALIDATION=1`): the relief changes without restart, 0 validation errors, forced by `--generated-normal-maps off` the checkbox is greyed.
-- [ ] **Step 6: Fallback check.** Game folder HD set without `normals/` (scratch copy, `OPENW3D_HD_TEXTURES_DIR`): `diff-set` against `sd_base_rt` is within the noise in every view.
-- [ ] **Step 7: Standard verification** with `<part>` = `maps`, `<before-flags>` = `--generated-normal-maps off`, `<after-flags>` = none. Expected by eye: lit and RT-relit walls and floors show grooves along painted lines and grain on concrete instead of the soft luminance bump; tune `DEPTH_CM` in `hd_height.py` until the change is clear in the close-ups (a tuning change bumps the HD version again only if it lands after Task 2 merged). Report the share of pixels over 8/255 per close-up (constraint "Material map visibility").
-- [ ] **Step 8: Commit**
+- Built (2026-12-29): as above; the live switch drops the cached maps on the device (`Drop_Normal_Maps`, `REBUILD_FLAGS` only), so no texture reload. The checkbox shares its note with Rock displacement (row 112, "Needs Bump maps." / "Not generated (setup)": one column has no room for "(setup option)"). Fallback bit-identical; visible on walls and concrete (7 to 28 % of pixels over 8/255), not on Glacier snow (flat maps). `DEPTH_CM` not tuned here (Task 4). Captures `~/renegade-captures/td-19e708/`, RHI_DESIGN "Generated normal maps".
+
+- [x] **Step 1: Write the failing tests:** `HdNormalLineTests` (valid line, missing relief column, junk, depth 0); `EnhancementTableTests` row as above; `LiveOptionsTests` switching `GENERATED_NORMAL_MAPS` needs no pipeline rebuild (texture rename only).
+- [x] **Step 2: Run them to verify they fail** (test gate with `-R "HdNormalLine|EnhancementTable|LiveOptions"`); expected: compile error / FAIL.
+- [x] **Step 3: Implement** the lookup, the load path, the RT material fields and the relight sampling, the option row, INI, flag, env, checkbox.
+- [x] **Step 4: Run the tests to verify they pass**, then the whole gate.
+- [x] **Step 5: Live check.** Toggle on/off on Apply on Islands with Bump maps on, RT and non-RT, validation on (`--env OPENW3D_VK_VALIDATION=1`): the relief changes without restart, 0 validation errors, forced by `--generated-normal-maps off` the checkbox is greyed.
+- [x] **Step 6: Fallback check.** Game folder HD set without `normals/` (scratch copy, `OPENW3D_HD_TEXTURES_DIR`): `diff-set` against `sd_base_rt` is within the noise in every view.
+- [x] **Step 7: Standard verification** with `<part>` = `maps`, `<before-flags>` = `--generated-normal-maps off`, `<after-flags>` = none. Expected by eye: lit and RT-relit walls and floors show grooves along painted lines and grain on concrete instead of the soft luminance bump; tune `DEPTH_CM` in `hd_height.py` until the change is clear in the close-ups (a tuning change bumps the HD version again only if it lands after Task 2 merged). Report the share of pixels over 8/255 per close-up (constraint "Material map visibility").
+- [x] **Step 8: Commit**
 
 ```bash
 git add Code/ww3d2 Code/Commando tests/ww3d2 setup/hd docs/BENCHMARK.md docs/RHI_DESIGN.md

@@ -161,6 +161,10 @@ int main()
 	// is where the device reports that the option could not be turned on (no probes yet).
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::RELIT_WORLD), true) == (REBUILD_FLAGS | REBUILD_RELIGHT_PIPELINES | REBUILD_DYNLIGHT));
 	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::RELIT_WORLD), false) == (REBUILD_FLAGS | REBUILD_RELIGHT_PIPELINES | REBUILD_DYNLIGHT));
+	// Generated normal maps: the device drops the textures' cached normal maps when the flag flips (read with the flags); no
+	// pipeline, no texture reload, no RT rebuild.
+	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::GENERATED_NORMAL_MAPS), true) == REBUILD_FLAGS);
+	CHECK(Live_Rebuild_Set(a, Flipped(RhiEnhancement::GENERATED_NORMAL_MAPS), false) == REBUILD_FLAGS);
 	{
 		RhiOptionState high = a;
 		high.rock_displacement_height = 100;

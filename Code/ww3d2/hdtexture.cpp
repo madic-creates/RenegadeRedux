@@ -19,6 +19,7 @@
 #include "hdtexture.h"
 #include "hdtexture_hud.h"
 #include "hdmaterial_line.h"
+#include "hdnormal_line.h"
 #include "wwdebug.h"
 
 #include <algorithm>
@@ -54,6 +55,8 @@ namespace
 	struct Material { float Roughness, Metalness, Ao, Skin, Glass; };
 	std::once_flag MaterialsOnce;
 	std::unordered_map<std::string, Material> Materials;	// lower case stem -> materials.txt entry
+	std::once_flag NormalsOnce;
+	std::unordered_map<std::string, float> Normals;		// lower case stem -> relief depth (cm) of normals.txt
 
 	std::string Lower(std::string s)
 	{
@@ -328,6 +331,45 @@ float HDTextures::Find_Glass(const char* texture_name)
 	std::call_once(MaterialsOnce, Load_Materials);
 	const auto it = Materials.find(Stem_Of(texture_name));
 	return it == Materials.end() ? 0.0f : it->second.Glass;
+}
+
+// normals.txt: "stem<TAB>depth_cm<TAB>relief" (hdnormal_line.h); only textures with a relief have a line and a map.
+static void Load_Normals()
+{
+	Read_Environment();
+	const std::string path = Directory + "\\normals\\normals.txt";
+	FILE* f = fopen(path.c_str(), "r");
+	if (!f) return;
+	char line[1024];
+	std::string stem;
+	float depth = 0.0f;
+	while (fgets(line, sizeof(line), f)) {
+		if (Parse_Hd_Normal_Line(line, &stem, &depth, nullptr)) {
+			Normals[stem] = depth;
+		}
+	}
+	fclose(f);
+	char text[512];
+	snprintf(text, sizeof(text), "HD textures: %u generated normal maps in %s", unsigned(Normals.size()), path.c_str());
+	Log(text);
+}
+
+bool HDTextures::Find_Normal_Map(const char* texture_name, std::string* path, float* depth_cm)
+{
+	if (!texture_name || !*texture_name) return false;
+	std::call_once(NormalsOnce, Load_Normals);
+	const std::string stem = Stem_Of(texture_name);
+	const auto it = Normals.find(stem);
+	if (it == Normals.end()) return false;
+	if (path) *path = Directory + "\\normals\\" + stem + "_nrm.png";
+	if (depth_cm) *depth_cm = it->second;
+	return true;
+}
+
+unsigned HDTextures::Get_Normal_Map_Count()
+{
+	std::call_once(NormalsOnce, Load_Normals);
+	return unsigned(Normals.size());
 }
 
 std::string HDTextures::Detail_Tile_Path(const char* stem)

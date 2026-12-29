@@ -96,7 +96,7 @@ int main()
 				CHECK(envs.insert(info.env).second);
 			}
 		}
-		CHECK(with_env == 43);
+		CHECK(with_env == 44);
 	}
 
 	// New rows of the visual upgrade, appended in this order.
@@ -125,7 +125,8 @@ int main()
 	CHECK(int(RhiEnhancement::IMPACT_EFFECTS) == int(RhiEnhancement::LEVEL_GRADES) + 1);
 	CHECK(int(RhiEnhancement::VEHICLE_DIRT) == int(RhiEnhancement::IMPACT_EFFECTS) + 1);
 	CHECK(int(RhiEnhancement::RELIT_WORLD) == int(RhiEnhancement::VEHICLE_DIRT) + 1);
-	CHECK(int(RhiEnhancement::RELIT_WORLD) + 1 == int(RhiEnhancement::COUNT));
+	CHECK(int(RhiEnhancement::GENERATED_NORMAL_MAPS) == int(RhiEnhancement::RELIT_WORLD) + 1);
+	CHECK(int(RhiEnhancement::GENERATED_NORMAL_MAPS) + 1 == int(RhiEnhancement::COUNT));
 	Check_Row(RhiEnhancement::FILMIC, "Filmic", "--filmic", true);
 	Check_Row(RhiEnhancement::CLOUDS, "Clouds", "--clouds", true);
 	Check_Row(RhiEnhancement::AERIAL_HAZE, "AerialHaze", "--aerial-haze", true);
@@ -228,6 +229,13 @@ int main()
 		std::strcmp(Rhi_Enhancement_Info(RhiEnhancement::RELIT_WORLD).env, "OPENW3D_RELIT_WORLD") == 0);
 	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::RELIT_WORLD).needs_ray_query);
 	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::RELIT_WORLD).restart);
+	// Generated normal maps (hdnormal_line.h, docs/specs/surface-detail.md, 2026-12-29): the setup's per-texture normal maps in
+	// place of the luminance estimate, on by default; effective where Bump maps draw (raster and the RT relight).
+	Check_Row(RhiEnhancement::GENERATED_NORMAL_MAPS, "GeneratedNormalMaps", "--generated-normal-maps", true);
+	CHECK(Rhi_Enhancement_Info(RhiEnhancement::GENERATED_NORMAL_MAPS).env != nullptr &&
+		std::strcmp(Rhi_Enhancement_Info(RhiEnhancement::GENERATED_NORMAL_MAPS).env, "OPENW3D_GENERATED_NORMAL_MAPS") == 0);
+	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::GENERATED_NORMAL_MAPS).needs_ray_query);
+	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::GENERATED_NORMAL_MAPS).restart);
 	// Metal glint (rhi_metal_glint.h, 2026-12-28): on by default, the trace pass reads it every frame.
 	Check_Row(RhiEnhancement::METAL_GLINT, "MetalGlint", "--metal-glint", true);
 	CHECK(Rhi_Enhancement_Info(RhiEnhancement::METAL_GLINT).env != nullptr &&

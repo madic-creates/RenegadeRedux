@@ -95,6 +95,12 @@ enum class RhiEnhancement {
 	// draws in ffp.frag with the sun through the shadow maps (vk_light_probes.cpp); not a ray-query-only row, the device
 	// reports "could not turn on" while neither path can run (no RT relight and no shadow maps). Off by default until the plan's checks pass (docs/plans/2026-12-29-relit-world.md Task 11).
 	RELIT_WORLD,
+	// Generated normal maps (docs/specs/surface-detail.md, hdnormal_line.h): the per-texture height and normal maps the setup
+	// made (Data\HD\normals, setup/hd/hd_height.py) in place of the run-time luminance estimate, for the raster bump
+	// (Texture::Get_Normal_Map) and the RT relight's surface detail (rt_relight.comp bumped_normal). Effective only with
+	// BUMP_MAPS on; a texture without a generated map keeps the luminance estimate. The device drops the cached normal maps
+	// when it flips (read with the flags), nothing else is made again.
+	GENERATED_NORMAL_MAPS,
 	COUNT
 };
 
@@ -152,6 +158,7 @@ inline constexpr RhiEnhancementInfo RhiEnhancementTable[] = {
 	{ RhiEnhancement::IMPACT_EFFECTS,      "ImpactEffects",     "--impact-effects",     "OPENW3D_IMPACT_EFFECTS",  true,  false, false },
 	{ RhiEnhancement::VEHICLE_DIRT,        "VehicleDirt",       "--vehicle-dirt",       "OPENW3D_VEHICLE_DIRT",    true,  false, false },
 	{ RhiEnhancement::RELIT_WORLD,         "RelitWorld",        "--relit-world",        "OPENW3D_RELIT_WORLD",     false, false, false },
+	{ RhiEnhancement::GENERATED_NORMAL_MAPS, "GeneratedNormalMaps", "--generated-normal-maps", "OPENW3D_GENERATED_NORMAL_MAPS", true, false, false },
 };
 
 static_assert(sizeof(RhiEnhancementTable) / sizeof(RhiEnhancementTable[0]) == size_t(RhiEnhancement::COUNT),

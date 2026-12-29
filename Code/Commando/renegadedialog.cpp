@@ -1699,8 +1699,9 @@ static const DialogResource dialog_IDD_CONFIG_ENHANCEMENTS = {
 // Smooth vehicle shapes (row 64), smooth character shapes (row 76) and smooth building shapes (row 88), each with its
 // note beside it: "Not generated (setup option)" or when a change applies.
 // Rock displacement (row 100) with its height slider beside it (middle and right columns, like the sharpening sliders)
-// and its note under it (row 112, left and middle columns): "Needs Bump maps" while Bump maps is off; Relit world beside it
-// (right column). Terrain mapping (row 124), Contact shadows
+// and Generated normal maps under it (row 112, left column) with their shared note beside it (middle column): "Needs Bump
+// maps" while Bump maps is off, otherwise "Not generated (setup)" without the setup's normal maps; Relit world beside
+// it (right column). Terrain mapping (row 124), Contact shadows
 // beside it (middle column), HD movies (right column). Skin shading (row 136), Impact craters beside it (middle column),
 // Vehicle headlights (right column). HD HUD (row 148), Ambient life beside it (middle column), Metal glint (right column).
 // Sun-averted contrast of RT level lighting (row 160), Weapon sun fade beside it (middle column), Sun shafts (right column). Weapon shadows (row 172), Eye adaptation beside it (middle column), Level colour looks (right column). Impact effects (row 184), Vehicle dirt beside it (middle column), the forced note in the right column (184..194), i.e. dialog
@@ -1739,7 +1740,9 @@ static const DialogResourceControl controls_IDD_CONFIG_VISUAL_UPGRADE[] = {
 	{ CONTROL_STATIC,    92, 100,  64,  10, -1, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("Rock height") },
 	{ CONTROL_SLIDER,   156, 100,  84,  10, IDC_ROCK_HEIGHT_SLIDER, WS_VISIBLE|TBS_BOTTOM|WS_TABSTOP|TBS_HORZ|TBS_BOTH|WS_CHILD|TBS_RIGHT|TBS_NOTICKS, nullptr },
 	{ CONTROL_STATIC,   240, 100,  24,  10, IDC_ROCK_HEIGHT_SETTING, WS_VISIBLE|WS_GROUP|SS_CENTERIMAGE|WS_CHILD|SS_RIGHT, U_CHAR("70 cm") },
-	{ CONTROL_STATIC,     4, 112, 172,  10, IDC_ROCK_DISPLACEMENT_NOTE, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("Rock displacement: needs Bump maps.") },
+	// Generated normal maps (GeneratedNormalMaps, hdnormal_line.h): the setup's per-texture normal maps for the bump maps.
+	{ CONTROL_BUTTON,     4, 112,  84,  10, IDC_GENERATED_NORMAL_MAPS_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Generated normal maps") },
+	{ CONTROL_STATIC,    92, 112,  84,  10, IDC_ROCK_DISPLACEMENT_NOTE, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("Needs Bump maps.") },
 	// Relit world (RelitWorld, vk_relit_world.h): the world lit by the renderer's own sun, sky, bounce and lights instead of the bake.
 	{ CONTROL_BUTTON,   180, 112,  84,  10, IDC_RELIT_WORLD_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Relit world") },
 	// Terrain mapping (TerrainMapping, vk_terrain.h): ground laid on from the sides on steep slopes, layer edges.

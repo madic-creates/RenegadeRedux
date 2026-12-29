@@ -365,6 +365,19 @@ void Device::Read_Surface_Flags(void)
 	if (const char *bump = getenv("OPENW3D_BUMP")) {
 		BumpStrength = std::min(std::max(float(atof(bump)), 0.0f), 4.0f);
 	}
+	{
+		bool generated = Rhi_Get_Enhancement(RhiEnhancement::GENERATED_NORMAL_MAPS);
+		if (const char *env = getenv("OPENW3D_GENERATED_NORMAL_MAPS")) {
+			generated = atoi(env) != 0;
+		}
+		if (GeneratedNormalMapsRead && generated != GeneratedNormalMapsOn) {
+			GeneratedNormalMapsOn = generated;
+			Drop_Normal_Maps();
+			Log("Generated normal maps: %s, normal maps made again%c", generated ? "on" : "off", 10);
+		}
+		GeneratedNormalMapsOn = generated;
+		GeneratedNormalMapsRead = true;
+	}
 	GroundDetail = BumpStrength > 0.0f ? 1.0f : 0.0f;		// part of the "Bump maps" option
 	if (const char *detail = getenv("OPENW3D_GROUND_DETAIL")) {
 		GroundDetail = float(atof(detail));

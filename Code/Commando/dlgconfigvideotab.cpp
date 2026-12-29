@@ -250,6 +250,7 @@ static const struct { int Id; RhiEnhancement Which; } VisualUpgradeChecks[] = {
 	{ IDC_IMPACT_EFFECTS_CHECK, RhiEnhancement::IMPACT_EFFECTS },
 	{ IDC_VEHICLE_DIRT_CHECK, RhiEnhancement::VEHICLE_DIRT },
 	{ IDC_RELIT_WORLD_CHECK, RhiEnhancement::RELIT_WORLD },
+	{ IDC_GENERATED_NORMAL_MAPS_CHECK, RhiEnhancement::GENERATED_NORMAL_MAPS },
 };
 
 // Rock displacement height slider (RockDisplacementHeight): cm, 35..100. The device reads it per draw, so it applies live
@@ -1171,16 +1172,24 @@ DlgConfigVisualUpgradeTabClass::On_Init_Dialog (void)
 		slider->Set_Pos (cm);
 		Show_Rock_Height (this, cm);
 	}
+	// Rock displacement and Generated normal maps (the note beside the latter, under the rock height): both need Bump maps.
+	// With Bump maps on, the note says when the setup made no normal maps (greyed, the box keeps the INI value).
 	if (DialogControlClass *note = Get_Dlg_Item (IDC_ROCK_DISPLACEMENT_NOTE)) {
 		const bool bump_maps = Effective_Enhancement (RhiEnhancement::BUMP_MAPS);
+		const bool normals_made = HDTextures::Get_Normal_Map_Count () > 0;
 		note->Set_Text_Color (Vector3 (1.0F, 1.0F, 1.0F));
-		note->Show (!bump_maps);
+		note->Show (!bump_maps || !normals_made);
 		if (!bump_maps) {
-			for (int id : { IDC_ROCK_DISPLACEMENT_CHECK, IDC_ROCK_HEIGHT_SLIDER }) {
+			for (int id : { IDC_ROCK_DISPLACEMENT_CHECK, IDC_ROCK_HEIGHT_SLIDER, IDC_GENERATED_NORMAL_MAPS_CHECK }) {
 				if (DialogControlClass *ctrl = Get_Dlg_Item (id)) {
 					ctrl->Enable (false);
 				}
 			}
+		} else if (!normals_made) {
+			if (DialogControlClass *check = Get_Dlg_Item (IDC_GENERATED_NORMAL_MAPS_CHECK)) {
+				check->Enable (false);
+			}
+			note->Set_Text (Local_Text (U_CHAR("Not generated (setup)")));	// (one column wide)
 		}
 	}
 	// Smooth vehicles and characters: nothing to switch until the setup generated the models (the box keeps the INI

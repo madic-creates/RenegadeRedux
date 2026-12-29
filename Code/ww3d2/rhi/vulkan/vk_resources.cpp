@@ -757,7 +757,35 @@ void Device::Destroy_Detail_Tiles(void)
 	}
 }
 
-GpuImage *Texture::Get_Normal_Map(float strength)
+void Texture::Drop_Normal_Map(void)
+{
+	if (NormalGpu.Image != VK_NULL_HANDLE) {
+		Dev->Destroy_Image_Deferred(NormalGpu);		// (kept RT instances forget its view: Rt_Forget_Dead_Views)
+	}
+	NormalGpu = GpuImage();
+	NormalState = 0;
+	NormalGenerated = false;
+	NormalDepthCm = 0.0f;
+}
+
+GpuImage *Texture::Get_Generated_Normal_Map(float strength)
+{
+	if (NormalState == 0) {
+		if (Name.empty()) {
+			return nullptr;		// (not named yet: looked up again on a later draw)
+		}
+		if (NormalListed < 0) {
+			NormalListed = HDTextures::Find_Normal_Map(Name.c_str(), nullptr, nullptr) ? 1 : 0;
+		}
+		if (NormalListed == 0) {
+			return nullptr;		// no generated map: the luminance estimate is not made for the RT relight
+		}
+		Get_Normal_Map(strength, true);
+	}
+	return NormalState == 1 && NormalGenerated ? &NormalGpu : nullptr;
+}
+
+GpuImage *Texture::Get_Normal_Map(float strength, bool generated)
 {
 	if (NormalState == 1) {
 		return &NormalGpu;
@@ -766,7 +794,28 @@ GpuImage *Texture::Get_Normal_Map(float strength)
 		return nullptr;
 	}
 	NormalState = -1;
-	if (Is_Render_Target() || CpuLevels.empty() || SurfaceClass == 3 /* RT_SURFACE_GLASS */ || Width < 16 || Height < 16) {
+	if (Is_Render_Target() || SurfaceClass == 3 /* RT_SURFACE_GLASS */) {
+		return nullptr;
+	}
+	// The setup's map (docs/RHI_DESIGN.md "Generated normal maps"): decoded as it is, its mips box-filtered like the material
+	// maps (vk_png.h), the height kept in alpha (the raster bump and the relight read only RGB). No disk cache: the PNG is one.
+	std::string generated_path;
+	float depth_cm = 0.0f;
+	if (generated && !Name.empty() && HDTextures::Find_Normal_Map(Name.c_str(), &generated_path, &depth_cm)) {
+		unsigned gw = 0, gh = 0;
+		if (Upload_Png_File(Dev, generated_path, NormalGpu, gw, gh, "Generated normal maps")) {
+			NormalState = 1;
+			NormalGenerated = true;
+			NormalDepthCm = depth_cm;
+			static unsigned loaded = 0;		// (main thread)
+			if (++loaded == 1 || loaded % 100 == 0) {
+				Log("Generated normal maps: %u loaded (%s %ux%u, depth %.2f cm)%c", loaded, generated_path.c_str(), gw, gh, depth_cm, 10);
+			}
+			return &NormalGpu;
+		}
+		NormalGpu = GpuImage();		// (unreadable: the luminance estimate below, as without the setup's maps)
+	}
+	if (CpuLevels.empty() || Width < 16 || Height < 16) {
 		return nullptr;
 	}
 	// Source: the first level at most 1024 wide (cost), decoded to A8R8G8B8.

@@ -1529,7 +1529,17 @@ void Device::Prepare_Textures(void)
 	if (BumpStrength > 0.0f && !(GrassOn && Textures[0] != nullptr && Textures[0]->GetType() == D3DRTYPE_TEXTURE && static_cast<Texture *>(Textures[0])->Cracked) &&
 		RenderStates[D3DRS_LIGHTING] != 0 && RenderStates[D3DRS_ALPHABLENDENABLE] == 0 && Textures[0] != nullptr &&
 		StageStates[0][D3DTSS_COLOROP] != D3DTOP_DISABLE && (FVF & D3DFVF_NORMAL) != 0 && (StageStates[0][D3DTSS_TEXCOORDINDEX] >> 16) == 0) {
-		DrawNormalMap = static_cast<Texture *>(Textures[0])->Get_Normal_Map(BumpStrength);
+		DrawNormalMap = static_cast<Texture *>(Textures[0])->Get_Normal_Map(BumpStrength, GeneratedNormalMapsOn);
+	}
+	// The setup's normal maps of the pictures the RT relight may bump (stage 0, or stage 1 of a lightmapped draw:
+	// Rt_Record_Draw picks), whatever the draw's lighting: the relight's receivers are prelit.
+	DrawRtNormalMap[0] = DrawRtNormalMap[1] = nullptr;
+	if (GeneratedNormalMapsOn && BumpStrength > 0.0f && RtEnabled && RtRelightBump > 0.0f) {
+		for (int stage = 0; stage < 2; ++stage) {
+			if (Textures[stage] != nullptr && Textures[stage]->GetType() == D3DRTYPE_TEXTURE && StageStates[stage][D3DTSS_COLOROP] != D3DTOP_DISABLE) {
+				DrawRtNormalMap[stage] = static_cast<Texture *>(Textures[stage])->Get_Generated_Normal_Map(BumpStrength);
+			}
+		}
 	}
 	// Generated material map (vk_materials.h): opaque draws whose stage 0 picture has one; DrawIndexedPrimitive narrows it down.
 	// Blended draws get it only for their glass, with the two blends vk_glass.h knows (Glass_Blend_Mode: SRCALPHA / INVSRCALPHA,

@@ -129,6 +129,7 @@ set(WW3D2_SRC
     ddsfile.h
     hdtexture.h
     hdmaterial_line.h
+    hdnormal_line.h
     hdmesh.h
     hdmesh_index.h
     decalmsh.h

@@ -138,6 +138,9 @@ constexpr uint32_t Live_Enhancement_Rebuild(RhiEnhancement which)
 		// A specialization constant of the relight pipelines (vk_raytrace.cpp Create_Relight_Pipelines); the device reads the
 		// flag, the level's blend and gain with the flags.
 		case RhiEnhancement::RELIT_WORLD:        return REBUILD_RELIGHT_PIPELINES | REBUILD_FLAGS | REBUILD_DYNLIGHT;	// (glowing surfaces, Rt_Glowing_Lights_Wanted)
+		// The device drops every texture's cached normal map when GeneratedNormalMapsOn changes (Read_Surface_Flags); the
+		// next draws make them again from the other source. No pipeline depends on it.
+		case RhiEnhancement::GENERATED_NORMAL_MAPS: return REBUILD_FLAGS;
 		default:                                 return 0;
 	}
 }
