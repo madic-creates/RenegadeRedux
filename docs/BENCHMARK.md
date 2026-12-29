@@ -1874,6 +1874,17 @@ Do static BLASes churn when the player looks around at high frame rates? Cross b
 
 C&C_Islands, 30 s `--capture-play`, 3440x1440 output, same build with `OPENW3D_AMBIENT_LIFE=0` and `1` (`OPENW3D_AMBIENT_FLOCK_DELAY=1`), two runs each: off 8.34 / 8.34 ms average (p99 8.7 / 9.7), on 8.32 / 8.32 ms (p99 8.6 / 8.7). Within noise: a few hundred particles at most (90 per moving vehicle, 180 leaves or 40 dust wisps, a flock, short spark bursts) drawn as ordinary sprites. Summaries in `~/renegade-captures/td-ab5121/bench/`.
 
+## Impact effects (ImpactEffects) (2026-12-29)
+
+C&C_Islands, 30 s `--capture-play` with the camera at `impacts_concrete.views` and the chaingun firing at the GDI wall from play frame 30 to 1900 (`OPENW3D_CAPTURE_FIRE=30 1900 Weapon_Chaingun_Player 1`, about 14 s of continuous hits, the package cap of 48 alive reached), 3440x1440 output, same build with `OPENW3D_IMPACT_EFFECTS=1` and `0`, two runs each. Frame times over frames 60..1900 (the burst):
+
+| Mode | off avg (p99) | on avg (p99) |
+|---|---|---|
+| RT | 8.419 (10.3) / 8.377 (10.0) ms | 8.381 (9.9) / 8.420 (10.7) ms |
+| non-RT (`OPENW3D_RT=0`) | 6.332 (6.9) / 6.349 (6.9) ms | 6.276 (6.8) / 6.374 (7.0) ms |
+
+Within run-to-run scatter in both modes (a few hundred sprites and a few line loops). The runs used builds from before the last look changes (picture shapes, dust size 0.95 to 1.1 m, chip size 0.07 to 0.10 m); the particle counts are the same. Summaries and play logs in `~/renegade-captures/td-fa9c18/bench/`.
+
 ## First-person weapon sun fade (ViewModelSunFade) (2026-12-29)
 
 C&C_Islands, 30 s `--capture-play`, 3440x1440 output (2293x960 render), RT off (`OPENW3D_RT=0`), the player strafing in and out of the hangar shade four times (`OPENW3D_CAPTURE_PLAYER_AT="-106 35 135"`, `OPENW3D_PLAY_INPUT` left/right 2 s each), same build with `OPENW3D_VIEWMODEL_SUN_FADE=0` and `1`: off 5.46 ms average (p50 5.50, p99 5.80), on 5.43 ms (p50 5.40, p99 5.70); CPU in draws 0.22 / 0.23 ms. Within noise: the fade recomputes one light environment per frame for a quarter second after each change of the sun verdict. Runs `td-85c481_bench_fade<0|1>`, copies in `~/renegade-captures/td-85c481/bench/`.
