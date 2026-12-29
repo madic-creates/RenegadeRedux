@@ -80,11 +80,11 @@ Find where the named bands and the green wash come from before changing anything
 - Modify: `vk_relit_world.h` (portable `Relit_Ratio(new_rgb, bake_rgb)` and `Relit_Chroma_Clamp` used by the tests; the shader mirrors them, comment says so)
 - Test: `tests/ww3d2/RelitWorldTests.cpp`
 
-- [ ] **Step 1: Tests first** for `Relit_Ratio` and `Relit_Chroma_Clamp`: black bake gives a finite ratio at the floor; a ratio above 8 clamps; a green bake (0.2, 0.5, 0.2) with white new light gives an albedo whose green bias is removed; the chroma clamp limits a grey texture under a saturated ratio to 2x its saturation; NaN inputs give 1. Expect failures, implement, expect pass.
-- [ ] **Step 2: Shader change**, both specializations built (Relit world off must compile to today's code path). Build and deploy.
-- [ ] **Step 3: Off is untouched:** `capture-set <id>_off -- $REF --relit-world off` against the Task 1 baseline, at run noise.
-- [ ] **Step 4: Standard verification**, `<only>` = interior, interior_more, interior_power, islands, field, snow, readability_*. Look at the debug views on `int_ref_mct` and `interior_power` to see the green wash gone from the bake share. Note which views come out too dark or too bright overall; first-pass per-level gains go into the table with the measurement as the comment. A vertex-colour band from Task 1 must be gone here.
-- [ ] **Step 5:** RHI_DESIGN section "Relit world: RT colour and absolute exposure", commit.
+- [x] **Step 1: Tests first** for `Relit_Ratio` and `Relit_Chroma_Clamp`: black bake gives a finite ratio at the floor; a ratio above 8 clamps; a green bake (0.2, 0.5, 0.2) with white new light gives an albedo whose green bias is removed; the chroma clamp limits a grey texture under a saturated ratio to 2x its saturation; NaN inputs give 1. Expect failures, implement, expect pass.
+- [x] **Step 2: Shader change**, both specializations built (Relit world off must compile to today's code path). Build and deploy.
+- [x] **Step 3: Off is untouched:** `capture-set <id>_off -- $REF --relit-world off` against the Task 1 baseline, at run noise.
+- [x] **Step 4: Standard verification**, `<only>` = interior, interior_more, interior_power, islands, field, snow, readability_*. Look at the debug views on `int_ref_mct` and `interior_power` to see the green wash gone from the bake share. Note which views come out too dark or too bright overall; first-pass per-level gains go into the table with the measurement as the comment. A vertex-colour band from Task 1 must be gone here.
+- [x] **Step 5:** RHI_DESIGN section "Relit world: RT colour and absolute exposure", commit.
 
 ### Task 4: Lightmapped prelit draws as relight receivers
 

@@ -2905,6 +2905,37 @@ Plan `docs/plans/2026-12-29-relit-world.md` Task 2, spec `docs/specs/relit-world
 - **Device:** `Read_Rt_Option_Flags` sets `RelitWorldOn` (ray queries and the option); `Update_Relit_World_Level` re-evaluates `RelitRelight` when the level name changes (once per relight dispatch, a string compare) and logs `Relit world: on|off, level '...', gain, blend`. `Create_Relight_Pipelines` logs the state it made them with.
 - **Live check** (`rrtest live-check RelitWorld 1 --from 0`, Islands): apply groups 0x11 in 1.1 ms, no validation errors, the relight pipelines made again with "Relit world on". Images: off and on differ only by run-to-run grain (mean 1.64/255, signed mean 0, max 8); the toggle run before its change differs from the off run by the same amount with the same settings, so the option has no effect yet, as intended.
 
+## Relit world: RT colour and absolute exposure (2026-12-29)
+
+Plan `docs/plans/2026-12-29-relit-world.md` Task 3, spec `docs/specs/relit-world.md` decisions 1, 3 and 5. With Relit world on, the RT relight replaces the bake's light instead of redistributing it: full colour, absolute exposure, the level's gain and blend. Captures and numbers: `~/renegade-captures/td-12f591/`.
+
+- **Apply** (`rt_relight_apply.comp`): albedo = scene colour / bake per channel (bake floored at `RELIT_BAKE_FLOOR`), its saturation limited to `RELIT_CHROMA_MAX` x the texture's own (moved towards its own luminance, which it keeps), times the new light x the level's gain, at most `RELIT_RATIO_MAX` x the scene colour per channel (`Relit_World_Light`). Then the relight strength and the surface detail as today, and mixed with today's luminance-only result by the level's blend. The per-screen exposure is not used at full blend (no sums; the readback keeps its last value, so switching back eases in from there); below full blend today's share still needs it and the sums run.
+- **Texture saturation** (`rt_relight.comp`, specialization `RELIT_WORLD`, id 8): the relight samples the pixel's texture at its mip level (as the surface detail picks it; 1 = no limit without UVs) and packs its saturation with the detail factor into the baked image's alpha (`Relit_Pack_Detail`: detail in 1/127 steps, the square root of the saturation in 7 steps, one integer up to 2047, exact in half float). One more texture fetch per relit pixel, only in Relit world.
+- **Mode switch:** the relight pipeline is a specialization (made again by the live apply; `RelitPacked` records how they were made, read from the option directly because the pipelines are rebuilt before the flags). The apply pipelines are not made again: their mode comes in the push constants, whose `sun` the apply has no use for (x gain, y blend, z packed alpha, w `OPENW3D_RELIT_DEBUG`). Off: z = 0 and the apply runs today's code. Packed but option off (between a rebuild and the flag read) unpacks the detail and uses blend 0.
+- **Roll-off:** `rt_relight_finish.glsl` rolls brightened pixels off above max(old brightness, 0.5). With absolute exposure that squashed sunlit pixels more than shaded ones; in Relit world the knee is at least `RELIT_KNEE` 0.8 (mixed by the blend). `islands_nod_ref` sun region on/off 1.46 then 1.55, shade/sun on/off 1.23 then 1.17.
+- **Debug** `OPENW3D_RELIT_DEBUG` (Relit world on): 1 albedo, 2 new light x gain (half scale), 3 bake (half scale). The new light on Islands at sunset is 1.3 (shade) to above 2 (sun) in engine units, so much of the open ground sits on the tonemapper's shoulder.
+- **Off is untouched:** the parent build (main `08311b62`) and this build with `--relit-world off`, same settings, 10 entries / 60 views: 55 bit-identical, the rest at most 0.015/255 mean (a few grain pixels). Gate unit tests: `RelitWorldTests` ratio, chroma clamp, relit light and packing cases.
+
+On/off numbers (`relit_metrics.py`, final build where measured; `PrelitMode` 0):
+
+| view | frame on/off | notes |
+|---|---:|---|
+| `int_ref_mct` | 1.12 | green wash gone (walls and floor neutral grey, the corner lamp's light yellow); band/wall 0.68 then 0.65: the band is the pillar's shadow (Task 1), stays |
+| `int_hon_mct` | 0.78 | band/panel 0.40 then 0.37, same reason |
+| `int_wf_mct` | 1.55 | brighter and neutral; light/floor 1.40 then 1.20 |
+| `int_barracks_*`, `int_nodref_mct` | 0.87..0.91 | |
+| `int_gpwr_mct`, `int_npwr_mct`, `int_npwr_door` (Hourglass) | 0.55, 0.58, 0.65 | under the spec's 80 % floor: the new light is nearly black (no level light picked; debug 2), every region exactly 0.5. Task 5 (glowing surfaces, fixtures) |
+| `islands_nod_ref` | 1.25 | shade 1.82, sun 1.55: the building's ground shadow is much weaker (shade/sun 0.62 then 0.73) |
+| `islands_wf_exterior`, `islands_gdi_ref` | 1.04, 1.01 | shade/sun 0.66 then 0.65 |
+| `field_obelisk` (night) | | the night's blue lived in the bake's chroma: terrain turns warm and day-lit (td-ef0c2a) |
+| Hourglass outdoor (`effects_day`, `geo_vehicles_day`) | 0.72..1.20 | humvee wheels view 0.72, the rest within 0.96..1.20 |
+| `snow` (Glacier Flying) | ~1 | nearly nothing changes: almost no pixel there is a relit vertex-colour draw (Task 4 territory) |
+| readability: `rd_day_*` unit contrast | 1.18, 1.06 | better |
+| `rd_night_soldier_shade` unit contrast | 0.69 | worse (0.30 then 0.21): the wall behind got darker; Task 6 check |
+
+- **Per-level gain: none set yet.** Islands at gain 0.7 brings `islands_nod_ref` shade/sun back to 0.65 but drops `rd_day_soldier_shade` unit contrast from 0.31 to 0.09 and `islands_wf_exterior` to frame 0.86; 0.5 darkens everything (frame 0.71..0.96). Field has views far above (1.55) and below (0.87) 1, Hourglass interiors are dark only for lack of light. A level gain fixes none of these without breaking another view, so every level stays at 1 until Task 5 (interior light) and Task 6 (whole set) decide.
+- **Cost:** not benched here (Task 6). The relight adds one texture fetch per relit pixel and a few ALU in the apply.
+
 ## Vehicle dirt (2026-12-29)
 
 Vehicles looked factory-clean: hull camo, wheels and track skirts carried the same clean paint from roof to ground, the tyres and hubs were spotless although they stood on red sand (Hourglass `geo_vehicles_day`). Now the lower hull, wheels and tracks carry dust and mud in the colour of the map's ground, strongest at the ground and gone towards the upper hull.

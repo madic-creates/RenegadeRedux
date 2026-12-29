@@ -34,6 +34,7 @@ int main()
 	Check(RELIT_BAKE_FLOOR == 0.04f, "bake floor 0.04");
 	Check(RELIT_CHROMA_MAX == 2.0f, "chroma max 2");
 	Check(RELIT_EMISSIVE_GAIN == 1.0f, "emissive gain 1 for now");
+	Check(RELIT_KNEE >= 0.5f && RELIT_KNEE <= 1.0f, "Relit world roll-off knee at or above today's 0.5");
 
 	// Unknown levels (and no level) get blend 1 and gain 1.
 	Check(Near(Relit_World_Blend("C&C_Unknown.mix", nullptr), 1.0f), "unknown level blend 1");
@@ -166,16 +167,20 @@ int main()
 	// Detail and texture saturation share the baked image's alpha in Relit world: exact integers in a half float.
 	{
 		for (float detail : { 0.35f, 0.5f, 1.0f, 1.4f, 1.5f }) {
-			for (float saturation : { 0.0f, 0.3f, 1.0f }) {
+			for (float saturation : { 0.0f, 0.02f, 0.05f, 0.3f, 1.0f }) {
 				const float packed = Relit_Pack_Detail(detail, saturation);
 				Check(packed >= 0.0f && packed <= 2047.0f && packed == std::floor(packed), "packed is an integer for a half float");
 				float d = 0.0f, s = 0.0f;
 				Relit_Unpack_Detail(packed, d, s);
 				Check(std::fabs(d - detail) <= 0.5f / 127.0f + 1e-6f, "detail survives the packing");
-				Check(std::fabs(s - saturation) <= 0.5f / 7.0f, "saturation survives the packing");
+				Check(std::fabs(std::sqrt(s) - std::sqrt(saturation)) <= 0.5f / 7.0f + 1e-6f, "saturation survives the packing");
 			}
 		}
 		float d = 0.0f, s = 0.0f;
+		Relit_Unpack_Detail(Relit_Pack_Detail(1.0f, 0.0f), d, s);
+		Check(Near(d, 1.0f) && Near(s, 0.0f), "detail 1 and grey are exact");
+		Relit_Unpack_Detail(Relit_Pack_Detail(1.0f, 0.01f), d, s);
+		Check(s > 0.0f && s < 0.05f, "a nearly grey texture stays nearly grey, not grey");
 		Relit_Unpack_Detail(Relit_Pack_Detail(NAN, NAN), d, s);
 		Check(Near(d, 1.0f), "NaN detail packs as 1");
 		Check(Near(s, 1.0f), "NaN saturation packs as unknown (1, no limit)");
