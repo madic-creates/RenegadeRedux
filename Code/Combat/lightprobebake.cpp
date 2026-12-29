@@ -18,6 +18,7 @@
 #include "staticphys.h"
 #include "lightphys.h"
 #include "light.h"
+#include "lightenvironment.h"
 #include "mesh.h"
 #include "meshmdl.h"
 #include "texture.h"
@@ -40,8 +41,6 @@
 #include <vector>
 
 namespace {
-
-constexpr float NO_FALLOFF_RANGE = 100.0f;	// metres a light without far attenuation reaches in the bake
 
 // Where a mesh's colour comes from; read on the game thread once its textures have loaded (they load on demand: on the
 // first frame of a level most are not yet, so the copy asks them to load and waits up to TEXTURE_WAIT_FRAMES frames).
@@ -346,39 +345,39 @@ void Copy_Render_Object(RenderObjClass *obj, RhiProbeBakeScene &scene, std::vect
 	}
 }
 
-void Copy_Light(LightClass *light, RhiProbeBakeScene &scene)
+// What the level's lights were before they followed the RT path's rule (OPENW3D_PROBE_GLOW_LOG and the copy's log line).
+struct LightStats
 {
-	if (light == nullptr || light->Get_Type() == LightClass::DIRECTIONAL) return;
-	Vector3 diffuse;
-	light->Get_Diffuse(&diffuse);
+	int Taken = 0, Disabled = 0, NoRange = 0, Dim = 0, Directional = 0, Intensity = 0;
+	float IntensityMax = 0.0f;
+};
+
+// A level light as the RT relight takes it (Light_Probe_Bake_Level_Light): what combat.cpp hands to SetSceneLights.
+void Copy_Light(PhysClass *obj, LightClass *light, RhiProbeBakeScene &scene, LightStats &stats)
+{
+	if (light == nullptr) return;
+	if (light->Get_Type() == LightClass::DIRECTIONAL) { ++stats.Directional; return; }
 	const float intensity = light->Get_Intensity();
-	RhiProbeBakeLight out = {};
-	const Matrix3D &tm = light->Get_Transform();
-	const Vector3 pos = tm.Get_Translation();
-	out.Position[0] = pos.X;
-	out.Position[1] = pos.Y;
-	out.Position[2] = pos.Z;
-	out.Rgb[0] = diffuse.X * intensity;
-	out.Rgb[1] = diffuse.Y * intensity;
-	out.Rgb[2] = diffuse.Z * intensity;
-	if (!(out.Rgb[0] + out.Rgb[1] + out.Rgb[2] > 0.0f)) return;
-	if (light->Get_Flag(LightClass::FAR_ATTENUATION)) {
-		light->Get_Far_Attenuation_Range(out.FarStart, out.FarEnd);
-	} else {
-		out.FarStart = out.FarEnd = NO_FALLOFF_RANGE;
+	if (intensity != 1.0f) {
+		++stats.Intensity;
+		stats.IntensityMax = std::max(stats.IntensityMax, intensity);
 	}
-	if (light->Get_Type() == LightClass::SPOT) {
-		Vector3 local, world;
-		light->Get_Spot_Direction(local);
-		Matrix3D::Rotate_Vector(tm, local, &world);
-		world.Normalize();
-		out.Spot = true;
-		out.SpotDir[0] = world.X;
-		out.SpotDir[1] = world.Y;
-		out.SpotDir[2] = world.Z;
-		out.SpotCos = light->Get_Spot_Angle_Cos();
+	if (obj != nullptr && obj->Is_Disabled()) { ++stats.Disabled; return; }
+	RhiLightSource source;
+	if (!LightEnvironmentClass::Describe_Light(*light, source)) { ++stats.NoRange; return; }
+	RhiProbeBakeLight out;
+	if (!Light_Probe_Bake_Level_Light(source.position, source.diffuse, source.atten_start, source.atten_end,
+		source.type == RhiLightSource::SPOT, source.spot_direction, source.spot_cos, out)) {
+		if (source.atten_end > source.atten_start) ++stats.Dim;
+		else ++stats.NoRange;
+		return;
+	}
+	if (Glow_Log()) {
+		Log("  level light at %.1f %.1f %.1f diffuse %.2f %.2f %.2f intensity %.2f range %.1f..%.1f%s", out.Position[0], out.Position[1],
+			out.Position[2], source.diffuse[0], source.diffuse[1], source.diffuse[2], intensity, out.FarStart, out.FarEnd, out.Spot ? " spot" : "");
 	}
 	scene.Lights.push_back(out);
+	++stats.Taken;
 }
 
 // The level's identity for the cache: its geometry, lights, glowing surfaces (their place and shape) and ambient (not the
@@ -498,14 +497,18 @@ void Start(const std::string &level)
 	stats.Hidden = geometry_stats.Hidden;
 	stats.Translucent = geometry_stats.Translucent;
 	stats.Empty = geometry_stats.Empty;
+	LightStats light_stats;
 	RefPhysListIterator lights = scene->Get_Static_Light_Iterator();
 	for (; !lights.Is_Done(); lights.Next()) {
 		PhysClass *obj = lights.Peek_Obj();
 		RenderObjClass *model = obj != nullptr ? obj->Peek_Model() : nullptr;
 		if (model != nullptr && model->Class_ID() == RenderObjClass::CLASSID_LIGHT) {
-			Copy_Light(static_cast<LightClass *>(model), job->Scene);
+			Copy_Light(obj, static_cast<LightClass *>(model), job->Scene, light_stats);
 		}
 	}
+	Log("Relit probes: %s: %d level lights as the RT relight takes them (skipped: %d switched off, %d without a range, %d dimmer than %.2f, %d directional); %d had an intensity other than 1 (up to %.2f), which the bake no longer applies",
+		level.c_str(), light_stats.Taken, light_stats.Disabled, light_stats.NoRange, light_stats.Dim, LIGHT_PROBE_LEVEL_LIGHT_MIN_DIFFUSE,
+		light_stats.Directional, light_stats.Intensity, light_stats.IntensityMax);
 	const Vector3 &ambient = scene->Get_Ambient_Light();
 	job->Scene.Sky[0] = ambient.X;
 	job->Scene.Sky[1] = ambient.Y;

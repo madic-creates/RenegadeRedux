@@ -30,7 +30,7 @@ constexpr float LIGHT_PROBE_NEAR_GEOMETRY = 4.0f;			// metres: bricks only where
 constexpr float LIGHT_PROBE_INVALID_BACKFACE_SHARE = 0.3f;	// a probe whose rays hit more back faces than this is inside geometry
 constexpr float LIGHT_PROBE_NORMAL_WEIGHT_FLOOR = 0.05f;	// weight left to a probe straight behind the surface
 constexpr int LIGHT_PROBE_MAX_DIM = 4096;					// bricks per grid axis (8 km at 2 m spacing): sanity bound for caches
-constexpr uint32_t LIGHT_PROBE_BAKE_VERSION = 4;			// bump when the bake changes: old caches are then rebaked (2: mesh colours wait for their textures, 3: glowing surfaces are lights, 4: 2 m between layers when x and y get coarser)
+constexpr uint32_t LIGHT_PROBE_BAKE_VERSION = 5;			// bump when the bake changes: old caches are then rebaked (2: mesh colours wait for their textures, 3: glowing surfaces are lights, 4: 2 m between layers when x and y get coarser, 5: level lights as the RT relight takes them)
 constexpr uint32_t LIGHT_PROBE_MAGIC = 0x42505252u;			// "RRPB" little endian
 constexpr uint32_t LIGHT_PROBE_FORMAT = 2;					// layout of the file itself (2: vertical spacing in the header)
 

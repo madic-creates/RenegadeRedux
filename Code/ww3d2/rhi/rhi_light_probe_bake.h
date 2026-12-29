@@ -283,6 +283,35 @@ inline float Light_Probe_Bake_Probe(const RhiProbeBakeScene &scene, const float 
 	return 1.0f;
 }
 
+// ---- level lights
+
+// The level's point and spot lights as the RT relight takes them (Device::SetSceneLights, fed by
+// LightEnvironmentClass::Describe_Light from combat.cpp): the diffuse colour without the light's intensity, the far
+// attenuation range as the linear fall-off, none without a range (end <= start) or beyond 500 m, none dimmer than 0.02 in
+// every channel. The bake took diffuse x intensity, gave lights without far attenuation 100 m and kept switched-off ones,
+// and the C&C_Field rooms came out 2..2.5x brighter on the probe path than with the RT relight (td-a4e495).
+constexpr float LIGHT_PROBE_LEVEL_LIGHT_MAX_RANGE = 500.0f;	// Describe_Light
+constexpr float LIGHT_PROBE_LEVEL_LIGHT_MIN_DIFFUSE = 0.02f;	// SetSceneLights
+inline bool Light_Probe_Bake_Level_Light(const float position[3], const float diffuse[3], float atten_start, float atten_end, bool spot,
+	const float spot_dir[3], float spot_cos, RhiProbeBakeLight &out)
+{
+	out = RhiProbeBakeLight{};
+	if (!(atten_end > atten_start) || !(atten_end <= LIGHT_PROBE_LEVEL_LIGHT_MAX_RANGE)) return false;
+	if (!(std::max(diffuse[0], std::max(diffuse[1], diffuse[2])) >= LIGHT_PROBE_LEVEL_LIGHT_MIN_DIFFUSE)) return false;
+	for (int a = 0; a < 3; ++a) {
+		out.Position[a] = position[a];
+		out.Rgb[a] = std::max(diffuse[a], 0.0f);
+	}
+	out.FarStart = atten_start;
+	out.FarEnd = atten_end;
+	if (spot) {
+		for (int a = 0; a < 3; ++a) out.SpotDir[a] = spot_dir[a];
+		out.SpotCos = spot_cos;
+		out.Spot = true;
+	}
+	return true;
+}
+
 // ---- glowing surfaces
 
 // Lamps, light panels and screens are not W3D level lights: in rooms such as the Hourglass power plants they are all the light

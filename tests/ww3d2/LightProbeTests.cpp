@@ -604,6 +604,38 @@ int main()
 			LIGHT_PROBE_CEILING_GAIN == vkrhi::RT_CEILING_FIXTURE_GAIN && LIGHT_PROBE_CEILING_DROP == vkrhi::RT_CEILING_FIXTURE_DROP &&
 			LIGHT_PROBE_CEILING_RANGE == vkrhi::RT_CEILING_FIXTURE_RANGE, "glow constants mirror the RT path's");
 
+		// Level lights as the RT relight takes them (SetSceneLights): diffuse alone, the far range, no unranged or dim lights.
+		{
+			const float pos[3] = { 1.0f, 2.0f, 3.0f }, diffuse[3] = { 0.8f, 0.6f, 0.4f }, down[3] = { 0.0f, 0.0f, -1.0f };
+			RhiProbeBakeLight level;
+			Check(Light_Probe_Bake_Level_Light(pos, diffuse, 2.0f, 12.0f, false, down, 0.0f, level) && level.Rgb[0] == 0.8f &&
+				level.Rgb[1] == 0.6f && level.Rgb[2] == 0.4f && level.FarStart == 2.0f && level.FarEnd == 12.0f && level.Position[2] == 3.0f &&
+				!level.Spot && !level.DownLobe && level.Ignore == LIGHT_PROBE_BAKE_NO_MATERIAL, "level light: diffuse and far range as the RT path");
+			Check(Light_Probe_Bake_Level_Light(pos, diffuse, 2.0f, 12.0f, true, down, 0.7f, level) && level.Spot && level.SpotCos == 0.7f &&
+				level.SpotDir[2] == -1.0f, "level spot keeps its cone");
+			Check(!Light_Probe_Bake_Level_Light(pos, diffuse, 0.0f, 0.0f, false, down, 0.0f, level), "a light without a far range lights nothing");
+			Check(!Light_Probe_Bake_Level_Light(pos, diffuse, 10.0f, 5.0f, false, down, 0.0f, level), "inverted range lights nothing");
+			Check(!Light_Probe_Bake_Level_Light(pos, diffuse, 0.0f, 600.0f, false, down, 0.0f, level), "range over 500 m is not a room light");
+			const float dim[3] = { 0.01f, 0.015f, 0.0f };
+			Check(!Light_Probe_Bake_Level_Light(pos, dim, 0.0f, 10.0f, false, down, 0.0f, level), "dimmer than 0.02 is skipped");
+
+			// In the bake a level light adds its diffuse at normal incidence, as the RT path's N.L light does (not x intensity).
+			RhiProbeBakeScene lit_room;
+			lit_room.Colors = { 0, 0, 0 };
+			const float rlo[3] = { 0, 0, 0 }, rhi[3] = { 10, 10, 6 };
+			Add_Box(lit_room, rlo, rhi, true, 0);
+			Light_Probe_Bake_Build(lit_room);
+			const float lamp_pos[3] = { 5.0f, 5.0f, 5.0f }, white[3] = { 0.5f, 0.5f, 0.5f };
+			Check(Light_Probe_Bake_Level_Light(lamp_pos, white, 20.0f, 30.0f, false, down, 0.0f, level), "room lamp taken");
+			lit_room.Lights.push_back(level);
+			RhiProbeSh sh;
+			const float probe_pos[3] = { 5.0f, 5.0f, 1.0f }, up[3] = { 0.0f, 0.0f, 1.0f };
+			Check(Light_Probe_Bake_Probe(lit_room, probe_pos, sh) == 1.0f, "probe in the lit room valid");
+			float rgb[3];
+			Sh_Irradiance(sh, up, rgb);
+			Check(Near(rgb[0], 0.5f, 1e-3f), "level light: irradiance facing it = its diffuse");
+		}
+
 		// A 1 x 1 m screen on a wall (thin along x, upright).
 		RhiProbeBakeGlow screen = {};
 		screen.Center[0] = 2.0f; screen.Center[1] = 3.0f; screen.Center[2] = 1.5f;
