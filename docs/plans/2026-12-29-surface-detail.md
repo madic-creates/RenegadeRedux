@@ -224,17 +224,19 @@ Built (td-fdc127): classes as above with `paintmetal` and `rubber` as new catego
 **Files:**
 - Modify: `docs/geometry-audit.md` (section "Surface detail (2026-12-29 plan)": what each part adds, with the close-up evidence and costs), `docs/BENCHMARK.md` ("Surface detail" totals), `docs/RHI_DESIGN.md` (one short overview section pointing at the part sections)
 
-- [ ] **Step 1: Defaults.** Build of main with Tasks 1 to 6 merged: `capture-set sd_final_rt -- --upscaler dlss --render-scale 0.67 --visual-defaults --bump-maps on --smooth-buildings on` and non-RT, all entries; `diff-set sd_base_rt sd_final_rt --noise sd_base_rt sd_base_rt_noise`. Every change over the noise belongs to a part that is on by default; side-by-sides of `surface_close` with all parts on against the baseline.
-- [ ] **Step 2: Setup cost.** Full generator run on a scratch copy (as Task 1 step 4) and the CPU-only remake of a previous-version set: time and disk of `normals/` and the whole HD set before and after.
-- [ ] **Step 3: Payload check:** `python -I setup/installer/tools/payload_check.py` clean.
+- [x] **Step 1: Defaults.** Build of main with Tasks 1 to 6 merged: `capture-set sd_final_rt -- --upscaler dlss --render-scale 0.67 --visual-defaults --bump-maps on --smooth-buildings on` and non-RT, all entries; `diff-set sd_base_rt sd_final_rt --noise sd_base_rt sd_base_rt_noise`. Every change over the noise belongs to a part that is on by default; side-by-sides of `surface_close` with all parts on against the baseline.
+- [x] **Step 2: Setup cost.** Full generator run on a scratch copy (as Task 1 step 4) and the CPU-only remake of a previous-version set: time and disk of `normals/` and the whole HD set before and after.
+- [x] **Step 3: Payload check:** `python -I setup/installer/tools/payload_check.py` clean.
 - [ ] **Step 4: Bench** all parts on against all off, Islands, Field and the interior worst case, RT and non-RT.
-- [ ] **Step 5: Docs.** Totals row in "Surface detail", the geometry-audit section, the RHI_DESIGN overview. Captures to `~/renegade-captures/<id>/final/`, logged in td.
-- [ ] **Step 6: Commit**
+- [x] **Step 5: Docs.** Totals row in "Surface detail", the geometry-audit section, the RHI_DESIGN overview. Captures to `~/renegade-captures/<id>/final/`, logged in td.
+- [x] **Step 6: Commit**
 
 ```bash
 git add docs/geometry-audit.md docs/BENCHMARK.md docs/RHI_DESIGN.md
 git commit -m "Surface detail: all parts together at their defaults, setup time and disk, geometry audit updated"
 ```
+
+Built (td-ff0922, 2026-12-30): sets `td-ff0922_sd_final_rt` / `_nort` and `td-ff0922_sd_partsoff_rt` (the three run-time parts off) against Task 1's baseline, the four `surface_*` entries plus `geo_islands`, `geo_field`, `interior` (orchestrator run rules: only the affected entries); every change over the noise belongs to a part on by default or to a known data fix (material maps of versions 25 and 26, the Glacier AGT bevel fix). Setup: full run 792 s under load (543 s), CPU-only remake 48 s, `Data/HD` 1.4 GB (1.1 GB). Payload check run over the packaged `setup/hd` tree (the full setup build needs the Windows toolchain): 0 matches. Step 4 (bench all on vs all off) deferred to the regression batch. Captures `~/renegade-captures/td-ff0922/final/`.
 
 ## Order
 

@@ -3267,6 +3267,18 @@ The sweep columns ran one exe with the terms set by env; the chosen column is th
 - **Hourglass:** 4 x 2 m, 235 136 probes (145 392 valid, 3 674 bricks, 6.3 MB on the GPU) baked in 1.15 s (127 936 in 0.41 s before). Other levels (Regression batch 2): Field 4 x 2 m, 128 512 probes in 0.39..0.52 s (73 344 in 0.22..0.41 s at 4 m), Islands 8 x 2 m, 189 184 in 0.65 s (69 632 at 8 m), Glacier_Flying 4 x 2 m, 182 208 in 1.12 s (95 488 in 0.54..0.59 s). Look (the whole non-RT Relit set against batch 1): no probe-grid blotches or light through walls, but the rooms come out 1.3..2.5x Relit world off together with the glowing-surface bake (`int_ref_mct` 2.50, `sd_isl_hon_interior` 1.40 with the Nod panels turned cream); current main and the probe glow roll-off: "Relit world: glowing-surface roll-off in the probe bake".
 - **Captures** (`~/renegade-captures/td-5463f9/`, non-RT reference settings plus `--shadow-maps on --relit-world on`, interior_power; before = parent code, after = this): floors against Relit world off (`td-93e783_off`): int_gpwr_mct under the MCT 0.23 -> 0.78, far 0.21 -> 0.41; int_npwr_mct under the screens 0.49 -> 1.44, far 0.31 -> 0.40. Frames 0.82 -> 0.89, 1.01 -> 1.07 (gpwr door), 0.51 -> 0.72 (npwr door), 1.10 -> 1.18. Walls nearly unchanged (0.79..1.06 of before). The far floors (about 0.4) and the Nod door view (0.72, under the spec's 80 %) stay darker than Relit world off; likely the distance from the lamps (the probes there are valid and in the room), not the grid: td-5d98aa follows it up.
 
+## Surface detail (2026-12-29 plan): overview (2026-12-30)
+
+Plan `docs/plans/2026-12-29-surface-detail.md` (spec `docs/specs/surface-detail.md`): modern detail on walls, floors and ground at 1 to 3 m, all raster, RT and non-RT, everything generated on the player's PC. The parts and where they are described:
+
+- **Edge bevels:** "Smooth buildings" (`SmoothBuildings`, on, setup meshes; built before the plan).
+- **Height and normal maps per texture:** `setup/hd/hd_height.py`, `Data/HD/normals/` (HD version 23 on); the game side is "Generated normal maps" below (`GeneratedNormalMaps`, on; acts through Bump maps, parallax and the grime).
+- **Parallax occlusion mapping:** "Parallax mapping" (`ParallaxMapping`, on, `ParallaxDepth` 100 %; the RT relight marches the same relief).
+- **Grime in cavities:** "Surface wear: grime in cavities" (`SurfaceWear`, on, `SurfaceWearStrength` 100 %; no edge wear).
+- **Roughness per material class:** "Roughness per material class" and its version 26 subsection (data of the HD material maps, read by `Materials`).
+
+All parts at their defaults against the plan's baseline (Task 7): `docs/geometry-audit.md` "Surface detail (2026-12-29 plan)" (the three run-time parts change 5 to 34 % of the pixels of the building and ground close-ups, rock, sand and snow under 1.3 %); costs and setup time and disk: `docs/BENCHMARK.md` "Surface detail" (setup 1.4 GB instead of 1.1 GB, the CPU-only remake of materials and normals 48 s). Captures `~/renegade-captures/td-ff0922/final/`.
+
 ## Generated normal maps (2026-12-29)
 
 Task 3 of `docs/plans/2026-12-29-surface-detail.md`: the game uses the setup's per-texture height and normal maps (`Data/HD/normals/<stem>_nrm.png`, `normals.txt`, made by `setup/hd/hd_height.py` with the material maps, HD version 23) in place of the run-time luminance estimate.
