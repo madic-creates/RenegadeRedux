@@ -1239,13 +1239,14 @@ def parse_views_file(path: Path) -> list[str]:
 
 
 def expected_images(entry: dict) -> int:
-    """Images one capture of a set entry gives: one per view, or with OPENW3D_CAPTURE_SEQUENCE="start count step"
-    the sequence count (seq_000.tga ..., the camera at the first view)."""
+    """Images one capture of a set entry gives: one per view, or with OPENW3D_CAPTURE_SEQUENCE="start count step [late]"
+    the sequence count (seq_000.tga ..., the camera at the first view), plus one with a late frame above 0."""
     seq = (entry.get("env") or {}).get("OPENW3D_CAPTURE_SEQUENCE")
     if seq:
         parts = seq.split()
-        if len(parts) == 3 and parts[1].isdigit():
-            return int(parts[1])
+        if len(parts) in (3, 4) and parts[1].isdigit():
+            late = len(parts) == 4 and parts[3].isdigit() and int(parts[3]) > 0
+            return int(parts[1]) + (1 if late else 0)
     return len(parse_views_file(entry["views"]))
 
 

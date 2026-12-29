@@ -1,0 +1,7 @@
+# Visual test set views: name eye_x eye_y eye_z target_x target_y target_z (rendercapture.cpp --capture-views).
+# Inside Nod buildings on C&C_Field (MCTs from OPENW3D_CAPTURE_FIND=mct): Hand of Nod and the airstrip tower, one view
+# from the door and one towards the MCT each.
+int_hon_mct -86.63 53.11 1.7 -86.63 49.61 1.2
+int_hon_door -86.63 42.61 1.7 -86.63 49.61 1.2
+int_atr_door -38.35 62.05 1.7 -38.35 69.05 1.2
+int_atr_mct -41.85 69.05 1.7 -38.35 69.05 1.2

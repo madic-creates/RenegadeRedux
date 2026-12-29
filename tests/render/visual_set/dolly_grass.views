@@ -1,0 +1,4 @@
+# Visual test set views: name eye_x eye_y eye_z target_x target_y target_z (rendercapture.cpp --capture-views).
+# C&C_Islands grass and palms by the beach with a parked tank: only the first view is used, held and moved sideways every
+# frame (OPENW3D_CAPTURE_DOLLY), as when walking past.
+dolly_grass 16 -140 1.8 16 -125 0.8

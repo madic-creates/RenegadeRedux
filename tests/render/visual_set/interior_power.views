@@ -1,0 +1,7 @@
+# Visual test set views: name eye_x eye_y eye_z target_x target_y target_z (rendercapture.cpp --capture-views).
+# Power plants (none on Field or Islands) on C&C_Hourglass: GDI and Nod power plant, one view from the door side and one
+# towards the MCT each (MCTs from OPENW3D_CAPTURE_FIND=mct, floor about z -3.5).
+int_gpwr_door -21.77 -197.91 -1.8 -21.77 -190.91 -2.3
+int_gpwr_mct -25.27 -190.91 -1.8 -21.77 -190.91 -2.3
+int_npwr_door 18.22 211.38 -1.9 18.22 204.38 -2.4
+int_npwr_mct 18.22 207.88 -1.9 18.22 204.38 -2.4

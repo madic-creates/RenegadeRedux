@@ -135,6 +135,8 @@ public:
 	void				Set_Capture_Override( const Matrix3D & tm )	{ CaptureTransform = tm; HasCaptureOverride = true; }
 	void				Clear_Capture_Override( void )					{ HasCaptureOverride = false; }
 	bool				Has_Capture_Override( void ) const				{ return HasCaptureOverride; }
+	// With the override on, still find what the crosshair points at (HUD target outline and health bar in captures).
+	void				Set_Capture_Targeting( bool on )					{ CaptureTargeting = on; }
 
 	static	float	FieldOfViewDegrees;
 
@@ -199,6 +201,7 @@ protected:
 
 	Matrix3D					CaptureTransform;
 	bool						HasCaptureOverride;
+	bool						CaptureTargeting;
 
 	/*
 	**

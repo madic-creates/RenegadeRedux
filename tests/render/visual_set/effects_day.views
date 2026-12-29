@@ -1,0 +1,5 @@
+# Visual test set views: name eye_x eye_y eye_z target_x target_y target_z (rendercapture.cpp --capture-views).
+# C&C_Hourglass (daylight 1.44): the effects fight on the open dirt of the GDI base; only the first view is used, as the
+# fixed camera of the sequence; the blasts go off at OPENW3D_CAPTURE_EFFECTS_AT, in the middle of this view (the same
+# offset from the blasts as effects.views on Field).
+effects_day_fight 4 -138 3.5 -15 -115 -1.5

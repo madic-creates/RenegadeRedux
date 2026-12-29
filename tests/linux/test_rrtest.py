@@ -836,11 +836,24 @@ class VisualSetTests(unittest.TestCase):
 
     def test_load_visual_set_checked_in_manifest(self):
         entries = rr.load_visual_set(self.MANIFEST)
-        self.assertEqual([e["key"] for e in entries], ["islands", "field", "snow", "interior", "effects", "firing", "rain", "waterfall", "geo_islands", "geo_field", "geo_snow", "geo_vehicles", "geo_vehicles_day"])
+        self.assertEqual([e["key"] for e in entries], ["islands", "field", "snow", "interior", "effects", "firing", "rain", "waterfall", "geo_islands", "geo_field", "geo_snow", "geo_vehicles", "geo_vehicles_day", "dolly_wire", "dolly_grass", "dolly_vehicle", "readability_day", "readability_night", "readability_smoke", "impacts_concrete", "impacts_metal", "impacts_water", "tiberium", "effects_day", "rain_overcast", "rain_overcast_seq", "interior_more", "interior_power"])
         for e in entries:
             n = rr.expected_images(e)
-            self.assertTrue(6 <= n <= 10, f"{e['key']}: {n} images")
+            self.assertTrue(2 <= n <= 32, f"{e['key']}: {n} images")
+            self.assertTrue(e["note"], f"{e['key']}: no note")
             self.assertTrue(e["map"].endswith(".mix"))
+
+    def test_expected_images_sequence_with_late_frame(self):
+        views = self.root / "one.views"
+        write_views(views, ["a", "b"])
+        e = {"key": "k", "map": "m.mix", "views": views, "env": {}}
+        self.assertEqual(rr.expected_images(e), 2)
+        e["env"] = {"OPENW3D_CAPTURE_SEQUENCE": "50 12 1"}
+        self.assertEqual(rr.expected_images(e), 12)
+        e["env"] = {"OPENW3D_CAPTURE_SEQUENCE": "50 12 1 60"}
+        self.assertEqual(rr.expected_images(e), 13)
+        e["env"] = {"OPENW3D_CAPTURE_SEQUENCE": "50 12 1 0"}
+        self.assertEqual(rr.expected_images(e), 12)
 
     def test_load_visual_set_rejects_missing_views_file(self):
         folder = self.root / "set"

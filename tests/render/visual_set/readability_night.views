@@ -1,0 +1,6 @@
+# Visual test set views: name eye_x eye_y eye_z target_x target_y target_z (rendercapture.cpp --capture-views).
+# C&C_Field at night: the readability_day targets (enemy Nod soldier and light tank, targeted, HUD kept) in the shade of
+# the Nod base corner, near only: no clear 35-50 m line to this corner was found (refinery and rocks in the way), and in
+# the open GDI base the guard tower kills the soldier before the views.
+rd_night_soldier_shade -6 22 1.7 -11.5 25.5 1.0
+rd_night_tank_shade -5.5 23.5 1.8 -13.6 30.3 1.4

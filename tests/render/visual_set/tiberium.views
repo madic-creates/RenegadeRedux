@@ -1,0 +1,9 @@
+# Visual test set views: name eye_x eye_y eye_z target_x target_y target_z (rendercapture.cpp --capture-views).
+# C&C_Islands tiberium fields (static meshes tib_fld01 by the GDI refinery, about -88 112, and tib_fld_02 by the Nod
+# refinery, about -91 -232; OPENW3D_CAPTURE_FIND_STATIC=tib): eye height near (1-3 m) and mid (15 m).
+tib_gdi_near -88 104 2.0 -88 107 0.4
+tib_gdi_near_low -85 109 1.4 -87 111 0.3
+tib_gdi_mid -88 97 2.2 -88 112 0.4
+tib_gdi_mid_side -73 112 2.2 -88 112 0.4
+tib_nod_near -91 -238 2.0 -91 -235 0.4
+tib_nod_mid -91 -217 2.2 -91 -232 0.4

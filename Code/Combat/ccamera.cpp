@@ -332,6 +332,7 @@ CCameraClass::CCameraClass() :
 	SnapShotMode( SNAPSHOT_OFF ),
 	CaptureTransform( true ),
 	HasCaptureOverride( false ),
+	CaptureTargeting( false ),
 	WeaponHelpTimer( 0 ),
 	WeaponHelpTargetID( 0 ),
 	LagPersistTimer( 0 ),
@@ -761,6 +762,9 @@ void CCameraClass::Update()
 {
 	if ( HasCaptureOverride ) {
 		Set_Transform( CaptureTransform );
+		if ( CaptureTargeting && CurrentProfile != nullptr ) {
+			Determine_Targeting_Position();
+		}
 		return;
 	}
 

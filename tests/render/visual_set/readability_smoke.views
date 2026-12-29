@@ -1,0 +1,7 @@
+# Visual test set views: name eye_x eye_y eye_z target_x target_y target_z (rendercapture.cpp --capture-views).
+# C&C_Islands grass by the beach: a big smoke emitter (OPENW3D_CAPTURE_BLASTS "@e_dsp_smokebig"; real blasts kill the
+# targets) burns between the camera and an enemy Nod light tank 12 m beyond it
+# (first view, frames seq_000..001), then the camera turns (OPENW3D_CAPTURE_SEQUENCE_SWITCH) to an enemy soldier 15 m
+# beyond the plume (second view, seq_002..003). Both targeted, HUD kept.
+rd_smoke_tank 20 -142 2.2 20 -115 1.6
+rd_smoke_soldier 10.1 -136 2.2 31 -117 1.4

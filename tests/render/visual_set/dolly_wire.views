@@ -1,0 +1,4 @@
+# Visual test set views: name eye_x eye_y eye_z target_x target_y target_z (rendercapture.cpp --capture-views).
+# C&C_Field at the barbed wire by the GDI barracks (static mesh b_wire at 90.6 -34.9, OPENW3D_CAPTURE_FIND_STATIC): only the
+# first view is used, held (OPENW3D_CAPTURE_SEQUENCE_VIEW) and moved sideways every frame (OPENW3D_CAPTURE_DOLLY).
+dolly_wire 90.6 -41 1.7 90.6 -34.9 1.2

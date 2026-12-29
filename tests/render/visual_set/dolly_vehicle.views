@@ -1,0 +1,4 @@
+# Visual test set views: name eye_x eye_y eye_z target_x target_y target_z (rendercapture.cpp --capture-views).
+# C&C_Islands grass by the beach, fixed camera: a medium tank (OPENW3D_CAPTURE_VEHICLE) is placed 12 m in front, side on,
+# and drives across the view (TAAU ghosting, motion vectors of a moving object).
+dolly_vehicle 20 -140 2.2 20 -125 1.2

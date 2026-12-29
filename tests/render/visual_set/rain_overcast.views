@@ -1,0 +1,10 @@
+# Visual test set views: name eye_x eye_y eye_z target_x target_y target_z (rendercapture.cpp --capture-views).
+# C&C_Islands in rain under an overcast sky (OPENW3D_CAPTURE_CLOUDS): the rain.views spots, so dry, sunny-rain and
+# overcast-rain pictures of one spot can be put side by side.
+rainoc_foliage 20 -140 4 20 -100 3
+rainoc_ground_closeup 20 -140 2.5 23 -133 0
+rainoc_shore_water 20 -150 3 60 -200 0
+rainoc_cliff_rock -35 -105 8 -35 -56 8
+rainoc_gdi_ref -62 50 5 -90 70 5
+rainoc_wf_exterior -45 8 4 -70 18 4
+rainoc_shadow_wall -80 60 1.7 -88 68 1.6

@@ -48,6 +48,111 @@
        "OPENW3D_CAPTURE_MODELS_AT": "-3 -115 180",
        "OPENW3D_CAPTURE_MODELS_SPACING": "9"
      },
-     "note": "the geo_vehicles row in daylight (daylight 1.44): the same five bare vehicle models on the open dirt of the Hourglass GDI base (x -15, y -133 to -97), the same close views; for material, reflection and sheen changes that the night map Field hides"}
+     "note": "the geo_vehicles row in daylight (daylight 1.44): the same five bare vehicle models on the open dirt of the Hourglass GDI base (x -15, y -133 to -97), the same close views; for material, reflection and sheen changes that the night map Field hides"},
+    {"key": "dolly_wire", "map": "C&C_Field.mix", "views": "dolly_wire.views",
+     "env": {
+       "OPENW3D_CAPTURE_SEQUENCE_VIEW": "1",
+       "OPENW3D_CAPTURE_SEQUENCE": "40 28 1",
+       "OPENW3D_CAPTURE_DOLLY": "0.05 0 0"
+     },
+     "note": "shimmer: the camera moves sideways at walking speed (1.5 m/s, 0.05 m per 1/30 s frame) past the barbed wire by the GDI barracks, every frame for 28 frames while game time runs; Field is a night map (the only wire mesh found on Field and Islands)"},
+    {"key": "dolly_grass", "map": "C&C_Islands.mix", "views": "dolly_grass.views",
+     "env": {
+       "OPENW3D_CAPTURE_SEQUENCE_VIEW": "1",
+       "OPENW3D_CAPTURE_SEQUENCE": "40 28 1",
+       "OPENW3D_CAPTURE_DOLLY": "0.05 0 0",
+       "OPENW3D_CAPTURE_VEHICLES": "GDI_Medium_Tank_Player 22 -128 90"
+     },
+     "note": "shimmer and specular sparkle: the camera moves sideways at walking speed past grass, palms and a parked medium tank in the Islands sunset, every frame for 28 frames"},
+    {"key": "dolly_vehicle", "map": "C&C_Islands.mix", "views": "dolly_vehicle.views",
+     "env": {
+       "OPENW3D_CAPTURE_SEQUENCE_VIEW": "1",
+       "OPENW3D_CAPTURE_SEQUENCE": "40 24 1",
+       "OPENW3D_CAPTURE_VEHICLE": "GDI_Medium_Tank_Player 0.15"
+     },
+     "note": "TAAU ghosting: fixed camera, a medium tank placed 12 m in front, side on, drives across the view at 4.5 m/s (0.15 m per frame), every frame for 24 frames"},
+    {"key": "readability_day", "map": "C&C_Islands.mix", "views": "readability_day.views",
+     "env": {
+       "OPENW3D_CAPTURE_TARGET": "1",
+       "OPENW3D_CAPTURE_HUD": "1",
+       "OPENW3D_CAPTURE_SOLDIERS": "1 CnC_Nod_Minigunner_0 0",
+       "OPENW3D_CAPTURE_SOLDIERS_AT": "-86.5 65 135",
+       "OPENW3D_CAPTURE_VEHICLES": "Nod_Light_Tank_Player -79 64 45 0",
+       "OPENW3D_CAPTURE_VEHICLE_TEAM": "0"
+     },
+     "note": "readability: an enemy soldier and an enemy light tank in the shade of the GDI refinery wall, near and from 45-50 m in the haze, each targeted (target outline and health bar); compare with a run of the same entries with -- --visual-defaults (no single switch gives the 2002 look)"},
+    {"key": "readability_night", "map": "C&C_Field.mix", "views": "readability_night.views",
+     "env": {
+       "OPENW3D_CAPTURE_TARGET": "1",
+       "OPENW3D_CAPTURE_HUD": "1",
+       "OPENW3D_CAPTURE_SOLDIERS": "1 CnC_Nod_Minigunner_0 0",
+       "OPENW3D_CAPTURE_SOLDIERS_AT": "-11.5 25.5 147.5",
+       "OPENW3D_CAPTURE_VEHICLES": "Nod_Light_Tank_Player -13.6 30.3 -45 0",
+       "OPENW3D_CAPTURE_VEHICLE_TEAM": "0"
+     },
+     "note": "readability at night: the readability_day targets in the shade of the Nod base corner on Field, near only, each targeted (no clear 35-50 m line to that corner; an enemy soldier in the GDI base is shot by the guard tower before the views)"},
+    {"key": "readability_smoke", "map": "C&C_Islands.mix", "views": "readability_smoke.views",
+     "env": {
+       "OPENW3D_CAPTURE_TARGET": "1",
+       "OPENW3D_CAPTURE_HUD": "1",
+       "OPENW3D_CAPTURE_SOLDIERS": "1 CnC_Nod_Minigunner_0 0",
+       "OPENW3D_CAPTURE_SOLDIERS_AT": "31 -117 42",
+       "OPENW3D_CAPTURE_VEHICLES": "Nod_Light_Tank_Player 20 -115 0",
+       "OPENW3D_CAPTURE_VEHICLE_TEAM": "0",
+       "OPENW3D_CAPTURE_BLASTS": "30 1000 @e_dsp_smokebig",
+       "OPENW3D_CAPTURE_EFFECTS_AT": "20 -127",
+       "OPENW3D_CAPTURE_SEQUENCE_VIEW": "1",
+       "OPENW3D_CAPTURE_SEQUENCE": "50 4 20",
+       "OPENW3D_CAPTURE_SEQUENCE_SWITCH": "80"
+     },
+     "note": "readability behind smoke: a big smoke emitter (e_dsp_smokebig; real blasts kill the targets even 15 m away) between the camera and an enemy light tank 12 m beyond it (seq_000..001), then the view turns to an enemy soldier 15 m beyond the plume (seq_002..003); targeted, HUD kept"},
+    {"key": "impacts_concrete", "map": "C&C_Islands.mix", "views": "impacts_concrete.views",
+     "env": {
+       "OPENW3D_CAPTURE_FIRE": "40 64 Weapon_Chaingun_Player 1",
+       "OPENW3D_CAPTURE_SEQUENCE": "50 12 1 60"
+     },
+     "note": "impacts on concrete: the chaingun fires at the GDI base wall, every frame for 12 frames (sparks and dust last 1-3 frames), then one frame 2 s later for the bullet holes that stay"},
+    {"key": "impacts_metal", "map": "C&C_Islands.mix", "views": "impacts_metal.views",
+     "env": {
+       "OPENW3D_CAPTURE_FIRE": "40 64 Weapon_Chaingun_Player 1",
+       "OPENW3D_CAPTURE_SEQUENCE": "50 12 1 60",
+       "OPENW3D_CAPTURE_VEHICLES": "GDI_Medium_Tank_Player 20 -125 0"
+     },
+     "note": "impacts on metal: the chaingun fires at a parked medium tank's hull, every frame for 12 frames, then one frame 2 s later"},
+    {"key": "impacts_water", "map": "C&C_Islands.mix", "views": "impacts_water.views",
+     "env": {
+       "OPENW3D_CAPTURE_FIRE": "40 64 Weapon_Chaingun_Player 1",
+       "OPENW3D_CAPTURE_SEQUENCE": "50 12 1 60"
+     },
+     "note": "impacts on water: the chaingun fires at the sea off the Islands beach, every frame for 12 frames, then one frame 2 s later; as of 2026-12-29 no splash shows: the shots pass the water surface and hit the sea floor under it (aim z -1.7 in capture.txt)"},
+    {"key": "tiberium", "map": "C&C_Islands.mix", "views": "tiberium.views",
+     "note": "the two Islands tiberium fields by the refineries at eye height, near (1-3 m) and mid (15 m), sunset light; Field's fields are at night, Hourglass has none in the open"},
+    {"key": "effects_day", "map": "C&C_Hourglass.mix", "views": "effects_day.views",
+     "env": {
+       "OPENW3D_CAPTURE_BLASTS": "30 5 Explosion_Tank_01,Explosion_Shell_Heavy,Explosion_Rocket_Light,Explosion_Grenade_01,Explosion_Barrel_Fuel,Ground Explosion 01,Explosion_Shell_Artillery,Explosion_Rocket_SAM",
+       "OPENW3D_CAPTURE_SEQUENCE": "35 8 8",
+       "OPENW3D_CAPTURE_EFFECTS_AT": "-15 -115"
+     },
+     "note": "the effects fight in daylight (Hourglass GDI base): the same blasts and the same sequence spacing as effects, so smoke and fire against day light sit side by side with the night set"},
+    {"key": "rain_overcast", "map": "C&C_Islands.mix", "views": "rain_overcast.views",
+     "env": {
+       "OPENW3D_CAPTURE_RAIN": "2",
+       "OPENW3D_WATER": "1",
+       "OPENW3D_CAPTURE_CLOUDS": "0.9 0.7"
+     },
+     "note": "the rain views under an overcast, gloomy sky (cloud cover 0.9, gloom 0.7), as rain on a gloomy level looks, instead of rain in full sun"},
+    {"key": "rain_overcast_seq", "map": "C&C_Islands.mix", "views": "rain_overcast_seq.views",
+     "env": {
+       "OPENW3D_CAPTURE_RAIN": "2",
+       "OPENW3D_WATER": "1",
+       "OPENW3D_CAPTURE_CLOUDS": "0.9 0.7",
+       "OPENW3D_CAPTURE_SEQUENCE_VIEW": "1",
+       "OPENW3D_CAPTURE_SEQUENCE": "40 8 1"
+     },
+     "note": "overcast rain in front of the dark GDI base wall, 8 frames in a row while game time runs: do the raindrops render at all (stills freeze time)"},
+    {"key": "interior_more", "map": "C&C_Field.mix", "views": "interior_more.views",
+     "note": "inside the Hand of Nod and the airstrip tower on Field: from the door and towards the MCT"},
+    {"key": "interior_power", "map": "C&C_Hourglass.mix", "views": "interior_power.views",
+     "note": "inside the GDI and Nod power plants on Hourglass (Field and Islands have none): from the door side and towards the MCT"}
   ]
 }

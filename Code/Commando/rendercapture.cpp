@@ -370,6 +370,32 @@ static void Find_Objects(void)
 			Manifest.push_back(text);
 		}
 	}
+	// OPENW3D_CAPTURE_FIND_STATIC=<part of a model name>: static terrain meshes too (e.g. "tib": the crystals of a
+	// tiberium field), each with the centre of its bounds; at most 300 lines.
+	if (const char *find_static = getenv("OPENW3D_CAPTURE_FIND_STATIC")) {
+		std::string want(find_static);
+		std::transform(want.begin(), want.end(), want.begin(), [](unsigned char c) { return char(tolower(c)); });
+		int listed = 0, matched = 0;
+		RefPhysListIterator statics = PhysicsSceneClass::Get_Instance()->Get_Static_Object_Iterator();
+		for (statics.First(); !statics.Is_Done(); statics.Next()) {
+			RenderObjClass *model = statics.Peek_Obj()->Peek_Model();
+			std::string name(model != nullptr && model->Get_Name() != nullptr ? model->Get_Name() : "");
+			std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return char(tolower(c)); });
+			if (name.empty() || name.find(want) == std::string::npos) {
+				continue;
+			}
+			++matched;
+			if (listed >= 300) {
+				continue;
+			}
+			const Vector3 center = model->Get_Bounding_Box().Center;
+			char text[256];
+			snprintf(text, sizeof(text), "found static %s at %.2f %.2f %.2f", name.c_str(), center.X, center.Y, center.Z);
+			Manifest.push_back(text);
+			++listed;
+		}
+		Manifest.push_back("found static " + std::to_string(matched) + " matching " + want);
+	}
 }
 
 void Generate_Views(void)
@@ -844,7 +870,7 @@ static void Spawn_Test_Models(void)
 		snprintf(line, sizeof(line), "soldiers %d of %s", spawned, preset);
 		Manifest.push_back(line);
 	}
-	// OPENW3D_CAPTURE_VEHICLES="<preset> x y facing_degrees; ...": real vehicle game objects at those places (on the ground,
+	// OPENW3D_CAPTURE_VEHICLES="<preset> x y facing_degrees [ground_z]; ...": real vehicle game objects at those places (on the ground,
 	// facing that way), e.g. several vehicles whose headlight beams light the ground and each other at night
 	// (VehicleGameObj::Update_Headlight_Beam). Engine on, nobody steers them; they are kept awake while they settle.
 	if (const char *placed_text = getenv("OPENW3D_CAPTURE_VEHICLES")) {
@@ -855,10 +881,11 @@ static void Spawn_Test_Models(void)
 				end = all.size();
 			}
 			char preset[96] = {};
-			float x = 0.0f, y = 0.0f, deg = 0.0f;
+			float x = 0.0f, y = 0.0f, deg = 0.0f, floor_z = 0.0f;
 			const std::string entry = all.substr(start, end - start);
 			start = end + 1;
-			if (sscanf(entry.c_str(), "%95s %f %f %f", preset, &x, &y, &deg) != 4) {
+			const int words = sscanf(entry.c_str(), "%95s %f %f %f %f", preset, &x, &y, &deg, &floor_z);
+			if (words < 4) {
 				continue;
 			}
 			PhysicalGameObj *obj = ObjectLibraryManager::Create_Object(preset);
@@ -866,9 +893,15 @@ static void Spawn_Test_Models(void)
 				Manifest.push_back(std::string("placed vehicle ") + preset + " not found");
 				continue;
 			}
+			// OPENW3D_CAPTURE_VEHICLE_TEAM applies to these too (an enemy vehicle to target in the readability views).
+			if (const char *team = getenv("OPENW3D_CAPTURE_VEHICLE_TEAM")) {
+				obj->Set_Player_Type(atoi(team));
+			}
 			obj->Start_Observers();
+			// A fifth number, the height of the ground there: looked for from 1.5 m above it (under an overhang or a roof
+			// edge; from far above, the vehicle would stand on top).
 			CastResultStruct result;
-			LineSegClass ray(Vector3(x, y, 500.0f), Vector3(x, y, -500.0f));
+			LineSegClass ray(Vector3(x, y, words == 5 ? floor_z + 1.5f : 500.0f), Vector3(x, y, -500.0f));
 			PhysRayCollisionTestClass test(ray, &result, TERRAIN_ONLY_COLLISION_GROUP, COLLISION_TYPE_PROJECTILE);
 			COMBAT_SCENE->Cast_Ray(test);
 			Vector3 ground;
@@ -1114,6 +1147,13 @@ void Spawn_Test_Effects(void)
 */
 static bool SequenceViewSet = false;
 
+// OPENW3D_CAPTURE_HUD=1 also keeps the HUD in the sequence hooks that turn it off for a clean picture (held view, blasts,
+// fire): target outline and health bar over smoke (the readability entries of the visual set).
+static bool Capture_Hud_Kept(void)
+{
+	return getenv("OPENW3D_CAPTURE_HUD") != nullptr;
+}
+
 static void Update_Test_Option_Then(int frame)
 {
 	static const char *spec = getenv("OPENW3D_TEST_OPTION_THEN");
@@ -1130,7 +1170,7 @@ static void Update_Test_Option(int frame)
 {
 	if (frame == 2 && getenv("OPENW3D_CAPTURE_SEQUENCE_VIEW") != nullptr && !ViewsFile.empty() && Load_Views_File() &&
 		!Views.empty()) {
-		HUDClass::Enable(false);
+		HUDClass::Enable(Capture_Hud_Kept());
 		CombatManager::Set_First_Person(false);
 		Matrix3D tm(true);
 		tm.Look_At(Views[0].Eye, Views[0].Target, 0.0f);
@@ -1207,7 +1247,7 @@ static void Update_Test_Blasts(int frame, bool wrap = false)
 		return;
 	}
 	if (frame == first - 25) {
-		HUDClass::Enable(false);
+		HUDClass::Enable(Capture_Hud_Kept());
 		CombatManager::Set_First_Person(false);
 		if (!ViewsFile.empty() && Load_Views_File() && !Views.empty()) {
 			Matrix3D tm(true);
@@ -1320,7 +1360,7 @@ static void Update_Test_Fire(int frame)
 			Manifest.push_back("fire: needs a views file");
 			return;
 		}
-		HUDClass::Enable(false);
+		HUDClass::Enable(Capture_Hud_Kept());
 		CombatManager::Set_First_Person(true);
 		const CaptureView &view = Views[0];
 		Matrix3D cam(true);
@@ -1649,6 +1689,12 @@ void RenderCaptureClass::Think(void)
 				Manifest.push_back("settle sync_time " + std::to_string(WW3D::Get_Sync_Time()) +
 					" total_seconds " + std::to_string(TimeManager::Get_Total_Seconds()));
 				Place_Star_Safely();
+				// OPENW3D_CAPTURE_TARGET=1: what the crosshair (the middle of each view) points at is targeted as in play, so
+				// with OPENW3D_CAPTURE_HUD=1 the target outline and health bar show (readability views).
+				if (getenv("OPENW3D_CAPTURE_TARGET") != nullptr) {
+					COMBAT_CAMERA->Set_Capture_Targeting(true);
+					Manifest.push_back("capture targeting on");
+				}
 				Set_State(CaptureState::SETTLE);
 			}
 			break;
@@ -1663,7 +1709,7 @@ void RenderCaptureClass::Think(void)
 			if (StateFrames == 2) {
 				Test_Resolution_Change(true);
 			}
-			// OPENW3D_CAPTURE_SEQUENCE="start count step": frames start, start+step, ... with the game's own
+			// OPENW3D_CAPTURE_SEQUENCE="start count step [late]": frames start, start+step, ... with the game's own
 			// camera while game time runs (cutscenes, scripted intros), seq_000.tga ..., then finish.
 			if (MenuTour::Is_Wanted(true)) {
 				if (StateFrames == 20 || StateFrames == 40) {
@@ -1687,13 +1733,20 @@ void RenderCaptureClass::Think(void)
 				Update_Test_Blasts(StateFrames);
 				Update_Test_Fire(StateFrames);
 				Update_Test_Option(StateFrames);
-				int start = 0, count = 0, step = 1;
-				if (sscanf(sequence, "%d %d %d", &start, &count, &step) == 3 && count > 0 && step > 0) {
+				// A fourth number "late": one more frame that many frames after the last one (decals that stay, smoke that drifts).
+				int start = 0, count = 0, step = 1, late = 0;
+				if (sscanf(sequence, "%d %d %d %d", &start, &count, &step, &late) >= 3 && count > 0 && step > 0) {
+					const int total = count + (late > 0 ? 1 : 0);
+					// OPENW3D_CAPTURE_DOLLY with the held view (OPENW3D_CAPTURE_SEQUENCE_VIEW): the camera moves every frame while
+					// game time runs and passes the view's position at the first captured frame (shimmer and ghosting).
+					if (SequenceViewSet) {
+						Apply_Dolly(Views[0], StateFrames - start);
+					}
 					static int taken = 0;
 					if (DX8Wrapper::Is_Frame_Capture_Pending()) {
 						break;
 					}
-					if (taken >= count) {
+					if (taken >= total) {
 						Finish();
 						return;
 					}
@@ -1745,7 +1798,8 @@ void RenderCaptureClass::Think(void)
 							Manifest.push_back(std::string("vehicle kill at ") + std::to_string(StateFrames));
 						}
 					}
-					if (StateFrames >= start + taken * step) {
+					const int due = taken < count ? start + taken * step : start + (count - 1) * step + late;
+					if (StateFrames >= due) {
 						char name[32];
 						snprintf(name, sizeof(name), "seq_%03d.tga", taken);
 						DX8Wrapper::Request_Frame_Capture((std::filesystem::path(OutDir) / name).string().c_str());

@@ -1,0 +1,3 @@
+# Visual test set views: name eye_x eye_y eye_z target_x target_y target_z (rendercapture.cpp --capture-views).
+# C&C_Islands grass by the beach: the chaingun fires at the hull of a parked medium tank (OPENW3D_CAPTURE_VEHICLES).
+impacts_metal 20 -137 2.2 20 -125 1.4

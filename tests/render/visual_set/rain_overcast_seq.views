@@ -1,0 +1,3 @@
+# Visual test set views: name eye_x eye_y eye_z target_x target_y target_z (rendercapture.cpp --capture-views).
+# C&C_Islands overcast rain: the dark wall of the GDI base (rain_shadow_wall), held, 8 frames in a row: do drops render?
+rainoc_seq_wall -80 60 1.7 -88 68 1.6
