@@ -532,7 +532,7 @@ int main()
 			"glow names: lamps, neon, screens");
 		Check(!Rhi_Is_Glow_Name("wall_concrete.tga") && !Rhi_Is_Glow_Name("highlight") && !Rhi_Is_Glow_Name("lamp_off") &&
 			!Rhi_Is_Glow_Name(nullptr), "glow names: not walls, highlights or switched-off lamps");
-		Check(LIGHT_PROBE_GLOW_STRENGTH == 0.4f && LIGHT_PROBE_GLOW_GAIN == vkrhi::RELIT_EMISSIVE_GAIN &&
+		Check(LIGHT_PROBE_GLOW_STRENGTH == 0.4f && LIGHT_PROBE_GLOW_GAIN > 0.0f && LIGHT_PROBE_GLOW_GAIN <= vkrhi::RELIT_EMISSIVE_GAIN &&
 			LIGHT_PROBE_CEILING_GAIN == vkrhi::RT_CEILING_FIXTURE_GAIN && LIGHT_PROBE_CEILING_DROP == vkrhi::RT_CEILING_FIXTURE_DROP &&
 			LIGHT_PROBE_CEILING_RANGE == vkrhi::RT_CEILING_FIXTURE_RANGE, "glow constants mirror the RT path's");
 

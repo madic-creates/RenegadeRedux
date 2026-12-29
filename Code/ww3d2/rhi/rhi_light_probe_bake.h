@@ -287,10 +287,15 @@ inline float Light_Probe_Bake_Probe(const RhiProbeBakeScene &scene, const float 
 
 // Lamps, light panels and screens are not W3D level lights: in rooms such as the Hourglass power plants they are all the light
 // there is. The RT path makes them lights (vk_raytrace.cpp Rt_Add_Emissive, vk_ceiling_fixture.h); the bake mirrors it with
-// the same constants, so a room's probes get the light its RT relight gets (Relit world gain included, as the bake only runs
-// with Relit world). LightProbeTests checks the mirror against the vkrhi constants.
+// the same constants but its own gain (the bake only runs with Relit world). LightProbeTests checks the mirror against the
+// vkrhi constants.
 constexpr float LIGHT_PROBE_GLOW_STRENGTH = 0.4f;		// vk_device.h EmissiveStrength default
-constexpr float LIGHT_PROBE_GLOW_GAIN = 4.0f;			// vk_relit_world.h RELIT_EMISSIVE_GAIN
+// The probes' own gain, not RELIT_EMISSIVE_GAIN (4): measured non-RT on the interior views (Relit world on over off, frame
+// means): 4 lit the Hourglass power plants to 0.75..1.11 but washed the C&C_Field rooms out (up to 3.15, the probe path has no
+// roll-off of brightened pixels like the RT relight's knee, and the L1 probes spread many overhead lamps onto the walls);
+// 2 keeps the power plants at 0.82..1.10 (Nod door 0.51) and the Field rooms at 1.26..2.49; 1 drops the Nod plant to 0.45..0.77.
+// OPENW3D_RELIT_PROBE_GLOW_GAIN overrides it (lightprobebake.cpp, in the cache hash).
+constexpr float LIGHT_PROBE_GLOW_GAIN = 2.0f;
 constexpr float LIGHT_PROBE_CEILING_GAIN = 8.0f;		// vk_ceiling_fixture.h RT_CEILING_FIXTURE_GAIN
 constexpr float LIGHT_PROBE_CEILING_DROP = 0.5f;		// RT_CEILING_FIXTURE_DROP
 constexpr float LIGHT_PROBE_CEILING_RANGE = 9.0f;		// RT_CEILING_FIXTURE_RANGE
