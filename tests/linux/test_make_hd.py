@@ -10,6 +10,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -228,9 +229,11 @@ class CompressionChoice(unittest.TestCase):
         # version 20 changed only the meshes (a vertex per mapping at moved bevel corners): textures and maps stay current
         # version 21 changed only the material maps (overrides take the matching or general rule): they are made again
         # version 22 changed only the material maps (the glass flag in the alpha, a glass column): they are made again
-        self.assertEqual(self.m.VERSION, 22)
+        # version 23 added the height and normal maps (Data/HD/normals, hd_height.py), made with the material maps: they
+        # are made again by the CPU-only remake, the textures stay
+        self.assertEqual(self.m.VERSION, 23)
         self.assertEqual(self.m.TEXTURES_SAME_FROM, 9)
-        self.assertEqual(self.m.MATERIALS_SAME_FROM, 22)
+        self.assertEqual(self.m.MATERIALS_SAME_FROM, 23)
         self.assertEqual(self.m.REPAIR_FROM, 9)
 
 
@@ -377,6 +380,121 @@ class HudPictures(unittest.TestCase):
             open(os.path.join(d, "hud", "hud_x.dds"), "wb").close()
             self.assertTrue(m.hud_done(d, r))
             self.assertTrue(m.hud_done(d, {"hd": {}, "materials": {}}))     # an older recipe without the list
+
+
+@unittest.skipIf(np is None, "numpy and Pillow not installed")
+class NormalMaps(unittest.TestCase):
+    """Data/HD/normals: height and normal maps (hd_height.py) made with the material maps, also by the CPU-only remake."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.m = load()
+
+    @staticmethod
+    def concrete(size=64, seed=2):
+        rng = np.random.default_rng(seed)
+        a = np.full((size, size, 4), 255, np.uint8)
+        a[..., :3] = (120 + rng.integers(-20, 20, (size, size, 1))).astype(np.uint8)
+        a[:, size // 2, :3] = 40
+        return Image.fromarray(a, "RGBA")
+
+    def test_normals_written_atomically(self):
+        m = self.m
+        with tempfile.TemporaryDirectory() as d:
+            nrm, stat = os.path.join(d, "normals"), os.path.join(d, "mat_nrm")
+            with mock.patch.object(m.os, "replace", wraps=os.replace) as rep:
+                m.normal(self.concrete(), "cc_conc1", nrm, stat, "concrete")
+                m.write_normals_index(nrm, m.collect_stats(stat))
+            targets = [os.path.basename(c.args[1]) for c in rep.call_args_list]
+            self.assertIn("cc_conc1_nrm.png", targets)
+            self.assertIn("normals.txt", targets)
+            for c in rep.call_args_list:
+                self.assertIn(".tmp", os.path.basename(c.args[0]))
+            self.assertEqual(sorted(os.listdir(nrm)), ["cc_conc1_nrm.png", "normals.txt"])
+            im = Image.open(os.path.join(nrm, "cc_conc1_nrm.png"))
+            self.assertEqual((im.mode, im.size), ("RGBA", (64, 64)))
+            lines = (Path(nrm) / "normals.txt").read_text().splitlines()
+            self.assertTrue(lines[0].startswith("#"))
+            stem, depth, relief = lines[1].split("\t")
+            self.assertEqual((stem, depth), ("cc_conc1", "0.800"))
+            self.assertGreater(float(relief), 0.0)
+
+    def test_flat_category_has_no_map_and_no_line(self):
+        m = self.m
+        with tempfile.TemporaryDirectory() as d:
+            nrm, stat = os.path.join(d, "normals"), os.path.join(d, "mat_nrm")
+            os.makedirs(nrm)
+            Path(nrm, "v_tank_nrm.png").write_bytes(b"stale")         # a map of an older category goes away
+            m.normal(self.concrete(), "v_tank", nrm, stat, "painted")
+            m.write_normals_index(nrm, m.collect_stats(stat))
+            self.assertEqual(os.listdir(nrm), ["normals.txt"])
+            self.assertEqual(len((Path(nrm) / "normals.txt").read_text().splitlines()), 1)
+
+    def test_missing_normals_fallback(self):
+        # the normal step failing for one texture costs only its normal map: both material maps and their stats are made
+        m = self.m
+        real = m.hd_height.analyse
+
+        def flaky(im, stem, cat):
+            if stem == "cc_conc2":
+                raise ValueError("broken")
+            return real(im, stem, cat)
+        with tempfile.TemporaryDirectory() as d:
+            mat, stat = os.path.join(d, "materials"), os.path.join(d, "mat")
+            os.makedirs(mat)
+            os.makedirs(stat)
+            with mock.patch.object(m.hd_height, "analyse", side_effect=flaky):
+                for s in ("cc_conc1", "cc_conc2"):
+                    m.material(self.concrete(), s, mat, stat, "original", "test")
+            self.assertEqual(sorted(m.collect_stats(stat)), ["cc_conc1", "cc_conc2"])
+            nrm = os.path.join(d, "normals")
+            m.write_normals_index(nrm, m.collect_stats(stat + "_nrm"))
+            lines = (Path(nrm) / "normals.txt").read_text().splitlines()[1:]
+            self.assertEqual([l.split("\t")[0] for l in lines], ["cc_conc1"])
+            self.assertFalse(os.path.exists(os.path.join(nrm, "cc_conc2_nrm.png")))
+
+    def make_set(self, root, version):
+        hd = Path(root) / "game" / "Data" / "HD"
+        (hd / "materials").mkdir(parents=True)
+        # make_hd reads the installed .dds with Pillow, which goes by the content: a PNG stands in for it here
+        self.concrete().save(hd / "cc_conc1.dds", format="PNG")
+        recipe = {"hd": {"cc_conc1": "pack"}, "materials": {"cc_conc1": "hd"}}
+        (hd / "materials" / "cc_conc1_mat.png").write_bytes(b"PNG old")
+        (hd / "materials" / "materials.json").write_text(json.dumps(
+            {"cc_conc1": {"roughness": 0.9, "metalness": 0.0, "ao": 1.0, "category": "concrete"}}))
+        (hd / "materials" / "materials.txt").write_text("old")
+        (hd / "version.txt").write_text(f"{version}\n")
+        return hd, recipe
+
+    def test_remake_adds_normals(self):
+        # a set of the previous version with current textures gets normals/ from the CPU-only remake, never the upscaler
+        m = self.m
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(m, "esrgan", side_effect=AssertionError("upscaler called")), \
+                mock.patch.object(m, "TEXCONV", None):
+            hd, recipe = self.make_set(tmp, m.VERSION - 1)
+            self.assertTrue(m.textures_current(str(hd), recipe))
+            self.assertFalse(m.materials_current(str(hd), recipe))
+            self.assertEqual(m.repair_set(str(hd), recipe, True, m.Progress(None)), 0)
+            self.assertTrue((hd / "normals" / "cc_conc1_nrm.png").exists())
+            lines = (hd / "normals" / "normals.txt").read_text().splitlines()[1:]
+            self.assertEqual([l.split("\t")[0] for l in lines], ["cc_conc1"])
+            self.assertEqual(int((hd / "version.txt").read_text()), m.VERSION)
+            self.assertFalse((hd / "_materials").exists())
+
+    def test_is_complete_needs_normals(self):
+        m = self.m
+        with tempfile.TemporaryDirectory() as d:
+            recipe = {"hd": {"a": "pack"}, "materials": {"a": "hd"}}
+            for f in ["a.dds", "materials/a_mat.png", "materials/materials.txt", "materials/materials.json"] + \
+                    [f"detail/{n}.png" for n in m.build_detail.TILES]:
+                os.makedirs(os.path.dirname(os.path.join(d, f)), exist_ok=True)
+                open(os.path.join(d, f), "wb").close()
+            self.assertFalse(m.is_complete(d, recipe))
+            self.assertTrue(m.is_complete(d, recipe, normals=False))
+            os.makedirs(os.path.join(d, "normals"))
+            open(os.path.join(d, "normals", "normals.txt"), "w").close()
+            self.assertTrue(m.is_complete(d, recipe))
 
 
 if __name__ == "__main__":

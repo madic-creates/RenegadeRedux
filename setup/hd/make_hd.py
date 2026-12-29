@@ -8,6 +8,8 @@ usage: python -I make_hd.py --game "<target folder>" [--meshes 0|1|2] [--no-text
 Reads <game>/Data/*.mix|*.dat (always.dat, Always2.dat, maps) and writes
   <game>/Data/HD/<stem>.dds                 HD textures (1239)
   <game>/Data/HD/materials/<stem>_mat.png   material maps (1333) + materials.txt + materials.json
+  <game>/Data/HD/normals/<stem>_nrm.png     height and normal maps of the surfaces with relief (hd_height.py, made with the
+                                            material maps, CPU only) + normals.txt
   <game>/Data/HD/hud/<stem>.dds              HD HUD pictures (hd_recipe.json hud: 136, make_hud; game option HD HUD)
   <game>/Data/HD/detail/<name>.png          close-range detail tiles (7, procedural: build_detail.py; also without a GPU)
   <game>/Data/HD/meshes/<file>.w3d          smooth vehicle, prop and character meshes and bevelled buildings (the base
@@ -77,6 +79,9 @@ Version 22 changed only the material maps: glass (glass by name, and the windows
 hd_materials.GLASS_REGIONS) is smooth, not metal and flagged in the maps' alpha (the other pictures than characters), its
 share a seventh column of materials.txt (the game's glass reflection, Materials); version 9 textures stay current, the maps
 are made again (MATERIALS_SAME_FROM).
+Version 23 adds the height and normal maps (Data/HD/normals, hd_height.py: RGB normal, A height, and normals.txt with the
+relief depth per texture; game options Generated normal maps and parallax), made with the material maps: version 9
+textures stay current, the maps and normals are made again (MATERIALS_SAME_FROM, CPU only).
 
 Prints "PROGRESS <done> <total> <stage>" lines (also written to --progress <file>, last line only).
 Exit code 0: done. 2: no usable Vulkan GPU for the upscaler: the monitor repair is written, no HD
@@ -94,13 +99,13 @@ from PIL import Image, ImageFilter
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import build_detail, hd_fx, hd_materials, hd_meshes, hd_mips, hd_monitor  # noqa: E402
+import build_detail, hd_fx, hd_height, hd_materials, hd_meshes, hd_mips, hd_monitor  # noqa: E402
 
 with open(os.path.join(HERE, 'hd_version.txt')) as _f:
     _v = _f.read().split()
 VERSION, REPAIR_FROM = int(_v[0]), int(_v[2])       # textures of REPAIR_FROM .. VERSION - 1 need only a repair
 TEXTURES_SAME_FROM = 9          # textures of this version and later are the same as VERSION's (9: BC7 for painted textures)
-MATERIALS_SAME_FROM = 22        # material maps of this version and later are the same as VERSION's (22: glass flag)
+MATERIALS_SAME_FROM = 23        # material maps of this version and later are the same as VERSION's (23: normal maps)
 
 SCALE = 4
 MAX_OUT = 2048
@@ -457,11 +462,41 @@ def material_hints(data_dir, stems):
     return hints
 
 
+def normals_dir(mat_dir):
+    """<HD folder>/normals beside <HD folder>/materials."""
+    return os.path.join(os.path.dirname(os.path.abspath(mat_dir)), 'normals')
+
+
+def normal(im, stem, nrm_dir, stat_dir, category):
+    """The height and normal map of one texture (hd_height.py) and its stats in <stat_dir>/<stem>.json. A flat category
+    writes no map (and removes one of an older category)."""
+    arr, stats = hd_height.analyse(im, stem, category)
+    os.makedirs(nrm_dir, exist_ok=True)
+    os.makedirs(stat_dir, exist_ok=True)
+    png = os.path.join(nrm_dir, stem + '_nrm.png')
+    if arr is None:
+        if os.path.exists(png):
+            os.remove(png)
+    else:
+        tmp = os.path.join(nrm_dir, stem + '_nrm.tmp.png')
+        Image.fromarray(arr, 'RGBA').save(tmp)
+        os.replace(tmp, png)
+        stats['size'] = [arr.shape[1], arr.shape[0]]
+    with open(os.path.join(stat_dir, stem + '.json'), 'w') as f:
+        json.dump(stats, f)
+
+
 def material(im, stem, mat_dir, stat_dir, kind, source, hint=None):
+    """The material map of one texture, its height and normal map (normals_dir, stats in <stat_dir>_nrm), then its stats
+    in <stat_dir>/<stem>.json (last: a resumed run takes the texture as done). A failed normal map costs only that map."""
     arr, stats = hd_materials.analyse(im, stem, hint)
     tmp = os.path.join(mat_dir, stem + '_mat.tmp.png')
     size = hd_materials.write_png(arr, MAT_SIZE, tmp)
     os.replace(tmp, os.path.join(mat_dir, stem + '_mat.png'))
+    try:
+        normal(im, stem, normals_dir(mat_dir), stat_dir + '_nrm', stats['category'])
+    except Exception as e:      # noqa: BLE001
+        print('WARNING: no normal map for', stem, type(e).__name__, e, flush=True)
     stats.update(source=source, kind=kind, size=list(size), mtime=0)
     with open(os.path.join(stat_dir, stem + '.json'), 'w') as f:
         json.dump(stats, f)
@@ -826,10 +861,13 @@ def detail_tiles(hd_dir):
         print('WARNING: detail tiles not made:', type(e).__name__, e, flush=True)
 
 
-def is_complete(hd_dir, recipe, hud=True):
-    """Every file of the set is there; hud=False leaves the HUD pictures out (make_hud makes them on their own)."""
+def is_complete(hd_dir, recipe, hud=True, normals=True):
+    """Every file of the set is there; hud=False leaves the HUD pictures out (make_hud makes them on their own), normals=False
+    the normal maps (the material remake makes them, so a set of an older version is complete enough to be remade)."""
     want = [s + '.dds' for s in recipe['hd']] + [f'materials/{s}_mat.png' for s in recipe['materials']]
     want += [f'detail/{n}.png' for n in build_detail.TILES]
+    if normals:
+        want.append('normals/normals.txt')
     return (all(os.path.exists(os.path.join(hd_dir, f)) for f in want + ['materials/materials.txt', 'materials/materials.json'])
             and (not hud or hud_done(hd_dir, recipe)))
 
@@ -910,6 +948,47 @@ def write_materials_index(mat_dir, manifest):
         os.replace(os.path.join(mat_dir, name + '.tmp'), os.path.join(mat_dir, name))
 
 
+def collect_stats(stat_dir):
+    """{stem: stats} of the <stem>.json files in stat_dir (none: {})."""
+    out = {}
+    if os.path.isdir(stat_dir):
+        for f in sorted(os.listdir(stat_dir)):
+            if f.endswith('.json'):
+                with open(os.path.join(stat_dir, f)) as fh:
+                    out[f[:-5]] = json.load(fh)
+    return out
+
+
+def read_normals_index(nrm_dir):
+    """{stem: {depth_cm, relief}} of an existing normals.txt ({} without one)."""
+    out = {}
+    try:
+        with open(os.path.join(nrm_dir, 'normals.txt')) as f:
+            for line in f:
+                p = line.rstrip('\n').split('\t')
+                if len(p) == 3 and not line.startswith('#'):
+                    try:
+                        out[p[0]] = {'depth_cm': float(p[1]), 'relief': float(p[2])}
+                    except ValueError:
+                        pass
+    except OSError:
+        pass
+    return out
+
+
+def write_normals_index(nrm_dir, manifest):
+    """normals.txt (what the game reads): the textures of a {stem: stats} manifest that have a relief depth."""
+    os.makedirs(nrm_dir, exist_ok=True)
+    tmp = os.path.join(nrm_dir, 'normals.txt.tmp')
+    with open(tmp, 'w', newline='\n') as f:
+        f.write('# stem<TAB>depth_cm<TAB>relief  (hd_height.py; <stem>_nrm.png: RGB normal, A height)\n')
+        for stem in sorted(manifest):
+            s = manifest[stem]
+            if s.get('depth_cm', 0.0) > 0.0:
+                f.write('%s\t%.3f\t%.4f\n' % (stem, s['depth_cm'], s.get('relief', 0.0)))
+    os.replace(tmp, os.path.join(nrm_dir, 'normals.txt'))
+
+
 def materials_current(hd_dir, recipe):
     """Whether the material maps in hd_dir are of a version whose maps are the same as this one's."""
     return MATERIALS_SAME_FROM <= (made_version(hd_dir, recipe) or 0) <= VERSION
@@ -957,10 +1036,13 @@ def remake_materials(hd_dir, recipe, prog):
                     manifest = {}
             except (OSError, ValueError):
                 manifest = {}
-            for f in os.listdir(stat_dir):
-                with open(os.path.join(stat_dir, f)) as fh:
-                    manifest[f[:-5]] = json.load(fh)
+            manifest.update(collect_stats(stat_dir))
             write_materials_index(mat_dir, manifest)
+        # normals: the old lines of the maps that were not made again, the new ones over them (always written, so the
+        # set is complete also when no map could be made)
+        nrm = read_normals_index(normals_dir(mat_dir))
+        nrm.update(collect_stats(stat_dir + '_nrm'))
+        write_normals_index(normals_dir(mat_dir), nrm)
     finally:
         shutil.rmtree(work, ignore_errors=True)
     print(f'make_hd: material maps made again: {made} of {len(mats)}, {len(failed)} kept as they were, '
@@ -1014,7 +1096,7 @@ def repair_set(hd_dir, recipe, listed, prog, meshes=0):
         remake_materials(hd_dir, recipe, Progress(prog.path))
     make_meshes(os.path.dirname(os.path.dirname(os.path.abspath(hd_dir))), meshes, Progress(prog.path))
     data = os.path.dirname(os.path.abspath(hd_dir))
-    if (not hud_done(hd_dir, recipe) and is_complete(hd_dir, recipe, hud=False)
+    if (not hud_done(hd_dir, recipe) and is_complete(hd_dir, recipe, hud=False, normals=False)
             and os.path.exists(os.path.join(data, 'always.dat'))):
         # e.g. a version 12 or 13 set: everything but the HUD pictures (a failure keeps the old stamp; the next update tries again)
         make_hud(data, hd_dir, recipe, os.path.join(os.path.dirname(data), '_hd_work'), Progress(prog.path))
@@ -1178,7 +1260,7 @@ def main():
     detail_tiles(hd_dir)                        # first: also players whose GPU cannot run the upscaler get them
     marker = os.path.join(work, 'version')      # the textures made with this work folder are of this version
     if (not only and not a.force and not os.path.exists(marker) and textures_current(hd_dir, recipe)
-            and is_complete(hd_dir, recipe, hud=False) and os.path.exists(os.path.join(data, 'mgwep_ag_2.w3d'))):
+            and is_complete(hd_dir, recipe, hud=False, normals=False) and os.path.exists(os.path.join(data, 'mgwep_ag_2.w3d'))):
         if not materials_current(hd_dir, recipe):
             remake_materials(hd_dir, recipe, Progress(a.progress))  # e.g. version 5: the maps of the new name rules
         rc = make_hud(data, hd_dir, recipe, work, Progress(a.progress))     # e.g. version 12 or 13: only the HUD pictures
@@ -1264,11 +1346,12 @@ def main():
     pool.shutdown()
     if failed:
         print('WARNING: upscale failed (original texture kept) for:', ' '.join(sorted(set(failed))), flush=True)
-    manifest = {}
-    for f in sorted(os.listdir(stat_dir)):
-        with open(os.path.join(stat_dir, f)) as fh:
-            manifest[f[:-5]] = json.load(fh)
+    manifest = collect_stats(stat_dir)
     write_materials_index(mat_dir, manifest)
+    # a run with --only keeps the lines of the other textures
+    nrm = read_normals_index(normals_dir(mat_dir)) if only else {}
+    nrm.update(collect_stats(stat_dir + '_nrm'))
+    write_normals_index(normals_dir(mat_dir), nrm)
     hud = {'hud': [s for s in recipe.get('hud', ()) if not only or s in only]}
     rc = make_hud(data, hd_dir, hud, work, Progress(a.progress), gpu_checked=bool(todo))
     if rc:

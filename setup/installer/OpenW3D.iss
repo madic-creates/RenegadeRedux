@@ -1618,6 +1618,7 @@ begin
   DelTree(AddBackslash(App) + OldHDName, True, True, True);
   DelTree(AddBackslash(App) + 'Data\HD\_repair', True, True, True);
   DelTree(AddBackslash(App) + 'Data\HD\detail', True, True, True);   { detail tiles (build_detail.py): only ours }
+  DelTree(AddBackslash(App) + 'Data\HD\normals', True, True, True);  { height and normal maps (hd_height.py): only ours }
   DelTree(AddBackslash(App) + BakName, True, True, True);
   RemoveEmptyDirs(App, UnHD);
   RemoveEmptyDirs(App, UnFiles);

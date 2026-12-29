@@ -55,8 +55,8 @@ def hd_version():
     date>". The digest only makes sure that a change of the generator is not forgotten: a new version makes every player
     repair the HD textures or generate them again."""
     h = hashlib.sha256()
-    for f in ("hd_recipe.json", "build_detail.py", "hd_fx.py", "hd_materials.py", "hd_meshes.py", "hd_mips.py", "hd_monitor.py",
-              "make_hd.py"):
+    for f in ("hd_recipe.json", "build_detail.py", "hd_fx.py", "hd_height.py", "hd_materials.py", "hd_meshes.py", "hd_mips.py",
+              "hd_monitor.py", "make_hd.py"):
         with open(os.path.join(SETUP, "hd", f), "rb") as fh:
             h.update(fh.read().replace(b"\r\n", b"\n"))
     with open(os.path.join(SETUP, "hd", "hd_version.txt")) as f:
