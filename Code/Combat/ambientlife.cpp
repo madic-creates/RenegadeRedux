@@ -118,9 +118,8 @@ TextureClass * SparkTexture = nullptr;		// hot point with a glow, white
 TextureClass * LeafTexture = nullptr;		// 2x2: four leaves of different shape and colour
 TextureClass * BirdTexture = nullptr;		// 2x2: a bird's silhouette, wings up, level, down, level
 TextureClass * WispTexture = nullptr;		// ragged, soft puff with no edge (impact dust): overlapping ones read as one cloud
-TextureClass * WispGlowTexture = nullptr;	// the wisp premultiplied (colour = alpha), for additive draws: they ignore alpha
 TextureClass * ChipTexture = nullptr;		// 2x2: four small angular shards (impact chips, clods, splinters), white
-TextureClass * RingTexture = nullptr;		// a strip, soft across its width, premultiplied: the ring on water (a line loop, u across the line)
+TextureClass * RingTexture = nullptr;		// a strip, soft across its width: the ring on water (a line loop, u across the line)
 
 float Smooth( float a, float b, float x )
 {
@@ -283,17 +282,6 @@ void Make_Textures( void )
 		c[0] = c[1] = c[2] = 0.85f + 0.15f * n;
 		c[3] = fall * ( 0.45f + 0.55f * Smooth( 0.2f, 0.7f, n ) ) * 1.25f;
 	} );
-	WispGlowTexture = Make_Texture( 128, []( float u, float v, float * c ) {
-		float x, y;
-		int cell;
-		Tri_Picture( u, v, 1, x, y, cell );
-		const float r = std::sqrt( x * x + y * y );
-		const float n1 = Value_Noise( u * 5.0f + 11.0f, v * 5.0f + 5.0f );
-		const float n2 = Value_Noise( u * 14.0f + 3.0f, v * 14.0f + 17.0f );
-		const float n = 0.65f * n1 + 0.35f * n2;
-		const float fall = 1.0f - Smooth( 0.0f, 1.0f, r + 0.45f * ( n - 0.5f ) );
-		c[0] = c[1] = c[2] = c[3] = std::min( fall * ( 0.45f + 0.55f * Smooth( 0.2f, 0.7f, n ) ) * 1.25f, 1.0f );
-	} );
 	// Shards: irregular polygons (five corners at uneven radii), a lighter face and a darker one so they glint as they spin.
 	ChipTexture = Make_Texture( 128, []( float u, float v, float * c ) {
 		float x, y;
@@ -315,10 +303,11 @@ void Make_Textures( void )
 		c[0] = c[1] = c[2] = face;
 		c[3] = inside;
 	} );
-	// Ring: bright in the middle of the line's width, soft to both edges; premultiplied (drawn additive).
+	// Ring: bright in the middle of the line's width, soft to both edges.
 	RingTexture = Make_Texture( 64, []( float u, float, float * c ) {
 		const float d = std::fabs( u - 0.5f ) * 2.0f;
-		c[0] = c[1] = c[2] = c[3] = 1.0f - Smooth( 0.2f, 1.0f, d );
+		c[0] = c[1] = c[2] = 1.0f;
+		c[3] = 1.0f - Smooth( 0.2f, 1.0f, d );
 	} );
 }
 
@@ -329,7 +318,6 @@ void Release_Textures( void )
 	REF_PTR_RELEASE( LeafTexture );
 	REF_PTR_RELEASE( BirdTexture );
 	REF_PTR_RELEASE( WispTexture );
-	REF_PTR_RELEASE( WispGlowTexture );
 	REF_PTR_RELEASE( ChipTexture );
 	REF_PTR_RELEASE( RingTexture );
 }
@@ -907,8 +895,8 @@ void Add_Ring( const Vector3 & centre, float scale )
 	ring.Scale = scale;
 	ring.Line->Set_Texture( RingTexture );
 	ring.Line->Set_Texture_Mapping_Mode( SegLineRendererClass::UNIFORM_WIDTH_TEXTURE_MAP );
-	ring.Line->Set_Shader( Sprite_Shader( true ) );		// additive, as the spray (see Impact_Hit)
-	ring.Line->Set_Color( Color_Of( Impact_Dust_Color, IMPACT_SURFACE_WATER ) * 0.6f );
+	ring.Line->Set_Shader( Sprite_Shader( false ) );		// alpha-blended and lit, as the spray (see Impact_Hit)
+	ring.Line->Set_Color( Color_Of( Impact_Dust_Color, IMPACT_SURFACE_WATER ) );
 	ring.Line->Set_Noise_Amplitude( 0.0f );
 	ring.Line->Set_Subdivision_Levels( 0 );
 	ring.Line->Set_Merge_Intersections( false );
@@ -969,11 +957,9 @@ void Impact_Hit( int surface_type, int hitter_type, const Matrix3D & tm )
 		spray.SizeEnd = IMPACT_SPRAY_SIZE * 0.6f * size;
 		spray.SizeRandom = 0.03f * size;
 		spray.Texture = SparkTexture;		// a soft round point
-		// Water parts are additive (bright foam catching the light): alpha-blended ones were shaded by the RT particle
-		// light's sun shadow ray to near black over the Islands sea, and the spray vanished against the water.
-		spray.Additive = true;
-		spray.Color = dust_color * 0.8f;
-		spray.ColorEnd = dust_color * 0.55f;
+		// Water parts are alpha-blended and lit like the dust, so the spray takes the scene's light (no glow at night).
+		spray.Color = dust_color;
+		spray.ColorEnd = dust_color;
 		EmitterSetup mist;
 		Burst_Setup( mist, counts.Mist, IMPACT_MIST_LIFE );
 		mist.BaseVelocity = up * ( 1.4f * std::sqrt( size ) );
@@ -981,15 +967,14 @@ void Impact_Hit( int surface_type, int hitter_type, const Matrix3D & tm )
 		mist.VelocityRandom = new Vector3SolidBoxRandomizer( Vector3( 0.5f, 0.5f, 0.9f ) * std::sqrt( size ) );
 		mist.Acceleration.Set( 0.0f, 0.0f, -1.5f );
 		mist.OpacityPeak = 0.75f;
-		mist.Additive = true;
-		mist.Color = dust_color * 0.45f;		// (additive: the colour is the light it adds)
-		mist.ColorEnd = dust_color * 0.25f;
+		mist.Color = dust_color;
+		mist.ColorEnd = dust_color;
 		mist.OpacityRise = 0.06f;
 		mist.SizeStart = IMPACT_MIST_SIZE_START * size;
 		mist.SizeEnd = IMPACT_MIST_SIZE_END * size;
 		mist.SizeRandom = 0.15f * size;
 		mist.Spin = 0.2f;
-		mist.Texture = WispGlowTexture;
+		mist.Texture = WispTexture;
 		Matrix3D place( true );
 		place.Set_Translation( point + up * ( 0.1f * size ) );
 		ImpactLeads.Add( Make_Emitter( mist ), place );
@@ -1083,7 +1068,7 @@ void AmbientLife::Update( CameraClass * camera )
 	}
 	Make_Textures();
 	if ( PuffTexture == nullptr || SparkTexture == nullptr || LeafTexture == nullptr || BirdTexture == nullptr ||
-		WispTexture == nullptr || WispGlowTexture == nullptr || ChipTexture == nullptr || RingTexture == nullptr ) {
+		WispTexture == nullptr || ChipTexture == nullptr || RingTexture == nullptr ) {
 		WasOn = false;
 		ImpactsWereOn = false;
 		return;
