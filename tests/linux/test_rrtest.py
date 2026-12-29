@@ -1133,6 +1133,14 @@ class LiveCheckTests(unittest.TestCase):
         v = rr.live_verdict({"mean": 9.0, "changed_pct": 20.0}, {"mean": 2.8, "changed_pct": 5.5}, self.NOISE)
         self.assertFalse(v["match"])
 
+    def test_live_verdict_match_grain_over_identical_fresh_pair(self):
+        # fresh and fresh2 can come out bit-identical while separate runs differ by a uniform grain (~1.6/255 mean)
+        zero = {"mean": 0.0, "changed_pct": 0.0}
+        v = rr.live_verdict({"mean": 9.0, "changed_pct": 20.0}, {"mean": 1.6, "changed_pct": 0.01}, zero)
+        self.assertTrue(v["match"])
+        v = rr.live_verdict({"mean": 9.0, "changed_pct": 20.0}, {"mean": 2.5, "changed_pct": 0.01}, zero)
+        self.assertFalse(v["match"])
+
     def test_live_verdict_visible(self):
         self.assertTrue(rr.live_verdict({"mean": 2.6, "changed_pct": 3.0}, {"mean": 2.0, "changed_pct": 3.0}, self.NOISE)["visible"])
         self.assertFalse(rr.live_verdict({"mean": 2.3, "changed_pct": 3.5}, {"mean": 2.0, "changed_pct": 3.0}, self.NOISE)["visible"])
