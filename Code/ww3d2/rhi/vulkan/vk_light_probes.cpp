@@ -8,7 +8,7 @@
 **
 ** Prelit draws use the probes (RELIT_PROBES pipelines, relit constants per draw) while Relit world is wanted, the RT relight
 ** does not run (RT GPUs trace instead) and the sun shadow maps run (they give the sun term its visibility). Per level gain and
-** blend as the RT path (vk_relit_world.h), the night tint on sun and probes (Relit_Night_Tint), at night the moon strength
+** blend as the RT path (vk_relit_world.h), the night tint on the moon (Relit_Night_Tint; the probes' sky took it in the bake, Relit_Probe_Bake_Sky), at night the moon strength
 ** (Relit_Night_Moon) and the probe light bounded by the bake (Relit_Night_Probe_Bake).
 */
 

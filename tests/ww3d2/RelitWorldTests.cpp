@@ -555,7 +555,23 @@ int main()
 		RelitProbePixel night = p;
 		night.tint = { 0.8f, 1.0f, 1.5f };
 		const RelitRgb blue = Relit_Probe_Shade(night);
-		Check(std::fabs(blue.r - 0.6f * 0.8f) < 1e-5f && std::fabs(blue.b - 0.6f * 1.5f) < 1e-5f, "probe shade: night tint on sun and probes");
+		Check(std::fabs(blue.r - 0.5f * (0.8f + 0.2f)) < 1e-5f && std::fabs(blue.b - 0.5f * (1.5f + 0.2f)) < 1e-5f,
+			"probe shade: night tint on the moon only, the probe light keeps the bake's colour (its sky was tinted in the bake)");
+		RelitProbePixel night_shade = shaded;	// no moon: the probe light alone, untinted (lamps stay warm, as on RT)
+		night_shade.tint = { 0.8f, 1.0f, 1.5f };
+		const RelitRgb probe_only = Relit_Probe_Shade(night_shade);
+		Check(std::fabs(probe_only.r - 0.1f) < 1e-5f && std::fabs(probe_only.b - 0.1f) < 1e-5f, "probe shade: night tint leaves the probe light alone");
+		// The bake's sky (Combat/lightprobebake.cpp): at night the level's ambient takes the night tint, so the probes' sky
+		// share turns blue and their level lights and glowing surfaces keep their colour.
+		const RelitRgb ambient = { 0.2f, 0.3f, 0.4f };
+		const RelitRgb night_tint = Relit_Night_Tint(true, true, nullptr);
+		const RelitRgb night_sky = Relit_Probe_Bake_Sky(ambient, true, nullptr);
+		Check(Near(night_sky.r, 0.2f * night_tint.r) && Near(night_sky.g, 0.3f * night_tint.g) && Near(night_sky.b, 0.4f * night_tint.b),
+			"bake sky: night tints the ambient");
+		const RelitRgb day_sky = Relit_Probe_Bake_Sky(ambient, false, "1,1,2");
+		Check(day_sky.r == 0.2f && day_sky.g == 0.3f && day_sky.b == 0.4f, "bake sky: by day the ambient as it is");
+		const RelitRgb env_sky = Relit_Probe_Bake_Sky({ 1.0f, 1.0f, 1.0f }, true, "1,1,2");
+		Check(Near(env_sky.b / env_sky.r, 2.0f), "bake sky: OPENW3D_RELIT_NIGHT_TINT applies");
 		// Night on the probe path (td night readability): the probe light at most RELIT_NIGHT_PROBE_BAKE x the pixel's bake
 		// (luminance), the direct moon times the moon strength; by day (bound 0, moon 1) nothing changes.
 		Check(p.moon == 1.0f && p.probe_bound == 0.0f, "probe shade: no moon scale and no bound unless set");

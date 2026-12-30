@@ -350,6 +350,16 @@ inline RelitRgb Relit_Night_Tint(bool relit_world, bool night, const char *env)
 	return { tint.r / luma, tint.g / luma, tint.b / luma };
 }
 
+// The sky the non-RT probe bake sees (Combat/lightprobebake.cpp, rhi_light_probe_bake.h RhiProbeBakeScene::Sky): the level's
+// ambient, at night times Relit_Night_Tint (env = OPENW3D_RELIT_NIGHT_TINT). The probes hold sky, level lights and glowing
+// surfaces together, so the tint goes into the sky there and the shader (Relit_Probe_Light) tints only the moon: the lamps
+// keep their warm colour, as on the RT relight, which tints moon and sky only.
+inline RelitRgb Relit_Probe_Bake_Sky(RelitRgb ambient, bool night, const char *env)
+{
+	const RelitRgb tint = Relit_Night_Tint(true, night, env);
+	return { ambient.r * tint.r, ambient.g * tint.g, ambient.b * tint.b };
+}
+
 // The share of the sun-averted contrast the relight keeps: 1 unless Relit world is on and the level is at night; then
 // RELIT_NIGHT_AVERTED or env (OPENW3D_RELIT_NIGHT_AVERTED, nullptr = not set; garbage ignored), clamped to 0..1.
 inline float Relit_Night_Averted(bool relit_world, bool night, const char *env)
@@ -728,10 +738,11 @@ struct RelitProbePixel
 	float probe_floor = 0.0f;	// the probe light at least this x the bake, the gap in the bake's colour (Relit_Night_Probe_Floor at night)
 };
 
-// The new light of a probe-shaded pixel: ((sun x N.L x visibility x moon + probe x bound factor) x tint + bake x fill) x gain,
+// The new light of a probe-shaded pixel: (sun x N.L x visibility x moon x tint + probe x bound factor + bake x fill) x gain,
 // the bound factor Relit_Night_Sky_Factor(bake, probe, probe_bound) in luminance (1 with no bound), the fill what lifts the
-// bounded probe light to probe_floor x the bake (luminance, 0 with no floor); the fill is the bake's lamp light the probes
-// missed, so it keeps the bake's colour and takes no night tint (lamps stay warm, as on RT). Non-finite inputs count as 0 (gain, moon and
+// bounded probe light to probe_floor x the bake (luminance, 0 with no floor). Only the moon takes the night tint: the probes'
+// sky was tinted in the bake (Relit_Probe_Bake_Sky), their level lights and glowing surfaces keep their colour; the fill is
+// the bake's lamp light the probes missed, so it keeps the bake's colour too (lamps stay warm, as on RT). Non-finite inputs count as 0 (gain, moon and
 // visibility as 1).
 inline RelitRgb Relit_Probe_Light(const RelitProbePixel &p)
 {
@@ -747,7 +758,7 @@ inline RelitRgb Relit_Probe_Light(const RelitProbePixel &p)
 	const float gap = std::max(std::min(std::max(Finite_Or(p.probe_floor, 0.0f), 0.0f), 1.0f) * bake_luma - Relit_Luma(probe) * bound, 0.0f);
 	const float fill = bake_luma > 1e-6f ? gap / bake_luma : 0.0f;
 	const auto channel = [&](float sun, float probe_c, float bake_c, float tint) {
-		return ((std::max(Finite_Or(sun, 0.0f), 0.0f) * direct + probe_c * bound) * std::max(Finite_Or(tint, 1.0f), 0.0f) + std::max(bake_c, 0.0f) * fill) * gain;
+		return (std::max(Finite_Or(sun, 0.0f), 0.0f) * direct * std::max(Finite_Or(tint, 1.0f), 0.0f) + probe_c * bound + std::max(bake_c, 0.0f) * fill) * gain;
 	};
 	return { channel(p.sun.r, probe.r, bake.r, p.tint.r), channel(p.sun.g, probe.g, bake.g, p.tint.g), channel(p.sun.b, probe.b, bake.b, p.tint.b) };
 }

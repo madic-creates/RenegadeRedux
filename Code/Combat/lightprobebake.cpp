@@ -11,6 +11,8 @@
 #include "rhi/rhi_light_probe_bake.h"
 #include "rhi/rhi_glow.h"
 #include "rhi/rhi_live_options.h"
+#include "rhi/vulkan/vk_relit_world.h"
+#include "backgroundmgr.h"
 #include "dx8wrapper.h"
 #include "combat.h"
 #include "pscene.h"
@@ -531,18 +533,22 @@ void Start(const std::string &level)
 	Log("Relit probes: %s: %d level lights as the RT relight takes them (skipped: %d switched off, %d without a range, %d dimmer than %.2f, %d directional); %d had an intensity other than 1 (up to %.2f), which the bake no longer applies",
 		level.c_str(), light_stats.Taken, light_stats.Disabled, light_stats.NoRange, light_stats.Dim, LIGHT_PROBE_LEVEL_LIGHT_MIN_DIFFUSE,
 		light_stats.Directional, light_stats.Intensity, light_stats.IntensityMax);
+	// At night the sky takes the moonlight tint here (vk_relit_world.h Relit_Probe_Bake_Sky), so the shader tints only the moon
+	// and the level lights keep their colour, as on the RT relight. The tinted sky is part of the hash: day and night bakes differ.
 	const Vector3 &ambient = scene->Get_Ambient_Light();
-	job->Scene.Sky[0] = ambient.X;
-	job->Scene.Sky[1] = ambient.Y;
-	job->Scene.Sky[2] = ambient.Z;
+	const bool night = BackgroundMgrClass::Get_Light_Source_Type() == BackgroundMgrClass::LIGHT_SOURCE_TYPE_MOON;
+	const vkrhi::RelitRgb sky = vkrhi::Relit_Probe_Bake_Sky({ ambient.X, ambient.Y, ambient.Z }, night, getenv("OPENW3D_RELIT_NIGHT_TINT"));
+	job->Scene.Sky[0] = sky.r;
+	job->Scene.Sky[1] = sky.g;
+	job->Scene.Sky[2] = sky.b;
 	job->Scene.GlowGain = Glow_Gain();
 	job->Scene.GlowCap = Glow_Cap();
 	job->Hash = Scene_Hash(job->Scene, job->Glows, level);
 	job->Path = std::string("Data/Cache/relit/") + Light_Probe_Cache_Name(level.c_str(), job->Hash);
 	const double copy_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-	Log("Relit probes: %s: copied %d static objects, %d meshes (skipped: %d hidden, %d translucent, %d empty), %zu triangles, %zu lights, ambient %.3f %.3f %.3f in %.1f ms (game thread), %d textures asked to load",
+	Log("Relit probes: %s: copied %d static objects, %d meshes (skipped: %d hidden, %d translucent, %d empty), %zu triangles, %zu lights, ambient %.3f %.3f %.3f (sky %.3f %.3f %.3f, %s) in %.1f ms (game thread), %d textures asked to load",
 		level.c_str(), objects, stats.Meshes, stats.Hidden, stats.Translucent, stats.Empty, job->Scene.Triangles.size(),
-		job->Scene.Lights.size(), ambient.X, ambient.Y, ambient.Z, copy_ms, stats.NotInitialized);
+		job->Scene.Lights.size(), ambient.X, ambient.Y, ambient.Z, sky.r, sky.g, sky.b, night ? "night" : "day", copy_ms, stats.NotInitialized);
 	Job = std::move(job);
 	if (Job->Scene.Triangles.empty()) {
 		Release_Sources(*Job);

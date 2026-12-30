@@ -1058,7 +1058,8 @@ vec3 Relit_Probe_Pixel(vec3 scene, float prelit_shadow, vec3 stage0_texture, out
 	float bound = relit_tint.w > 0.0 ? min(relit_tint.w * bake_luma / max(dot(probe, LUMA), 1e-4), 1.0) : 1.0;
 	float probe_floor = clamp(relit_sun.w - 1.0, 0.0, 1.0);
 	float fill = bake_luma > 1e-6 ? max(probe_floor * bake_luma - dot(probe, LUMA) * bound, 0.0) / bake_luma : 0.0;
-	vec3 light = ((max(relit_sun_color.rgb, vec3(0.0)) * direct + probe * bound) * max(relit_tint.rgb, vec3(0.0)) + max(bake, vec3(0.0)) * fill) * gain;
+	// The night tint on the moon only: the probes' sky was tinted in the bake (Relit_Probe_Bake_Sky), their lamps keep their colour.
+	vec3 light = (max(relit_sun_color.rgb, vec3(0.0)) * direct * max(relit_tint.rgb, vec3(0.0)) + probe * bound + max(bake, vec3(0.0)) * fill) * gain;
 	// Relit_World_Light
 	vec3 floored = max(bake, vec3(0.04));
 	vec3 ratio = clamp(light / floored, vec3(0.0), vec3(8.0));
