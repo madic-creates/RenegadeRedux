@@ -212,6 +212,14 @@ inline RelitRelightConstants Relit_Relight_Constants(bool relit_world, float gai
 	return constants;
 }
 
+// Whether the RT relight lights the world: ray queries present and relighting on (strength, the device's RtRelightStrength).
+// Then the probes are neither baked nor read. Not Device::Rt_Relight_On: that also holds while the relight pass only adds the
+// surface detail (Bump maps, strength 0), and Relit world then did nothing on an RT GPU. A NaN strength counts as off.
+inline bool Rt_Relight_Lights_World(bool ray_queries, float relight_strength)
+{
+	return ray_queries && relight_strength > 0.0f;
+}
+
 // The full-colour relight of Relit world (plan Task 3). rt_relight_apply.comp and rt_relight.comp mirror these functions
 // line by line (their comments point here); a change here goes there too.
 struct RelitRgb

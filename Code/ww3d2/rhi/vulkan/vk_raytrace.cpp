@@ -730,10 +730,10 @@ void Device::Read_Rt_Option_Flags(void)
 		RtRelightStrength = std::min(std::max(float(atof(relight)), 0.0f), 1.0f);	// 0 off, 1 the bake fully replaced
 	}
 	// Relit world rides on the relight (ray queries; the relight pipelines are made again when it flips). Without RT
-	// relighting it has nothing to change: logged, and the world keeps the bake.
+	// relighting the probe path lights the world (vk_light_probes.cpp), which needs the sun shadow maps.
 	const bool relit_world = RtLayout != VK_NULL_HANDLE && Enhancement_Wanted(RhiEnhancement::RELIT_WORLD);
 	if (relit_world && RtRelightStrength <= 0.0f) {
-		Log("Relit world: on, but RT relighting is off; the world keeps the bake%c", 10);
+		Log("Relit world: on, RT relighting off: light probes instead (with sun shadow maps)%c", 10);
 	}
 	RelitWorldOn = relit_world;
 	RelitRoomsLit = Relit_Rooms_Lit(relit_world, RtRelightStrength);
@@ -751,8 +751,8 @@ void Device::Update_Relit_World_Level(void)
 	RelitWorldLevelSet = true;
 	const float gain = Relit_World_Gain(level, getenv("OPENW3D_RELIT_WORLD_GAIN"));
 	const float blend = Relit_World_Blend(level, getenv("OPENW3D_RELIT_WORLD_BLEND"));
-	RelitRelight = Relit_Relight_Constants(RelitWorldOn, gain, blend);
-	Log("Relit world: %s, level '%s', gain %.3f, blend %.3f%c", RelitWorldOn ? "on" : "off", level, RelitRelight.gain,
+	RelitRelight = Relit_Relight_Constants(RelitRoomsLit, gain, blend);	// (surface detail alone: a plain apply)
+	Log("Relit world (RT relight): %s, level '%s', gain %.3f, blend %.3f%c", RelitRoomsLit ? "on" : "off", level, RelitRelight.gain,
 		RelitRelight.blend, 10);
 }
 

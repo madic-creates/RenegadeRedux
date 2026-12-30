@@ -124,7 +124,7 @@ void Device::Update_Relit_Probe_Frame(void)
 	RelitProbeFrame = FrameNumber;
 	RelitPassBases.clear();
 	const bool wanted = Enhancement_Wanted(RhiEnhancement::RELIT_WORLD);
-	const bool rt_relight = RtLayout != VK_NULL_HANDLE && Rt_Relight_On();
+	const bool rt_relight = RelightsWorldByTracing();
 	RelitProbePath = wanted && !rt_relight && ShadowMapsActive;
 	const char *level = Rhi_Get_Level_Name();
 	if (!RelitProbeLevelSet || RelitProbeLevel != level) {

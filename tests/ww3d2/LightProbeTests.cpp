@@ -1122,6 +1122,17 @@ int main()
 		Check(!Light_Probe_Bake_Wanted("0", true, false), "bake forced off: OPENW3D_PROBE_BAKE=0 never bakes");
 	}
 
+	// Who lights the world with Relit world on: the RT relight only while its strength is above 0. Its surface detail (Bump
+	// maps) runs without it too and must not keep the probes away (td-b80075).
+	{
+		using vkrhi::Rt_Relight_Lights_World;
+		Check(Rt_Relight_Lights_World(true, 0.8f), "RT relight lights the world: ray queries and relighting on");
+		Check(!Rt_Relight_Lights_World(true, 0.0f), "RT relight at strength 0 (surface detail alone): the probes light the world");
+		Check(!Rt_Relight_Lights_World(false, 0.8f), "no ray queries: the probes light the world");
+		Check(!Rt_Relight_Lights_World(true, std::nanf("")), "NaN strength counts as off");
+		Check(Light_Probe_Bake_Wanted(nullptr, true, Rt_Relight_Lights_World(true, 0.0f)), "bake wanted: RT GPU with relighting off");
+	}
+
 	if (Failures != 0) {
 		std::cerr << Failures << " failure(s)\n";
 		return 1;

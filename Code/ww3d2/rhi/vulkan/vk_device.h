@@ -398,7 +398,7 @@ public:
 	void SetSunLight(const float *toward_sun) override;
 	void SetSunColor(const float *rgb) override;
 	void SetLightProbes(const RhiLightProbes *probes) override;		// vk_light_probes.cpp
-	bool RelightsWorldByTracing() const override { return RtLayout != VK_NULL_HANDLE && Rt_Relight_On(); }	// as Update_Relit_Probe_Frame
+	bool RelightsWorldByTracing() const override { return Rt_Relight_Lights_World(RtLayout != VK_NULL_HANDLE, RtRelightStrength); }
 	void SetLevelGlows(UINT count, const RhiLevelGlow *glows) override;	// vk_raytrace.cpp
 	void SetDrawLighting(RhiDrawLighting lighting) override;
 	void SetLightSources(UINT count, const RhiLightSource *sources) override;
@@ -427,7 +427,8 @@ public:
 	bool Rt_Lighting_On(void) const { return RtShadowMode != 0 || RtAoStrength > 0.0f; }
 	bool Rt_Reflections_On(void) const { return RtReflectStrength > 0.0f; }
 	bool Rt_Gi_On(void) const { return RtGiStrength > 0.0f; }
-	// Relighting, or its surface detail alone (bump maps on prelit level geometry).
+	// Relighting, or its surface detail alone (bump maps on prelit level geometry). Whether it lights the world:
+	// RelightsWorldByTracing.
 	bool Rt_Relight_On(void) const { return RtRelightStrength > 0.0f || RtRelightBump > 0.0f; }
 
 	/*
