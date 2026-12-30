@@ -67,7 +67,7 @@ public:
 	// Return calling thread's unique thread id
 	static unsigned Get_Current_Thread_ID();
 
-	// Returns true if the thread is running.
+	// Returns true from Execute() until Thread_Function() has returned or Stop() was called.
 	bool Is_Running();
 
 	// Gets the name of the thread.

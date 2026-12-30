@@ -47,7 +47,6 @@ ThreadClass::~ThreadClass()
 ThreadClass::InternalThreadFunctionReturnType INTERNAL_THREAD_FUNCTION_CALL_CONVENTION ThreadClass::Internal_Thread_Function(void *params)
 {
 	ThreadClass *tc = static_cast<ThreadClass *>(params);
-	tc->mRunning = true;
 
 	tc->mThreadID = Get_Current_Thread_ID();
 #if defined(OPENW3D_WIN32)
@@ -92,6 +91,10 @@ void ThreadClass::Execute()
 {
 	WWASSERT(!mHandle);	// Only one thread at a time!
 
+	// Set here and not by the new thread: until the system schedules that one, Is_Running() would read as finished
+	// (the level load then went on without its level), and a Stop() before it would be overwritten.
+	mRunning = true;
+
 #if defined(OPENW3D_WIN32)
 	DWORD threadId;
 	mHandle = CreateThread(nullptr, 0, Internal_Thread_Function, this, CREATE_SUSPENDED, &threadId);
@@ -109,6 +112,9 @@ void ThreadClass::Execute()
 #else
 	assert(0);
 #endif
+	if (!mHandle) {
+		mRunning = false;	// the system could not create the thread
+	}
 	WWDEBUG_SAY(("ThreadClass::Execute: Started thread \"%s\", thread ID is %X\n", ThreadName, mThreadID));
 }
 

@@ -520,7 +520,11 @@ RefineryGameObj::Think (void)
 
 	Manage_Money_Trickle_Sound();
 
-	if (IsDestroyed == false && CombatManager::I_Am_Server ()) {
+	//
+	//	Harvester and money belong to a base. A refinery that no base has taken in yet
+	// (see BuildingGameObj::Initialize_Building) has neither.
+	//
+	if (IsDestroyed == false && BaseController != nullptr && CombatManager::I_Am_Server ()) {
 
 		//
 		//	Create a new harvester (if necessary)

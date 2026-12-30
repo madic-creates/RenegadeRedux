@@ -64,6 +64,12 @@ w3d_add_test(wwlib_random_seed_tests
     LIBRARIES wwlib wwdebug wwcommon)
 target_include_directories(wwlib_random_seed_tests PRIVATE "${code_dir}/wwlib")
 
+w3d_add_test(wwlib_thread_start_tests
+    SOURCES wwlib/ThreadStartTests.cpp
+    LIBRARIES wwlib wwdebug wwcommon)
+target_include_directories(wwlib_thread_start_tests PRIVATE "${code_dir}/wwlib")
+set_tests_properties(wwlib_thread_start_tests PROPERTIES TIMEOUT 30)
+
 w3d_add_test(wwlib_vector_preallocated_tests
     SOURCES wwlib/VectorPreallocatedTests.cpp
     LIBRARIES wwlib wwdebug wwcommon)
