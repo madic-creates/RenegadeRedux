@@ -560,10 +560,82 @@ int main()
 		Check(tall.Spacing == 4.0f && tall.SpacingZ == 2.0f, "plant: grid spacings as asked");
 		Light_Probe_Bake_Range(plant, coarse, 0, coarse.Probes.size());
 		Light_Probe_Bake_Range(plant, tall, 0, tall.Probes.size());
+		// The 4 m grid as it was before probes inside a floor were lifted (checked below): its floor layer invalid.
+		for (RhiLightProbe &p : coarse.Probes) {
+			if (Light_Probe_Lift(p) > 0.0f) p.Validity = 0;
+		}
 		Check(Light_Probes_Irradiance(coarse, floor_pt, n_up_plant, floor_coarse) && floor_coarse[0] > 0.0f,
 			"plant: 4 m grid: the floor reads the layer under the ceiling");
 		Check(Light_Probes_Irradiance(tall, floor_pt, n_up_plant, floor_tall), "plant: floor finds probes");
 		Check(floor_tall[0] > 2.0f * floor_coarse[0], "plant: the floor under the lamp is lit with 2 m between layers");
+		// The layer at -4 lies 0.5 m inside the floor: its probes are lifted to just above the floor (LIGHT_PROBE_LIFT_CLEARANCE)
+		// and baked there, so the floor reads light from floor height, not only from the layer 1.5 m up that sees the ceiling
+		// lamp at a slant (the Hourglass power plants' far floors and Nod door view, 0.4..0.6 of Relit world off).
+		{
+			int lifted = 0;
+			bool lift_ok = true;
+			for (int k = 0; k < tall.Dims[2] * LIGHT_PROBE_BRICK; ++k) {
+				float at[3];
+				const RhiLightProbe *p = Light_Probes_At(tall, 3, 3, k);
+				if (!p) continue;
+				Light_Probe_Position(tall, 3, 3, k, at);
+				const float lift = Light_Probe_Lift(*p);
+				if (Near(at[2], -4.0f, 1e-4f)) {
+					lifted += Light_Probe_Half_To_Float(p->Validity) > 0.0f ? 1 : 0;
+					lift_ok = lift_ok && Near(lift, 0.5f + LIGHT_PROBE_LIFT_CLEARANCE, 0.01f);
+				} else if (at[2] > -3.5f) {
+					lift_ok = lift_ok && lift == 0.0f;		// probes in the room stay where they are
+				}
+			}
+			Check(lifted == 1 && lift_ok, "plant: the probe inside the floor is lifted to just above it and valid");
+			// Without the lift (the lifted probes invalid again, as before) the floor reads only the layer at -2.
+			RhiLightProbes unlifted = tall;
+			for (RhiLightProbe &p : unlifted.Probes) {
+				if (Light_Probe_Lift(p) > 0.0f) p.Validity = 0;
+			}
+			// A floor point 4 m across from the lamp: the layer at -2 sees the lamp at a slant, the floor sees it more steeply.
+			const float far_pt[3] = { 3.5f, 3.5f, -3.45f };
+			float far_lifted[3] = {}, far_unlifted[3] = {};
+			Check(Light_Probes_Irradiance(tall, far_pt, n_up_plant, far_lifted) && Light_Probes_Irradiance(unlifted, far_pt, n_up_plant, far_unlifted),
+				"plant: far floor finds probes");
+			Check(far_lifted[0] > 1.1f * far_unlifted[0], "plant: the far floor is brighter with the lifted probes");
+			// Lift off (OPENW3D_RELIT_PROBE_LIFT=0): the probe inside the floor stays invalid, as before.
+			RhiProbeBakeScene no_lift = plant;
+			no_lift.Lift = false;
+			RhiLightProbes tall_no_lift;
+			Light_Probe_Bake_Place_At(no_lift, tall_no_lift, 4.0f, 2.0f);
+			Light_Probe_Bake_Range(no_lift, tall_no_lift, 0, tall_no_lift.Probes.size());
+			bool none_lifted = tall_no_lift.Probes.size() == unlifted.Probes.size();
+			for (size_t i = 0; none_lifted && i < unlifted.Probes.size(); ++i) {
+				none_lifted = tall_no_lift.Probes[i].Lift == 0 && tall_no_lift.Probes[i].Validity == unlifted.Probes[i].Validity;
+			}
+			Check(none_lifted, "plant: lift off bakes as before (probes inside the floor invalid)");
+			// The CPU lookup and the shader mirror agree with lifted probes.
+			const std::vector<uint32_t> gpu = Light_Probes_Gpu_Pack(tall);
+			float gpu_rgb[3] = {};
+			Check(Light_Probes_Gpu_Irradiance(gpu.data(), gpu.size(), floor_pt, n_up_plant, gpu_rgb) &&
+				Near(gpu_rgb[0], floor_tall[0], 1e-5f + 1e-5f * floor_tall[0]), "plant: gpu lookup with lifted probes equals the CPU");
+			// A lifted probe round-trips through the cache.
+			const std::vector<uint8_t> data = Light_Probes_Serialize(tall, LIGHT_PROBE_BAKE_VERSION, 7u);
+			RhiLightProbes back;
+			bool same = Light_Probes_Deserialize(data.data(), data.size(), LIGHT_PROBE_BAKE_VERSION, 7u, back) && back.Probes.size() == tall.Probes.size();
+			for (size_t i = 0; same && i < tall.Probes.size(); ++i) same = back.Probes[i].Lift == tall.Probes[i].Lift;
+			Check(same, "plant: lifts survive the cache");
+		}
+		// A probe inside a solid block whose top is more than half a layer above it stays invalid (walls, thick slabs): only a
+		// floor just above the probe lifts it.
+		{
+			RhiProbeBakeScene block;
+			block.Colors = { 0.5f, 0.5f, 0.5f };
+			const float blo[3] = { -3.0f, -3.0f, -3.0f }, bhi[3] = { 3.0f, 3.0f, 3.0f };
+			Add_Box(block, blo, bhi, false, 0);
+			Light_Probe_Bake_Build(block);
+			const float deep[3] = { 0.0f, 0.0f, 0.0f }, shallow[3] = { 0.0f, 0.0f, 2.5f };
+			Check(Light_Probe_Bake_Lift(block, deep, 2.0f) == 0.0f, "lift: 3 m under the top of a block, none");
+			Check(Near(Light_Probe_Bake_Lift(block, shallow, 2.0f), 0.5f + LIGHT_PROBE_LIFT_CLEARANCE, 1e-3f), "lift: 0.5 m under a floor, above it");
+			const float open[3] = { 0.0f, 0.0f, 3.5f };
+			Check(Light_Probe_Bake_Lift(block, open, 2.0f) == 0.0f, "lift: nothing above, none");
+		}
 		// Placement picks the finer vertical spacing before it makes the vertical coarser: with a cap that 2 m x 2 m misses
 		// and 4 m x 2 m fits, it takes 4 m x 2 m.
 		const size_t tall_bricks = tall.Probes.size() / LIGHT_PROBE_BRICK_PROBES;

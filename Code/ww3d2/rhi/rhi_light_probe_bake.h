@@ -101,6 +101,7 @@ struct RhiProbeBakeScene
 	float Sky[3] = {};				// the level's ambient
 	float GlowGain = LIGHT_PROBE_GLOW_GAIN;	// the gain the glow lights carry (their roll-off keeps at least light / gain)
 	float GlowCap = LIGHT_PROBE_GLOW_CAP;	// Light_Probe_Bake_Glow_Roll_Off's cap (0 = none)
+	bool Lift = true;				// probes just inside a floor are baked above it (Light_Probe_Bake_Lift)
 	std::vector<RhiProbeBakeNode> Nodes;	// Light_Probe_Bake_Build
 };
 
@@ -346,6 +347,29 @@ inline float Light_Probe_Bake_Probe(const RhiProbeBakeScene &scene, const float 
 	return 1.0f;
 }
 
+// ---- lifting probes out of floors
+
+// A probe of a layer that lies just inside a floor is invalid, and the floor above then reads only the next layer up: in a
+// 3.5 m room with layers 2 m apart that one stands 1.5 m over the floor and 1.4 m under the ceiling lamp, so it sees the
+// lamp at a slant and the floor stays at 0.4..0.6 of Relit world off away from the lamp (the Hourglass power plants'
+// far floors and Nod door view), while the RT relight lights each floor pixel straight. Such a probe is baked this far above
+// the floor instead, and the lookup weighs it by that place (RhiLightProbe::Lift).
+constexpr float LIGHT_PROBE_LIFT_CLEARANCE = 0.25f;	// metres above the floor's top
+
+// How far above pos (a grid point whose probe came out invalid) to bake it: straight up, the first surface whose back is hit
+// (a floor's top seen from below) within half the vertical spacing, plus LIGHT_PROBE_LIFT_CLEARANCE, if that stays within
+// half the vertical spacing (the probe stays nearer its own layer than the next). 0: no lift (no such floor; inside a wall or
+// a thick slab, the probe stays invalid).
+inline float Light_Probe_Bake_Lift(const RhiProbeBakeScene &scene, const float pos[3], float spacing_z)
+{
+	const float reach = 0.5f * spacing_z;
+	if (!(reach > LIGHT_PROBE_LIFT_CLEARANCE)) return 0.0f;
+	const float up[3] = { 0.0f, 0.0f, 1.0f };
+	RhiProbeBakeHit hit;
+	if (!Light_Probe_Bake_Trace(scene, pos, up, reach - LIGHT_PROBE_LIFT_CLEARANCE, hit) || hit.Front) return 0.0f;
+	return hit.T + LIGHT_PROBE_LIFT_CLEARANCE;
+}
+
 // ---- level lights
 
 // The level's point and spot lights as the RT relight takes them (Device::SetSceneLights, fed by
@@ -525,8 +549,17 @@ inline bool Light_Probe_Bake_Range(const RhiProbeBakeScene &scene, RhiLightProbe
 		float pos[3];
 		Light_Probe_Position(probes, i, j, k, pos);
 		RhiProbeSh sh;
-		const float validity = Light_Probe_Bake_Probe(scene, pos, sh);
-		probes.Probes[p] = Light_Probe_Pack(sh, validity);
+		float validity = Light_Probe_Bake_Probe(scene, pos, sh);
+		float lift = 0.0f;
+		if (validity <= 0.0f && scene.Lift) {
+			lift = Light_Probe_Bake_Lift(scene, pos, probes.SpacingZ);
+			if (lift > 0.0f) {
+				const float lifted[3] = { pos[0], pos[1], pos[2] + lift };
+				validity = Light_Probe_Bake_Probe(scene, lifted, sh);
+				if (validity <= 0.0f) lift = 0.0f;
+			}
+		}
+		probes.Probes[p] = Light_Probe_Pack(sh, validity, lift);
 	}
 	return true;
 }

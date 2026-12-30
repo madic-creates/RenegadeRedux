@@ -76,6 +76,14 @@ float Glow_Gain(void)
 
 // OPENW3D_RELIT_PROBE_GLOW_CAP overrides the cap the bake rolls a probe's summed glowing-surface light off towards (0 = no
 // roll-off, up to 16; Light_Probe_Bake_Glow_Roll_Off).
+float Glow_Cap(void);
+
+// OPENW3D_RELIT_PROBE_LIFT=0 bakes probes just inside a floor where they are (invalid) instead of above it (comparisons).
+bool Probe_Lift(void)
+{
+	return Env_Switch_On(getenv("OPENW3D_RELIT_PROBE_LIFT"), true);
+}
+
 float Glow_Cap(void)
 {
 	const char *env = getenv("OPENW3D_RELIT_PROBE_GLOW_CAP");
@@ -429,6 +437,8 @@ uint64_t Scene_Hash(const RhiProbeBakeScene &scene, const std::vector<GlowSource
 	h = Light_Probe_Hash(&glow_gain, sizeof(glow_gain), h);
 	const float glow_cap = Glow_Cap();
 	h = Light_Probe_Hash(&glow_cap, sizeof(glow_cap), h);
+	const uint8_t lift = scene.Lift ? 1 : 0;
+	h = Light_Probe_Hash(&lift, 1, h);
 	h = Light_Probe_Hash(scene.Sky, sizeof(scene.Sky), h);
 	return h;
 }
@@ -543,6 +553,7 @@ void Start(const std::string &level)
 	job->Scene.Sky[2] = sky.b;
 	job->Scene.GlowGain = Glow_Gain();
 	job->Scene.GlowCap = Glow_Cap();
+	job->Scene.Lift = Probe_Lift();
 	job->Hash = Scene_Hash(job->Scene, job->Glows, level);
 	job->Path = std::string("Data/Cache/relit/") + Light_Probe_Cache_Name(level.c_str(), job->Hash);
 	const double copy_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();

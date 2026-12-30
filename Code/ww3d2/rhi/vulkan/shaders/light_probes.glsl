@@ -69,11 +69,12 @@ bool Light_Probes_Irradiance(vec3 pos, vec3 n, out vec3 rgb)
 		}
 		ivec3 l = idx % 4;
 		uint at = probe_at + uint((brick * 64 + l.x + l.y * 4 + l.z * 16) * LIGHT_PROBE_GPU_WORDS);
-		float validity = unpackHalf2x16(probe_words[at + 6u]).x;
+		vec2 validity_lift = unpackHalf2x16(probe_words[at + 6u]);
+		float validity = validity_lift.x;
 		if (validity <= 0.0) {
 			continue;
 		}
-		vec3 d = origin + vec3(idx) * spacing - pos;
+		vec3 d = origin + vec3(idx) * spacing + vec3(0.0, 0.0, validity_lift.y) - pos;		// where the probe was baked (lift)
 		float len = length(d);
 		float facing = 1.0;
 		if (len > 1e-4) {
