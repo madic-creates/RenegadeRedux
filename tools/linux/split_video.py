@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Split-screen video with sound: one picture, left half every enhancement off, right half every enhancement on.
 
-Usage: python -I tools/linux/split_video.py <out.mp4> [--only NAME ...] [--skip-record] [--width W --height H]
+Usage: python -I tools/linux/split_video.py <out.mp4> [--only NAME ...] [--skip-record] [--size WxH]
 Example: python -I tools/linux/split_video.py ~/renegade-captures/td-e25f2f/split.mp4 --only intro
 
 Both sides are real recordings: OBS (started, its scene showing the game window and game audio) is driven through
@@ -168,7 +168,10 @@ def record(cfg, name: str, on: bool, args, record_dir: Path | None, parts: Path)
 			if record_dir:
 				obs("recording", "start")
 			try:
-				code = rrtest.run_game(cfg, args.exe or cfg.exe_name, game_args, scene_env(name, args.fps), out,
+				env = scene_env(name, args.fps)
+				if args.shots:
+					env["OPENW3D_PLAY_SHOTS"] = args.shots
+				code = rrtest.run_game(cfg, args.exe or cfg.exe_name, game_args, env, out,
 									   timeout=300.0 + seconds)
 			finally:
 				if record_dir:
@@ -248,17 +251,22 @@ def main() -> int:
 	ap.add_argument("--only", nargs="+", metavar="SCENE", choices=list(SCENES), help="only these scenes: " + ", ".join(SCENES))
 	ap.add_argument("--prefix", default="split", help="run name prefix (default split)")
 	ap.add_argument("--fps", type=int, default=60, help="frame rate of game and video (default 60, as OBS records)")
-	ap.add_argument("--width", type=int, help="run the game in a window of this size (default: the player's own video mode)")
-	ap.add_argument("--height", type=int)
+	ap.add_argument("--size", default="1920x1080", help="run the game in a window of this size (default 1920x1080)")
 	ap.add_argument("--exe", help="deployed exe to start (default: this tree's)")
-	ap.add_argument("--on-args", default="", metavar="ARGS", help="more game arguments for the on side, e.g. '--render-scale 0.67'")
+	ap.add_argument("--on-args", default="", metavar="ARGS", help="more game arguments for the on side, "
+					"e.g. '--render-scale 0.67' where it does not hold 60 fps")
 	ap.add_argument("--record-dir", type=Path, help="where OBS writes recordings (default: asked from OBS)")
 	ap.add_argument("--skip-record", action="store_true", help="only merge the recordings in <out>_parts")
 	ap.add_argument("--dry-run", action="store_true", help="run the game scenes without OBS and without a merge (pace check)")
+	ap.add_argument("--shots", metavar="'FIRST STEP COUNT'", help="with --dry-run: stills play_NNN.tga of both sides at these "
+					"seconds of the scene (-1 is the marker), the same game frames, to judge the seam; each delays the pace a little")
 	ap.add_argument("--clean", action="store_true", help="delete the merged scenes' recordings afterwards")
 	args = ap.parse_args()
-	if (args.width is None) != (args.height is None):
-		ap.error("--width and --height go together")
+	if not re.fullmatch(r"[1-9]\d*x[1-9]\d*", args.size):
+		ap.error("--size is WIDTHxHEIGHT")
+	width, height = (int(v) for v in args.size.split("x"))
+	if args.shots and not args.dry_run:
+		ap.error("--shots needs --dry-run")
 	out = Path(args.out).expanduser().resolve()
 	if not outside_repo(out, TREE):
 		ap.error("the video contains game picture and sound: write it outside the repo")
@@ -275,7 +283,7 @@ def main() -> int:
 			cfg.require_game()
 			ini = cfg.game_dir / "openw3d.ini"
 			text = ini.read_text(errors="replace") if ini.is_file() else ""
-			(cfg.game_dir / INI_NAME).write_text(rrtest.windowed_ini(text, args.width, args.height) if args.width else text)
+			(cfg.game_dir / INI_NAME).write_text(rrtest.windowed_ini(text, width, height))
 			try:
 				for name in names:
 					for on in (False, True):

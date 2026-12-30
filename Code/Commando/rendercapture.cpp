@@ -1568,6 +1568,9 @@ static bool Record_Step(void)
 		TimeManager::Set_Fixed_Frame_Ticks(Capture_Record_Ticks(game_frames, record.Fps));
 		++game_frames;
 	} else {
+		if (phase == MARKER) {		// before the scene's second 0 (OPENW3D_PLAY_SHOTS of the marker)
+			NetTest::Play_Step(seconds_since(pace_start) - CAPTURE_RECORD_MARKER_SECONDS, OutDir.c_str());
+		}
 		TimeManager::Set_Fixed_Frame_Ticks(0);
 	}
 
