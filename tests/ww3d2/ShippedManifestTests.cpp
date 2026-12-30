@@ -34,13 +34,17 @@ int main()
 	Expect(shipped.Parse(text.str()), "shipped manifest parses with this version");
 
 	// The marks' pipelines with the reactive attachment (upscaler or RT, the default): not built at the first shot.
-	bool traces_masked = false;
+	bool traces_masked = false, traces_plain = false;
 	for (const vkrhi::PipelineManifestEntry &entry : shipped.Entries()) {
 		traces_masked = traces_masked || (entry.Kind == "traces" && entry.Params.size() == 4 && entry.Params[2] == 0 && entry.Params[3] == 1);
+		traces_plain = traces_plain || (entry.Kind == "traces" && entry.Params.size() == 4 && entry.Params[2] == 0 && entry.Params[3] == 0);
 	}
 	Expect(traces_masked, "the masked trace pipeline is shipped");
+	// Without an upscaler and RT the marks draw without the masks. No default-manifest run fires a gun in that setting, so a
+	// regenerated list lacks this entry: carry it over by hand.
+	Expect(traces_plain, "the trace pipeline without masks is shipped");
 
-	unsigned rock = 0, displaced = 0, displaced_tagged = 0, terrain_tagged = 0, parallax_tagged = 0;
+	unsigned rock = 0, displaced = 0, displaced_tagged = 0, terrain_tagged = 0, parallax_tagged = 0, wear_tagged = 0;
 	for (const vkrhi::PipelineManifestEntry &entry : shipped.Entries()) {
 		vkrhi::FfpPipelineDesc desc = {};
 		if (!vkrhi::Ffp_From_Manifest_Entry(entry, desc)) continue;
@@ -50,6 +54,7 @@ int main()
 			if (!(desc.Flags & vkrhi::FFP_DISPLACE) && !entry.Maps.empty()) ++terrain_tagged;
 		}
 		if ((desc.Flags & vkrhi::FFP_PARALLAX) && !entry.Maps.empty()) ++parallax_tagged;
+		if ((desc.Flags & vkrhi::FFP_WEAR) && !entry.Maps.empty()) ++wear_tagged;
 		if (desc.Flags & vkrhi::FFP_DISPLACE) {
 			++displaced;
 			Expect((desc.Flags & vkrhi::FFP_ROCK) != 0, "displaced entries are rock entries");
@@ -66,10 +71,13 @@ int main()
 	// ParallaxMapping is on by default (with Bump maps and Generated normal maps): its draws use FFP_PARALLAX pipelines.
 	Expect(parallax_tagged > 0, "parallax pipelines (FFP_PARALLAX) carry map tags (default-settings runs built them)");
 
+	// SurfaceWear is on by default: its static prelit world draws use FFP_WEAR pipelines.
+	Expect(wear_tagged > 0, "surface wear pipelines (FFP_WEAR) carry map tags (default-settings runs built them)");
+
 	if (Failures == 0) {
 		std::cout << "shipped manifest: " << shipped.Entries().size() << " entries, " << rock << " rock, " << displaced
 			<< " displaced, " << terrain_tagged
-			<< " terrain tagged, " << parallax_tagged << " parallax tagged\n";
+			<< " terrain tagged, " << parallax_tagged << " parallax tagged, " << wear_tagged << " wear tagged\n";
 	}
 	return Failures == 0 ? 0 : 1;
 }
