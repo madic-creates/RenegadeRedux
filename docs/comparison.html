@@ -25,7 +25,7 @@
 <main>
 <h1>Renegade Redux: before and after</h1>
 <p>Screenshots of the same camera views with the original look ("Before") and with everything Renegade Redux adds ("After"). Left of the slider is before, right of it after. Drag the slider, or focus an image and use the arrow keys.</p>
-<p>Before: the original look: every enhancement, ray tracing, the HD textures and the upscaler switched off. After: <code>main</code> at <code>0d45386b</code> (2026-12-30, the state for 0.3.1) with every enhancement on, ray tracing, TAAU at full resolution and the HD textures of version 27.</p>
+<p>Before: the original look: every enhancement, ray tracing, the HD textures and the upscaler switched off. After: <code>main</code> at <code>0d45386b</code> (2026-12-30) with every enhancement on, ray tracing, TAAU at full resolution and the HD textures of version 27.</p>
 <p>Both are rendered by the same executable at 3440x1440 with fixed settings, none from a player's <code>openw3d.ini</code>; only the enhancement switches differ. Indoor views use the level's lightmaps (the menu's default). Outdoor views use its vertex lighting on both sides, because grass does not grow with lightmaps yet: with the default setting the "After" pictures outdoors have no grass blades at the moment.</p>
 <div id="list"></div>
 </main>
@@ -34,12 +34,12 @@ const shots = [
   ["Night base lighting (C&C_Field)", "Street lamps light the ground and the cliff around them and glow softly in the night air; the refinery's pipes and buttresses throw shadows.", "field_gdi_ref_sun"],
   ["", "Lit clouds and lamp halos fill the night sky behind the Obelisk.", "field_obelisk"],
   ["Interiors", "Nod power plant: a dark room still, but the walls, the floor slabs, the console and the terminal can be made out.", "int_npwr_door"],
-  ["", "Hand of Nod: the walls keep their neutral grey, the terminal and the door frame stand out from them with fine surface detail.", "int_hon_mct"],
+  ["", "Hand of Nod: the light is cooler and tints the grey walls blue; walls, floor and terminal show finer surface detail.", "int_hon_mct"],
   ["", "Refinery control room: the light has the colour of the room's lamps and falls off across the walls, instead of one strong green tint.", "int_ref_mct"],
   ["", "Barracks: the screens light the wall and the floor in front of them, night light falls in through the door.", "int_barracks_door_in"],
   ["", "Weapons factory: a bright doorway to the next room, the floor emblem and the wall panels have relief.", "int_wf_mct"],
   ["Aircraft lamps and headlights", "A transport helicopter's landing lamp lights the shadowed cliff in front of it, its red position lamp tints the ground. Before, the lamps were only bright dots.", "cmp_lamps_under"],
-  ["", "Headlights light the ground, the refinery wall and the other vehicles and throw shadows.", "cmp_headlights"],
+  ["", "Headlights light the ground in front of the vehicles and the refinery wall. Before, they lit nothing.", "cmp_headlights"],
   ["Grass and plants", "Grass blades grow up to the rock and a little way up the green foot of the wall, thinning out with the slope.", "cmp_grass_gorge_close"],
   ["", "Sunlit grass with the shadow of the refinery across it.", "islands_nod_ref"],
   ["", "Desert plants stand in the sun with a shadow on the ground, the soil around them has stones and relief.", "cmp_desert_tuft"],

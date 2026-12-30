@@ -32,7 +32,7 @@ SUFFIXES = ("", "_rooms", "_extra")		# run folders of comparison_capture.py per 
 
 INTRO = "Screenshots of the same camera views with the original look (\"Before\") and with everything Renegade Redux adds (\"After\")."
 BEFORE = "the original look: every enhancement, ray tracing, the HD textures and the upscaler switched off."
-AFTER = ("`main` at `0d45386b` (2026-12-30, the state for 0.3.1) with every enhancement on, ray tracing, TAAU at full resolution and "
+AFTER = ("`main` at `0d45386b` (2026-12-30) with every enhancement on, ray tracing, TAAU at full resolution and "
 		 "the HD textures of version 27.")
 SETTINGS = ("Both are rendered by the same executable at 3440x1440 with fixed settings, none from a player's `openw3d.ini`; only the "
 			"enhancement switches differ. Indoor views use the level's lightmaps (the menu's default). Outdoor views use its vertex "
@@ -188,7 +188,7 @@ HIGHLIGHTS = [
 	]),
 	("Interiors", [
 		("Nod power plant: a dark room still, but the walls, the floor slabs, the console and the terminal can be made out.", "int_npwr_door"),
-		("Hand of Nod: the walls keep their neutral grey, the terminal and the door frame stand out from them with fine surface detail.",
+		("Hand of Nod: the light is cooler and tints the grey walls blue; walls, floor and terminal show finer surface detail.",
 		 "int_hon_mct"),
 		("Refinery control room: the light has the colour of the room's lamps and falls off across the walls, instead of one strong "
 		 "green tint.", "int_ref_mct"),
@@ -199,7 +199,7 @@ HIGHLIGHTS = [
 	("Aircraft lamps and headlights", [
 		("A transport helicopter's landing lamp lights the shadowed cliff in front of it, its red position lamp tints the ground. "
 		 "Before, the lamps were only bright dots.", "cmp_lamps_under"),
-		("Headlights light the ground, the refinery wall and the other vehicles and throw shadows.", "cmp_headlights"),
+		("Headlights light the ground in front of the vehicles and the refinery wall. Before, they lit nothing.", "cmp_headlights"),
 	]),
 	("Grass and plants", [
 		("Grass blades grow up to the rock and a little way up the green foot of the wall, thinning out with the slope.",

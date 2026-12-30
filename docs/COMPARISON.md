@@ -3,7 +3,7 @@
 Screenshots of the same camera views with the original look ("Before") and with everything Renegade Redux adds ("After"). The first part shows highlights; [All views](#all-views) lists every view. To compare them with a slider, open [comparison.html](comparison.html) in a browser.
 
 - Before: the original look: every enhancement, ray tracing, the HD textures and the upscaler switched off.
-- After: `main` at `0d45386b` (2026-12-30, the state for 0.3.1) with every enhancement on, ray tracing, TAAU at full resolution and the HD textures of version 27.
+- After: `main` at `0d45386b` (2026-12-30) with every enhancement on, ray tracing, TAAU at full resolution and the HD textures of version 27.
 
 Both are rendered by the same executable at 3440x1440 with fixed settings, none from a player's `openw3d.ini`; only the enhancement switches differ. Indoor views use the level's lightmaps (the menu's default). Outdoor views use its vertex lighting on both sides, because grass does not grow with lightmaps yet: with the default setting the "After" pictures outdoors have no grass blades at the moment.
 
@@ -41,7 +41,7 @@ After:
 
 ![Nod power plant from the door, after](images/comparison/int_npwr_door_after.jpg)
 
-Hand of Nod: the walls keep their neutral grey, the terminal and the door frame stand out from them with fine surface detail.
+Hand of Nod: the light is cooler and tints the grey walls blue; walls, floor and terminal show finer surface detail.
 
 Before:
 
@@ -93,7 +93,7 @@ After:
 
 ![Helicopter over a shadowed meadow, from below (M01), after](images/comparison/cmp_lamps_under_after.jpg)
 
-Headlights light the ground, the refinery wall and the other vehicles and throw shadows.
+Headlights light the ground in front of the vehicles and the refinery wall. Before, they lit nothing.
 
 Before:
 
