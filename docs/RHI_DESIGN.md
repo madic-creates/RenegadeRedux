@@ -3391,9 +3391,9 @@ Task 9 of `docs/plans/2026-12-29-relit-world.md` (spec decision 4): on GPUs with
 Without RT, Relit world changed next to nothing in rooms with `PrelitMode=2` (multi-texture lightmaps, the menu's default; found by Regression batch 4). The shader and the draw constants already had a lightmap case, but `vk_draw.cpp` relights only draws that `Shadow_Receiver_Flags` calls prelit receivers, and lightmapped draws are drawn with D3D lighting on (their material passes the lightmap through), so the function took them for dynamically lit ones: no sun light on them, no flag.
 
 - **Fix:** `vk_relit_world.h` `Relit_Lit_Draw_Is_Prelit_Receiver` (tested in `RelitWorldTests`): while the probe path runs and the level has probes, a lit draw whose bake is `LIGHTMAP` is a prelit receiver, as the lit vertex bakes already were. Such draws also take the prelit sun shadows then, outdoors too, as in `PrelitMode=0`. Relit world off and the RT path keep the parent's flags.
-- **Off is untouched:** `PrelitMode=2`, non-RT, parent vs this build with Relit world off, 31 views (interior, interior_power, islands, field): no difference in any view.
+- **Off is untouched:** `PrelitMode=2`, non-RT, parent vs this build with Relit world off, 32 views (interior, interior_power, islands, field): no difference in any view.
 - **Result** (`PrelitMode=2`, non-RT, Relit world off vs on, mean error per view, parent then this build): `int_ref_mct` 0.01 then 4.6, `int_ref_corridor` 0.01 then 5.7, `int_barracks_far` 0.00 then 2.9, `int_wf_mct` 0.20 then 1.7, `int_gpwr_mct` 0.00 then 1.5, `int_npwr_mct` 0.21 then 5.2; Islands outdoors up to 1.4 then up to 13.7. The refinery loses the green wash and the building shadows fall where the sun puts them, as in mode 0.
-- **Not covered:** `PrelitMode=1` (td-f768b7). A hard-edged floor patch in `int_ref_mct` keeps its bake in modes 0 and 2 alike (own issue).
+- **Not covered:** `PrelitMode=1` (td-f768b7). A hard-edged floor patch in `int_ref_mct` keeps its bake in modes 0 and 2 alike (td-14e8ba).
 - **Captures:** `~/renegade-captures/td-122cf2/` (`run.sh`, `sbs/`, `rendiff/`). The frame cost goes into the next regression batch.
 
 ## Relit world: night readability on the probe path (2026-12-29)
