@@ -52,6 +52,7 @@
 
 #include "vk_device.h"
 #include "vk_grass_budget.h"
+#include "vk_grass_foot.h"
 #include "vk_scatter_place.h"
 
 #include <algorithm>
@@ -206,7 +207,7 @@ struct ScatterState
 	size_t Used = 0;				// instances stored
 	struct Cell { float Centre[3]; float Radius; uint32_t First, Count; int Kind; };
 	std::vector<Cell> Cells;
-	struct Wall { float P[9]; bool Rock; uint8_t Color[3]; };
+	struct Wall { float P[9]; bool Rock; uint8_t Color[3]; float Green[3]; };	// Green: grass painted on its corners (vk_grass_foot.h)
 	std::vector<Wall> Walls;
 	std::unordered_map<int64_t, std::vector<uint32_t>> WallCells;
 	std::unordered_set<uint64_t> WallDraws;		// static draws whose walls are in (Scatter_Add_Walls once per draw)
@@ -454,6 +455,9 @@ void Device::Scatter_Add_Walls(const GrassDraw &draw)
 		}
 		wall.Rock = rock;
 		for (int k = 0; k < 3; ++k) {
+			wall.Green[k] = Grass_Green_At(wall.P + k * 3);
+		}
+		for (int k = 0; k < 3; ++k) {
 			wall.Color[k] = uint8_t(std::lround(std::min(picture->Mean[k], 1.0f) * 255.0f));
 		}
 		const uint32_t id = uint32_t(Scatter->Walls.size());
@@ -519,7 +523,7 @@ void Device::Scatter_Near_Walls(const float *p, uint32_t first, std::vector<uint
 }
 
 // Short grass at the wall foot (vk_scatter_place.h Scatter_Grass_Shorten): the share of a tuft's height cut at ground
-// point 'p' by the nearest of the walls from number 'first' on, as its normal[3]; 0 without the clutter. A wall is in
+// point 'p' by the walls from number 'first' on that are bare there, as its normal[3]; 0 without the clutter. A wall is in
 // every cell its box grown by the band touches, so the point's own cell holds all walls near enough.
 int8_t Device::Scatter_Grass_Short_At(const float *p, uint32_t first) const
 {
@@ -530,13 +534,15 @@ int8_t Device::Scatter_Grass_Short_At(const float *p, uint32_t first) const
 	if (cell == Scatter->WallCells.end()) {
 		return 0;
 	}
-	float best = SCATTER_WALL_BAND;
+	float cut = 0.0f;
 	for (uint32_t id : cell->second) {
-		if (id >= first && Scatter_Near_Wall(p, Scatter->Walls[id].P)) {
-			best = std::min(best, Scatter_Point_Triangle_Distance(p, Scatter->Walls[id].P));
+		const ScatterState::Wall &wall = Scatter->Walls[id];
+		if (id >= first && Scatter_Near_Wall(p, wall.P)) {
+			// Not where the wall itself is green: the grass goes on up its foot there (Grass_Plant_Foot).
+			cut = std::max(cut, Scatter_Grass_Shorten(Scatter_Point_Triangle_Distance(p, wall.P)) * Grass_Wall_Bare(p, wall.P, wall.Green));
 		}
 	}
-	return Scatter_Grass_Shorten_Byte(Scatter_Grass_Shorten(best));
+	return Scatter_Grass_Shorten_Byte(cut);
 }
 
 // Walls from number 'first' on turned up after grass near them was planted: that grass is cut short now (patches planted

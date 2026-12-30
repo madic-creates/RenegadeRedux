@@ -24,7 +24,8 @@
 ** engine between the opaque meshes and the sorted, transparent ones) then
 **   - scatters tufts over the triangles of grass draws seen for the first time (one vertex buffer per draw,
 **     sorted into cells of a few metres). The painted blend weights between ground layers (vertex alpha)
-**     thin them out; steep ground has none, nor does ground under a floor, road or slab;
+**     thin them out; steep ground has none but a fringe at its foot (vk_grass_foot.h), ground under a floor, road
+**     or slab has none;
 **   - draws the cells in view, one instance per tuft, its blades made in the vertex shader. Cells further
 **     away draw fewer, simpler and wider tufts. The shader reads the ground texture at the tuft's root:
 **     grass grows where the texture is green and takes its colour and the level's baked light from there.
@@ -45,6 +46,7 @@
 
 #include "vk_device.h"
 #include "vk_grass_budget.h"
+#include "vk_grass_foot.h"
 #include "grass_vert.h"
 #include "grass_frag.h"
 #include "tiberium_vert.h"
@@ -84,6 +86,7 @@ const float SHARD_REACH = 0.35f;		// metres from the middle of a cluster that mu
 const float SHARD_EDGE = 3.0f;			// metres over which a field fades towards an edge without painted blending
 const uint64_t SHARD_AIM_TRIANGLES = 160000;	// per frame: above, ShardDistance shrinks
 const uint64_t SHARD_MAX_TRIANGLES = 350000;	// never more
+const uint64_t GRASS_FOOT_PATCH = 0x666F6F7400000000ull;	// a layer's fringe at wall feet: its patch's key with this
 const uint64_t TIB_PATCH = 0x7469626572ull;		// the clusters' key in GrassPatches
 const size_t TIB_LIGHTS = 64;			// clusters near the camera that light things (with the emissive lights)
 
@@ -140,7 +143,7 @@ struct GrassPush		// grass.vert push constants
 {
 	float shape[4];		// height, segments, green_low, green_high
 	float tint[4];
-	float rock[4];		// scatter.vert only: rock displacement (Device::Scatter_Draw)
+	float rock[4];		// not tiberium: rock displacement (Device::Scatter_Draw)
 };
 
 float Env_Float(const char *name, float value, float low, float high)
@@ -174,6 +177,16 @@ int64_t Grid_Cell(float x, float y, float size)
 {
 	const uint32_t cx = uint32_t(int32_t(std::floor(x / size))), cy = uint32_t(int32_t(std::floor(y / size)));
 	return int64_t((uint64_t(cx) << 32) | cy);
+}
+
+// A place in the level, to a centimetre.
+uint64_t Grass_Place_Key(const float *p)
+{
+	uint64_t key = 0;
+	for (int c = 0; c < 3; ++c) {
+		key = (key << 21) | (uint64_t(int64_t(std::floor(p[c] * 100.0f + 0.5f)) + (1 << 20)) & 0x1FFFFF);
+	}
+	return key;
 }
 
 // Is 'point' below the triangle (within GRASS_COVER_HEIGHT)?
@@ -244,6 +257,66 @@ void Grass_Triangle(const uint8_t *vertices, const uint8_t *indices, bool wide, 
 bool Grass_Covered(const float *t, const float *point)
 {
 	return Covered(t, point);
+}
+
+namespace {
+
+// How much of a grass layer shows at the corners of its triangle 't': its painted weight, less what lies over it.
+void Grass_Weights(const Device::GrassDraw &draw, const std::vector<const Device::GrassDraw *> &later, uint32_t t, float weight_of[3])
+{
+	for (int k = 0; k < 3; ++k) {
+		// The same corner's alpha in a layer's own vertices.
+		auto alpha_of = [&](const Device::GrassDraw &layer) {
+			if (layer.ColorOffset == 0) {
+				return 1.0f;
+			}
+			float q[9];
+			const uint8_t *corner[3];
+			Draw_Triangle(layer.Vertices->Data.data() + size_t(layer.FirstVertex) * layer.Stride,
+				layer.Indices->Data.data() + size_t(layer.StartIndex) * (layer.Wide ? 4 : 2), layer.Wide, layer.Stride,
+				layer.NumVertices, layer.MinIndex, layer.World, t, q, corner);
+			return float(corner[k][layer.ColorOffset + 3]) / 255.0f;
+		};
+		weight_of[k] = draw.Blend ? alpha_of(draw) : 1.0f;
+		for (const Device::GrassDraw *layer : later) {
+			weight_of[k] *= 1.0f - alpha_of(*layer);
+		}
+	}
+}
+
+// The rock under a tuft as the vertex shader takes it (vk_displace.h Displace_Pack_Place), so it moves out with displaced rock.
+uint32_t Grass_Rock(const DisplacePlace places[3], const float b[3])
+{
+	const DisplacePlace place = Displace_Place_At(places, b);
+	int8_t packed[4];
+	Displace_Pack_Place(place.Normal, place.Reach, packed);
+	uint32_t rock;
+	memcpy(&rock, packed, sizeof(rock));
+	return rock;
+}
+
+// A tuft at a point of a triangle: its place, texture coordinates, the ground's normal and vertex colour, 'weight' as alpha.
+Device::GrassTuft Grass_Make_Tuft(const Device::GrassDraw &draw, const float p[9], const uint8_t *const vertex_of[3], const float n[3], const float b[3], float weight)
+{
+	Device::GrassTuft tuft = {};
+	float color[3] = {};		// B, G, R as the D3DCOLOR lies in memory, packed back as is: the attribute is B8G8R8A8
+	for (int k = 0; k < 3; ++k) {
+		for (int c = 0; c < 3; ++c) {
+			tuft.position[c] += b[k] * p[k * 3 + c];
+			color[c] += b[k] * (draw.ColorOffset != 0 ? float(vertex_of[k][draw.ColorOffset + c]) : 255.0f);
+		}
+		const float *uv = reinterpret_cast<const float *>(vertex_of[k] + draw.UvOffset);
+		tuft.uv[0] += b[k] * uv[0];
+		tuft.uv[1] += b[k] * uv[1];
+	}
+	for (int c = 0; c < 3; ++c) {
+		tuft.normal[c] = int8_t(std::lround(n[c] * 127.0f));
+	}
+	tuft.color = uint32_t(color[0]) | (uint32_t(color[1]) << 8) | (uint32_t(color[2]) << 16) |
+		(uint32_t(std::min(weight, 1.0f) * 255.0f) << 24);
+	return tuft;
+}
+
 }
 
 bool Device::Create_Grass_Resources(void)
@@ -358,6 +431,10 @@ void Device::Grass_Clear(void)
 	GrassStatic.clear();
 	GrassCover.clear();
 	GrassCoverCells.clear();
+	GrassFeet.clear();
+	GrassFeetCells.clear();
+	GrassFeetSeen.clear();
+	GrassGreen.clear();
 	GrassDraws.clear();
 	GrassTufts = 0;
 	GrassPartialTufts = 0;
@@ -628,33 +705,18 @@ bool Device::Grass_Plant(GrassPatch &patch, const GrassDraw &draw, const std::ve
 		for (float &c : n) {
 			c /= length;
 		}
-		// The visible side of the ground faces up. Steep faces carry no grass.
-		const float slope = std::min(std::max((n[2] - 0.50f) / 0.22f, 0.0f), 1.0f);
+		// The visible side of the ground faces up. Steep faces carry only a fringe at their foot (Grass_Plant_Foot).
+		const float slope = Grass_Slope_Share(n[2]);
 		if (slope <= 0.0f) {
 			continue;
 		}
 		float weight_of[3];
-		for (int k = 0; k < 3; ++k) {
-			// The same corner's alpha in a layer's own vertices.
-			auto alpha_of = [&](const GrassDraw &layer) {
-				if (layer.ColorOffset == 0) {
-					return 1.0f;
-				}
-				float q[9];
-				const uint8_t *corner[3];
-				Draw_Triangle(layer.Vertices->Data.data() + size_t(layer.FirstVertex) * layer.Stride,
-					layer.Indices->Data.data() + size_t(layer.StartIndex) * (layer.Wide ? 4 : 2), layer.Wide, layer.Stride,
-					layer.NumVertices, layer.MinIndex, layer.World, t, q, corner);
-				return float(corner[k][layer.ColorOffset + 3]) / 255.0f;
-			};
-			weight_of[k] = draw.Blend ? alpha_of(draw) : 1.0f;
-			for (const GrassDraw *layer : later) {
-				weight_of[k] *= 1.0f - alpha_of(*layer);
-			}
-		}
+		Grass_Weights(draw, later, t, weight_of);
 		if (std::max(weight_of[0], std::max(weight_of[1], weight_of[2])) < 0.2f) {
 			continue;
 		}
+		DisplacePlace places[3];
+		const bool on_rock = (draw.Blend || draw.Ground->Rock.Rock) && Rock_Places(p, places);
 		const float wanted = length * 0.5f * density * slope;
 		const uint32_t count = uint32_t(wanted) + (Unit_Random(random) < wanted - std::floor(wanted) ? 1u : 0u);
 		work += count;
@@ -669,37 +731,13 @@ bool Device::Grass_Plant(GrassPatch &patch, const GrassDraw &draw, const std::ve
 			if (weight < 0.15f) {
 				continue;
 			}
-			GrassTuft tuft = {};
-			float color[3] = {};		// B, G, R as the D3DCOLOR lies in memory, packed back as is: the attribute is B8G8R8A8
-			for (int k = 0; k < 3; ++k) {
-				for (int c = 0; c < 3; ++c) {
-					tuft.position[c] += b[k] * p[k * 3 + c];
-					color[c] += b[k] * (draw.ColorOffset != 0 ? float(vertex_of[k][draw.ColorOffset + c]) : 255.0f);
-				}
-				const float *uv = reinterpret_cast<const float *>(vertex_of[k] + draw.UvOffset);
-				tuft.uv[0] += b[k] * uv[0];
-				tuft.uv[1] += b[k] * uv[1];
-			}
-			bool covered = false;
-			const auto cell = GrassCoverCells.find(Grid_Cell(tuft.position[0], tuft.position[1], GRASS_COVER_CELL));
-			if (cell != GrassCoverCells.end()) {
-				for (uint32_t id : cell->second) {
-					if (Covered(GrassCover[id].P, tuft.position)) {
-						covered = true;
-						break;
-					}
-				}
-			}
-			if (covered) {
+			GrassTuft tuft = Grass_Make_Tuft(draw, p, vertex_of, n, b, weight);
+			if (Grass_Point_Covered(tuft.position)) {
 				continue;
 			}
-			for (int c = 0; c < 3; ++c) {
-				tuft.normal[c] = int8_t(std::lround(n[c] * 127.0f));
-			}
 			tuft.normal[3] = Scatter_Grass_Short_At(tuft.position, 0);		// short at a wall foot while the clutter is on
-			tuft.color = uint32_t(color[0]) | (uint32_t(color[1]) << 8) | (uint32_t(color[2]) << 16) |
-				(uint32_t(std::min(weight, 1.0f) * 255.0f) << 24);
 			tuft.seed = uint16_t(Next_Random(random) >> 8);
+			patch.PlantedRock.push_back(on_rock ? Grass_Rock(places, b) : 0u);
 			tufts.push_back(tuft);
 		}
 	}
@@ -713,8 +751,9 @@ bool Device::Grass_Plant(GrassPatch &patch, const GrassDraw &draw, const std::ve
 		return false;
 	}
 	patch.Planting = false;
-	Grass_Store(patch, tufts, random);
+	Grass_Store(patch, tufts, random, &patch.PlantedRock);
 	std::vector<GrassTuft>().swap(tufts);
+	std::vector<uint32_t>().swap(patch.PlantedRock);
 	// Cover that turned up while it was planted in part.
 	for (size_t id = patch.CoverStart; id < GrassCover.size(); ++id) {
 		Grass_Cover_Patch(patch, GrassCover[id].P);
@@ -729,26 +768,275 @@ bool Device::Grass_Plant(GrassPatch &patch, const GrassDraw &draw, const std::ve
 	return true;
 }
 
-// Into cells, in random order within each (distant cells draw only the first ones).
-void Device::Grass_Store(GrassPatch &patch, std::vector<GrassTuft> &tufts, uint32_t random)
+bool Device::Grass_Point_Covered(const float *point) const
+{
+	const auto cell = GrassCoverCells.find(Grid_Cell(point[0], point[1], GRASS_COVER_CELL));
+	if (cell != GrassCoverCells.end()) {
+		for (uint32_t id : cell->second) {
+			if (Covered(GrassCover[id].P, point)) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+float Device::Grass_Green_At(const float *place) const
+{
+	const auto found = GrassGreen.find(Grass_Place_Key(place));
+	return found != GrassGreen.end() ? found->second : 0.0f;
+}
+
+bool Device::Rock_Places(const float *triangle, DisplacePlace places[3]) const
+{
+	bool any = false;
+	for (int k = 0; k < 3; ++k) {
+		any = Rock_Place(triangle + k * 3, places[k]) || any;
+	}
+	return any;
+}
+
+// A grass layer seen for the first time: its grassy ground, from which a fringe goes up steep green faces, and how green
+// the corners of its own steep faces are (Scatter_Add_Walls).
+void Device::Grass_Add_Feet(const GrassDraw &draw, const std::vector<const GrassDraw *> &later)
+{
+	const uint8_t *vertices = draw.Vertices->Data.data() + size_t(draw.FirstVertex) * draw.Stride;
+	const uint8_t *indices = draw.Indices->Data.data() + size_t(draw.StartIndex) * (draw.Wide ? 4 : 2);
+	const size_t before = GrassFeet.size();
+	float lo[3] = { 1e30f, 1e30f, 1e30f }, hi[3] = { -1e30f, -1e30f, -1e30f };
+	for (uint32_t t = 0; t < draw.IndexCount / 3; ++t) {
+		GrassTriangle triangle;
+		const uint8_t *vertex_of[3];
+		const float *p = triangle.P;
+		Draw_Triangle(vertices, indices, draw.Wide, draw.Stride, draw.NumVertices, draw.MinIndex, draw.World, t, triangle.P, vertex_of);
+		float n[3], area, weight_of[3];
+		if (!Scatter_Normal(p, n, area) || !(n[2] > 0.0f)) {
+			continue;
+		}
+		Grass_Weights(draw, later, t, weight_of);
+		if (n[2] < GRASS_SLOPE_FULL) {
+			for (int k = 0; k < 3; ++k) {
+				float &green = GrassGreen[Grass_Place_Key(p + k * 3)];
+				green = std::max(green, weight_of[k]);
+			}
+		}
+		if (!Grass_Is_Foot_Ground(n[2]) || std::max(weight_of[0], std::max(weight_of[1], weight_of[2])) < 0.3f) {
+			continue;
+		}
+		float t_lo[3], t_hi[3];
+		for (int c = 0; c < 3; ++c) {
+			t_lo[c] = std::min(p[c], std::min(p[3 + c], p[6 + c]));
+			t_hi[c] = std::max(p[c], std::max(p[3 + c], p[6 + c]));
+		}
+		if (!(t_hi[0] - t_lo[0] < 400.0f) || !(t_hi[1] - t_lo[1] < 400.0f)) {
+			continue;
+		}
+		const uint32_t id = uint32_t(GrassFeet.size());
+		GrassFeet.push_back(triangle);
+		const int x0 = int(std::floor((t_lo[0] - GRASS_FOOT_REACH) / GRASS_COVER_CELL)), x1 = int(std::floor((t_hi[0] + GRASS_FOOT_REACH) / GRASS_COVER_CELL));
+		const int y0 = int(std::floor((t_lo[1] - GRASS_FOOT_REACH) / GRASS_COVER_CELL)), y1 = int(std::floor((t_hi[1] + GRASS_FOOT_REACH) / GRASS_COVER_CELL));
+		for (int y = y0; y <= y1; ++y) {
+			for (int x = x0; x <= x1; ++x) {
+				GrassFeetCells[Grid_Cell((float(x) + 0.5f) * GRASS_COVER_CELL, (float(y) + 0.5f) * GRASS_COVER_CELL, GRASS_COVER_CELL)].push_back(id);
+			}
+		}
+		for (int c = 0; c < 3; ++c) {
+			lo[c] = std::min(lo[c], t_lo[c]);
+			hi[c] = std::max(hi[c], t_hi[c]);
+		}
+	}
+	if (GrassFeet.size() == before) {
+		return;
+	}
+	// Fringes planted before this ground turned up are planted again (they stay as they are until that is done).
+	for (auto &entry : GrassPatches) {
+		GrassPatch &patch = entry.second;
+		if (patch.Foot && patch.FootLo[0] <= hi[0] && patch.FootHi[0] >= lo[0] && patch.FootLo[1] <= hi[1] && patch.FootHi[1] >= lo[1] &&
+			patch.FootLo[2] <= hi[2] && patch.FootHi[2] >= lo[2]) {
+			patch.FootStale = true;
+		}
+	}
+}
+
+/*
+** The fringe of one grass layer at the foot of its steep faces (vk_grass_foot.h), what Grass_Plant leaves out there. In
+** steps like Grass_Plant; true once complete.
+*/
+bool Device::Grass_Plant_Foot(GrassPatch &patch, const GrassDraw &draw, const std::vector<const GrassDraw *> &later)
+{
+	const uint8_t *vertices = draw.Vertices->Data.data() + size_t(draw.FirstVertex) * draw.Stride;
+	const uint8_t *indices = draw.Indices->Data.data() + size_t(draw.StartIndex) * (draw.Wide ? 4 : 2);
+	const auto start = std::chrono::steady_clock::now();
+	auto step_ms = [&start]() { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count(); };
+	if (!patch.Planting) {
+		patch.Planting = true;
+		patch.FootStale = false;
+		patch.NextTriangle = 0;
+		patch.PlantMs = 0.0;
+		patch.Random = uint32_t(draw.Key ^ (draw.Key >> 29)) | 1u;
+		patch.CoverStart = GrassCover.size();
+		for (int c = 0; c < 3; ++c) {
+			patch.FootLo[c] = 1e30f;
+			patch.FootHi[c] = -1e30f;
+		}
+	} else {
+		GrassPartialTufts -= patch.Planted.size();
+	}
+	std::vector<GrassTuft> &tufts = patch.Planted;
+	uint32_t random = patch.Random;
+	const float density = GrassDensity * GRASS_TYPES[draw.Type].density;
+	const uint32_t triangles = draw.IndexCount / 3;
+	bool paused = false;
+	uint32_t t = patch.NextTriangle;
+	uint32_t work = 0;		// since the last look at the clock
+	for (; t < triangles && Grass_Tuft_Room(GrassTufts, GrassPartialTufts, tufts.size(), GRASS_MAX_TUFTS); ++t) {
+		if (work >= GRASS_PLANT_STEP) {
+			if (Grass_Plant_Pause(work, GrassPlantSpent + step_ms(), Grass_Plant_Budget(GrassPlantBudget, GrassPlantBudgetFromEnv, GrassPlantAtOnce))) {
+				paused = true;
+				break;
+			}
+			work = 0;
+		}
+		++work;
+		float p[9], n[3], area;
+		const uint8_t *vertex_of[3];
+		Draw_Triangle(vertices, indices, draw.Wide, draw.Stride, draw.NumVertices, draw.MinIndex, draw.World, t, p, vertex_of);
+		if (!Scatter_Normal(p, n, area) || !(Grass_Foot_Extra(n[2], 0.0f, 1.0f) > 0.0f)) {
+			continue;
+		}
+		float lo[3], hi[3];
+		for (int c = 0; c < 3; ++c) {
+			lo[c] = std::min(p[c], std::min(p[3 + c], p[6 + c])) - GRASS_FOOT_REACH;
+			hi[c] = std::max(p[c], std::max(p[3 + c], p[6 + c])) + GRASS_FOOT_REACH;
+			patch.FootLo[c] = std::min(patch.FootLo[c], lo[c]);
+			patch.FootHi[c] = std::max(patch.FootHi[c], hi[c]);
+		}
+		if (!(hi[0] - lo[0] < 400.0f) || !(hi[1] - lo[1] < 400.0f)) {
+			continue;
+		}
+		// Grassy ground near it, and up to which height a fringe can go from there.
+		float top = -1e30f;
+		const int x0 = int(std::floor((lo[0] + GRASS_FOOT_REACH) / GRASS_COVER_CELL)), x1 = int(std::floor((hi[0] - GRASS_FOOT_REACH) / GRASS_COVER_CELL));
+		const int y0 = int(std::floor((lo[1] + GRASS_FOOT_REACH) / GRASS_COVER_CELL)), y1 = int(std::floor((hi[1] - GRASS_FOOT_REACH) / GRASS_COVER_CELL));
+		for (int y = y0; y <= y1; ++y) {
+			for (int x = x0; x <= x1; ++x) {
+				const auto cell = GrassFeetCells.find(Grid_Cell((float(x) + 0.5f) * GRASS_COVER_CELL, (float(y) + 0.5f) * GRASS_COVER_CELL, GRASS_COVER_CELL));
+				if (cell == GrassFeetCells.end()) {
+					continue;
+				}
+				work += uint32_t(cell->second.size() / 8);
+				for (uint32_t id : cell->second) {
+					const float *g = GrassFeet[id].P;
+					const float g_lo = std::min(g[2], std::min(g[5], g[8])), g_hi = std::max(g[2], std::max(g[5], g[8]));
+					if (g_lo <= hi[2] && g_hi >= lo[2]) {
+						top = std::max(top, g_hi + GRASS_FOOT_REACH);
+					}
+				}
+			}
+		}
+		if (top <= lo[2] + GRASS_FOOT_REACH) {
+			continue;
+		}
+		float weight_of[3];
+		Grass_Weights(draw, later, t, weight_of);
+		if (std::max(weight_of[0], std::max(weight_of[1], weight_of[2])) < 0.2f) {
+			continue;
+		}
+		DisplacePlace places[3];
+		const bool on_rock = (draw.Blend || draw.Ground->Rock.Rock) && Rock_Places(p, places);
+		const uint32_t count = Scatter_Count(area, density, random);
+		work += count;
+		for (uint32_t i = 0; i < count && Grass_Tuft_Room(GrassTufts, GrassPartialTufts, tufts.size(), GRASS_MAX_TUFTS); ++i) {
+			float point[3], b[3];
+			Scatter_Point(p, random, point, b);
+			const float kept = Unit_Random(random), weight = b[0] * weight_of[0] + b[1] * weight_of[1] + b[2] * weight_of[2];
+			if (point[2] > top || kept >= Grass_Foot_Extra(n[2], 0.0f, weight)) {
+				continue;
+			}
+			const auto cell = GrassFeetCells.find(Grid_Cell(point[0], point[1], GRASS_COVER_CELL));
+			if (cell == GrassFeetCells.end()) {
+				continue;
+			}
+			float distance = GRASS_FOOT_REACH;
+			work += uint32_t(cell->second.size() / 4);
+			for (uint32_t id : cell->second) {
+				const float *g = GrassFeet[id].P;
+				if (std::min(g[2], std::min(g[5], g[8])) <= point[2] + 0.1f && std::max(g[2], std::max(g[5], g[8])) >= point[2] - distance) {
+					distance = std::min(distance, Grass_Foot_Distance(point, g));
+				}
+			}
+			if (kept >= Grass_Foot_Extra(n[2], distance, weight) || Grass_Point_Covered(point)) {
+				continue;
+			}
+			// Lower towards the fringe's upper end (grass.vert: a tuft with less weight is shorter and may be left out).
+			GrassTuft tuft = Grass_Make_Tuft(draw, p, vertex_of, n, b, weight * (1.0f - 0.35f * distance / GRASS_FOOT_REACH));
+			tuft.normal[3] = Scatter_Grass_Short_At(tuft.position, 0);
+			tuft.seed = uint16_t(Next_Random(random) >> 8);
+			tufts.push_back(tuft);
+			patch.PlantedRock.push_back(on_rock ? Grass_Rock(places, b) : 0u);
+		}
+	}
+	patch.NextTriangle = t;
+	patch.Random = random;
+	const double ms = step_ms();
+	GrassPlantSpent += ms;
+	patch.PlantMs += ms;
+	if (paused) {
+		GrassPartialTufts += tufts.size();
+		return false;
+	}
+	patch.Planting = false;
+	if (patch.Buffer != VK_NULL_HANDLE) {		// planted again: the old fringe goes
+		Frames[FrameIndex].DeferredBuffers.emplace_back(patch.Buffer, patch.Allocation);
+		GrassTufts -= std::min(GrassTufts, patch.Alive.size());
+		patch.Buffer = VK_NULL_HANDLE;
+		patch.Allocation = nullptr;
+		patch.Mapped = nullptr;
+		patch.Cells.clear();
+		patch.Roots.clear();
+		patch.Alive.clear();
+		patch.Short.clear();
+	}
+	Grass_Store(patch, tufts, random, &patch.PlantedRock);
+	std::vector<GrassTuft>().swap(tufts);
+	std::vector<uint32_t>().swap(patch.PlantedRock);
+	for (size_t id = patch.CoverStart; id < GrassCover.size(); ++id) {		// cover that turned up while it was planted in part
+		Grass_Cover_Patch(patch, GrassCover[id].P);
+	}
+	static const bool log_grass = getenv("OPENW3D_GRASS_LOG") != nullptr;
+	if (log_grass && !patch.Alive.empty()) {
+		Log("Grass: %zu tufts at the foot of %s's steep faces, %.0f %.0f .. %.0f %.0f, %.1f ms%c", patch.Alive.size(), draw.Ground->Name.c_str(),
+			patch.Lo[0], patch.Lo[1], patch.Hi[0], patch.Hi[1], patch.PlantMs, 10);
+	}
+	return true;
+}
+
+// Into cells, in random order within each (distant cells draw only the first ones). 'rocks': the rock under each tuft
+// (Grass_Rock), stored behind all tufts in the same buffer (grass.vert in_rock); grass always has it, tiberium never.
+void Device::Grass_Store(GrassPatch &patch, std::vector<GrassTuft> &tufts, uint32_t random, std::vector<uint32_t> *rocks)
 {
 	if (tufts.empty()) {
 		return;
 	}
 	for (size_t i = tufts.size(); i > 1; --i) {
-		std::swap(tufts[i - 1], tufts[Next_Random(random) % i]);
+		const size_t other = Next_Random(random) % i;
+		std::swap(tufts[i - 1], tufts[other]);
+		if (rocks != nullptr) {
+			std::swap((*rocks)[i - 1], (*rocks)[other]);
+		}
 	}
 	std::unordered_map<int64_t, std::vector<uint32_t>> cells;
 	for (size_t i = 0; i < tufts.size(); ++i) {
 		cells[Grid_Cell(tufts[i].position[0], tufts[i].position[1], GRASS_CELL)].push_back(uint32_t(i));
 	}
-	if (!Create_Static_Buffer(tufts.size() * sizeof(GrassTuft), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, 0, STATIC_GRASS, patch.Buffer, patch.Allocation, patch.Mapped)) {
+	if (!Create_Static_Buffer(tufts.size() * (sizeof(GrassTuft) + (rocks != nullptr ? sizeof(uint32_t) : 0)), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, 0, STATIC_GRASS, patch.Buffer, patch.Allocation, patch.Mapped)) {
 		return;
 	}
 	patch.Alive.assign(tufts.size(), 1);
 	patch.Short.resize(tufts.size());
 	patch.Roots.resize(tufts.size() * 3);
 	GrassTuft *out = reinterpret_cast<GrassTuft *>(patch.Mapped);
+	uint32_t *out_rock = reinterpret_cast<uint32_t *>(patch.Mapped + tufts.size() * sizeof(GrassTuft));
 	uint32_t written = 0;
 	for (int c = 0; c < 2; ++c) {
 		patch.Lo[c] = 1e30f;
@@ -764,6 +1052,9 @@ void Device::Grass_Store(GrassPatch &patch, std::vector<GrassTuft> &tufts, uint3
 			tuft.rank = uint16_t(uint64_t(i) * 65535u / cell.Count);
 			memcpy(&patch.Roots[size_t(written) * 3], tuft.position, 12);
 			patch.Short[written] = tuft.normal[3];
+			if (rocks != nullptr) {
+				out_rock[written] = (*rocks)[entry.second[i]];
+			}
 			out[written++] = tuft;
 			for (int c = 0; c < 3; ++c) {
 				lo[c] = std::min(lo[c], tuft.position[c]);
@@ -1299,19 +1590,21 @@ VkResult Device::Build_Grass_Pipeline(const std::vector<uint32_t> &params, VkPip
 
 	// Ground clutter instances carry the rock under them after the tuft (ScatterInstance, scatter.vert in_rock).
 	const bool scatter = kind >= 3;
-	const VkVertexInputBindingDescription binding = { 0, scatter ? uint32_t(sizeof(ScatterInstance)) : uint32_t(sizeof(GrassTuft)), VK_VERTEX_INPUT_RATE_INSTANCE };
+	// Grass has the same behind all its tufts, as a second stream (Grass_Store).
+	const VkVertexInputBindingDescription bindings[2] = { { 0, scatter ? uint32_t(sizeof(ScatterInstance)) : uint32_t(sizeof(GrassTuft)), VK_VERTEX_INPUT_RATE_INSTANCE },
+		{ 1, uint32_t(sizeof(uint32_t)), VK_VERTEX_INPUT_RATE_INSTANCE } };
 	const VkVertexInputAttributeDescription attributes[6] = {
 		{ 0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(GrassTuft, position) },
 		{ 1, 0, VK_FORMAT_R8G8B8A8_SNORM, offsetof(GrassTuft, normal) },
 		{ 2, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(GrassTuft, uv) },
 		{ 3, 0, VK_FORMAT_B8G8R8A8_UNORM, offsetof(GrassTuft, color) },
 		{ 4, 0, VK_FORMAT_R16G16_UINT, offsetof(GrassTuft, rank) },
-		{ 5, 0, VK_FORMAT_R8G8B8A8_SNORM, offsetof(ScatterInstance, Rock) },
+		{ 5, scatter ? 0u : 1u, VK_FORMAT_R8G8B8A8_SNORM, scatter ? uint32_t(offsetof(ScatterInstance, Rock)) : 0u },
 	};
 	VkPipelineVertexInputStateCreateInfo vertex_input = { VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO };
-	vertex_input.vertexBindingDescriptionCount = 1;
-	vertex_input.pVertexBindingDescriptions = &binding;
-	vertex_input.vertexAttributeDescriptionCount = scatter ? 6 : 5;
+	vertex_input.vertexBindingDescriptionCount = kind == 0 ? 2 : 1;
+	vertex_input.pVertexBindingDescriptions = bindings;
+	vertex_input.vertexAttributeDescriptionCount = scatter || kind == 0 ? 6 : 5;
 	vertex_input.pVertexAttributeDescriptions = attributes;
 	VkPipelineInputAssemblyStateCreateInfo assembly = { VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO };
 	assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
@@ -1421,11 +1714,33 @@ void Device::Grass_Draw(void)
 		}
 	}
 	for (size_t i = 0; i < GrassDraws.size(); ++i) {
-		const GrassDraw &draw = GrassDraws[i];
-		const auto surface = surfaces.find(draw.Key);
+		const auto surface = surfaces.find(GrassDraws[i].Key);
 		if (surface != surfaces.end()) {
 			surface->second.push_back(i);
-		} else if (!draw.Blend) {
+		}
+	}
+	// The layers blended over number 'n' of a surface.
+	auto layers_over = [&](const std::vector<size_t> &layers, size_t n) {
+		std::vector<const GrassDraw *> later;
+		for (size_t m = n + 1; m < layers.size(); ++m) {
+			if (GrassDraws[layers[m]].Blend) {
+				later.push_back(&GrassDraws[layers[m]]);
+			}
+		}
+		return later;
+	};
+	auto layer_key = [](const GrassDraw &draw) { return draw.Key * 31u + uint64_t(draw.Type) * 2u + (draw.Blend ? 1u : 0u); };
+	// Grassy ground and green walls first: the walls below and the fringes ask for them.
+	for (const auto &surface : surfaces) {
+		for (size_t n = 0; n < surface.second.size(); ++n) {
+			const GrassDraw &draw = GrassDraws[surface.second[n]];
+			if (draw.Type >= 0 && !GRASS_TYPES[draw.Type].crystal && GrassFeetSeen.insert(layer_key(draw)).second) {
+				Grass_Add_Feet(draw, layers_over(surface.second, n));
+			}
+		}
+	}
+	for (const GrassDraw &draw : GrassDraws) {
+		if (!draw.Blend && surfaces.find(draw.Key) == surfaces.end()) {
 			if (GrassSeen.insert(draw.Key).second && ++GrassPlaces[draw.Shape] <= 64) {
 				Grass_Add_Cover(draw);		// (something seen at ever new places moves: a lift, a door)
 				GrassStatic.insert(draw.Key);
@@ -1449,12 +1764,7 @@ void Device::Grass_Draw(void)
 				const uint64_t piece = Tib_Piece_Key(draw.Key, draw.Blend);
 				tib_drawn.insert(piece);
 				if (TibPieceOf.find(piece) == TibPieceOf.end()) {
-					std::vector<const GrassDraw *> later;
-					for (size_t m = n + 1; m < surface.second.size(); ++m) {
-						if (GrassDraws[surface.second[m]].Blend) {
-							later.push_back(&GrassDraws[surface.second[m]]);
-						}
-					}
+					const std::vector<const GrassDraw *> later = layers_over(surface.second, n);
 					const GrassDraw *base = nullptr;
 					for (size_t m = 0; m < n; ++m) {
 						const GrassDraw &under = GrassDraws[surface.second[m]];
@@ -1466,18 +1776,13 @@ void Device::Grass_Draw(void)
 				}
 				continue;
 			}
-			const uint64_t key = draw.Key * 31u + uint64_t(draw.Type) * 2u + (draw.Blend ? 1u : 0u);
+			const uint64_t key = layer_key(draw);
 			auto found = GrassPatches.find(key);
 			if (found == GrassPatches.end() || found->second.Planting) {
 				if (!Grass_Plant_May_Start(GrassPlantSpent, Grass_Plant_Budget(GrassPlantBudget, GrassPlantBudgetFromEnv, GrassPlantAtOnce))) {
 					continue;		// the frame's planting time is spent: on in the next frame
 				}
-				std::vector<const GrassDraw *> later;
-				for (size_t m = n + 1; m < surface.second.size(); ++m) {
-					if (GrassDraws[surface.second[m]].Blend) {
-						later.push_back(&GrassDraws[surface.second[m]]);
-					}
-				}
+				const std::vector<const GrassDraw *> later = layers_over(surface.second, n);
 				if (found == GrassPatches.end()) {
 					found = GrassPatches.emplace(key, GrassPatch()).first;
 				}
@@ -1487,6 +1792,15 @@ void Device::Grass_Draw(void)
 			}
 			if (found->second.Buffer != VK_NULL_HANDLE) {
 				visible.push_back({ &found->second, &draw });
+			}
+			// Its fringe at the foot of steep faces (references to patches stay valid when others are added).
+			GrassPatch &foot = GrassPatches[key ^ GRASS_FOOT_PATCH];
+			foot.Foot = true;
+			if ((foot.Planting || foot.FootStale) && Grass_Plant_May_Start(GrassPlantSpent, Grass_Plant_Budget(GrassPlantBudget, GrassPlantBudgetFromEnv, GrassPlantAtOnce))) {
+				Grass_Plant_Foot(foot, draw, layers_over(surface.second, n));
+			}
+			if (foot.Buffer != VK_NULL_HANDLE) {
+				visible.push_back({ &foot, &draw });
 			}
 		}
 	}
@@ -1648,6 +1962,10 @@ void Device::Grass_Draw(void)
 	if (scatter_frame_ptr != nullptr) {
 		Scatter_Draw(cmd, scatter_pipeline, scatter_shadow_pipeline, scatter_frame_offset, sizeof(GrassFrame), shadow_map_info, shadow_state_info, eye, v, proj);
 	}
+	// Grass on displaced rock moves out with it, as the clutter (Scatter_Draw).
+	const VkImageView relief = Rock_Map_View();
+	const bool displaced = relief != VK_NULL_HANDLE && vkrhi::Displace_Effective(Displace.On, BumpStrength > 0.0f, DispControlShader != VK_NULL_HANDLE);
+	const VkDescriptorImageInfo relief_info = { GrassSampler, displaced ? relief : DummyTexture.View, VK_IMAGE_LAYOUT_GENERAL };
 	uint64_t drawn = 0, triangles = 0, shard_triangles = 0;
 	VkPipeline bound_pipeline = VK_NULL_HANDLE;
 	for (const Visible &item : visible) {
@@ -1692,15 +2010,17 @@ void Device::Grass_Draw(void)
 				const VkDescriptorBufferInfo buffer_info = { Frames[FrameIndex].Ring, patch.Crystal ? shard_frame_offset : frame_offset, sizeof(GrassFrame) };
 				const VkDescriptorImageInfo image_info = { GrassSampler, image->View, VK_IMAGE_LAYOUT_GENERAL };
 				const VkDescriptorImageInfo trample_info = { GrassSampler, (trample != nullptr ? trample : &DummyTexture)->View, VK_IMAGE_LAYOUT_GENERAL };
-				VkWriteDescriptorSet writes[5] = {};
+				VkWriteDescriptorSet writes[6] = {};
 				writes[0] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 0, 0, 1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, nullptr, &buffer_info, nullptr };
 				writes[1] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 1, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &image_info, nullptr, nullptr };
 				writes[2] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 2, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &trample_info, nullptr, nullptr };
 				writes[3] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 3, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &shadow_map_info, nullptr, nullptr };
 				writes[4] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 4, 0, 1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, nullptr, &shadow_state_info, nullptr };
-				vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, GrassLayout, 0, 5, writes);
-				const VkDeviceSize zero = 0;
-				vkCmdBindVertexBuffers(cmd, 0, 1, &patch.Buffer, &zero);
+				writes[5] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, 6, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &relief_info, nullptr, nullptr };
+				vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, GrassLayout, 0, 6, writes);
+				const VkBuffer streams[2] = { patch.Buffer, patch.Buffer };
+				const VkDeviceSize offsets[2] = { 0, patch.Alive.size() * sizeof(GrassTuft) };
+				vkCmdBindVertexBuffers(cmd, 0, patch.Crystal ? 1 : 2, streams, offsets);
 			}
 			const int lod = patch.Crystal ? (distance < SHARD_LODS[0] ? 0 : distance < SHARD_LODS[1] ? 1 : 2) : distance < full ? 0 : (distance < full * 2.5f ? 1 : 2);
 			const int mesh = lod + (patch.Crystal ? GRASS_LODS : 0);
@@ -1709,7 +2029,8 @@ void Device::Grass_Draw(void)
 				continue;
 			}
 			const GrassPush push = { { type.height * GrassHeightScale, float(GRASS_SEGMENTS[lod]), type.green_low, type.green_high },
-				{ type.tint[0], type.tint[1], type.tint[2], 0.0f } };
+				{ type.tint[0], type.tint[1], type.tint[2], 0.0f },
+				{ displaced ? float(Displace_Height_Now()) * 0.01f : 0.0f, Displace_Near_Share(), Displace.FarMetres, Displace.PixelsPerSegment } };
 			vkCmdPushConstants(cmd, GrassLayout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(push), &push);
 			vkCmdDrawIndexed(cmd, GrassIndexCount[mesh], count, GrassFirstIndex[mesh], 0, cell.First);
 			drawn += count;

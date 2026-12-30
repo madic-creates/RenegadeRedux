@@ -1,4 +1,5 @@
 #version 460
+#extension GL_GOOGLE_include_directive : require
 
 // Grass (vk_grass.cpp): one instance is a tuft of 8 blades. A blade is a bent strip of 'segments' joints and
 // a tip; everything about it comes from the tuft's random seed. The tuft takes its colour (and whether it
@@ -9,6 +10,7 @@ layout(location = 1) in vec4 in_normal;
 layout(location = 2) in vec2 in_uv;
 layout(location = 3) in vec4 in_color;		// rgb the ground's vertex colour, a = how much grass
 layout(location = 4) in uvec2 in_random;	// rank in the cell's drawing order, seed
+layout(location = 5) in vec4 in_rock;		// smooth normal of the rock under it, w its reach over MAX_ROCK_HEIGHT (0: no rock)
 
 layout(set = 0, binding = 0, std140) uniform Frame
 {
@@ -28,7 +30,13 @@ layout(push_constant) uniform Push
 {
 	vec4 shape;			// height, segments, green low, green high
 	vec4 tint;
+	vec4 rock;			// displacement height (metres, 0 = not displaced), near share, far cut-off, pixels per segment
 };
+
+layout(set = 0, binding = 6) uniform sampler2D rock_relief;		// vk_rockmap.cpp, as ffp_disp.tese
+#define ROCK_RELIEF_MAP rock_relief
+#include "rock_relief.glsl"
+const float MAX_ROCK_HEIGHT = 1.0;		// vk_displace.h DISPLACE_HEIGHT_MAX_CM (Displace_Pack_Place)
 
 layout(location = 0) out vec4 out_color;	// w = fog factor
 layout(location = 1) out vec3 out_normal;
@@ -105,8 +113,24 @@ void main()
 	float angle = (float(blade) + rnd()) * (6.2831853 / 8.0) + float(in_random.y & 1023u) * 0.0061;
 	vec2 out_dir = vec2(cos(angle), sin(angle));
 	float spread = sqrt(rnd()) * 0.19;
-	vec3 root = in_position + vec3(out_dir * spread, 0.0);
-	root.z -= (normal.x * out_dir.x + normal.y * out_dir.y) * spread / max(normal.z, 0.3);	// stay on the slope
+	vec3 ground = in_position;
+	// Out with the displaced rock under it (as scatter.vert; vk_displace.h Displace_Lift, ffp_disp.tese).
+	if (rock.x > 0.0 && in_rock.w > 0.0 && dot(in_rock.xyz, in_rock.xyz) > 1e-4) {
+		vec3 rock_normal = normalize(in_rock.xyz);
+		float most = min(min(in_rock.w * MAX_ROCK_HEIGHT, rock.x), distance * rock.y) *
+			(1.0 - smoothstep(rock.z * 0.55, rock.z * 0.9, distance)) * (1.0 - smoothstep(0.55, 0.8, abs(rock_normal.z)));
+		if (most > 0.0) {
+			ground += rock_normal * (Rock_Relief_Height(in_position, rock_normal, Rock_Relief_Lod(distance * rock.w * screen.z)) * most);
+		}
+	}
+	vec3 root = ground;
+	if (normal.z < 0.5) {		// the foot of a wall (vk_grass_foot.h): spread over the face itself
+		vec3 along = normalize(vec3(-normal.y, normal.x, 0.0));
+		root += (along * out_dir.x + cross(normal, along) * out_dir.y) * spread;
+	} else {
+		root += vec3(out_dir * spread, 0.0);
+		root.z -= (normal.x * out_dir.x + normal.y * out_dir.y) * spread / max(normal.z, 0.3);	// stay on the slope
+	}
 	root.z -= 0.015;
 
 	// Patches of taller and shorter grass, then every blade its own length.
@@ -180,6 +204,8 @@ void main()
 	out_color = vec4(color, clamp(clear, 0.0, 1.0));
 	out_normal = normalize(cross(across, tangent) + across * side * 0.5);
 	out_motion = previous.y > 0.5 ? offset_before - offset : vec3(0.0);
-	out_height = max(dot(point - in_position, normal) / max(normal.z, 0.3), 0.004);
+	// Straight down to the rock or ground the ray traced passes know (undisplaced). They look 0.6 m further down than this
+	// (rt_common.glsl RT_PRIMARY), so on steep faces it need not be more: it would end below the ground at their foot.
+	out_height = clamp(dot(point - in_position, normal) / max(normal.z, 0.1), 0.004, normal.z < 0.5 ? 0.9 : 1e3);
 	out_to_eye = to_eye;
 }

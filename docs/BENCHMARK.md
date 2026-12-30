@@ -1359,6 +1359,20 @@ GEO-01 (`docs/RHI_DESIGN.md` "Ground clutter"): the scatter probe as an option, 
 - Cost: on the GPU one multiply per blade vertex. CPU: one hash lookup per tuft at planting, and a pass over the grass cells near new walls when walls turn up after the grass (most walls come with the ground in the same frame, before planting starts). Not benched; a live GroundClutter Apply re-cuts all grass near walls in the frame after it.
 - Copies: `~/renegade-captures/td-31b5c8/` (`before/<rt|rt2|nort>`, `after/<rt|nort>`, `rendiff/<rt|nort>`, `side_by_side/`).
 
+## Grass: a fringe on the foot of green rock walls (2026-12-30)
+
+`docs/RHI_DESIGN.md` "Grass: a fringe on the foot of green rock walls". Captures with the player's settings (ray tracing, DLSS, 3440x1440 from 2293x960) and `OPENW3D_HD_TEXTURES=1`; the counts are the last `OPENW3D_GRASS_LOG` line of each run. The grass pass times are from the log of single capture runs, not a bench.
+
+| Map | Tufts planted before | after | change | Grass pass before | after |
+|---|---:|---:|---:|---:|---:|
+| M01 (gorge views) | 370260 | 386118 | +4.3 % | 0.22 ms | 0.28 ms |
+| C&C_Field | 648647 | 680147 | +4.9 % | 0.12 ms | 0.15 ms |
+| C&C_Islands | 728205 | 729470 | +0.2 % | 0.17 ms | 0.18 ms |
+
+- By eye (`~/renegade-captures/td-046995/side_by_side/`): in the M01 gorge the bald strip in front of both walls is gone and the blades go on up the green foot, thinning out before the bare rock (`m01_gorge_south_close` 23 % of pixels changed, `m01_gorge_in` 11 %). On Field and Islands the hard lines on grassy ledges are filled (`field_ledge_e` 3.6 %, `islands_top` 4.8 %); in front of Islands' bare rock the grass is as before (`islands_foliage`, `islands_rock_foot` below 0.5 %).
+- CPU: planting a layer's fringe took at most 4.5 ms (Field), spread over frames by the planting budget. Memory: 4 bytes more per tuft (1.5 to 3 MB).
+- Copies: `~/renegade-captures/td-046995/` (`before/`, `after/`, `rendiff/`, `side_by_side/`, `views/`).
+
 ## Ground clutter: nothing on narrow strips (2026-12-27)
 
 `docs/RHI_DESIGN.md` "Ground clutter: nothing on narrow strips". The line of rocks high on the cave wall in `geo_snow_pillar` (C&C_Glacier_Flying) lay on the sloped top of a thin rock fin (0.85 m wide, rising from 1 to 8 m between two walls of `l02_mnt02`), seen from the cave floor only where they poked over its edge. Cross build of branch `td/td-5ec940`; before is the same tree with `vk_scatter.cpp` and `vk_scatter_place.h` of main, same exe name, reference settings, RT on (runs `td-5ec940_before`, `td-5ec940_after3` under `build/rrtest/`, entries `geo_snow`, `snow`, `geo_field`, `geo_islands`).

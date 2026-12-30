@@ -1153,6 +1153,7 @@ bool Smoke_Half_Resolution(const float *eye, float &fire, float &smoke);
 	VkPipeline Fire_Spark_Pipeline(void);
 	void Fire_Sparks_Pass(VkCommandBuffer cmd);
 	// Grass (vk_grass.cpp, --grass / OPENW3D_GRASS).
+public:
 	struct GrassDraw			// a static level draw of this frame
 	{
 		uint64_t Key;			// its geometry and place: layers of one surface share it
@@ -1209,6 +1210,11 @@ private:
 		size_t CoverStart = 0;		// GrassCover when planting began: cover that turns up later is applied at the end
 		double PlantMs = 0.0;		// CPU time of all steps (logged)
 		std::vector<GrassTuft> Planted;	// so far
+		std::vector<uint32_t> PlantedRock;	// each one's rock (GrassRock), as Planted
+		// The fringe at the foot of steep green faces (vk_grass_foot.h, Grass_Plant_Foot): a patch of its own per layer.
+		bool Foot = false;
+		bool FootStale = true;		// to be planted (again): grassy ground near it turned up since
+		float FootLo[3] = {}, FootHi[3] = {};	// box of the layer's steep faces, grown by the reach
 	};
 	struct GrassTriangle { float P[9]; };
 	bool GrassOn = false;
@@ -1230,6 +1236,12 @@ private:
 	std::unordered_set<uint64_t> GrassStatic;		// cover draws taken as static (their walls go to the scatter)
 	std::vector<GrassTriangle> GrassCover;
 	std::unordered_map<int64_t, std::vector<uint32_t>> GrassCoverCells;
+	// For the fringe at wall feet (vk_grass_foot.h): the grassy ground seen so far (cells of GRASS_COVER_CELL, each triangle
+	// in all its box grown by the reach touches) and the painted weight at the corners of steep green faces.
+	std::vector<GrassTriangle> GrassFeet;
+	std::unordered_map<int64_t, std::vector<uint32_t>> GrassFeetCells;
+	std::unordered_map<uint64_t, float> GrassGreen;		// by place (Grass_Place_Key)
+	std::unordered_set<uint64_t> GrassFeetSeen;			// layers taken
 	size_t GrassTufts = 0;
 	size_t GrassPartialTufts = 0;	// in surfaces planted in part (count against GRASS_MAX_TUFTS)
 	double GrassPlantBudget = 3.0;	// OPENW3D_GRASS_PLANT_MS: planting time per frame (vk_grass_budget.h), 0 = all at once
@@ -1381,8 +1393,12 @@ private:
 	void Grass_Clear(void);
 	void Grass_Record_Draw(UINT first_vertex, UINT num_vertices, UINT min_index, UINT start_index, UINT index_count);
 	void Grass_Add_Cover(const GrassDraw &draw);
-	void Grass_Store(GrassPatch &patch, std::vector<GrassTuft> &tufts, uint32_t random);
+	void Grass_Store(GrassPatch &patch, std::vector<GrassTuft> &tufts, uint32_t random, std::vector<uint32_t> *rocks = nullptr);
 	bool Grass_Plant(GrassPatch &patch, const GrassDraw &draw, const std::vector<const GrassDraw *> &later);
+	void Grass_Add_Feet(const GrassDraw &draw, const std::vector<const GrassDraw *> &later);
+	bool Grass_Plant_Foot(GrassPatch &patch, const GrassDraw &draw, const std::vector<const GrassDraw *> &later);
+	bool Grass_Point_Covered(const float *point) const;
+	float Grass_Green_At(const float *place) const;		// painted grass at a corner of a steep face, 0 none
 	void Grass_Cover_Patch(GrassPatch &patch, const float *p);
 	void Grass_Draw(void);
 	// Ground clutter (vk_scatter.cpp; RhiEnhancement::GROUND_CLUTTER, on by default; needs grass on).
@@ -1766,6 +1782,7 @@ private:
 	bool Rock_Draw(D3DPRIMITIVETYPE type, RockDrawData &data);
 	const float *Rock_Normals(size_t vertex_begin, UINT num_vertices, UINT min_index, size_t index_begin, unsigned index_size, UINT index_count);
 	bool Rock_Place(const float world[3], DisplacePlace &place) const;
+	bool Rock_Places(const float *triangle, DisplacePlace places[3]) const;		// of its three corners; true if any is on rock
 	VkImageView Rock_Map_View(void) const;		// the relief once uploaded, else VK_NULL_HANDLE (no upload: inside a pass)
 	// Terrain mapping (vk_terrain.cpp, terrain.glsl; RhiEnhancement::TERRAIN_MAPPING): ground draws use the rock shader
 	// (ffp.frag compiled with ROCK) in its terrain mode, with smooth normals of their own.

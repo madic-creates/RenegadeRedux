@@ -2423,6 +2423,17 @@ On Islands the wall feet are grass, 0.38 to 0.40 m tall, and the clutter's chunk
 - Off and live: only while the clutter is on (no scatter state, no cut). `Rebuild_Scatter` (GroundClutter or its density on Apply) first lets all grass grow back (`Scatter_Unshorten_Grass`); with the clutter still on the walls come again from `GrassStatic` and cut it again in the next frame.
 - Captures and cost: `docs/BENCHMARK.md` "Ground clutter: short grass at wall feet".
 
+## Grass: a fringe on the foot of green rock walls (2026-12-30)
+
+In the M01 gorge (x -35..15, y 93..109) the blades ended in a straight line where the rock walls start, in front of a wall foot painted green. Two rules did that: the slope cutoff of `Grass_Plant` (nothing below normal.z 0.50; the painted `l05_grass` layer on the wall foot has 0.15 to 0.48, its alpha going from 255 at the foot to 0 some 3 to 5 m up), and the cut for the ground clutter (section above), which left stubble on the flat verge within 1.5 m of the wall.
+
+- Rule (`vk_grass_foot.h`, `tests/ww3d2/GrassFootTests.cpp`): a steep face with grass gets blades within `GRASS_FOOT_REACH` = 2.6 m (1.7 m on nearly vertical walls) of grassy ground (normal.z at least 0.61) at or below them, fewer with the distance, the steepness and the painted weight (none below 0.35, where the rock already shows through), none on vertical faces and overhangs. Lowering the slope limit instead was rejected: C&C_Field has 30000 square metres of cliff steeper than 0.50 that are green from foot to top. The face's texture still decides as everywhere (`grass.vert`: greenness at the root).
+- Planting (`Device::Grass_Plant_Foot`): each grass layer has a second patch with only the fringe, within the same time budget. The patch of `Grass_Plant` keeps its random sequence, so the grass that was there stays the same. `Grass_Add_Feet` notes a layer's grassy ground when it is first seen; a fringe planted before ground near it turned up is planted again and stays as it is until that is done.
+- Clutter cut: it counts by how bare the wall is at its point nearest to the tuft (`Grass_Wall_Bare`, the painted weights at the wall's corners from `GrassGreen`). In front of masonry and bare cliffs the grass is short as before.
+- Displaced rock: grass on rock now carries the rock's smooth normal and reach (`Grass_Rock`, 4 bytes per tuft, a second vertex stream behind the tufts in the same buffer) and `grass.vert` moves it out like `scatter.vert` moves the chips; else the rock would bury the fringe.
+- Ray traced light: `GrassHeight` on steep faces is the way straight down to the undisplaced rock, at most 0.9 m (`RT_PRIMARY` looks 0.6 m further).
+- Cost and captures: `docs/BENCHMARK.md` "Grass: a fringe on the foot of green rock walls".
+
 ## Ground clutter: nothing on narrow strips (2026-12-27)
 
 In `geo_snow_pillar` (C&C_Glacier_Flying) a line of rocks seemed to stick to the cave wall high up. They lay on the sloped top of a thin rock fin: two walls of `l02_mnt02` 0.85 m apart, with a ground strip on top rising from 1 to 8 m. From the cave floor only the rocks over its near edge show.
