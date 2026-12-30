@@ -182,17 +182,20 @@ int main()
 				const float packed = Relit_Pack_Detail(detail, saturation);
 				Check(packed >= 0.0f && packed <= 2047.0f && packed == std::floor(packed), "packed is an integer for a half float");
 				float d = 0.0f, s = 0.0f;
-				Relit_Unpack_Detail(packed, d, s);
+				bool lightmapped = true;
+				Relit_Unpack_Detail(packed, d, s, lightmapped);
+				Check(!lightmapped, "vertex-baked pixel");
 				Check(std::fabs(d - detail) <= 0.5f / 127.0f + 1e-6f, "detail survives the packing");
 				Check(std::fabs(std::sqrt(s) - std::sqrt(saturation)) <= 0.5f / 7.0f + 1e-6f, "saturation survives the packing");
 			}
 		}
 		float d = 0.0f, s = 0.0f;
-		Relit_Unpack_Detail(Relit_Pack_Detail(1.0f, 0.0f), d, s);
+		bool lightmapped = false;
+		Relit_Unpack_Detail(Relit_Pack_Detail(1.0f, 0.0f), d, s, lightmapped);
 		Check(Near(d, 1.0f) && Near(s, 0.0f), "detail 1 and grey are exact");
-		Relit_Unpack_Detail(Relit_Pack_Detail(1.0f, 0.01f), d, s);
+		Relit_Unpack_Detail(Relit_Pack_Detail(1.0f, 0.01f), d, s, lightmapped);
 		Check(s > 0.0f && s < 0.05f, "a nearly grey texture stays nearly grey, not grey");
-		Relit_Unpack_Detail(Relit_Pack_Detail(NAN, NAN), d, s);
+		Relit_Unpack_Detail(Relit_Pack_Detail(NAN, NAN), d, s, lightmapped);
 		Check(Near(d, 1.0f), "NaN detail packs as 1");
 		Check(Near(s, 1.0f), "NaN saturation packs as unknown (1, no limit)");
 	}
@@ -743,6 +746,45 @@ int main()
 		Check(Near(Relit_Level_Light_Factor(1.0f, 0.0f, 0.5f), RELIT_BAKE_FLOOR * 0.5f), "black bake: floored");
 		Check(Near(Relit_Level_Light_Factor(NAN, 0.5f, 0.5f), 1.0f) && Near(Relit_Level_Light_Factor(INFINITY, 0.5f, 0.5f), 1.0f) &&
 			Near(Relit_Level_Light_Factor(1.0f, NAN, 0.5f), 1.0f) && Near(Relit_Level_Light_Factor(1.0f, 0.5f, NAN), 1.0f), "non-finite: 1");
+	}
+
+	// Lightmap fill (rt_relight_apply.comp mirrors Relit_Lightmap_Fill): a lightmapped pixel's new light is raised to its bake where
+	// it is darker, up to the cap (luminance).
+	{
+		Check(RELIT_LIGHTMAP_FILL > 0.0f && RELIT_LIGHTMAP_FILL <= 1.0f, "lightmap fill on by default");
+		Check(Relit_Lightmap_Fill_Cap(false, nullptr) == 0.0f && Relit_Lightmap_Fill_Cap(false, "1") == 0.0f, "Relit world off: no fill");
+		Check(Near(Relit_Lightmap_Fill_Cap(true, nullptr), RELIT_LIGHTMAP_FILL), "Relit world on: the constant");
+		Check(Near(Relit_Lightmap_Fill_Cap(true, "0.2"), 0.2f) && Relit_Lightmap_Fill_Cap(true, "0") == 0.0f, "fill override");
+		Check(Near(Relit_Lightmap_Fill_Cap(true, "9"), 4.0f) && Relit_Lightmap_Fill_Cap(true, "-1") == 0.0f, "fill override clamped to 0..4");
+		Check(Near(Relit_Lightmap_Fill_Cap(true, "0.2x"), RELIT_LIGHTMAP_FILL), "fill garbage ignored");
+
+		const RelitRgb dim = { 0.05f, 0.05f, 0.05f };
+		const RelitRgb pool = Relit_Lightmap_Fill(dim, { 0.2f, 0.2f, 0.2f }, 0.4f);
+		Check(std::fabs(Relit_Luma(pool) - 0.2f * RELIT_LIGHTMAP_FILL_SHARE) < 1e-5f, "a dim pool comes back at its bake");
+		const RelitRgb shadow = Relit_Lightmap_Fill(dim, { 0.9f, 0.9f, 0.9f }, 0.4f);
+		Check(std::fabs(Relit_Luma(shadow) - 0.4f) < 1e-5f, "a shadow on a bright bake is filled to the cap only");
+		const RelitRgb bright = Relit_Lightmap_Fill({ 0.5f, 0.4f, 0.3f }, { 0.2f, 0.2f, 0.2f }, 0.4f);
+		Check(bright.r == 0.5f && bright.g == 0.4f && bright.b == 0.3f, "light above the bake is kept");
+		const RelitRgb none = Relit_Lightmap_Fill(dim, { 0.9f, 0.9f, 0.9f }, 0.0f);
+		Check(none.r == dim.r && none.g == dim.g && none.b == dim.b, "cap 0: none");
+		const RelitRgb blue = Relit_Lightmap_Fill({ 0.0f, 0.0f, 0.0f }, { 0.1f, 0.2f, 0.4f }, 1.0f);
+		Check(std::fabs(blue.r - 0.1f * RELIT_LIGHTMAP_FILL_SHARE) < 1e-5f && std::fabs(blue.b - 0.4f * RELIT_LIGHTMAP_FILL_SHARE) < 1e-5f, "the fill has the bake's colour");
+		Check(Relit_Lightmap_Fill(dim, { 0.0f, 0.0f, 0.0f }, 0.4f).r == dim.r, "black bake: none");
+		Check(Relit_Lightmap_Fill(dim, { NAN, 0.2f, 0.2f }, 0.4f).r == dim.r && Relit_Lightmap_Fill(dim, { INFINITY, 0.2f, 0.2f }, 0.4f).r == dim.r,
+			"non-finite bake: none");
+
+		// The baked image's alpha marks lightmapped pixels, detail and saturation as without the mark.
+		for (float detail : { 0.0f, 1.0f, 2.0f }) {
+			for (float saturation : { 0.0f, 1.0f }) {
+				const float packed = Relit_Pack_Detail(detail, saturation, true);
+				float d = 0.0f, s = 0.0f, d0 = 0.0f, s0 = 0.0f;
+				bool lightmapped = false, plain = true;
+				Relit_Unpack_Detail(packed, d, s, lightmapped);
+				Relit_Unpack_Detail(Relit_Pack_Detail(detail, saturation), d0, s0, plain);
+				Check(packed < 0.0f && packed >= -2048.0f && packed == std::floor(packed), "marked: an integer for a half float");
+				Check(lightmapped && !plain && d == d0 && s == s0, "the mark survives the packing and changes nothing else");
+			}
+		}
 	}
 
 	// Non-RT probe shading of a prelit pixel (plan Task 9, ffp.frag mirrors Relit_Probe_Shade): light = (sun x N.L x the

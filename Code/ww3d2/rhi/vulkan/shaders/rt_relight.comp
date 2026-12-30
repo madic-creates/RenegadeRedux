@@ -311,11 +311,12 @@ float texture_saturation(RtMaterial m, uvec3 tri, vec3 w, vec3 e1, vec3 e2, vec3
 }
 
 // vk_relit_world.h Relit_Pack_Detail (mirrored; tested there).
-float relit_pack_detail(float detail, float saturation)
+float relit_pack_detail(float detail, float saturation, bool lightmapped)
 {
 	float d = clamp(isnan(detail) || isinf(detail) ? 1.0 : detail, 0.0, 2.0);
 	float s = clamp(isnan(saturation) || isinf(saturation) ? 1.0 : saturation, 0.0, 1.0);
-	return round(d * 127.0) * 8.0 + round(sqrt(s) * 7.0);
+	float packed = round(d * 127.0) * 8.0 + round(sqrt(s) * 7.0);
+	return lightmapped ? -1.0 - packed : packed;
 }
 
 void none(ivec2 p)
@@ -408,10 +409,11 @@ void main()
 		imageStore(result, p, vec4(rt_relight_finish(p, color.rgb, color.rgb * detail), color.a));
 		return;
 	}
+	bool lightmapped = (m.flags & RT_MATERIAL_LIGHTMAP) != 0u;
 	float saturation = RELIT_WORLD != 0 ? texture_saturation(m, tri, w, e1, e2, world, depth, vec2(p)) : 1.0;
 	if (pc.params.x <= 0.0) {
 		imageStore(result, p, vec4(baked, distance));
-		imageStore(baked_out, p, vec4(baked, RELIT_WORLD != 0 ? relit_pack_detail(detail, saturation) : detail));
+		imageStore(baked_out, p, vec4(baked, RELIT_WORLD != 0 ? relit_pack_detail(detail, saturation, lightmapped) : detail));
 		return;
 	}
 
@@ -543,5 +545,5 @@ void main()
 		detail = rock_detail(rock, normal, sun_here, sky_luma * 0.6 + 0.05, lights);
 	}
 	imageStore(result, p, vec4(light, distance));
-	imageStore(baked_out, p, vec4(baked, RELIT_WORLD != 0 ? relit_pack_detail(detail, saturation) : detail));
+	imageStore(baked_out, p, vec4(baked, RELIT_WORLD != 0 ? relit_pack_detail(detail, saturation, lightmapped) : detail));
 }

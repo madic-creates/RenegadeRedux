@@ -98,6 +98,9 @@ int main()
 	Expect("bake bound: rises with the light", Relit_Glow_Bake_Bound(0.12f, 0.5f, 0.4f) < Relit_Glow_Bake_Bound(0.2f, 0.5f, 0.4f), true);
 	Expect("bake bound: a brighter bake keeps more", Relit_Glow_Bake_Bound(1.0f, 0.4f, 0.4f) < Relit_Glow_Bake_Bound(1.0f, 0.8f, 0.4f), true);
 	Expect("bake bound: a black bake counts as the minimum", near(Relit_Glow_Bake_Bound(1.0f, 0.0f, 0.4f), Relit_Glow_Bake_Bound(1.0f, low, 0.4f)) && Relit_Glow_Bake_Bound(1.0f, 0.0f, 0.4f) > 0.0f, true);
+	Expect("bake bound: a lightmap gets its share", near(Relit_Glow_Bake_Bound(1.0f, 0.1f, 0.4f, true), 0.04f * vkrhi::RELIT_GLOW_LIGHTMAP_SHARE), true);
+	Expect("bake bound: a black lightmap counts as the bake floor", near(Relit_Glow_Bake_Bound(1.0f, 0.0f, 0.4f, true), Relit_Glow_Bake_Bound(1.0f, vkrhi::RELIT_BAKE_FLOOR, 0.4f, true)), true);
+	Expect("bake bound: dim light on a lightmap unchanged", near(Relit_Glow_Bake_Bound(0.02f, 0.5f, 0.4f, true), 0.02f), true);
 	Expect("bake bound: NaN bake keeps the light", near(Relit_Glow_Bake_Bound(1.0f, std::nanf(""), 0.4f), 1.0f), true);
 	Expect("bake bound: NaN light gives 0", near(Relit_Glow_Bake_Bound(std::nanf(""), 0.5f, 0.4f), 0.0f), true);
 

@@ -98,11 +98,15 @@ inline float Relit_Glow_Roll_Off(float glow, float gain, float cap)
 // Relit world: the glowing-surface light of a relit pixel, after Relit_Glow_Roll_Off, eases towards 'bound' x the pixel's
 // bake (luminance, at least RELIT_GLOW_BAKE_MIN) with the same curve; here it may fall below today's light (rt_dynlight.comp
 // glow_bake_bound mirrors it). Where W3D level lights and glowing surfaces light the same room (C&C_Field refinery) the bake
-// already holds both. bound <= 0 or a NaN bake: no bound. A NaN light gives 0.
-inline float Relit_Glow_Bake_Bound(float glow, float bake_luma, float bound)
+// already holds both. bound <= 0 or a NaN bake: no bound. A NaN light gives 0. A lightmapped pixel gets
+// RELIT_GLOW_LIGHTMAP_SHARE of the bound: the lightmap fill (vk_relit_world.h) already gives it the painted light of its lamps.
+inline float Relit_Glow_Bake_Bound(float glow, float bake_luma, float bound, bool lightmapped = false)
 {
 	if (!(bound > 0.0f) || !std::isfinite(bake_luma)) {
 		return glow > 0.0f ? glow : 0.0f;
+	}
+	if (lightmapped) {
+		return Relit_Glow_Roll_Off(glow, std::numeric_limits<float>::infinity(), bound * RELIT_GLOW_LIGHTMAP_SHARE * std::max(bake_luma, RELIT_BAKE_FLOOR));
 	}
 	return Relit_Glow_Roll_Off(glow, std::numeric_limits<float>::infinity(), bound * std::max(bake_luma, RELIT_GLOW_BAKE_MIN));
 }

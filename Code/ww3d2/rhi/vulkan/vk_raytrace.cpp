@@ -3927,6 +3927,8 @@ void Device::Rt_Relight_Passes(VkCommandBuffer cmd)
 	apply.sun[1] = RelitRelight.full_colour ? RelitRelight.blend : 0.0f;
 	apply.sun[2] = RelitPacked ? 1.0f : 0.0f;
 	apply.sun[3] = RelitRelight.full_colour ? float(RelitDebug) : 0.0f;
+	static const char *const lightmap_fill = getenv("OPENW3D_RELIT_LIGHTMAP_FILL");
+	apply.params[2] = Relit_Lightmap_Fill_Cap(RelitRelight.full_colour, lightmap_fill);
 	if (Rt_In_Place() && RtRelightDebug == 0) {
 		Rt_Dispatch(cmd, RtRelightApplyInPlace, &apply, SceneColor, SceneColor, RtRelight[current], &RtRelightBaked);
 	} else {

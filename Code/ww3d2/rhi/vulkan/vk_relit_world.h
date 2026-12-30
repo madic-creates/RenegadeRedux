@@ -45,6 +45,10 @@ constexpr float RELIT_EMISSIVE_CAP = 0.25f;
 // other measured rooms at 0.9 or more, 0.12 takes the weapons factory to 0.82 (docs/RHI_DESIGN.md "Relit world: glowing-surface bake bound").
 constexpr float RELIT_GLOW_BAKE = 0.3f;
 constexpr float RELIT_GLOW_BAKE_MIN = 0.25f;
+// The bound of a lightmapped pixel, as a share of the bound above (0.3 x 0.35 = about 0.1 x its bake), and with RELIT_BAKE_FLOOR
+// as the least bake: a lightmap holds the painted light of its lamps and the lightmap fill (Relit_Lightmap_Fill) keeps it, so the
+// whole bound came on top of it, 1.4x today on every surface of the Hourglass power plants (td-638911).
+constexpr float RELIT_GLOW_LIGHTMAP_SHARE = 0.35f;
 
 // Per-level gain (spec decision 3): the new light in absolute engine units times this. OPENW3D_RELIT_WORLD_GAIN overrides it
 // for every level, clamped to this range.
@@ -622,18 +626,56 @@ inline float Relit_Level_Light_Factor(float total, float bake_luma, float bound)
 	return std::min(bound * std::max(bake_luma, RELIT_BAKE_FLOOR) / total, 1.0f);
 }
 
+// Lightmap fill (RT relight only; docs/RHI_DESIGN.md "Relit world: lightmap fill"). Lightmaps paint light the relight does not
+// make again: the pools and corners of the Nod power plant, the lit shade at the foot of the Islands wall. On a lightmapped
+// pixel the new light (gain applied, after the denoiser) is raised to RELIT_LIGHTMAP_FILL_SHARE x the pixel's bake where it is darker, but to no more than
+// this luminance: dim pools and deep shade come back, while a traced shadow on a brightly baked wall stays far below the
+// sunlit part. Vertex-baked pixels (PrelitMode 0) get none. OPENW3D_RELIT_LIGHTMAP_FILL (0 = none, up to 4) overrides it.
+// Measured on rd_day_soldier_shade (unit contrast 0.62 with Relit world off): cap 0 gives 0.27, 0.25 0.33, 0.4 0.56, 0.5 and 0.6
+// 0.61 (the wall there is at its bake); the share's 5 % bring it to today's.
+constexpr float RELIT_LIGHTMAP_FILL = 0.5f;
+constexpr float RELIT_LIGHTMAP_FILL_SHARE = 1.05f;
+
+inline float Relit_Lightmap_Fill_Cap(bool relit_world, const char *env)
+{
+	if (!relit_world) {
+		return 0.0f;
+	}
+	float value = RELIT_LIGHTMAP_FILL;
+	if (relit_detail::Env_Number(env, value)) {
+		value = std::min(std::max(value, 0.0f), 4.0f);
+	}
+	return value;
+}
+
+// The new light with the fill (rt_relight_apply.comp mirrors it): what is missing to min(share x bake, cap) in luminance is added in the
+// bake's colour. Unchanged for cap <= 0, light that is bright enough and non-finite inputs.
+inline RelitRgb Relit_Lightmap_Fill(RelitRgb light, RelitRgb bake, float cap)
+{
+	const float bake_luma = Relit_Luma(bake), missing = std::min(bake_luma * RELIT_LIGHTMAP_FILL_SHARE, cap) - Relit_Luma(light);
+	if (!std::isfinite(bake_luma) || !(cap > 0.0f) || !(bake_luma > 0.0f) || !(missing > 0.0f) || !std::isfinite(missing)) {
+		return light;
+	}
+	const float k = missing / bake_luma;
+	return { light.r + bake.r * k, light.g + bake.g * k, light.b + bake.b * k };
+}
+
 // In Relit world the baked light image's alpha carries the surface detail factor (0..2 in steps of 1/127, so 1 is exact) and the texture's
 // saturation (0..1, 7 steps of its square root, finer near grey where the limit is tight) as one integer up to 2047, exact in a half float (rt_relight.comp writes it,
 // rt_relight_apply.comp reads it). NaN detail packs as 1, NaN saturation as 1 (unknown: no chroma limit).
-inline float Relit_Pack_Detail(float detail, float saturation)
+// A lightmapped pixel's (Relit_Lightmap_Fill) is stored as -1 - the integer, exact as well.
+inline float Relit_Pack_Detail(float detail, float saturation, bool lightmapped = false)
 {
 	const float d = std::min(std::max(relit_detail::Finite_Or(detail, 1.0f), 0.0f), 2.0f);
 	const float s = std::min(std::max(relit_detail::Finite_Or(saturation, 1.0f), 0.0f), 1.0f);
-	return std::round(d * 127.0f) * 8.0f + std::round(std::sqrt(s) * 7.0f);
+	const float packed = std::round(d * 127.0f) * 8.0f + std::round(std::sqrt(s) * 7.0f);
+	return lightmapped ? -1.0f - packed : packed;
 }
 
-inline void Relit_Unpack_Detail(float packed, float &detail, float &saturation)
+inline void Relit_Unpack_Detail(float packed, float &detail, float &saturation, bool &lightmapped)
 {
+	lightmapped = packed < 0.0f;
+	packed = lightmapped ? -1.0f - packed : packed;
 	const float q = std::floor(packed / 8.0f);
 	detail = q / 127.0f;
 	const float root = (packed - q * 8.0f) / 7.0f;

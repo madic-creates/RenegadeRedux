@@ -133,12 +133,14 @@ float luma(vec3 c)
 // Relit world, relit pixels: the rolled-off light eases towards 'bound' x the pixel's bake too (at least
 // RELIT_GLOW_BAKE_MIN), with the same curve but no floor. The same as vk_ceiling_fixture.h Relit_Glow_Bake_Bound.
 const float RELIT_GLOW_BAKE_MIN = 0.25;		// vk_relit_world.h
-vec3 glow_bake_bound(vec3 glow, float bake_luma, float bound)
+const float RELIT_GLOW_LIGHTMAP_SHARE = 0.35;	// vk_relit_world.h: a lightmapped pixel's share of the bound (the lightmap fill keeps its lamps' light)
+const float RELIT_BAKE_FLOOR = 0.04;
+vec3 glow_bake_bound(vec3 glow, float bake_luma, float bound, bool lightmapped)
 {
 	if (bound <= 0.0 || isnan(bake_luma) || isinf(bake_luma)) {
 		return glow;
 	}
-	return glow_roll_off(glow, 1e30, bound * max(bake_luma, RELIT_GLOW_BAKE_MIN));
+	return glow_roll_off(glow, 1e30, lightmapped ? bound * RELIT_GLOW_LIGHTMAP_SHARE * max(bake_luma, RELIT_BAKE_FLOOR) : bound * max(bake_luma, RELIT_GLOW_BAKE_MIN));
 }
 
 void main()
@@ -199,6 +201,7 @@ void main()
 	vec3 geometric = normal;
 	bool relit = false;		// a receiver of the relight (rt_relight.comp)
 	float bake_luma = 0.0;	// its baked light (Relit world)
+	bool lightmapped = false;	// ... which is a lightmap
 
 	RtSurface here = rt_surface(p);
 	if (here.found) {
@@ -211,6 +214,7 @@ void main()
 			vec3 w = rt_weights(here.barycentrics);
 			if (relit && pc.sun.w > 0.0) {
 				bake_luma = luma(rt_bake(m, here.primitive, tri, w));
+				lightmapped = (m.flags & RT_MATERIAL_LIGHTMAP) != 0u;
 			}
 			float lod = log2(max(distance * 100.0 / pc.render.y, 1.0));
 			albedo = rt_albedo(m, tri, w, lod);	// (not a lightmapped draw's lightmap: that made the light x the bake)
@@ -294,7 +298,7 @@ void main()
 		light += c;
 	}
 	glow = glow_roll_off(glow, pc.sun.x, pc.sun.y);
-	light += relit && !leaf ? glow_bake_bound(glow, bake_luma, pc.sun.w) : glow;
+	light += relit && !leaf ? glow_bake_bound(glow, bake_luma, pc.sun.w, lightmapped) : glow;
 	color.rgb += (debug_view == 2 ? vec3(0.5) : albedo) * light * pc.params.x;
 	imageStore(result, p, color);
 }
