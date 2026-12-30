@@ -24,6 +24,8 @@
 */
 
 #include "ambientlife.h"
+#include "assetmgr.h"
+#include "backgroundmgr.h"
 #include "rhi/rhi.h"
 #include "dx8wrapper.h"
 #include "rhi/rhi_ambient_life.h"
@@ -854,6 +856,25 @@ Vector3 Color_Of( void ( *rule )( int, float[3] ), int surface )
 	return Vector3( rgb[0], rgb[1], rgb[2] );
 }
 
+bool Moonlit( void )
+{
+	return BackgroundMgrClass::Get_Light_Source_Type() == BackgroundMgrClass::LIGHT_SOURCE_TYPE_MOON;		// (as RhiWeather::night)
+}
+
+// What the water parts' colours are scaled by (Impact_Water_Light). OPENW3D_IMPACT_WATER_NIGHT: the night's level, 1 = as by day.
+Vector3 Water_Light( void )
+{
+	static const float level = Env_Float( "OPENW3D_IMPACT_WATER_NIGHT", IMPACT_WATER_NIGHT_LEVEL );
+	float rgb[3];
+	Impact_Water_Light( Moonlit(), level, rgb );
+	return Vector3( rgb[0], rgb[1], rgb[2] );
+}
+
+Vector3 Scaled( const Vector3 & a, const Vector3 & b )
+{
+	return Vector3( a.X * b.X, a.Y * b.Y, a.Z * b.Z );
+}
+
 // The ring's points: a closed loop of RING_POINTS segments, 3 cm over the water.
 void Place_Ring( ImpactRing & ring )
 {
@@ -887,7 +908,7 @@ void Update_Rings( float frame )
 	}
 }
 
-void Add_Ring( const Vector3 & centre, float scale )
+void Add_Ring( const Vector3 & centre, float scale, const Vector3 & color )
 {
 	ImpactRing ring;
 	ring.Line = NEW_REF( SegmentedLineClass, () );
@@ -895,8 +916,8 @@ void Add_Ring( const Vector3 & centre, float scale )
 	ring.Scale = scale;
 	ring.Line->Set_Texture( RingTexture );
 	ring.Line->Set_Texture_Mapping_Mode( SegLineRendererClass::UNIFORM_WIDTH_TEXTURE_MAP );
-	ring.Line->Set_Shader( Sprite_Shader( false ) );		// alpha-blended and lit, as the spray (see Impact_Hit)
-	ring.Line->Set_Color( Color_Of( Impact_Dust_Color, IMPACT_SURFACE_WATER ) );
+	ring.Line->Set_Shader( Sprite_Shader( false ) );		// alpha-blended, as the spray (see Impact_Hit)
+	ring.Line->Set_Color( color );
 	ring.Line->Set_Noise_Amplitude( 0.0f );
 	ring.Line->Set_Subdivision_Levels( 0 );
 	ring.Line->Set_Merge_Intersections( false );
@@ -946,6 +967,7 @@ void Impact_Hit( int surface_type, int hitter_type, const Matrix3D & tm )
 
 	if ( package == ImpactPackage::WATER ) {
 		// The column: droplets thrown up, falling back under gravity, and soft white mist rising a little and spreading.
+		const Vector3 water_color = Scaled( dust_color, Water_Light() );
 		EmitterSetup spray;
 		Burst_Setup( spray, counts.Spray, IMPACT_SPRAY_LIFE );
 		spray.BaseVelocity = up * ( IMPACT_SPRAY_SPEED * std::sqrt( size ) );
@@ -957,9 +979,10 @@ void Impact_Hit( int surface_type, int hitter_type, const Matrix3D & tm )
 		spray.SizeEnd = IMPACT_SPRAY_SIZE * 0.6f * size;
 		spray.SizeRandom = 0.03f * size;
 		spray.Texture = SparkTexture;		// a soft round point
-		// Water parts are alpha-blended and lit like the dust, so the spray takes the scene's light (no glow at night).
-		spray.Color = dust_color;
-		spray.ColorEnd = dust_color;
+		// Water parts are alpha-blended and lit like the dust; that light is relative to the authored look, so the night's
+		// level is already in their colour (Impact_Water_Light).
+		spray.Color = water_color;
+		spray.ColorEnd = water_color;
 		EmitterSetup mist;
 		Burst_Setup( mist, counts.Mist, IMPACT_MIST_LIFE );
 		mist.BaseVelocity = up * ( 1.4f * std::sqrt( size ) );
@@ -967,8 +990,8 @@ void Impact_Hit( int surface_type, int hitter_type, const Matrix3D & tm )
 		mist.VelocityRandom = new Vector3SolidBoxRandomizer( Vector3( 0.5f, 0.5f, 0.9f ) * std::sqrt( size ) );
 		mist.Acceleration.Set( 0.0f, 0.0f, -1.5f );
 		mist.OpacityPeak = 0.75f;
-		mist.Color = dust_color;
-		mist.ColorEnd = dust_color;
+		mist.Color = water_color;
+		mist.ColorEnd = water_color;
 		mist.OpacityRise = 0.06f;
 		mist.SizeStart = IMPACT_MIST_SIZE_START * size;
 		mist.SizeEnd = IMPACT_MIST_SIZE_END * size;
@@ -980,7 +1003,7 @@ void Impact_Hit( int surface_type, int hitter_type, const Matrix3D & tm )
 		ImpactLeads.Add( Make_Emitter( mist ), place );
 		ImpactParts.Add( Make_Emitter( spray ), place );
 		if ( counts.Ring ) {
-			Add_Ring( point, size );
+			Add_Ring( point, size, Scaled( Color_Of( Impact_Dust_Color, IMPACT_SURFACE_WATER ), Water_Light() ) );
 		}
 		return;
 	}
@@ -1224,6 +1247,32 @@ void AmbientLife::Vehicle_Moved( VehicleGameObj * vehicle )
 		}
 	}
 	dust->Emitter->Set_Emission_Rate( rate );
+}
+
+bool AmbientLife::Spawn_Dimmed_Splash( const char * emitter_name, int surface_type, int hitter_type, const Matrix3D & tm )
+{
+	if ( !ImpactsWereOn || !Impact_Dims_Game_Splash( Moonlit(), surface_type, hitter_type ) ) {
+		return false;
+	}
+	RenderObjClass * model = WW3DAssetManager::Get_Instance()->Create_Render_Obj( emitter_name );
+	if ( model == nullptr || model->Class_ID() != RenderObjClass::CLASSID_PARTICLEEMITTER ) {
+		REF_PTR_RELEASE( model );
+		return false;
+	}
+	ParticleEmitterClass * emitter = static_cast<ParticleEmitterClass *>( model );
+	const Vector3 light = Water_Light();
+	ParticlePropertyStruct<Vector3> colors = {};
+	emitter->Get_Color_Key_Frames( colors );		// (allocates the key arrays)
+	colors.Start = Scaled( colors.Start, light );
+	colors.Rand = Scaled( colors.Rand, light );
+	for ( unsigned int i = 0; i < colors.NumKeyFrames; i++ ) {
+		colors.Values[i] = Scaled( colors.Values[i], light );
+	}
+	emitter->Reset_Colors( colors );		// (before its first particle: on a running emitter it gives a pink haze)
+	delete [] colors.KeyTimes;
+	delete [] colors.Values;
+	ImpactParts.Add( emitter, tm );
+	return true;
 }
 
 void AmbientLife::Surface_Hit( int surface_type, int hitter_type, const Matrix3D & tm )

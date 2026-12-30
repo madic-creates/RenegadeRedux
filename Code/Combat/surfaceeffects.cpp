@@ -541,7 +541,9 @@ void	SurfaceEffectsManager::Apply_Effect
 		WWPROFILE( "Emitter" );
 
 #if (RECYCLE_EMITTERS)
-		_EmitterRecycler.Spawn_Effect(emitter_name,tm);
+		if (!AmbientLife::Spawn_Dimmed_Splash( emitter_name, surface_type, hitter_type, tm )) {
+			_EmitterRecycler.Spawn_Effect(emitter_name,tm);
+		}
 #else
 		ParticleEmitterClass * emitter = (ParticleEmitterClass *)WW3DAssetManager::Get_Instance()->Create_Render_Obj( emitter_name );
 		if ( emitter ) {

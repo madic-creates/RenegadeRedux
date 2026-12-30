@@ -134,6 +134,31 @@ int main()
 	Check(Impact_Ring_Opacity(IMPACT_RING_LIFE) == 0.0f && Impact_Ring_Opacity(5.0f) == 0.0f, "gone at the end");
 	Check(Impact_Ring_Opacity(-1.0f) == 0.0f, "nothing before it starts");
 
+	// The water parts at night (the moon lights the level): foam in moonlight, not white.
+	{
+		float day[3], night[3], old[3];
+		Impact_Water_Light(false, IMPACT_WATER_NIGHT_LEVEL, day);
+		Impact_Water_Light(true, IMPACT_WATER_NIGHT_LEVEL, night);
+		Impact_Water_Light(true, 1.0f, old);
+		Check(day[0] == 1.0f && day[1] == 1.0f && day[2] == 1.0f, "by day the spray keeps its colour");
+		Check(old[0] == 1.0f && old[1] == 1.0f && old[2] == 1.0f, "level 1: at night too");
+		const float luma = 0.299f * night[0] + 0.587f * night[1] + 0.114f * night[2];
+		Check(luma <= 0.5f, "at night clearly dimmer");
+		Check(luma >= 0.15f, "but readable on dark water");
+		Check(night[2] > night[0], "and cooler");
+		Check(night[0] > 0.0f && night[2] <= 1.0f, "in range");
+		Impact_Water_Light(true, std::nanf(""), night);
+		Check(night[0] > 0.0f && night[0] < 1.0f, "a bad level counts as the default");
+		Impact_Water_Light(true, 5.0f, night);
+		Check(night[0] == 1.0f && night[2] == 1.0f, "never brighter than by day");
+	}
+	// The game's own splash emitter follows for bullets on water only (steam, flames and footsteps keep theirs).
+	Check(Impact_Dims_Game_Splash(true, IMPACT_SURFACE_WATER, IMPACT_HITTER_BULLET), "a bullet on water at night");
+	Check(Impact_Dims_Game_Splash(true, IMPACT_SURFACE_WATER_PERMEABLE, IMPACT_HITTER_BULLET_SNIPER), "a sniper round on the sea at night");
+	Check(!Impact_Dims_Game_Splash(false, IMPACT_SURFACE_WATER, IMPACT_HITTER_BULLET), "not by day");
+	Check(!Impact_Dims_Game_Splash(true, IMPACT_SURFACE_CONCRETE, IMPACT_HITTER_BULLET), "not on a wall");
+	Check(!Impact_Dims_Game_Splash(true, IMPACT_SURFACE_WATER, 12), "not a laser's effect");
+
 	if (Failures == 0) {
 		std::cout << "impact effects tests passed\n";
 	}

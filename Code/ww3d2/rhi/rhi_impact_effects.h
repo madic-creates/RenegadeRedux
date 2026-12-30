@@ -110,6 +110,28 @@ inline float Impact_Weapon_Scale(int hitter)
 	}
 }
 
+// Light of the water parts (droplets, mist, ring, and the game's own e_water2 splash). The particle light is relative to the
+// look a sprite was authored for (vk_particle_light.h), and a moon as bright as C&C_Field's counts as a full sun there, so
+// near-white foam stayed near white over black water; the ring and the splash (a screen blend) get no light at all. So at
+// night (the level's light source is the moon) their colour is scaled to foam in moonlight, a little cooler; by day it stays.
+const float IMPACT_WATER_NIGHT_LEVEL = 0.4f;
+
+// level: IMPACT_WATER_NIGHT_LEVEL or OPENW3D_IMPACT_WATER_NIGHT (0.05..1, 1 = as by day).
+inline void Impact_Water_Light(bool night, float level, float rgb[3])
+{
+	const float l = !night ? 1.0f : (level == level ? std::min(std::max(level, 0.05f), 1.0f) : IMPACT_WATER_NIGHT_LEVEL);
+	const float cool = 0.12f * (1.0f - l);		// (no tint left at level 1)
+	rgb[0] = l * (1.0f - cool);
+	rgb[1] = l;
+	rgb[2] = std::min(l * (1.0f + cool), 1.0f);
+}
+
+// The game's own emitter of this hit takes that light too: bullets on water at night.
+inline bool Impact_Dims_Game_Splash(bool night, int surface, int hitter)
+{
+	return night && Impact_Package(surface) == ImpactPackage::WATER && Impact_Weapon_Scale(hitter) > 0.0f;
+}
+
 // Colour of the dust and spray (0..1), before the light. Chips are a darker shade of it (Impact_Chip_Color).
 inline void Impact_Dust_Color(int surface, float rgb[3])
 {

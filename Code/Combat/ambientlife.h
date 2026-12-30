@@ -49,6 +49,10 @@ namespace AmbientLife
 	// and the impact package of the surface (impact effects, rhi_impact_effects.h).
 	void Surface_Hit( int surface_type, int hitter_type, const Matrix3D & tm );
 
+	// From SurfaceEffectsManager::Apply_Effect: the game's own emitter for a bullet on water at night, dimmed like the impact
+	// package's water parts (impact effects on). False: not such a hit, the caller spawns it as always.
+	bool Spawn_Dimmed_Splash( const char * emitter_name, int surface_type, int hitter_type, const Matrix3D & tm );
+
 	// Level end: drops every emitter and picture.
 	void Shutdown( void );
 }
