@@ -1001,6 +1001,27 @@ vec3 Tiberium_Ground(vec3 color)
 
 #ifdef ROCK
 layout(location = 7) in vec4 in_rock_normal;		// smooth (vk_rocks.cpp, vk_terrain.cpp)
+// The surface's picture for terrain.glsl and rock.glsl (fall[2].w, vk_rock_layer.h Rock_Picture_Stage): stage 0's, or stage
+// 1's on a lightmapped draw (PrelitMode 2: stage 0 is the lightmap). Uniform per draw, set in main before either reads it.
+bool rock_picture1 = false;
+vec3 rock_bake = vec3(1.0);		// the baked light on the draw: the vertex colour, times the lightmap on a lightmapped draw
+vec4 Picture_Lod(vec2 uv, float lod)
+{
+	return rock_picture1 ? textureLod(tex1, uv, lod) : textureLod(tex0, uv, lod);
+}
+vec4 Picture_Grad(vec2 uv, vec2 dx, vec2 dy)
+{
+	return rock_picture1 ? textureGrad(tex1, uv, dx, dy) : textureGrad(tex0, uv, dx, dy);
+}
+ivec2 Picture_Size()
+{
+	return rock_picture1 ? textureSize(tex1, 0) : textureSize(tex0, 0);
+}
+float Picture_Query_Lod(vec2 uv)
+{
+	float lod0 = textureQueryLod(tex0, uv).y, lod1 = textureQueryLod(tex1, uv).y;		// (both outside the branch: implicit derivatives)
+	return rock_picture1 ? lod1 : lod0;
+}
 #include "terrain.glsl"
 #include "rock.glsl"
 #endif
@@ -1215,13 +1236,18 @@ void main()
 #ifdef ROCK
 	// fall[0].x -3: terrain mapping (terrain.glsl), else rock (rock.glsl). (Uniform per draw: the derivatives are valid.)
 	bool terrain_mode = fall[0].x < -2.5;
+	rock_picture1 = fall[2].w > 0.5;
+	int picture_stage = rock_picture1 ? 1 : 0;
+	vec2 picture_uv = rock_picture1 ? Projected(in_tex1, tex_gen[1].z) : Projected(in_tex0, tex_gen[0].z);
+	vec4 lightmap_texel = texture(tex0, Projected(in_tex0, tex_gen[0].z));
+	rock_bake = rock_picture1 ? in_diffuse.rgb * lightmap_texel.rgb : in_diffuse.rgb;
 	Rock rock;
 	TerrainLook terrain;
 	if (terrain_mode) {
-		terrain = Terrain_Surface(Projected(in_tex0, tex_gen[0].z));
+		terrain = Terrain_Surface(picture_uv);
 		bump = mix(bump, 1.0, terrain.steep);		// (the generated normal map follows the stretched mapping)
 	} else {
-		rock = Rock_Surface(Projected(in_tex0, tex_gen[0].z));
+		rock = Rock_Surface(picture_uv);
 	}
 #endif
 
@@ -1256,11 +1282,12 @@ void main()
 				g_texture.rgb *= detail_factor;
 			}
 #ifdef ROCK
-			if (stage == 0 && fall[0].x > -1.5) {
+			// (on the picture's stage: a lightmapped draw's stage 0 is its lightmap, which multiplies as before)
+			if (stage == picture_stage && fall[0].x > -1.5) {
 				g_texture.rgb = rock.color;
 			}
-			if (stage == 0 && terrain_mode) {
-				g_texture = mix(g_texture, vec4(terrain.side.rgb * detail_factor, terrain.side.a), terrain.steep);
+			if (stage == picture_stage && terrain_mode) {
+				g_texture = mix(g_texture, vec4(terrain.side.rgb * (stage == 0 ? detail_factor : vec3(1.0)), terrain.side.a), terrain.steep);
 			}
 #endif
 		} else {

@@ -42,10 +42,10 @@ vec3 Rock_Grain(RockPlane s, vec2 p, float tile, float top)
 	vec2 uv = vec2(p.x, -p.y) / tile + s.shift_a * 3.7;
 	ux.y = -ux.y;
 	uy.y = -uy.y;
-	vec3 fine = textureGrad(tex0, uv, ux, uy).rgb / max(textureLod(tex0, uv, top - 3.0).rgb, vec3(0.04));
+	vec3 fine = Picture_Grad(uv, ux, uy).rgb / max(Picture_Lod(uv, top - 3.0).rgb, vec3(0.04));
 	if (s.mixed > 0.001) {
 		uv += (s.shift_b - s.shift_a) * 3.7;
-		fine = mix(fine, textureGrad(tex0, uv, ux, uy).rgb / max(textureLod(tex0, uv, top - 3.0).rgb, vec3(0.04)), s.mixed);
+		fine = mix(fine, Picture_Grad(uv, ux, uy).rgb / max(Picture_Lod(uv, top - 3.0).rgb, vec3(0.04)), s.mixed);
 	}
 	return fine;
 }
@@ -125,7 +125,7 @@ RockSide Rock_Side(RockPlane s, float depth, vec3 to_sun, vec3 n, float near, fl
 	if (pixel < 0.008) {
 		vec2 uv = p.yx / 1.37 + s.shift_a * 3.7;
 		float texels = top + log2(max(coarse / 1.37, 1e-6));
-		vec3 fine = textureLod(tex0, uv, max(texels, 0.0)).rgb / max(textureLod(tex0, uv, top - 3.0).rgb, vec3(0.04));
+		vec3 fine = Picture_Lod(uv, max(texels, 0.0)).rgb / max(Picture_Lod(uv, top - 3.0).rgb, vec3(0.04));
 		side.grain *= mix(vec3(1.0), fine, 0.7 * (1.0 - smoothstep(0.003, 0.008, pixel)));
 	}
 	return side;
@@ -161,7 +161,7 @@ Rock Rock_Surface(vec2 uv)
 	vec3 world = (inverse_view * vec4(surface, 1.0)).xyz;
 	vec3 wx = dFdx(world), wy = dFdy(world);
 	vec2 ux = dFdx(uv), uy = dFdy(uv);
-	float lod_uv = textureQueryLod(tex0, uv).y;
+	float lod_uv = Picture_Query_Lod(uv);
 	vec3 to_eye = normalize((inverse_view * vec4(-surface, 0.0)).xyz);
 	vec3 flat_normal = cross(wx, wy);
 	float length_2 = dot(flat_normal, flat_normal);
@@ -202,7 +202,7 @@ Rock Rock_Surface(vec2 uv)
 	// lost the cracks and made the rock look smoother than without displacement (captures ~/renegade-captures/td-f9ded7/displace/).
 	float displaced = fall[1].w > 0.0 ? 1.0 - smoothstep(fall[1].w * 0.55, fall[1].w * 0.9, distance) : 0.0;
 	rock_parallax = 1.0 - PARALLAX_GIVE_WAY * displaced;
-	float top = log2(float(max(textureSize(tex0, 0).x, textureSize(tex0, 0).y)));
+	float top = log2(float(max(Picture_Size().x, Picture_Size().y)));
 	vec3 to_sun = particle_sun.w > 0.5 ? particle_sun.xyz : vec3(0.0, 0.0, 1.0);
 
 	float facing = dot(to_eye, smoothed);
@@ -251,7 +251,7 @@ Rock Rock_Surface(vec2 uv)
 	}
 
 	// The picture as the level has it, without the smears: no finer than its own texels are long where it is stretched most.
-	vec2 size = vec2(textureSize(tex0, 0));
+	vec2 size = vec2(Picture_Size());
 	vec3 t = wx - n * dot(wx, n);
 	t = dot(t, t) > 1e-20 ? normalize(t) : normalize(cross(n, vec3(0.3, 0.5, 0.81)));
 	vec3 b = cross(n, t);
@@ -268,15 +268,15 @@ Rock Rock_Surface(vec2 uv)
 	if (abs(det) > 1e-14) {
 		float step_lod = max(max(lod_uv, top - 6.5), 0.0);
 		vec2 e = exp2(step_lod) / size;
-		vec2 rise = vec2(Luma(textureLod(tex0, uv + vec2(e.x, 0.0), step_lod).rgb) - Luma(textureLod(tex0, uv - vec2(e.x, 0.0), step_lod).rgb),
-			Luma(textureLod(tex0, uv + vec2(0.0, e.y), step_lod).rgb) - Luma(textureLod(tex0, uv - vec2(0.0, e.y), step_lod).rgb)) / (2.0 * e);
+		vec2 rise = vec2(Luma(Picture_Lod(uv + vec2(e.x, 0.0), step_lod).rgb) - Luma(Picture_Lod(uv - vec2(e.x, 0.0), step_lod).rgb),
+			Luma(Picture_Lod(uv + vec2(0.0, e.y), step_lod).rgb) - Luma(Picture_Lod(uv - vec2(0.0, e.y), step_lod).rgb)) / (2.0 * e);
 		vec2 along = vec2(dot(rise, ux), dot(rise, uy));		// per pixel
 		along = vec2(along.x * m11 - along.y * m01, along.y * m00 - along.x * m10) / det;		// per metre
 		painted = (t * along.x + b * along.y) * 0.5;
 		painted *= 1.0 / max(1.0, length(painted) / 0.45);
 	}
 	float smear = log2(stretch) * 2.2 - 0.6 - max(10.0 - top, 0.0);		// (where it is hardly stretched it stays as it is)
-	vec3 picture = smear > lod_uv ? textureLod(tex0, uv, max(smear, 0.0)).rgb : textureGrad(tex0, uv, ux, uy).rgb;
+	vec3 picture = smear > lod_uv ? Picture_Lod(uv, max(smear, 0.0)).rgb : Picture_Grad(uv, ux, uy).rgb;
 	// Terrain mapping (terrain.glsl, fall[2].z its scale): where the level's mapping is stretched on a steep face, the picture
 	// laid on from the sides at its natural size instead; its painted relief went with the stretched mapping.
 	if (fall[2].z > 0.0 && !cover) {
@@ -289,7 +289,7 @@ Rock Rock_Surface(vec2 uv)
 			painted *= 1.0 - steep;
 		}
 	}
-	vec3 mean = textureLod(tex0, uv, max(top - 4.0, 0.0)).rgb;
+	vec3 mean = Picture_Lod(uv, max(top - 4.0, 0.0)).rgb;
 
 	// Snow and plants are no rock: hardly any cracks in them.
 	float bright = Luma(picture);
@@ -317,13 +317,13 @@ Rock Rock_Surface(vec2 uv)
 	rock.lit_later = fall[0].y > 0.5;
 	if (!rock.lit_later && particle_sun.w > 0.5) {
 		// Not lit by rays: the sun here, as far as the baked light says it is there.
-		float sunny = smoothstep(0.25, 0.75, Luma(in_diffuse.rgb)), ambient = 0.55;
+		float sunny = smoothstep(0.25, 0.75, Luma(rock_bake)), ambient = 0.55;
 		float before = max(dot(n, to_sun), 0.0), now = max(dot(rock.normal, to_sun), 0.0) * rock.sun;
 		rock.light *= mix(1.0, clamp((now + ambient) / (before + ambient), 0.45, 1.6), 0.3 + 0.7 * sunny);
 	}
 	rock.color = color;
 	if (any(isnan(rock.color)) || any(isinf(rock.color)) || any(isnan(rock.normal)) || isnan(rock.light) || isnan(rock.alpha) || isnan(rock.sun)) {
-		rock.color = texture(tex0, uv).rgb;
+		rock.color = Picture_Lod(uv, max(lod_uv, 0.0)).rgb;
 		rock.light = 1.0;
 		rock.normal = flat_normal;
 		rock.alpha = 1.0;

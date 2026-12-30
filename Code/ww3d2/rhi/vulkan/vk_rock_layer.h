@@ -18,4 +18,15 @@ constexpr bool Rock_Layer_Shaded(bool blended, bool other_base)
 	return !blended || !other_base;
 }
 
+// Which stage holds the surface's picture for the rock and terrain shaders (vk_rocks.cpp Rock_Draw, vk_terrain.cpp
+// Terrain_Draw, rock.glsl, terrain.glsl; td-c73cb8): stage 0 on unlit prelit draws (the vertex bake), stage 1 on lightmapped
+// ones (PrelitMode 2, the menu's default: stage 0 is the lightmap, the draw lit by its material; Rt_Bake_Source says
+// LIGHTMAP), whose lightmap multiply stays as it is. -1: neither, the shaders leave it alone. A blended lightmapped layer
+// stays out: its alpha comes from the material, not from the vertices the layer edges read.
+// lighting: D3DRS_LIGHTING; lightmap_bake: Rt_Bake_Source is LIGHTMAP; blended: alpha blending on.
+constexpr int Rock_Picture_Stage(bool lighting, bool lightmap_bake, bool blended)
+{
+	return lightmap_bake ? (blended ? -1 : 1) : (lighting ? -1 : 0);
+}
+
 } // namespace vkrhi

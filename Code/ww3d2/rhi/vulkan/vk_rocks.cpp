@@ -191,7 +191,8 @@ const float *Device::Rock_Normals(size_t vertex_begin, UINT num_vertices, UINT m
 	}
 	const uint64_t range = (key ^ (uint64_t(index_begin) * 0x9E3779B97F4A7C15ull)) + index_count + (Indices->Storage.Id << 40);
 	// Rock blended over a base feeds only the normals: its base may not be rock and does not move (Displace_Feeds).
-	const DisplaceFeeds feeds = Displace_Feeds(static_cast<Texture *>(Textures[0])->Rock.Rock, RenderStates[D3DRS_ALPHABLENDENABLE] != 0);
+	const int picture_stage = std::max(Surface_Picture_Stage(), 0);		// (Rock_Draw found one)
+	const DisplaceFeeds feeds = Displace_Feeds(static_cast<Texture *>(Textures[picture_stage])->Rock.Rock, RenderStates[D3DRS_ALPHABLENDENABLE] != 0);
 	const bool add_normals = feeds.Normals && rocks.Added.insert(range).second;
 	const bool add_solid = feeds.Reach && rocks.AddedSolid.insert(range).second;
 	if (add_normals || add_solid) {
@@ -355,17 +356,40 @@ GpuImage *Device::Rock_Map(void)
 }
 
 // Called before rendering begins for the draw; SurfaceShape and SurfaceLayerDraw are set.
+// The stage whose picture the rock and terrain shaders take on the current draw (vk_rock_layer.h Rock_Picture_Stage): 0 on
+// unlit prelit draws, 1 on lightmapped ones (PrelitMode 2: stage 0 the lightmap), -1 neither or no usable picture there.
+int Device::Surface_Picture_Stage(void)
+{
+	// OPENW3D_ROCK_LIGHTMAPPED=0: lightmapped draws stay out, as before td-c73cb8 (before/after captures on one exe).
+	static const bool lightmapped_on = getenv("OPENW3D_ROCK_LIGHTMAPPED") == nullptr || atoi(getenv("OPENW3D_ROCK_LIGHTMAPPED")) != 0;
+	const bool lightmap = Rt_Bake_Source((FVF & D3DFVF_DIFFUSE) != 0).kind == RelitBake::LIGHTMAP;
+	if (lightmap && !lightmapped_on) {
+		return -1;
+	}
+	const int stage = Rock_Picture_Stage(RenderStates[D3DRS_LIGHTING] != 0, lightmap, RenderStates[D3DRS_ALPHABLENDENABLE] != 0);
+	if (stage < 0 || Textures[stage] == nullptr || Textures[stage]->GetType() != D3DRTYPE_TEXTURE ||
+		(StageStates[stage][D3DTSS_TEXCOORDINDEX] >> 16) != 0 || StageStates[stage][D3DTSS_COLOROP] == D3DTOP_DISABLE) {
+		return -1;
+	}
+	return stage;
+}
+
 bool Device::Rock_Draw(D3DPRIMITIVETYPE type, RockDrawData &data)
 {
 	data = RockDrawData();
 	if (Rocks == nullptr || !World_Redirect() || !HaveWorldCamera || SurfaceShape == 0 || type != D3DPT_TRIANGLELIST ||
-		DrawLighting != RhiDrawLighting::BAKED || RenderStates[D3DRS_LIGHTING] != 0 || TraceMode == RhiTraceMode::SHADOW_ONLY ||
-		RenderStates[D3DRS_ALPHATESTENABLE] != 0 || (FVF & D3DFVF_POSITION_MASK) != D3DFVF_XYZ || Textures[0] == nullptr || Textures[0]->GetType() != D3DRTYPE_TEXTURE ||
-		(StageStates[0][D3DTSS_TEXCOORDINDEX] >> 16) != 0 || StageStates[0][D3DTSS_COLOROP] == D3DTOP_DISABLE ||
+		DrawLighting != RhiDrawLighting::BAKED || TraceMode == RhiTraceMode::SHADOW_ONLY ||
+		RenderStates[D3DRS_ALPHATESTENABLE] != 0 || (FVF & D3DFVF_POSITION_MASK) != D3DFVF_XYZ ||
 		memcmp(&Transforms[D3DTS_VIEW], &WorldView, sizeof(D3DMATRIX)) != 0) {
 		return false;
 	}
-	const Texture *texture = static_cast<Texture *>(Textures[0]);
+	// The picture: stage 0's, or stage 1's on a lightmapped draw (rock.glsl reads it there, fall[2].w; the lightmap's
+	// multiply in stage 0 stays).
+	const int stage = Surface_Picture_Stage();
+	if (stage < 0) {
+		return false;
+	}
+	const Texture *texture = static_cast<Texture *>(Textures[stage]);
 	const RockKind &kind = texture->Rock;
 	const bool blended = RenderStates[D3DRS_ALPHABLENDENABLE] != 0;
 	if (!blended && RenderStates[D3DRS_ZWRITEENABLE] == 0) {
@@ -402,6 +426,7 @@ bool Device::Rock_Draw(D3DPRIMITIVETYPE type, RockDrawData &data)
 	data.Params[1][0] = kind.Snow;
 	data.Params[1][1] = !blended && (layers.Seen & RockState::SOIL_OVER) ? 1.0f : 0.0f;
 	data.Params[1][2] = other_base ? 1.0f : 0.0f;
+	data.PictureStage = stage;
 	return true;
 }
 

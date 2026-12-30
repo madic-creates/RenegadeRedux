@@ -1808,6 +1808,12 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 	if (displaced) {
 		rock_data.Params[1][3] = Displace.FarMetres;
 	}
+	// Lightmapped rock and terrain (picture on stage 1, td-c73cb8) are lit draws: Prepare_Textures may have taken stage 0's,
+	// the lightmap's, bump map. Not theirs: rock.glsl has its own relief (and the normal slot), terrain.glsl's bump follows
+	// the picture.
+	if ((rock && rock_data.PictureStage != 0) || (terrain && terrain_data.PictureStage != 0)) {
+		DrawNormalMap = nullptr;
+	}
 
 	// The engine's sky: clouds, and the sun's disc with HDR (vk_weather.cpp).
 	const int sky_draw = Textures[0] != nullptr && Textures[0]->GetType() == D3DRTYPE_TEXTURE && !Debug_Draw() ?
@@ -2459,7 +2465,9 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 		// fall[2].z: terrain mapping (terrain.glsl): the picture's size, texture units per metre (0: no sides).
 		const float terrain_scale = TerrainOn ? Terrain_Scale(vertex_begin, num_vertices, min_index, index_begin, index_size, index_count,
 			RenderStates[D3DRS_ALPHABLENDENABLE] != 0) : 0.0f;
-		c.fall[2] = { displaced ? float(Displace_Height_Now()) * 0.01f : 0.0f, Displace_Near_Share(), std::max(terrain_scale, 0.0f), 0.0f };
+		// fall[2].w: the picture's stage (rock.glsl, terrain.glsl): 0, or 1 on a lightmapped draw (Surface_Picture_Stage).
+		c.fall[2] = { displaced ? float(Displace_Height_Now()) * 0.01f : 0.0f, Displace_Near_Share(), std::max(terrain_scale, 0.0f),
+			float(rock_data.PictureStage) };
 		if (rock_data.Params[0][0] > -1.5f) {
 			c.motion_misc.w = 0.0f;		// its own fine detail instead
 		}
@@ -2468,7 +2476,7 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 		c.inverse_view = Rigid_Inverse(view);
 		c.particle_sun = { SunDirection[0], SunDirection[1], SunDirection[2], SunValid ? 1.0f : 0.0f };
 		memcpy(&c.fall[0], terrain_data.Params, sizeof(terrain_data.Params));
-		c.fall[2] = { 0.0f, 0.0f, 0.0f, 0.0f };
+		c.fall[2] = { 0.0f, 0.0f, 0.0f, float(terrain_data.PictureStage) };		// (w: the picture's stage, as for rock)
 	}
 	if (water_raster) {
 		// (ffp_common.glsl fall[]: 9 raster water; material_sun_color carries the sun's colour, material.z stays 0)

@@ -34,7 +34,7 @@ struct TerrainLook
 // How far a texel stands out of its surroundings: its light against the picture's mean around it (-0.3..0.3).
 float Terrain_Height(vec3 texel, vec2 uv, float top)
 {
-	vec3 around = textureLod(tex0, uv, max(top - 3.0, 0.0)).rgb;
+	vec3 around = Picture_Lod(uv, max(top - 3.0, 0.0)).rgb;
 	return clamp((Luma(texel) / max(Luma(around), 0.03) - 1.0) * 0.6, -0.3, 0.3);
 }
 
@@ -46,7 +46,7 @@ vec4 Terrain_Sides(vec3 world, vec3 wx, vec3 wy, vec3 n, float scale, float top,
 	vec2 px = vec2(world.y, -world.z) * scale + vec2(0.37, 0.11), py = vec2(world.x, -world.z) * scale + vec2(0.71, 0.53);
 	vec2 pxx = vec2(wx.y, -wx.z) * scale, pxy = vec2(wy.y, -wy.z) * scale;
 	vec2 pyx = vec2(wx.x, -wx.z) * scale, pyy = vec2(wy.x, -wy.z) * scale;
-	vec4 from_x = textureGrad(tex0, px, pxx, pxy), from_y = textureGrad(tex0, py, pyx, pyy);
+	vec4 from_x = Picture_Grad(px, pxx, pxy), from_y = Picture_Grad(py, pyx, pyy);
 	vec2 facing = pow(abs(n.xy), vec2(4.0));
 	float share = facing.y / max(facing.x + facing.y, 1e-6);
 	share = Terrain_Edge(share, (Terrain_Height(from_y.rgb, py, top) - Terrain_Height(from_x.rgb, px, top)) * 0.5);
@@ -69,12 +69,12 @@ TerrainLook Terrain_Surface(vec2 uv)
 	vec3 smoothed = (inverse_view * vec4(in_rock_normal.xyz, 0.0)).xyz;
 	length_2 = dot(smoothed, smoothed);
 	vec3 n = length_2 > 1e-4 ? smoothed * inversesqrt(length_2) : flat_normal;
-	float top = log2(float(max(textureSize(tex0, 0).x, textureSize(tex0, 0).y)));
-	vec3 picture = textureGrad(tex0, uv, ux, uy).rgb;
+	float top = log2(float(max(Picture_Size().x, Picture_Size().y)));
+	vec3 picture = Picture_Grad(uv, ux, uy).rgb;
 	float base_height = Terrain_Height(picture, uv, top);
 
 	// How stretched the level's mapping is here: the longer axis of a texel on the surface over the shorter one.
-	vec2 size = vec2(textureSize(tex0, 0));
+	vec2 size = vec2(Picture_Size());
 	vec3 t = wx - flat_normal * dot(wx, flat_normal);
 	t = dot(t, t) > 1e-20 ? normalize(t) : normalize(cross(flat_normal, vec3(0.3, 0.5, 0.81)));
 	vec3 b = cross(flat_normal, t);

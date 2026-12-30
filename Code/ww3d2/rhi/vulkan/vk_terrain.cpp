@@ -110,13 +110,14 @@ static uint64_t Terrain_Range(uint64_t shape, size_t index_begin, UINT index_cou
 // cannot be read. Also for rock draws (rock.glsl lays the picture on from the sides with it).
 float Device::Terrain_Scale(size_t vertex_begin, UINT num_vertices, UINT min_index, size_t index_begin, unsigned index_size, UINT index_count, bool layer)
 {
-	if (Terrain == nullptr || Textures[0] == nullptr || Textures[0]->GetType() != D3DRTYPE_TEXTURE || (StageStates[0][D3DTSS_TEXCOORDINDEX] >> 16) != 0 ||
-		StageStates[0][D3DTSS_TEXTURETRANSFORMFLAGS] != D3DTTFF_DISABLE) {
+	// The picture's stage: 0, or 1 on a lightmapped draw (Surface_Picture_Stage), with its own UV set.
+	const int stage = Surface_Picture_Stage();
+	if (Terrain == nullptr || stage < 0 || StageStates[stage][D3DTSS_TEXTURETRANSFORMFLAGS] != D3DTTFF_DISABLE) {
 		return -1.0f;
 	}
-	const Texture *texture = static_cast<Texture *>(Textures[0]);
+	const Texture *texture = static_cast<Texture *>(Textures[stage]);
 	uint32_t uv_offset = 0;
-	if (!Fvf_Texcoord_Offset(FVF, StageStates[0][D3DTSS_TEXCOORDINDEX] & 0xFFFF, uv_offset) || uv_offset + 8 > StreamStride) {
+	if (!Fvf_Texcoord_Offset(FVF, StageStates[stage][D3DTSS_TEXCOORDINDEX] & 0xFFFF, uv_offset) || uv_offset + 8 > StreamStride) {
 		return -1.0f;
 	}
 	TerrainState &terrain = *Terrain;
@@ -170,15 +171,18 @@ bool Device::Terrain_Draw(D3DPRIMITIVETYPE type, size_t vertex_begin, UINT num_v
 {
 	data = RockDrawData();
 	if (!TerrainOn || Terrain == nullptr || Terrain->Shader == VK_NULL_HANDLE || !World_Redirect() || !HaveWorldCamera || SurfaceShape == 0 ||
-		type != D3DPT_TRIANGLELIST || DrawLighting != RhiDrawLighting::BAKED || RenderStates[D3DRS_LIGHTING] != 0 ||
+		type != D3DPT_TRIANGLELIST || DrawLighting != RhiDrawLighting::BAKED ||
 		TraceMode == RhiTraceMode::SHADOW_ONLY || RenderStates[D3DRS_ALPHATESTENABLE] != 0 || (FVF & D3DFVF_POSITION_MASK) != D3DFVF_XYZ ||
-		Textures[0] == nullptr || Textures[0]->GetType() != D3DRTYPE_TEXTURE || (StageStates[0][D3DTSS_TEXCOORDINDEX] >> 16) != 0 ||
-		StageStates[0][D3DTSS_TEXTURETRANSFORMFLAGS] != D3DTTFF_DISABLE || StageStates[0][D3DTSS_COLOROP] == D3DTOP_DISABLE ||
 		RenderStates[D3DRS_FILLMODE] != D3DFILL_SOLID || memcmp(&Transforms[D3DTS_VIEW], &WorldView, sizeof(D3DMATRIX)) != 0) {
 		return false;
 	}
+	// The picture: stage 0's, or stage 1's on a lightmapped draw (terrain.glsl reads it there, fall[2].w).
+	const int stage = Surface_Picture_Stage();
+	if (stage < 0 || StageStates[stage][D3DTSS_TEXTURETRANSFORMFLAGS] != D3DTTFF_DISABLE) {
+		return false;
+	}
 	// Ground, and rock pictures the rock shader does not take (Bump maps off, or a rock layer over other ground).
-	const Texture *texture = static_cast<Texture *>(Textures[0]);
+	const Texture *texture = static_cast<Texture *>(Textures[stage]);
 	if (!texture->Terrain && !texture->Rock.Rock) {
 		return false;
 	}
@@ -200,6 +204,7 @@ bool Device::Terrain_Draw(D3DPRIMITIVETYPE type, size_t vertex_begin, UINT num_v
 	data.Params[0][3] = layer ? 1.0f : 0.0f;
 	static const bool debug = getenv("OPENW3D_TERRAIN_DEBUG") != nullptr && atoi(getenv("OPENW3D_TERRAIN_DEBUG")) != 0;
 	data.Params[1][0] = debug ? 1.0f : 0.0f;
+	data.PictureStage = stage;
 	return true;
 }
 

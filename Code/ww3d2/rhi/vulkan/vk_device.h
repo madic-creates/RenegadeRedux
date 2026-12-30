@@ -81,7 +81,7 @@ bool Rock_Kind(const std::string &name, RockKind &kind);
 void Grass_Triangle(const uint8_t *vertices, const uint8_t *indices, bool wide, uint32_t stride, uint32_t count, uint32_t min_index,
 	const D3DMATRIX &w, uint32_t triangle, float out[9], const uint8_t *vertex_of[3]);
 bool Grass_Covered(const float *t, const float *point);
-struct RockDrawData { float Params[2][4] = {}; };
+struct RockDrawData { float Params[2][4] = {}; int PictureStage = 0; };		// (PictureStage: Device::Surface_Picture_Stage)
 struct TerrainState;		// rock.glsl fall[0], fall[1]
 
 // Moves a new image from UNDEFINED to GENERAL (once).
@@ -1759,6 +1759,7 @@ private:
 	void Destroy_Rock_Resources(void);
 	VkShaderModule Rock_Shader(void) const;
 	GpuImage *Rock_Map(void);
+	int Surface_Picture_Stage(void);		// the picture's stage for rock.glsl and terrain.glsl (vk_rock_layer.h), -1 none
 	bool Rock_Draw(D3DPRIMITIVETYPE type, RockDrawData &data);
 	const float *Rock_Normals(size_t vertex_begin, UINT num_vertices, UINT min_index, size_t index_begin, unsigned index_size, UINT index_count);
 	bool Rock_Place(const float world[3], DisplacePlace &place) const;
