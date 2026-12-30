@@ -1,6 +1,6 @@
 # Relit world
 
-Status: implemented (2026-12-30), off by default. The default rule below was applied on 2026-12-30: PrelitMode 0 passes with and without RT, PrelitMode 2 (the menu's default) without RT only. With RT two rooms and one readability view fail there, so the default stays off (`docs/RHI_DESIGN.md`, "Relit world: the default"). Plan: `docs/plans/2026-12-29-relit-world.md`.
+Status: implemented and on by default (2026-12-30), for GPUs with and without ray queries. The default rule below passes in PrelitMode 0 and 2 (the menu's default) on both paths; RT in PrelitMode 2 needed the lightmap fill first (`docs/RHI_DESIGN.md`, "Relit world: the default"). Plan: `docs/plans/2026-12-29-relit-world.md`.
 
 ## Goal
 
