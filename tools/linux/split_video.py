@@ -14,6 +14,7 @@ OBS websocket: obs-cmd reads the address and password from OBS_WEBSOCKET_URL (ob
 tool never prints it. While it records, OBS writes the full canvas size (a downscaled output would halve the game
 picture); the old output size is set again afterwards. Nothing else in OBS is changed. Recordings are moved to <out>_parts/ and kept for
 --skip-record; --clean deletes them after the merge. <out> must lie outside the repo (game picture and sound).
+A scene of SAVED starts from a single player savegame (--save FILE, not in the repo): the game loads a copy of it.
 The game needs a build with sound (rrtest.py build --media).
 Needs ffmpeg with drawtext. Pure standard library otherwise.
 """
@@ -84,11 +85,16 @@ SCENES = {
 					{"OPENW3D_CAPTURE_FIRE": "75 165 Weapon_Chaingun_Player 2"}),
 	"blasts": ("Explosions in the sun", HOURGLASS, (PATHS, "v_blasts_1", "v_blasts_2"), 1.5, 10,
 			   {**HELD, "OPENW3D_CAPTURE_BLASTS": BLASTS.replace("60 20", "60 36"), "OPENW3D_CAPTURE_EFFECTS_AT": "-15 -85"}),
+	"rocks": ("Mission 1: through the gorge", "M01.mix", None, 2, 21,
+			  {"OPENW3D_PLAY_INPUT": "0.3 forward 0.6; 1.8 turnright 0.35; 6.8 turnright 0.12; 7.6 turnright 0.35; 10.6 turnright 0; "
+									 "12.6 turnleft 0.25; 16.2 turnleft 0; 18 turnright 0.25; 20.2 turnright 0"}),
 	"slabs": ("Surface relief: concrete", FIELD, (PATHS, "v_slabs_1", "v_slabs_2"), 3, 6, HELD),
 }
 # Scenes on the lightmaps (PrelitMode 2, multi-texture, what the options menu sets), both sides. The others run on vertex
 # light (0, what the setup's INI gives): grass does not grow on lightmapped ground yet.
 LIGHTMAPPED = {"barracks", "refinery", "hand", "nodpower"}
+# Scenes that start from the savegame given with --save; the text is what to look for in the player's list.
+SAVED = {"rocks": "M01, at the gorge entrance by the first buildings, facing north-west"}
 # What each release's video shows, in order (--video).
 VIDEOS = {
 	"0.3.0": ["intro", "fight", "firing", "walk", "rain", "vehicles"],
@@ -288,6 +294,13 @@ def staged_ini(text: str, width: int, height: int, prelit_mode: int) -> str:
 	return text if found else text + f"\n[System]\nPrelitMode={prelit_mode}\n"
 
 
+def stage_save(cfg, save: Path, run: str) -> Path:
+	"""A copy of the savegame in the game's save folder for one run; the caller removes it."""
+	copy = cfg.game_dir / "Data/save" / f"rrtest_{run}.sav"
+	shutil.copyfile(save, copy)
+	return copy
+
+
 def record(cfg, name: str, on: bool, args, record_dir: Path | None, parts: Path) -> None:
 	"""One game run into parts/<name>_<side>/; with OBS, the recording beside it as <name>_<side><suffix>."""
 	side = "on" if on else "off"
@@ -295,7 +308,7 @@ def record(cfg, name: str, on: bool, args, record_dir: Path | None, parts: Path)
 	run = f"{args.prefix}_{name}_{side}"
 	out = parts / run
 	game_args = ["--capture-map", map_name, "--capture-out", "{out}"]
-	staged = None
+	staged = saved = None
 	if shutil.disk_usage(parts).free < MIN_FREE_GB * 1e9:
 		raise SplitError(f"less than {MIN_FREE_GB} GB free at {parts}")
 	with cfg.lock(f"split_video {run}"):
@@ -306,12 +319,16 @@ def record(cfg, name: str, on: bool, args, record_dir: Path | None, parts: Path)
 				staged = rrtest.stage_views_file(cfg, views, run)
 				game_args += ["--capture-views", staged]
 			game_args += sbs_video.game_args(on) + ["--lit-decals", side, "--max-fps", "0"] + (args.on_args.split() if on else [])
+			if name in SAVED:
+				saved = stage_save(cfg, args.save, run)
 			before = recordings(record_dir) if record_dir else set()
 			if record_dir:
 				require_unlocked()
 				obs("recording", "start")
 			try:
 				env = scene_env(name, args.fps)
+				if saved is not None:
+					env["OPENW3D_CAPTURE_SAVE"] = saved.name
 				if args.shots:
 					env["OPENW3D_PLAY_SHOTS"] = args.shots
 				code = rrtest.run_game(cfg, args.exe or cfg.exe_name, game_args, env, out,
@@ -321,6 +338,8 @@ def record(cfg, name: str, on: bool, args, record_dir: Path | None, parts: Path)
 					obs("recording", "stop")
 		finally:
 			rrtest._unstage(cfg, staged)
+			if saved is not None:
+				saved.unlink(missing_ok=True)
 	manifest = (out / "capture.txt").read_text(errors="replace") if (out / "capture.txt").exists() else ""
 	paced = next((l for l in manifest.splitlines() if l.startswith("record ")), None)
 	if code != 0 or "result OK" not in manifest or paced is None:
@@ -423,6 +442,7 @@ def main() -> int:
 	ap.add_argument("--exe", help="deployed exe to start (default: this tree's)")
 	ap.add_argument("--on-args", default="", metavar="ARGS", help="more game arguments for the on side, "
 					"e.g. '--render-scale 0.67' where it does not hold 60 fps")
+	ap.add_argument("--save", type=Path, help="savegame of the scenes " + ", ".join(f"{k} ({v})" for k, v in SAVED.items()))
 	ap.add_argument("--record-dir", type=Path, help="where OBS writes recordings (default: asked from OBS)")
 	ap.add_argument("--skip-record", action="store_true", help="only merge the recordings in <out>_parts")
 	ap.add_argument("--dry-run", action="store_true", help="run the game scenes without OBS and without a merge (pace check)")
@@ -439,6 +459,9 @@ def main() -> int:
 	if not outside_repo(out, TREE):
 		ap.error("the video contains game picture and sound: write it outside the repo")
 	names = args.only or VIDEOS[args.video]
+	saves = [n for n in names if n in SAVED]
+	if saves and not args.skip_record and not (args.save and args.save.is_file()):
+		ap.error(f"{', '.join(saves)}: --save FILE is needed")
 	parts = out.parent / f"{out.stem}_parts"
 	parts.mkdir(parents=True, exist_ok=True)
 	try:

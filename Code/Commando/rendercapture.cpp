@@ -281,8 +281,8 @@ static void Place_Star_Safely(void)
 	}
 }
 
-// During --capture-play with OPENW3D_CAPTURE_PLAYER_AT or OPENW3D_PLAY_INPUT: where the player is, once a second of
-// wall time (capture.txt "star play <s> <x> <y> <z> facing <deg>"), so a scripted walk shows where it stopped.
+// During --capture-play or a recorded scene with OPENW3D_CAPTURE_PLAYER_AT or OPENW3D_PLAY_INPUT: where the player is,
+// once a second (capture.txt "star play <s> <x> <y> <z> facing <deg>"), so a scripted walk shows where it stopped.
 static void Log_Star_In_Play(double wall)
 {
 	static const bool wanted = getenv("OPENW3D_CAPTURE_PLAYER_AT") != nullptr || getenv("OPENW3D_PLAY_INPUT") != nullptr;
@@ -1604,6 +1604,7 @@ static bool Record_Step(void)
 		if (phase == SCENE) {
 			Update_Capture_Path(float(game_frames - start_frames) / float(std::max(scene_frames - 1, 1)));
 			NetTest::Play_Step(double(game_frames - start_frames) / record.Fps, OutDir.c_str());
+			Log_Star_In_Play(double(game_frames - start_frames) / record.Fps);
 		}
 		TimeManager::Set_Fixed_Frame_Ticks(Capture_Record_Ticks(game_frames, record.Fps));
 		++game_frames;

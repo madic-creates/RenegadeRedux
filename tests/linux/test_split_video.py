@@ -4,6 +4,8 @@
 Run: python -I tests/linux/test_split_video.py
 """
 import sys
+import tempfile
+import types
 import unittest
 from pathlib import Path
 
@@ -66,6 +68,20 @@ class Scenes(unittest.TestCase):
         for video, names in sv.VIDEOS.items():
             self.assertEqual([n for n in names if n not in sv.SCENES], [], video)
         self.assertEqual(sv.LIGHTMAPPED - set(sv.SCENES), set())
+
+    def test_saved_scenes(self):
+        self.assertEqual(set(sv.SAVED) - set(sv.SCENES), set())
+        self.assertEqual([n for names in sv.VIDEOS.values() for n in names if n in sv.SAVED], [])   # need the player's file
+
+    def test_stage_save_copies(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = types.SimpleNamespace(game_dir=Path(tmp))
+            (Path(tmp) / "Data/save").mkdir(parents=True)
+            save = Path(tmp) / "Data/save/savegame30.sav"
+            save.write_bytes(b"x")
+            copy = sv.stage_save(cfg, save, "a_off")
+            self.assertEqual((copy.name, copy.read_bytes()), ("rrtest_a_off.sav", b"x"))
+            self.assertEqual((save.read_bytes(), copy.parent), (b"x", save.parent))
 
     def test_path_only_with_several_views(self):
         self.assertEqual(sv.scene_env("barracks", 60)["OPENW3D_CAPTURE_PATH"], "1")
