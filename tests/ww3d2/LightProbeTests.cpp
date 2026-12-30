@@ -622,6 +622,74 @@ int main()
 			for (size_t i = 0; same && i < tall.Probes.size(); ++i) same = back.Probes[i].Lift == tall.Probes[i].Lift;
 			Check(same, "plant: lifts survive the cache");
 		}
+		// A floor that lies exactly on a probe layer (the C&C_Field and C&C_Mesa buildings, z 0): a ray that starts on it does not
+		// hit it, so the probes there saw the foundation from inside, came out invalid and found no floor to be lifted over; the
+		// floor pixels had no probe at all (hard-edged patches of today's bake). They stand just above the floor instead.
+		for (const float off : { 0.0f, 1e-6f, -1e-6f, 0.03f, -0.03f }) {
+			RhiProbeBakeScene flush;
+			flush.Colors = { 0.5f, 0.5f, 0.5f };
+			const float room_lo[3] = { -6.0f, -6.0f, off }, room_hi[3] = { 6.0f, 6.0f, 3.5f };
+			const float base_lo[3] = { -8.0f, -8.0f, -3.0f }, base_hi[3] = { 8.0f, 8.0f, 5.0f };
+			Add_Box(flush, room_lo, room_hi, true, 0);		// the room, fronts inside
+			Add_Box(flush, base_lo, base_hi, false, 0);		// the building around it, fronts outside
+			RhiProbeBakeLight bulb = {};
+			bulb.Position[2] = 2.5f;
+			bulb.Rgb[0] = bulb.Rgb[1] = bulb.Rgb[2] = 1.0f;
+			bulb.FarEnd = 12.0f;
+			flush.Lights.push_back(bulb);
+			Light_Probe_Bake_Build(flush);
+			RhiLightProbes grid;
+			Check(Light_Probe_Bake_Place_At(flush, grid, 4.0f, 2.0f), "flush floor: grid placed");
+			Light_Probe_Bake_Range(flush, grid, 0, grid.Probes.size());
+			const int i = int(std::lround(-grid.Origin[0] / grid.Spacing)), j = int(std::lround(-grid.Origin[1] / grid.Spacing));
+			const int k = int(std::lround(-grid.Origin[2] / grid.SpacingZ));
+			const RhiLightProbe *on_floor = Light_Probes_At(grid, i, j, k);
+			Check(on_floor && Light_Probe_Half_To_Float(on_floor->Validity) > 0.0f, "flush floor: the probe on the floor is valid");
+			Check(on_floor && Near(Light_Probe_Lift(*on_floor), off + LIGHT_PROBE_LIFT_CLEARANCE, 1e-3f), "flush floor: and stands just above it");
+			// Every floor point has light, and neighbours have nearly the same on both sides of the layer and of a cell border.
+			bool all = true, smooth = true;
+			for (float x = -5.75f; x < 5.8f; x += 0.5f) {
+				float under[3] = {}, over[3] = {}, next[3] = {};
+				const float a[3] = { x, 1.3f, off - 1e-4f }, b[3] = { x, 1.3f, off + 1e-4f }, c[3] = { x + 0.01f, 1.3f, off + 1e-4f };
+				all = Light_Probes_Irradiance(grid, a, n_up_plant, under) && Light_Probes_Irradiance(grid, b, n_up_plant, over) &&
+					Light_Probes_Irradiance(grid, c, n_up_plant, next) && all;
+				smooth = smooth && Near(under[0], over[0], 0.02f * over[0]) && Near(next[0], over[0], 0.05f * over[0]);
+			}
+			Check(all, "flush floor: every floor point finds a probe");
+			Check(smooth, "flush floor: no jump across the layer or a cell border");
+		}
+		// The same for a ceiling exactly on a layer (the C&C_Field weapons factory, z 4): the probes there stand just below it.
+		{
+			RhiProbeBakeScene flush;
+			flush.Colors = { 0.5f, 0.5f, 0.5f };
+			const float room_lo[3] = { -6.0f, -6.0f, 0.5f }, room_hi[3] = { 6.0f, 6.0f, 4.0f };
+			const float base_lo[3] = { -8.0f, -8.0f, -1.0f }, base_hi[3] = { 8.0f, 8.0f, 7.0f };
+			Add_Box(flush, room_lo, room_hi, true, 0);
+			Add_Box(flush, base_lo, base_hi, false, 0);
+			Light_Probe_Bake_Build(flush);
+			RhiLightProbes grid;
+			Check(Light_Probe_Bake_Place_At(flush, grid, 4.0f, 2.0f), "flush ceiling: grid placed");
+			Light_Probe_Bake_Range(flush, grid, 0, grid.Probes.size());
+			const int i = int(std::lround(-grid.Origin[0] / grid.Spacing)), j = int(std::lround(-grid.Origin[1] / grid.Spacing));
+			const int k = int(std::lround((4.0f - grid.Origin[2]) / grid.SpacingZ));
+			const RhiLightProbe *on_ceiling = Light_Probes_At(grid, i, j, k), *over = Light_Probes_At(grid, i, j, k + 1);
+			Check(on_ceiling && Light_Probe_Half_To_Float(on_ceiling->Validity) > 0.0f, "flush ceiling: the probe on the ceiling is valid");
+			Check(on_ceiling && Near(Light_Probe_Lift(*on_ceiling), -LIGHT_PROBE_LIFT_CLEARANCE, 1e-3f), "flush ceiling: and stands just below it");
+			Check(over && Light_Probe_Half_To_Float(over->Validity) == 0.0f, "flush ceiling: a probe well above it stays invalid");
+			const float n_down[3] = { 0.0f, 0.0f, -1.0f };
+			bool all = true;
+			for (float x = -5.75f; x < 5.8f; x += 0.5f) {
+				const float a[3] = { x, 1.3f, 4.0f }, b[3] = { x, 1.3f, 4.0f + 1e-4f };
+				float rgb[3];
+				all = Light_Probes_Irradiance(grid, a, n_down, rgb) && Light_Probes_Irradiance(grid, b, n_down, rgb) && all;
+			}
+			Check(all, "flush ceiling: every ceiling point finds a probe");
+			const std::vector<uint32_t> gpu = Light_Probes_Gpu_Pack(grid);
+			const float at[3] = { 1.0f, 1.3f, 3.9f };
+			float cpu[3], gpu_rgb[3];
+			Check(Light_Probes_Irradiance(grid, at, n_down, cpu) && Light_Probes_Gpu_Irradiance(gpu.data(), gpu.size(), at, n_down, gpu_rgb) &&
+				Near(cpu[0], gpu_rgb[0], 1e-5f), "flush ceiling: gpu lookup equals the CPU");
+		}
 		// A probe inside a solid block whose top is more than half a layer above it stays invalid (walls, thick slabs): only a
 		// floor just above the probe lifts it.
 		{

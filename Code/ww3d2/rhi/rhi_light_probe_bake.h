@@ -103,7 +103,7 @@ struct RhiProbeBakeScene
 	float Sky[3] = {};				// the level's ambient
 	float GlowGain = LIGHT_PROBE_GLOW_GAIN;	// the gain the glow lights carry (their roll-off keeps at least light / gain)
 	float GlowCap = LIGHT_PROBE_GLOW_CAP;	// Light_Probe_Bake_Glow_Roll_Off's cap (0 = none)
-	bool Lift = true;				// probes just inside a floor are baked above it (Light_Probe_Bake_Lift)
+	bool Lift = true;				// probes just inside a floor are baked above it, on a ceiling below it (Light_Probe_Bake_Lift, _Drop)
 	std::vector<RhiProbeBakeNode> Nodes;	// Light_Probe_Bake_Build
 };
 
@@ -387,19 +387,42 @@ inline float Light_Probe_Bake_Probe(const RhiProbeBakeScene &scene, const float 
 // far floors and Nod door view), while the RT relight lights each floor pixel straight. Such a probe is baked this far above
 // the floor instead, and the lookup weighs it by that place (RhiLightProbe::Lift).
 constexpr float LIGHT_PROBE_LIFT_CLEARANCE = 0.25f;	// metres above the floor's top
+// A floor this close to the grid point, above or below, counts as lying on it. Buildings stand at whole metres, so floors
+// often lie exactly on a layer (C&C_Field and C&C_Mesa: z 0). A probe there misses its own floor and sees the foundation from
+// inside; the ray that looks for the floor has to start below it.
+constexpr float LIGHT_PROBE_FLOOR_ON_LAYER = 0.05f;
 
-// How far above pos (a grid point whose probe came out invalid) to bake it: straight up, the first surface whose back is hit
-// (a floor's top seen from below) within half the vertical spacing, plus LIGHT_PROBE_LIFT_CLEARANCE, if that stays within
-// half the vertical spacing (the probe stays nearer its own layer than the next). 0: no lift (no such floor; inside a wall or
-// a thick slab, the probe stays invalid).
+// How far above pos (a grid point whose probe came out invalid) to bake it: straight up from LIGHT_PROBE_FLOOR_ON_LAYER below
+// it, the first surface whose back is hit (a floor's top seen from below) within half the vertical spacing, plus
+// LIGHT_PROBE_LIFT_CLEARANCE, if that stays within half the vertical spacing (the probe stays nearer its own layer than the
+// next). 0: no lift (no such floor; inside a wall or a thick slab, the probe stays invalid).
 inline float Light_Probe_Bake_Lift(const RhiProbeBakeScene &scene, const float pos[3], float spacing_z)
 {
 	const float reach = 0.5f * spacing_z;
 	if (!(reach > LIGHT_PROBE_LIFT_CLEARANCE)) return 0.0f;
-	const float up[3] = { 0.0f, 0.0f, 1.0f };
+	const float up[3] = { 0.0f, 0.0f, 1.0f }, from[3] = { pos[0], pos[1], pos[2] - LIGHT_PROBE_FLOOR_ON_LAYER };
 	RhiProbeBakeHit hit;
-	if (!Light_Probe_Bake_Trace(scene, pos, up, reach - LIGHT_PROBE_LIFT_CLEARANCE, hit) || hit.Front) return 0.0f;
-	return hit.T + LIGHT_PROBE_LIFT_CLEARANCE;
+	if (!Light_Probe_Bake_Trace(scene, from, up, reach - LIGHT_PROBE_LIFT_CLEARANCE + LIGHT_PROBE_FLOOR_ON_LAYER, hit) || hit.Front) return 0.0f;
+	return hit.T - LIGHT_PROBE_FLOOR_ON_LAYER + LIGHT_PROBE_LIFT_CLEARANCE;
+}
+
+// Whether a floor lies on the grid point (LIGHT_PROBE_FLOOR_ON_LAYER): such a probe is lifted even if it comes out valid,
+// since what it sees below is the inside of the floor.
+inline bool Light_Probe_Bake_On_Floor(const RhiProbeBakeScene &scene, const float pos[3])
+{
+	const float up[3] = { 0.0f, 0.0f, 1.0f }, from[3] = { pos[0], pos[1], pos[2] - LIGHT_PROBE_FLOOR_ON_LAYER };
+	RhiProbeBakeHit hit;
+	return Light_Probe_Bake_Trace(scene, from, up, 2.0f * LIGHT_PROBE_FLOOR_ON_LAYER, hit) && !hit.Front;
+}
+
+// The same for a ceiling that lies on a layer (the C&C_Field weapons factory: z 4): how far to move the probe (a negative
+// lift), LIGHT_PROBE_LIFT_CLEARANCE below the ceiling. 0: no ceiling there.
+inline float Light_Probe_Bake_Drop(const RhiProbeBakeScene &scene, const float pos[3])
+{
+	const float down[3] = { 0.0f, 0.0f, -1.0f }, from[3] = { pos[0], pos[1], pos[2] + LIGHT_PROBE_FLOOR_ON_LAYER };
+	RhiProbeBakeHit hit;
+	if (!Light_Probe_Bake_Trace(scene, from, down, 2.0f * LIGHT_PROBE_FLOOR_ON_LAYER, hit) || hit.Front) return 0.0f;
+	return LIGHT_PROBE_FLOOR_ON_LAYER - hit.T - LIGHT_PROBE_LIFT_CLEARANCE;
 }
 
 // ---- level lights
@@ -585,14 +608,19 @@ inline bool Light_Probe_Bake_Range(const RhiProbeBakeScene &scene, RhiLightProbe
 		float open = 0.0f;
 		float validity = Light_Probe_Bake_Probe(scene, pos, sh, &open);
 		float lift = 0.0f;
-		if (validity <= 0.0f && scene.Lift) {
-			lift = Light_Probe_Bake_Lift(scene, pos, probes.SpacingZ);
-			if (lift > 0.0f) {
-				const float lifted[3] = { pos[0], pos[1], pos[2] + lift };
-				validity = Light_Probe_Bake_Probe(scene, lifted, sh, &open);
-				if (validity <= 0.0f) lift = 0.0f;
-			}
-		}
+		const auto move = [&](float by) {
+			if (by == 0.0f) return;
+			const float moved[3] = { pos[0], pos[1], pos[2] + by };
+			RhiProbeSh moved_sh;
+			float moved_open = 0.0f;
+			if (Light_Probe_Bake_Probe(scene, moved, moved_sh, &moved_open) <= 0.0f) return;
+			validity = 1.0f;
+			lift = by;
+			sh = moved_sh;
+			open = moved_open;
+		};
+		if (scene.Lift && (validity <= 0.0f || Light_Probe_Bake_On_Floor(scene, pos))) move(Light_Probe_Bake_Lift(scene, pos, probes.SpacingZ));
+		if (scene.Lift && validity <= 0.0f) move(Light_Probe_Bake_Drop(scene, pos));
 		probes.Probes[p] = Light_Probe_Pack(sh, validity, lift, open);
 	}
 	return true;

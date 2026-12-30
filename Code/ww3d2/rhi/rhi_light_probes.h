@@ -30,7 +30,7 @@ constexpr float LIGHT_PROBE_NEAR_GEOMETRY = 4.0f;			// metres: bricks only where
 constexpr float LIGHT_PROBE_INVALID_BACKFACE_SHARE = 0.3f;	// a probe whose rays hit more back faces than this is inside geometry
 constexpr float LIGHT_PROBE_NORMAL_WEIGHT_FLOOR = 0.05f;	// weight left to a probe straight behind the surface
 constexpr int LIGHT_PROBE_MAX_DIM = 4096;					// bricks per grid axis (8 km at 2 m spacing): sanity bound for caches
-constexpr uint32_t LIGHT_PROBE_BAKE_VERSION = 13;			// bump when the bake changes: old caches are then rebaked (2: mesh colours wait for their textures, 3: glowing surfaces are lights, 4: 2 m between layers when x and y get coarser, 5: level lights as the RT relight takes them, 6: glowing-surface light rolled off per probe, 7: the sky takes the night tint at night, 8: probes inside a floor lifted above it, 9 to 11: ceiling lamps not rolled off, held only where level lights are, 12: open share, probes under the level invalid, 13: lightmapped walls are no lamps)
+constexpr uint32_t LIGHT_PROBE_BAKE_VERSION = 14;			// bump when the bake changes: old caches are then rebaked (2: mesh colours wait for their textures, 3: glowing surfaces are lights, 4: 2 m between layers when x and y get coarser, 5: level lights as the RT relight takes them, 6: glowing-surface light rolled off per probe, 7: the sky takes the night tint at night, 8: probes inside a floor lifted above it, 9 to 11: ceiling lamps not rolled off, held only where level lights are, 12: open share, probes under the level invalid, 13: lightmapped walls are no lamps, 14: probes on a floor or ceiling that lies on a layer moved into the room)
 constexpr uint32_t LIGHT_PROBE_MAGIC = 0x42505252u;			// "RRPB" little endian
 constexpr uint32_t LIGHT_PROBE_FORMAT = 3;					// layout of the file itself (2: vertical spacing in the header, 3: 32-byte probes with the open share)
 
@@ -43,7 +43,8 @@ struct RhiProbeSh
 // One stored probe: the 12 SH coefficients, the validity, the lift and the open share as halves (what the cache holds and the
 // device uploads).
 // Lift: metres above its grid point where the probe was baked (Light_Probe_Bake_Lift: a probe just inside a floor is baked
-// just above it); the lookup weighs it by that place. 0 for nearly all probes.
+// just above it; negative: a probe on a ceiling, baked just below it, Light_Probe_Bake_Drop); the lookup weighs it by that
+// place. 0 for nearly all probes.
 // Open: the share of the probe's rays that go up and reach the sky: 0 in a closed room, 0.5 over open ground (vk_relit_world.h
 // Relit_Room_Share).
 struct RhiLightProbe
@@ -153,7 +154,7 @@ inline RhiLightProbe Light_Probe_Pack(const RhiProbeSh &sh, float validity, floa
 		probe.Sh[i] = Light_Probe_Float_To_Half(sh.C[i]);
 	}
 	probe.Validity = Light_Probe_Float_To_Half(std::max(0.0f, std::min(1.0f, validity)));
-	probe.Lift = Light_Probe_Float_To_Half(std::max(0.0f, lift));
+	probe.Lift = Light_Probe_Float_To_Half(lift);
 	probe.Open = Light_Probe_Float_To_Half(std::max(0.0f, std::min(1.0f, open)));
 	return probe;
 }

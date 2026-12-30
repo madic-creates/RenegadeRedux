@@ -3419,7 +3419,7 @@ Without RT, Relit world changed next to nothing in rooms with `PrelitMode=2` (mu
 - **Fix:** `vk_relit_world.h` `Relit_Lit_Draw_Is_Prelit_Receiver` (tested in `RelitWorldTests`): while the probe path runs and the level has probes, a lit draw whose bake is `LIGHTMAP` is a prelit receiver, as the lit vertex bakes already were. Such draws also take the prelit sun shadows then, outdoors too, as in `PrelitMode=0`. Relit world off and the RT path keep the parent's flags.
 - **Off is untouched:** `PrelitMode=2`, non-RT, parent vs this build with Relit world off, 32 views (interior, interior_power, islands, field): no difference in any view.
 - **Result** (`PrelitMode=2`, non-RT, Relit world off vs on, mean error per view, parent then this build): `int_ref_mct` 0.01 then 4.6, `int_ref_corridor` 0.01 then 5.7, `int_barracks_far` 0.00 then 2.9, `int_wf_mct` 0.20 then 1.7, `int_gpwr_mct` 0.00 then 1.5, `int_npwr_mct` 0.21 then 5.2; Islands outdoors up to 1.4 then up to 13.7. The refinery loses the green wash and the building shadows fall where the sun puts them, as in mode 0.
-- **Not covered:** `PrelitMode=1` (td-f768b7). A hard-edged floor patch in `int_ref_mct` keeps its bake in modes 0 and 2 alike (td-14e8ba).
+- **Not covered:** `PrelitMode=1` (td-f768b7). The hard-edged floor patch in `int_ref_mct` that kept its bake is fixed: "Relit world: floors and ceilings on a probe layer".
 - **Captures:** `~/renegade-captures/td-122cf2/` (`run.sh`, `sbs/`, `rendiff/`). The frame cost goes into the next regression batch.
 
 ## Relit world: night readability on the probe path (2026-12-29)
@@ -3463,6 +3463,17 @@ The sweep columns ran one exe with the terms set by env; the chosen column is th
 | Field rooms (`int_*`; `int_barracks_door_out` looks outside: 1.14 -> 1.02) | 0.99..1.06 | 0.99..1.06 |
 
 - **Limits:** only Field was measured (the set's only night map). The keep share is a judgement by eye and by these numbers (0.6; other values were not tried). Cost: a few ALU per probe-shaded pixel, not measured.
+
+## Relit world: floors and ceilings on a probe layer (2026-12-30)
+
+Non-RT Relit world left hard-edged patches of today's bake in rooms: the C&C_Field refinery floor by the MCT kept a yellow (`PrelitMode=2`) or green (`PrelitMode=0`) strip 4 m wide next to relit floor.
+
+- **Cause:** `Light_Probes_Irradiance` found no valid probe there, and `Relit_Probe_Pixel` then returns today's colour. Buildings stand at whole metres and so do the probe layers: the refinery's floor lies at z 0, exactly on a layer. A floor pixel then reads that layer alone (the next one has weight 0). Its probes start on the floor, so their rays miss it, see the foundation from inside and come out invalid; the ray that looks for a floor to lift them over (`Light_Probe_Bake_Lift`) also started on the floor and missed it. Where one of a cell's four floor probes was valid the whole cell was relit, else none of it: the straight edges.
+- **Fix (bake version 14, `rhi_light_probe_bake.h`):** the lift's ray starts `LIGHT_PROBE_FLOOR_ON_LAYER` (0.05 m) below the grid point. A probe with a floor that close (`Light_Probe_Bake_On_Floor`) is lifted even if it came out valid, since half of what it sees is the inside of the floor. A probe on a ceiling (the Field weapons factory, z 4) goes `LIGHT_PROBE_LIFT_CLEARANCE` below it (`Light_Probe_Bake_Drop`; `RhiLightProbe::Lift` is negative then). Shader and file layout are unchanged.
+- **Not a fade by probe weight:** hiding the edges by fading to the bake where the valid probes' trilinear weight is low would undo much of the relighting: up to 87 % of a room view's pixels sit below a weight of 0.25 (C&C_Walls_Flying `npwr_a`).
+- **Result:** view pixels without a probe, before then after (the bake scene ray cast offline, `diag/cover.cpp`): `int_ref_mct` 8.9 % then 0, `int_ref_corridor` 4.9 % then 0, `int_wf_mct` 31.9 % then 0, C&C_Mesa's GDI power plant 20.5 % and weapons factory 24.9 % then 0; all 9 interior views and 36 room views on Mesa, Volcano and Walls_Flying are at 0. In the captures (`PrelitMode` 0 and 2) the refinery strip is gone, and so are the blue floor patches in the barracks (`int_barracks_far`, `int_barracks_n`), whose probes were valid but saw the inside of the floor; the floor there now takes the screens' green. Frame means move by at most 2 %. Field: 2 511 moved probes (1 805 before), bake 0.47 s.
+- **Relit world off:** bit-identical in 7 of the 9 interior views in both modes. The run's first two views (`int_barracks_door_in`, `_door_out`) differ by 0.02/255 on average from run to run, the parent build from itself too (mode 0); a run of this build equals a parent run exactly there. In mode 2 the parent's runs matched each other and this build's did not.
+- **Captures:** `~/renegade-captures/td-14e8ba/` (`run.sh`, `sbs/`, `rendiff/`, `before/`, `after/`, `diag/`). Night outdoors and Hourglass were not captured again.
 
 ## Relit world: probe layers 2 m apart (2026-12-29)
 
