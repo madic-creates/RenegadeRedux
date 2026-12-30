@@ -69,13 +69,13 @@ SCENES = {
 	"refinery": ("Relit world: GDI refinery", FIELD, (PATHS, "v_refinery_1", "v_refinery_2", "v_refinery_3"), 3, 7, HELD),
 	"hand": ("Relit world: Hand of Nod", FIELD, (PATHS, "v_hand_1", "v_hand_2"), 3, 7, HELD),
 	"nodpower": ("Relit world: Nod power plant", HOURGLASS, (PATHS, "v_nodpower_1", "v_nodpower_2"), 3, 7, HELD),
-	"eye": ("Eye adaptation: out of the sun and back", HOURGLASS, None, 3, 14,
-			{"OPENW3D_CAPTURE_PLAYER_AT": "-21.77 -215 90", "OPENW3D_PLAY_INPUT": "0.5 forward 1; 4 forward 0"}),
-	"aircraft": ("Aircraft lamps light the ground", FIELD, (PATHS, "v_aircraft_1", "v_aircraft_2", "v_aircraft_3"), 4, 8,
-				 {**HELD, "OPENW3D_CAPTURE_VEHICLES": "GDI_Transport_Helicopter 50 -38 127 2 7; GDI_Orca 66 -40 200 2 6; "
-													  "Nod_Apache 60 -28 180 2 6"}),
+	"eye": ("Eye adaptation: into a dark building and back", "C&C_Canyon.mix", None, 3, 13.5,
+			{"OPENW3D_CAPTURE_PLAYER_AT": "38.37 102.5 270",
+			 "OPENW3D_PLAY_INPUT": "1.5 forward 1; 3.8 forward 0; 6 turnleft 1; 9 turnleft 0; 9.5 forward 1; 10.8 forward 0"}),
+	"aircraft": ("Aircraft lamps light the ground", "M01.mix", (PATHS, "v_aircraft_1", "v_aircraft_2"), 4, 8,
+				 {**HELD, "OPENW3D_CAPTURE_VEHICLES": "GDI_Transport_Helicopter 62 46 105 3 6.5"}),
 	"fringe": ("Grass grows up the rock foot", ISLANDS, (PATHS, "v_fringe_1", "v_fringe_2", "v_fringe_3"), 3, 7, HELD),
-	"gorge": ("Mission 1: desert plants", "M01.mix", (PATHS, "v_gorge_1", "v_gorge_2"), 3, 7, HELD),
+	"plants": ("Mission 1: desert plants", "M01.mix", None, 4, 9, {"OPENW3D_CAPTURE_CAMPAIGN": "1"}),
 	"holes": ("Bullet holes and impact dust", ISLANDS, ("impacts_concrete.views", "impacts_concrete"), 2, 6,
 			  {"OPENW3D_CAPTURE_FIRE": "75 195 Weapon_Chaingun_Player 3"}),
 	"spray": ("Water spray", ISLANDS, ("impacts_water.views", "impacts_water"), 2, 5,
@@ -85,13 +85,15 @@ SCENES = {
 	"blasts": ("Explosions in the sun", HOURGLASS, (PATHS, "v_blasts_1", "v_blasts_2"), 1.5, 10,
 			   {**HELD, "OPENW3D_CAPTURE_BLASTS": BLASTS.replace("60 20", "60 36"), "OPENW3D_CAPTURE_EFFECTS_AT": "-15 -85"}),
 	"slabs": ("Surface relief: concrete", FIELD, (PATHS, "v_slabs_1", "v_slabs_2"), 3, 6, HELD),
-	"snow": ("Surface relief: snow", "M02.mix", (PATHS, "v_snow_1", "v_snow_2"), 3, 6, HELD),
 }
+# Scenes on the lightmaps (PrelitMode 2, multi-texture, what the options menu sets), both sides. The others run on vertex
+# light (0, what the setup's INI gives): grass does not grow on lightmapped ground yet.
+LIGHTMAPPED = {"barracks", "refinery", "hand", "nodpower"}
 # What each release's video shows, in order (--video).
 VIDEOS = {
 	"0.3.0": ["intro", "fight", "firing", "walk", "rain", "vehicles"],
-	"0.3.1": ["barracks", "refinery", "hand", "nodpower", "eye", "aircraft", "fringe", "gorge", "holes", "spray",
-			  "spray_night", "blasts", "slabs", "snow"],
+	"0.3.1": ["barracks", "refinery", "hand", "nodpower", "eye", "aircraft", "fringe", "plants", "holes", "spray",
+			  "spray_night", "blasts", "slabs"],
 }
 
 
@@ -259,15 +261,14 @@ def views_text(view: tuple) -> str:
 	return "".join(lines[name] + "\n" for name in view[1:])
 
 
-def staged_ini(text: str, width: int, height: int) -> str:
-	"""The player's INI in a window of that size, with the lightmaps the options menu sets (PrelitMode 2), which the
-	2002 game used at its best setting too."""
+def staged_ini(text: str, width: int, height: int, prelit_mode: int) -> str:
+	"""The player's INI in a window of that size, with the given lightmap mode."""
 	text = rrtest.windowed_ini(text, width, height)
-	text, found = re.subn(r"(?m)^PrelitMode=.*$", "PrelitMode=2", text)
+	text, found = re.subn(r"(?m)^PrelitMode=.*$", f"PrelitMode={prelit_mode}", text)
 	if found:
 		return text
-	text, found = re.subn(r"(?mi)^\[System\][ \t]*$", "[System]\nPrelitMode=2", text, count=1)
-	return text if found else text + "\n[System]\nPrelitMode=2\n"
+	text, found = re.subn(r"(?mi)^\[System\][ \t]*$", f"[System]\nPrelitMode={prelit_mode}", text, count=1)
+	return text if found else text + f"\n[System]\nPrelitMode={prelit_mode}\n"
 
 
 def record(cfg, name: str, on: bool, args, record_dir: Path | None, parts: Path) -> None:
@@ -436,11 +437,11 @@ def main() -> int:
 			cfg.require_game()
 			ini = cfg.game_dir / "openw3d.ini"
 			text = ini.read_text(errors="replace") if ini.is_file() else ""
-			(cfg.game_dir / INI_NAME).write_text(staged_ini(text, width, height))
 			try:
 				if base != output:
 					set_output_size(base)
 				for name in names:
+					(cfg.game_dir / INI_NAME).write_text(staged_ini(text, width, height, 2 if name in LIGHTMAPPED else 0))
 					for on in (False, True):
 						record(cfg, name, on, args, record_dir, parts)
 			finally:

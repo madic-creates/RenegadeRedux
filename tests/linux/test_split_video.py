@@ -65,6 +65,7 @@ class Scenes(unittest.TestCase):
     def test_videos_name_scenes(self):
         for video, names in sv.VIDEOS.items():
             self.assertEqual([n for n in names if n not in sv.SCENES], [], video)
+        self.assertEqual(sv.LIGHTMAPPED - set(sv.SCENES), set())
 
     def test_path_only_with_several_views(self):
         self.assertEqual(sv.scene_env("barracks", 60)["OPENW3D_CAPTURE_PATH"], "1")
@@ -72,7 +73,7 @@ class Scenes(unittest.TestCase):
 
     def test_staged_ini_sets_prelit_mode(self):
         for text in ("[System]\nPrelitMode=0\nA=1\n", "[System]\nA=1\n", "[Options]\nB=1\n"):
-            ini = sv.staged_ini(text, 1920, 1080)
+            ini = sv.staged_ini(text, 1920, 1080, 2)
             self.assertEqual(ini.count("PrelitMode=2"), 1)
             self.assertNotIn("PrelitMode=0", ini)
             self.assertIn("Width=1920", ini)
