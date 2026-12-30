@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """docs/COMPARISON.md and docs/comparison.html: same shot list, every picture there, none left over; capture settings.
+README.md: its local links and its comparison picture exist.
 
 Run: python -I tests/linux/test_comparison_pages.py
 """
@@ -37,6 +38,20 @@ class Pages(unittest.TestCase):
                 key, name = view.split("/")
                 self.assertIn(key, views)
                 self.assertTrue(name.startswith("seq_") if views[key] is None else name in views[key], view)
+
+
+class Readme(unittest.TestCase):
+    def test_local_links_resolve(self):
+        text = (ROOT / "README.md").read_text()
+        links = [t for t in re.findall(r"\]\(([^)\s]+)\)", text) if not re.match(r"[a-z]+:", t)]
+        self.assertIn(cp.README_PICTURE.relative_to(ROOT).as_posix(), links)
+        for link in links:
+            path, _, anchor = link.partition("#")
+            self.assertTrue((ROOT / path).exists(), link)
+            if anchor:
+                headings = re.findall(r"^#+ (.+)$", (ROOT / (path or "README.md")).read_text(), re.M)
+                slugs = [re.sub(r"[^\w\- ]", "", h.lower()).replace(" ", "-") for h in headings]
+                self.assertIn(anchor, slugs, link)
 
 
 @unittest.skipIf(sys.platform == "win32", "rrtest.py is Linux only")

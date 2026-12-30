@@ -3,12 +3,14 @@
 
 Usage: python -I tools/linux/comparison_pages.py images <run_prefix> [--results DIR]
        python -I tools/linux/comparison_pages.py pages
+       python -I tools/linux/comparison_pages.py readme
        python -I tools/linux/comparison_pages.py check
 Example: python -I tools/linux/comparison_pages.py images td-dde4ee_cmp    # runs of tools/linux/comparison_capture.py
 
 images: the pairs of docs/images/comparison, 860 px wide, from the captures (needs Pillow), then jpegoptim over all of them
         ($JPEGOPTIM, default jpegoptim); removes pictures no shot names.
 pages:  writes the shot parts of both pages. The rest of comparison.html (style, slider) stays as it is.
+readme: docs/images/readme_comparison.jpg, the side-by-side picture of README.md, from one pair of docs/images/comparison.
 check:  both pages are as `pages` writes them, every picture exists, none is left over (also in the test gate).
 """
 from __future__ import annotations
@@ -28,6 +30,9 @@ TREE = Path(__file__).resolve().parents[2]
 DOCS = TREE / "docs"
 IMAGES = "images/comparison"
 WIDTH = 860
+README_PICTURE = DOCS / "images/readme_comparison.jpg"
+README_SHOT = "tib_gdi_near"
+README_CROP = (150, 32, 710, 360)		# without the HUD text at the top
 SUFFIXES = ("", "_rooms", "_extra")		# run folders of comparison_capture.py per side
 
 INTRO = "Screenshots of the same camera views with the original look (\"Before\") and with everything Renegade Redux adds (\"After\")."
@@ -348,6 +353,23 @@ def write_images(prefix: str, results: Path) -> None:
 	print(f"{len(pictures())} pictures, {size / 1e6:.2f} MB, {after / 1e6:.2f} MB after jpegoptim")
 
 
+def write_readme_picture() -> None:
+	from PIL import Image, ImageDraw, ImageFont
+	width, height = README_CROP[2] - README_CROP[0], README_CROP[3] - README_CROP[1]
+	gap = 6
+	sheet = Image.new("RGB", (2 * width + gap, height), "white")
+	draw = ImageDraw.Draw(sheet)
+	font = ImageFont.load_default(24)
+	for x, side, label in ((0, "before", "Original"), (width + gap, "after", "Renegade Redux")):
+		with Image.open(DOCS / IMAGES / f"{README_SHOT}_{side}.jpg") as img:
+			sheet.paste(img.crop(README_CROP), (x, 0))
+		draw.text((x + 14, 10), label, font=font, fill="white", stroke_width=2, stroke_fill="black")
+	sheet.save(README_PICTURE, quality=82, optimize=True, progressive=True)
+	optim = shlex.split(os.environ.get("JPEGOPTIM", "jpegoptim"))
+	subprocess.run([*optim, "--strip-all", "--quiet", README_PICTURE.name], cwd=README_PICTURE.parent, check=True)
+	print(f"{README_PICTURE.name}: {README_PICTURE.stat().st_size / 1e3:.0f} kB")
+
+
 def main() -> int:
 	ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 	sub = ap.add_subparsers(dest="command", required=True)
@@ -355,6 +377,7 @@ def main() -> int:
 	p.add_argument("prefix", help="run prefix given to comparison_capture.py")
 	p.add_argument("--results", type=Path, help="folder of the runs (default: rrtest.py's results folder)")
 	sub.add_parser("pages")
+	sub.add_parser("readme")
 	sub.add_parser("check")
 	args = ap.parse_args()
 	if args.command == "images":
@@ -366,6 +389,8 @@ def main() -> int:
 		write_images(args.prefix, results)
 	elif args.command == "pages":
 		write_pages()
+	elif args.command == "readme":
+		write_readme_picture()
 	else:
 		found = problems()
 		print("\n".join(found) or "comparison pages: OK")
