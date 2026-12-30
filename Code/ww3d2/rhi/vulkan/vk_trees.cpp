@@ -20,7 +20,7 @@
 ** Trees and bushes (tree.vert / tree.frag, with the Grass option; OPENW3D_TREES).
 **
 ** The game's trees are a trunk and a few large, flat, alpha-tested cards with a picture of a branch, found here by
-** the picture's name (TREE_TYPES). Tree_Draw takes such a draw over: Tree_Build makes a fuller crown from its cards
+** the picture's name (TREE_TYPES, vk_tree_types.h). Tree_Draw takes such a draw over: Tree_Build makes a fuller crown from its cards
 ** once (the cards bent out of their planes, and turned, tilted, smaller copies of them around the same trunk, inside
 ** the old outline), and Tree_Draw_All, after the opaque meshes, draws the trees of the frame.
 **
@@ -33,6 +33,7 @@
 */
 
 #include "vk_device.h"
+#include "vk_tree_types.h"
 
 #include "tree_vert.h"
 #include "tree_frag.h"
@@ -46,45 +47,6 @@
 namespace vkrhi {
 
 namespace {
-
-struct TreeType
-{
-	const char *Name;		// start of the picture's file name
-	int Copies;				// added sets of cards
-	float Turn;				// degrees around the trunk from one set to the next (Tilt 0: a picture in two halves, turned alike)
-	float Tilt;				// degrees, up or down at random
-	float Droop;			// degrees, the added sets hang down
-	float Size;				// of the first added set, towards Small for the last
-	float Small;
-	int Twigs;				// small copies of each card along it
-	float Bend;				// out of the plane, share of the card's length
-	float Inner;			// brightness in the middle of the crown
-	float Through;			// light through the leaves
-	float Sway;				// lean in a gust (metres per metre of height)
-	float Branch;			// movement of the branch tips (share of their length)
-	float Flutter;			// of the leaves (m)
-	float Shade;			// how much of the sun a ray traced shadow takes away
-	float Middle;			// height of the crown's middle, which the light falls off around (half heights above its foot)
-	int Conifer;			// boughs in tiers, with needles (tree.frag): 1 with snow on them, 2 green
-};
-
-const TreeType TREE_TYPES[] = {
-	// name          sets  turn   tilt   droop  size   small  twigs bend   inner  light  sway    branch  flutter shade middle conifer
-	{ "leaf_grn.",   3,    37.0f, 16.0f, 0.0f,  0.95f, 0.70f, 3,    0.10f, 0.45f, 1.0f,  0.016f, 0.018f, 0.025f, 1.0f, 0.8f, 0 },
-	{ "leaf_yello.", 3,    37.0f, 16.0f, 0.0f,  0.95f, 0.70f, 3,    0.10f, 0.45f, 1.0f,  0.016f, 0.018f, 0.025f, 1.0f, 0.8f, 0 },
-	{ "leaf_ded.",   1,    37.0f, 12.0f, 0.0f,  0.90f, 0.90f, 1,    0.08f, 0.60f, 0.6f,  0.014f, 0.014f, 0.015f, 1.0f, 0.8f, 0 },
-	{ "pine_green.",  1,    45.0f, 3.0f,  4.0f,  0.62f, 0.62f, 0,    0.03f, 0.35f, 0.5f,  0.012f, 0.012f, 0.010f, 0.6f, 0.2f, 2 },
-	{ "pine_snow.",   1,    45.0f, 3.0f,  4.0f,  0.62f, 0.62f, 0,    0.03f, 0.35f, 0.3f,  0.012f, 0.012f, 0.010f, 0.6f, 0.2f, 1 },
-	{ "08palm.",     2,    22.0f, 9.0f,  10.0f, 0.95f, 0.82f, 0,    0.05f, 1.00f, 1.0f,  0.022f, 0.045f, 0.020f, 0.45f, -0.4f, 0 },
-	{ "l05_pine1.",  1,    40.0f, 8.0f,  20.0f, 0.90f, 0.80f, 2,    0.05f, 0.50f, 0.4f,  0.020f, 0.015f, 0.008f, 1.0f, 0.8f, 0 },
-	{ "leaf_bush.",  2,    25.0f, 10.0f, 0.0f,  0.60f, 0.50f, 0,    0.08f, 0.50f, 1.0f,  0.030f, 0.015f, 0.015f, 1.0f, 0.8f, 0 },
-	{ "fern.",       1,    25.0f, 8.0f,  0.0f,  0.65f, 0.65f, 0,    0.06f, 0.55f, 1.0f,  0.050f, 0.040f, 0.010f, 1.0f, 0.8f, 0 },
-	{ "bush1.",      1,    36.0f, 4.0f,  0.0f,  0.70f, 0.70f, 0,    0.05f, 0.65f, 0.6f,  0.050f, 0.015f, 0.008f, 1.0f, 0.8f, 0 },
-	{ "bush3.",      1,    36.0f, 4.0f,  0.0f,  0.70f, 0.70f, 0,    0.05f, 0.65f, 0.9f,  0.050f, 0.015f, 0.008f, 1.0f, 0.8f, 0 },
-	{ "bush4",       0,    36.0f, 0.0f,  0.0f,  0.96f, 0.96f, 0,    0.00f, 0.60f, 0.3f,  0.050f, 0.000f, 0.008f, 1.0f, 0.8f, 0 },
-};
-// Trunks, and the bare twigs inside the large bush: they only sway, and only with leaves at the same place.
-const char *const TREE_TRUNKS[] = { "bark_", "08palmbrk", "bush_dead." };
 
 const float TREE_EDGE = 1.3f;				// metres: cards are cut into triangles about this size
 const float TREE_TWIG = 0.40f;				// size of a twig, of its card
@@ -170,22 +132,10 @@ uint64_t Place_Key(uint64_t key, const D3DMATRIX &world)
 
 } // namespace
 
-/*
-** What a texture is, by its file name: 1 + the index in TREE_TYPES for leaves, -1 for a trunk, 0 for anything else.
-*/
+// What a texture is, by its file name (vk_tree_types.h).
 int Device::Tree_Kind(const std::string &name)
 {
-	for (const TreeType &type : TREE_TYPES) {
-		if (name.compare(0, strlen(type.Name), type.Name) == 0) {
-			return int(&type - TREE_TYPES) + 1;
-		}
-	}
-	for (const char *trunk : TREE_TRUNKS) {
-		if (name.compare(0, strlen(trunk), trunk) == 0) {
-			return -1;
-		}
-	}
-	return 0;
+	return Tree_Kind_For_Name(name.c_str());
 }
 
 bool Device::Create_Tree_Resources(void)
