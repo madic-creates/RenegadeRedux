@@ -289,11 +289,12 @@ def split_graph(title: str, off_start: int, on_start: int, frames: int, fps: int
 	half = width // 4 * 2
 	a = on_start / fps
 	font = height // 30
+	row = '0.89*h'		# below the cutscenes' picture, above the HUD's lowest lines; subtitles are at the top
 	return (f"[0:v]{picture(off_start, off_rect)},crop={half}:{height}:0:0[l];"
 			f"[1:v]{picture(on_start, on_rect)},crop={width - half}:{height}:{half}:0[r];"
 			f"[l][r]hstack,drawbox=x={half - 1}:y=0:w=2:h=ih:color=white@0.8:t=fill,"
-			f"{text_box('Original', 'w/4-text_w/2', 'h/30', font)},{text_box('Redux', '3*w/4-text_w/2', 'h/30', font)},"
-			f"{text_box(title, '(w-text_w)/2', 'h/30', height // 40)},format=yuv420p[v];"
+			f"{text_box('Original', '0.3*w-text_w/2', row, font)},{text_box('Redux', '0.7*w-text_w/2', row, font)},"
+			f"{text_box(title, '(w-text_w)/2', row, height // 40)},format=yuv420p[v];"
 			f"[1:a]atrim=start={a:.6f}:end={a + frames / fps:.6f},asetpts=PTS-STARTPTS,aresample=48000,"
 			"aformat=channel_layouts=stereo[a]")
 
