@@ -14,6 +14,7 @@ OBS websocket: obs-cmd reads the address and password from OBS_WEBSOCKET_URL (ob
 tool never prints it. While it records, OBS writes the full canvas size (a downscaled output would halve the game
 picture); the old output size is set again afterwards. Nothing else in OBS is changed. Recordings are moved to <out>_parts/ and kept for
 --skip-record; --clean deletes them after the merge. <out> must lie outside the repo (game picture and sound).
+The game needs a build with sound (rrtest.py build --media).
 Needs ffmpeg with drawtext. Pure standard library otherwise.
 """
 from __future__ import annotations
@@ -292,9 +293,16 @@ def split_graph(title: str, off_start: int, on_start: int, frames: int, fps: int
 			f"[1:v]{picture(on_start, on_rect)},crop={width - half}:{height}:{half}:0[r];"
 			f"[l][r]hstack,drawbox=x={half - 1}:y=0:w=2:h=ih:color=white@0.8:t=fill,"
 			f"{text_box('Original', 'w/4-text_w/2', 'h/30', font)},{text_box('Redux', '3*w/4-text_w/2', 'h/30', font)},"
-			f"{text_box(title, '(w-text_w)/2', 'h-text_h-h/30', height // 40)},format=yuv420p[v];"
+			f"{text_box(title, '(w-text_w)/2', 'h/30', height // 40)},format=yuv420p[v];"
 			f"[1:a]atrim=start={a:.6f}:end={a + frames / fps:.6f},asetpts=PTS-STARTPTS,aresample=48000,"
 			"aformat=channel_layouts=stereo[a]")
+
+
+def has_sound(video: Path) -> bool:
+	text = subprocess.run(["ffmpeg", "-nostdin", "-hide_banner", "-i", str(video), "-map", "0:a:0", "-af", "volumedetect",
+						   "-f", "null", "-"], stderr=subprocess.PIPE, text=True).stderr
+	level = re.search(r"max_volume: (-?[\d.]+) dB", text)
+	return level is not None and float(level[1]) > -60.0
 
 
 def recording_of(parts: Path, name: str, side: str) -> Path:
@@ -325,6 +333,8 @@ def merge(name: str, args, parts: Path) -> Path:
 	subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(videos["off"]), "-i", str(videos["on"]),
 					"-filter_complex", graph, "-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-preset", "slow",
 					"-crf", "18", "-c:a", "aac", "-b:a", "192k", str(out)], check=True)
+	if not has_sound(out):
+		print(f"split_video: WARNING: {name} is silent (game built without --media, or OBS records no desktop audio?)")
 	return out
 
 
