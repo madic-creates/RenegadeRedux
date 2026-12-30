@@ -34,6 +34,7 @@
 #include "vk_pipeline_manifest.h"
 #include "vk_glass.h"
 #include "vk_materials.h"
+#include "vk_parallax.h"
 #include "vk_skin.h"
 #include "vk_particle_light.h"
 #include "vk_tessellation.h"
@@ -161,7 +162,8 @@ struct DrawConstants
 	Vec4 parallax;
 	Vec4 parallax_sun;
 	// Surface wear (vk_wear.h, ffp.frag WEAR): x strength (0..2; 0 none), y 1 = the picture's height map is in normal_map, z 1 =
-	// the material map's AO applies, w 1 = debug paint (OPENW3D_WEAR_DEBUG) | x the stage of the picture (0, 1 lightmapped)
+	// the material map's AO applies, w 1 = debug paint (OPENW3D_WEAR_DEBUG) | x the stage of the picture (0, 1 lightmapped),
+	// y the parallax's picture stage (0, 1 lightmapped; parallax above)
 	Vec4 wear;
 	Vec4 wear_info;
 };
@@ -1545,20 +1547,32 @@ void Device::Prepare_Textures(void)
 		StageStates[0][D3DTSS_COLOROP] != D3DTOP_DISABLE && Lit_Normal_In_Fvf() && (StageStates[0][D3DTSS_TEXCOORDINDEX] >> 16) == 0) {
 		DrawNormalMap = static_cast<Texture *>(Textures[0])->Get_Normal_Map(BumpStrength, GeneratedNormalMapsOn);
 	}
-	// Parallax mapping (vk_parallax.h): the setup's map of stage 0's picture (its height in alpha) for opaque, not alpha-tested
+	// Parallax mapping (vk_parallax.h): the setup's map of the picture's stage (its height in alpha) for opaque, not alpha-tested
 	// draws with plain UVs, lit or prelit, whatever Bump maps; DrawIndexedPrimitive narrows it down (world pass, no special
-	// material). Textures with a flat relief (depth 0) have no map.
+	// material). The picture is stage 0's, or stage 1's on a lightmapped draw (Rt_Bake_Source; stage 0 is the lightmap, whose UV
+	// stays), not where stage 0's raster bump map holds the normal slot (Parallax_Stage). Textures with a flat relief (depth 0)
+	// have no map.
 	DrawParallaxMap = nullptr;
 	DrawParallaxDepth = 0.0f;
-	if (ParallaxOn && Textures[0] != nullptr && Textures[0]->GetType() == D3DRTYPE_TEXTURE && RenderStates[D3DRS_ALPHABLENDENABLE] == 0 &&
-		RenderStates[D3DRS_ALPHATESTENABLE] == 0 && StageStates[0][D3DTSS_COLOROP] != D3DTOP_DISABLE &&
-		(StageStates[0][D3DTSS_TEXCOORDINDEX] >> 16) == 0 && StageStates[0][D3DTSS_TEXTURETRANSFORMFLAGS] == 0) {
-		Texture *picture = static_cast<Texture *>(Textures[0]);
-		if (!(GrassOn && picture->Cracked)) {
-			GpuImage *map = picture->Get_Generated_Normal_Map(BumpStrength > 0.0f ? BumpStrength : 1.0f);
-			if (map != nullptr && map->View != VK_NULL_HANDLE && picture->Normal_Depth_Cm() > 0.0f) {
-				DrawParallaxMap = map;
-				DrawParallaxDepth = picture->Normal_Depth_Cm() * Parallax_Depth_Scale();
+	DrawParallaxStage = 0;
+	if (ParallaxOn && RenderStates[D3DRS_ALPHABLENDENABLE] == 0 && RenderStates[D3DRS_ALPHATESTENABLE] == 0) {
+		const bool two_pictures = Textures[1] != nullptr && Textures[1]->GetType() == D3DRTYPE_TEXTURE &&
+			StageStates[1][D3DTSS_COLOROP] != D3DTOP_DISABLE && StageStates[0][D3DTSS_COLOROP] != D3DTOP_DISABLE;
+		const bool lightmapped = two_pictures && Rt_Bake_Source((FVF & D3DFVF_DIFFUSE) != 0).kind == RelitBake::LIGHTMAP;
+		const int stage = vkrhi::Parallax_Stage(lightmapped, DrawNormalMap != nullptr || (lightmapped && !ParallaxLightmappedOn));
+		if (stage >= 0 && Textures[stage] != nullptr && Textures[stage]->GetType() == D3DRTYPE_TEXTURE &&
+			StageStates[stage][D3DTSS_COLOROP] != D3DTOP_DISABLE && (StageStates[stage][D3DTSS_TEXCOORDINDEX] >> 16) == 0 &&
+			StageStates[stage][D3DTSS_TEXTURETRANSFORMFLAGS] == 0) {
+			Texture *picture = static_cast<Texture *>(Textures[stage]);
+			// Ground pictures on a lightmapped draw (rock, terrain) stay flat: the rock and terrain shaders have their relief on
+			// stage 0, and this march at their depth smears them into streaks (vk_parallax.h Parallax_Picture_Marched).
+			if (!(GrassOn && picture->Cracked) && vkrhi::Parallax_Picture_Marched(stage, picture->Rock.Rock || picture->Terrain)) {
+				GpuImage *map = picture->Get_Generated_Normal_Map(BumpStrength > 0.0f ? BumpStrength : 1.0f);
+				if (map != nullptr && map->View != VK_NULL_HANDLE && picture->Normal_Depth_Cm() > 0.0f) {
+					DrawParallaxMap = map;
+					DrawParallaxDepth = picture->Normal_Depth_Cm() * Parallax_Depth_Scale();
+					DrawParallaxStage = stage;
+				}
 			}
 		}
 	}
@@ -2586,29 +2600,32 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 		const bool night = WeatherValid && Weather.night;
 		c.parallax = { DrawParallaxDepth, rt_detail ? 0.0f : 1.0f, sun_luma, ambient_luma };
 		c.parallax_sun = { sun[0], sun[1], sun[2], SunValid && !night ? 1.0f : 0.0f };
-		static bool logged = false;
-		if (!logged) {
-			logged = true;
-			Log("Parallax mapping: first draw (%s, depth %.2f cm, shading %s, sun %.2f, ambient %.2f)%c",
-				static_cast<Texture *>(Textures[0])->Name.c_str(), DrawParallaxDepth * 100.0f, rt_detail ? "by the RT relight" : "raster",
-				sun_luma, ambient_luma, 10);
+		c.wear_info.y = float(DrawParallaxStage);		// (ffp.frag: the stage whose UV the march moves)
+		// Draws of each kind so far, logged at 1, 2, 4, 8, ... (how many draws a level marches on its lightmapped walls).
+		static uint64_t counts[2] = { 0, 0 };
+		const uint64_t count = ++counts[DrawParallaxStage];
+		if ((count & (count - 1)) == 0) {
+			Log("Parallax mapping: %s draw %llu (%s, depth %.2f cm, shading %s, sun %.2f, ambient %.2f; %llu plain, %llu lightmapped)%c",
+				DrawParallaxStage == 1 ? "lightmapped" : "plain", (unsigned long long)count,
+				static_cast<Texture *>(Textures[DrawParallaxStage])->Name.c_str(), DrawParallaxDepth * 100.0f,
+				rt_detail ? "by the RT relight" : "raster", sun_luma, ambient_luma, (unsigned long long)counts[0], (unsigned long long)counts[1], 10);
 		}
 	}
 	// Surface wear (vk_wear.h, ffp.frag WEAR): the static prelit draws Prepare_Textures picked, not the special materials (falls,
 	// sky, crystals, water, particles), rock, terrain or tiberium. The height of the picture's setup map only where nothing else
-	// uses the normal slot (no raster bump; parallax reads the same map of stage 0); the material map's AO only for stage 0's
+	// uses the normal slot (no raster bump; parallax reads the same picture's map: Parallax_Shares_Height); the material map's AO only for stage 0's
 	// picture with a material draw (it is that picture's map).
 	DrawWearActive = false;
 	if (DrawWearStage >= 0 && World_Redirect() && HaveWorldCamera && !Debug_Draw() && particle_kind == 0 && !particle_raster_lit &&
 		fall == nullptr && sky_draw == 0 && c.fall[0].x == 0.0f && !rock && !terrain && !tib_map && c.dirt.x <= 0.0f && c.stage_color[DrawWearStage].x > 1) {
 		const float strength = Surface_Wear_Strength();
-		const bool height = DrawWearMap != nullptr && DrawNormalMap == nullptr && (!DrawParallaxActive || DrawWearStage == 0);
+		const bool height = DrawWearMap != nullptr && DrawNormalMap == nullptr && vkrhi::Parallax_Shares_Height(DrawParallaxActive, DrawParallaxStage, DrawWearStage);
 		const bool material_ao = material_draw && DrawWearStage == 0;
 		if (strength > 0.0f && (height || material_ao)) {		// (with neither there is nothing to read the cavities from)
 			DrawWearActive = true;
 			static const bool debug = getenv("OPENW3D_WEAR_DEBUG") != nullptr && atoi(getenv("OPENW3D_WEAR_DEBUG")) != 0;
 			c.wear = { strength, height ? 1.0f : 0.0f, material_ao ? 1.0f : 0.0f, debug ? 1.0f : 0.0f };
-			c.wear_info = { float(DrawWearStage), 0.0f, 0.0f, 0.0f };
+			c.wear_info.x = float(DrawWearStage);		// (y: the parallax stage, set above)
 			static bool logged = false;
 			if (!logged) {
 				logged = true;
@@ -2739,11 +2756,13 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 		image_infos[1] = { CloudSampler, CloudNoise.View, VK_IMAGE_LAYOUT_GENERAL };
 	}
 	VkDescriptorImageInfo normal_info = { Get_Sampler(0), DrawNormalMap != nullptr && DrawNormalMap->View != VK_NULL_HANDLE ? DrawNormalMap->View : FlatNormal.View, VK_IMAGE_LAYOUT_GENERAL };
+	// The picture's own map is read with its stage's sampler: on a lightmapped draw stage 0's is the lightmap's (clamped), and
+	// the picture's tiling UVs past 0..1 read the map's edge texels there as long streaks (td-8a089c captures).
 	if (DrawParallaxActive && DrawNormalMap == nullptr) {
-		normal_info.imageView = DrawParallaxMap->View;		// (the height for the march; stage_misc[0].z stays 0: no raster bump)
+		normal_info = { Get_Sampler(unsigned(DrawParallaxStage)), DrawParallaxMap->View, VK_IMAGE_LAYOUT_GENERAL };		// (the height for the march; stage_misc[0].z stays 0: no raster bump)
 	}
 	if (DrawWearActive && DrawNormalMap == nullptr && DrawWearMap != nullptr && !DrawParallaxActive) {
-		normal_info.imageView = DrawWearMap->View;		// (the height for the grime, wear.y)
+		normal_info = { Get_Sampler(unsigned(DrawWearStage)), DrawWearMap->View, VK_IMAGE_LAYOUT_GENERAL };		// (the height for the grime, wear.y)
 	}
 	if (tib_map) {
 		normal_info = { PointClamp, TibMap.View, VK_IMAGE_LAYOUT_GENERAL };

@@ -55,8 +55,9 @@ layout(constant_id = 4) const int ADD_SHARE = 0;
 // the shadow maps and the level's irradiance probes (light_probes.glsl). Only with SHADOW_MAPS; pipelines without it (the
 // option off, RT GPUs) leave the path out.
 layout(constant_id = 5) const bool RELIT_PROBES = false;
-// Parallax mapping (vk_parallax.h, parallax.glsl, vk_draw.cpp): stage 0's picture read where the eye ray meets the relief of
-// the setup's height map (normal_map's alpha, parallax.x the depth); pipelines without it leave the path out.
+// Parallax mapping (vk_parallax.h, parallax.glsl, vk_draw.cpp): the picture (stage 0's, or stage 1's on a lightmapped draw:
+// wear_info.y) read where the eye ray meets the relief of the setup's height map (normal_map's alpha, parallax.x the depth);
+// pipelines without it leave the path out.
 layout(constant_id = 6) const bool PARALLAX = false;
 // Surface wear (vk_wear.h, wear.glsl, vk_draw.cpp): grime in the cavities of static prelit world draws (wear.x the strength);
 // pipelines without it leave the path out.
@@ -222,7 +223,7 @@ vec2 g_parallax_dx = vec2(0.0), g_parallax_dy = vec2(0.0);
 #include "parallax.glsl"
 #include "wear.glsl"
 
-// Where the eye ray meets the relief of stage 0's picture (vk_parallax.h). The triangle's own plane from the screen
+// Where the eye ray meets the relief of the picture (stage 0's, or stage 1's on a lightmapped draw; vk_parallax.h). The triangle's own plane from the screen
 // derivatives of the position (prelit meshes may carry no normals; the depth buffer keeps the flat triangle), the UV
 // gradients in metres from it (Bump_Factor's cotangent frame divided by its determinant). 'shade' (parallax.y, no raster
 // bump, a sun): relief_normal receives the setup's normal where the ray met the relief and self_shadow how much of the sun
@@ -1161,14 +1162,18 @@ void main()
 		return;
 	}
 	// Before any branching: derivatives need the whole quad.
-	// Parallax mapping (uniform per draw: the derivatives are valid): where stage 0's picture is read.
+	// Parallax mapping (uniform per draw: the derivatives are valid): where the picture is read. Its stage (wear_info.y): 0, or
+	// 1 on a lightmapped draw, whose lightmap (stage 0) keeps its UV. parallax0: stage 0's picture moves (the bump, the material
+	// map and the albedo read there).
 	vec2 stage0_uv = Projected(in_tex0, tex_gen[0].z);
 	bool parallax_on = PARALLAX && parallax.x > 0.0;
-	vec2 parallax_uv = stage0_uv;
+	int parallax_stage = PARALLAX ? int(wear_info.y + 0.5) : 0;
+	bool parallax0 = parallax_on && parallax_stage == 0;
+	vec2 parallax_uv = parallax_stage == 0 ? stage0_uv : Projected(in_tex1, tex_gen[1].z);
 	vec3 parallax_normal = vec3(0.0), parallax_face = vec3(0.0);
 	float parallax_shadow = 0.0;
 	if (parallax_on) {
-		parallax_uv = Parallax_Pixel(stage0_uv, parallax.y > 0.5 && parallax_sun.w > 0.5 && !bumped, parallax_normal, parallax_face, parallax_shadow);
+		parallax_uv = Parallax_Pixel(parallax_uv, parallax.y > 0.5 && parallax_sun.w > 0.5 && !bumped, parallax_normal, parallax_face, parallax_shadow);
 	}
 	// Surface wear (uniform per draw: the derivatives are valid): grime where the picture's height lies below its local mean
 	// and where the material map's AO lies below its own (both means a coarser mip level). Applied to the picture the bake
@@ -1177,8 +1182,9 @@ void main()
 	int wear_stage = int(wear_info.x + 0.5);
 	float wear_grime = 0.0;
 	if (wear_on) {
-		vec2 wuv = wear_stage == 0 ? (parallax_on ? parallax_uv : stage0_uv) : Projected(in_tex1, tex_gen[1].z);
-		vec2 wdx = dFdx(wear_stage == 0 ? stage0_uv : wuv), wdy = dFdy(wear_stage == 0 ? stage0_uv : wuv);
+		vec2 wear_flat = wear_stage == 0 ? stage0_uv : Projected(in_tex1, tex_gen[1].z);
+		vec2 wuv = parallax_on && parallax_stage == wear_stage ? parallax_uv : wear_flat;
+		vec2 wdx = dFdx(wear_flat), wdy = dFdy(wear_flat);
 		vec2 mdx = wdx * WEAR_GRIME_MEAN_SCALE, mdy = wdy * WEAR_GRIME_MEAN_SCALE;
 		float depth_below = 0.0;
 		if (wear.y > 0.5) {
@@ -1192,7 +1198,7 @@ void main()
 		wear_grime = Wear_Grime(depth_below, ao, ao_mean);
 	}
 	vec3 bumped_normal = vec3(0.0);
-	float bump = bumped ? Bump_Factor(stage0_uv, parallax_uv, parallax_on, bumped_normal) : 1.0;
+	float bump = bumped ? Bump_Factor(stage0_uv, parallax0 ? parallax_uv : stage0_uv, parallax0, bumped_normal) : 1.0;
 	vec3 material_face = MATERIALS ? cross(dFdx(in_view_position), dFdy(in_view_position)) : vec3(0.0);
 	float sun_shadow = SHADOW_MAPS ? Shadow_Factor() : 1.0;
 	if (dot(parallax_normal, parallax_normal) > 0.5) {
@@ -1259,9 +1265,11 @@ void main()
 		}
 
 		vec4 coords = stage == 0 ? in_tex0 : in_tex1;
-		vec2 uv = (stage == 0 && parallax_on ? parallax_uv : Projected(coords, tex_gen[stage].z)) + bump_offset;
+		bool moved = parallax_on && stage == parallax_stage;
+		vec2 uv = (moved ? parallax_uv : Projected(coords, tex_gen[stage].z)) + bump_offset;
 		if (stage_misc[stage].y != 0) {
-			g_texture = stage == 0 ? (parallax_on ? textureGrad(tex0, uv, g_parallax_dx, g_parallax_dy) : texture(tex0, uv)) : texture(tex1, uv);
+			g_texture = stage == 0 ? (moved ? textureGrad(tex0, uv, g_parallax_dx, g_parallax_dy) : texture(tex0, uv)) :
+				(moved ? textureGrad(tex1, uv, g_parallax_dx, g_parallax_dy) : texture(tex1, uv));
 			if (wear_on && stage == wear_stage) {
 				g_texture.rgb = Wear_Albedo(g_texture.rgb, wear_grime, wear.x);
 				if (wear.w > 0.5) {		// OPENW3D_WEAR_DEBUG: the grime green
@@ -1351,7 +1359,7 @@ void main()
 		// Skin shading (skin.glsl, vk_skin.h): where the material map's alpha says skin, the light the texel got is softened and
 		// reddened (any light: sun, lamps, the baked ambient), and with a sun (material_sun, 0 without) its light scatters past
 		// the edge of the sunlit side in the colour of skin. Before the specular add and the sun highlight: they stay sharp.
-		float skin = Material_Texel(albedo_uv, parallax_on).a * material.y;
+		float skin = Material_Texel(albedo_uv, parallax0).a * material.y;
 		vec3 sun_scatter = vec3(0.0);
 		if (dot(material_sun.xyz, material_sun.xyz) > 0.25) {
 			vec3 n = dot(bumped_normal, bumped_normal) > 0.5 ? bumped_normal :
@@ -1375,7 +1383,7 @@ void main()
 		// picture) stands in, so the shaded side of a building stays matte; sun shadow maps and the RT passes darken it more.
 		// Roughness, metalness and AO of this texel (setup/hd/hd_materials.py): smooth paint and bare metal panels shine,
 		// grime, rust, seams and cavities stay matte.
-		vec4 texel_map = Material_Texel(albedo_uv, parallax_on);
+		vec4 texel_map = Material_Texel(albedo_uv, parallax0);
 		vec3 texel_material = texel_map.rgb;
 		// glass texels (material.y < 0, the map's alpha): the glass block below gives their glint and sky instead
 		float not_glass = material.y < 0.0 ? 1.0 - texel_map.a : 1.0;
@@ -1430,7 +1438,7 @@ void main()
 		// much less of their picture, and catch the sun in a sharp glint (shadowed by the sun shadow maps). The sky is
 		// dimmed where the pixel's own light is dim (indoors, baked dark: its vertex light). Not by the map's AO: that is a
 		// cavity guessed from brightness, and a dark pane inside bright paint reads as a deep one.
-		vec4 glass_map = Material_Texel(albedo_uv, parallax_on);
+		vec4 glass_map = Material_Texel(albedo_uv, parallax0);
 		float glass = glass_map.a;
 		if (glass > 0.004) {
 			float strength = -material.y;

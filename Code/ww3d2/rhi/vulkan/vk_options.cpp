@@ -387,6 +387,9 @@ void Device::Read_Surface_Flags(void)
 		ParallaxOn = atoi(env) != 0;
 	}
 	ParallaxOn = ParallaxOn && GeneratedNormalMapsOn;
+	// OPENW3D_PARALLAX_LIGHTMAPPED=0: lightmapped draws keep their picture in place (raster and RT relight), for before/after
+	// captures on one exe.
+	ParallaxLightmappedOn = getenv("OPENW3D_PARALLAX_LIGHTMAPPED") == nullptr || atoi(getenv("OPENW3D_PARALLAX_LIGHTMAPPED")) != 0;
 	// Surface wear (vk_wear.h): pipelines keyed by FFP_WEAR. The grime reads the height of the setup's maps where Generated
 	// normal maps is on (Prepare_Textures) and the material maps' AO where Surface materials is.
 	SurfaceWearOn = Rhi_Get_Enhancement(RhiEnhancement::SURFACE_WEAR);

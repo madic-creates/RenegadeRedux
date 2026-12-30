@@ -132,6 +132,21 @@ int main()
 	Check(Near(Parallax_Depth_Metres(0.0f, 6.0f, 100), 0.0f) && Near(Parallax_Depth_Metres(0.8f, 0.0f, 100), 0.0f), "depth: flat or no gain, none");
 	Check(PARALLAX_RELIEF_GAIN > 1.0f, "gain: the setup's millimetre reliefs are raised");
 
+	// The picture's stage: stage 0 normally; a lightmapped draw's picture is stage 1 (stage 0 the lightmap), unless a raster
+	// bump map (stage 0's) already holds the normal slot the march reads.
+	Check(Parallax_Stage(false, false) == 0 && Parallax_Stage(false, true) == 0, "stage: plain draws march stage 0");
+	Check(Parallax_Stage(true, false) == 1, "stage: lightmapped draws march stage 1");
+	Check(Parallax_Stage(true, true) == -1, "stage: lightmapped with a raster bump map, none");
+	// A lightmapped draw's ground picture (rock, terrain: on stage 0 the rock and terrain shaders have it, never this march)
+	// stays flat; the generic march at its relief smears dirt and rock into streaks at grazing angles (td-8a089c captures).
+	Check(Parallax_Picture_Marched(0, false) && Parallax_Picture_Marched(0, true), "marched: stage 0 as before");
+	Check(Parallax_Picture_Marched(1, false), "marched: lightmapped walls and floors");
+	Check(!Parallax_Picture_Marched(1, true), "marched: lightmapped ground stays flat");
+	// Surface wear reads the height from the normal slot only where parallax left it free or holds the same picture's map.
+	Check(Parallax_Shares_Height(false, 0, 1) && Parallax_Shares_Height(false, 1, 0), "wear height: no parallax, free slot");
+	Check(Parallax_Shares_Height(true, 0, 0) && Parallax_Shares_Height(true, 1, 1), "wear height: same picture's map");
+	Check(!Parallax_Shares_Height(true, 0, 1) && !Parallax_Shares_Height(true, 1, 0), "wear height: another picture's map, none");
+
 	if (Failures == 0) {
 		std::cout << "parallax tests passed\n";
 	}

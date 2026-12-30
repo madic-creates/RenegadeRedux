@@ -55,6 +55,33 @@ inline float Parallax_Depth_Metres(float setup_depth_cm, float gain, int percent
 	return setup_depth_cm * 0.01f * gain * float(Parallax_Depth_Percent(percent)) * 0.01f;
 }
 
+// Which stage's picture the march moves: stage 0, or stage 1 of a lightmapped draw (stage 0 is the lightmap there; its UV
+// stays). A lightmapped draw whose raster bump map (stage 0's, the lightmap's) holds the normal slot the march would read
+// gets none (-1).
+inline int Parallax_Stage(bool lightmap_bake, bool raster_bump)
+{
+	if (!lightmap_bake) {
+		return 0;
+	}
+	return raster_bump ? -1 : 1;
+}
+
+// Whether the march moves the picture of 'stage' (Parallax_Stage). Ground pictures (rock, terrain: Texture::Rock,
+// Texture::Terrain) get their relief from the rock and terrain shaders on stage 0, never from this march; a lightmapped
+// draw's ground (stage 1) stays flat too, since the generic march at the ground's relief (dirt 1.2 cm, rock 3 cm, raised by
+// PARALLAX_RELIEF_GAIN) smears its fine grain into long streaks at grazing angles (td-8a089c captures).
+inline bool Parallax_Picture_Marched(int stage, bool ground_picture)
+{
+	return stage == 0 || !ground_picture;
+}
+
+// Surface wear reads its picture's height from the normal slot: free without parallax, or the same picture's map when the
+// parallax marches the wear's own stage; another stage's map there would be the wrong picture's height.
+inline bool Parallax_Shares_Height(bool parallax_active, int parallax_stage, int wear_stage)
+{
+	return !parallax_active || parallax_stage == wear_stage;
+}
+
 inline float Parallax_Smoothstep(float edge0, float edge1, float x)
 {
 	const float t = std::min(std::max((x - edge0) / (edge1 - edge0), 0.0f), 1.0f);

@@ -45,6 +45,7 @@
 
 #include "vk_device.h"
 #include "vk_clouds.h"
+#include "vk_parallax.h"
 #include "vk_rt_blas_batch.h"
 #include "vk_rt_skin_refit.h"
 #include "vk_rt_instance.h"
@@ -1400,16 +1401,18 @@ bool Device::Rt_Record_Draw(D3DPRIMITIVETYPE type, INT base_vertex, UINT min_ind
 	}
 	record.BumpScale = record.Bake == RelitBake::LIGHTMAP ? albedo_texture->BumpScale : texture != nullptr ? texture->BumpScale : 1.0f;
 	// Generated normal maps: the relight bends its normal by the setup's map of the relit picture (Prepare_Textures made it)
-	// instead of the picture's luminance; the parallax (a later task) reads its depth.
+	// instead of the picture's luminance; the parallax reads its depth.
 	{
 		const int stage = record.Bake == RelitBake::LIGHTMAP ? 1 : 0;
 		const Texture *picture = stage == 1 ? albedo_texture : texture;
 		if (DrawRtNormalMap[stage] != nullptr && DrawRtNormalMap[stage]->View != VK_NULL_HANDLE && picture != nullptr &&
 			has_uv && StageStates[stage][D3DTSS_TEXTURETRANSFORMFLAGS] == 0) {
 			record.NormalMap = DrawRtNormalMap[stage]->View;
-			// The relief the raster parallax moves stage 0's picture by (Rt_Write_Materials applies the option and its depth);
-			// a lightmapped draw's picture is stage 1, which the raster leaves in place.
-			record.ParallaxDepth = stage == 0 ? picture->Normal_Depth_Cm() : 0.0f;		// (cm here)
+			// The relief the raster parallax moves the picture by (Rt_Write_Materials applies the option and its depth): stage 0's,
+			// or a lightmapped draw's stage 1 (vk_parallax.h Parallax_Stage; rt_relight.comp marches the albedo's UV either way).
+			// Lightmapped ground (rock, terrain) stays flat there (Prepare_Textures, Parallax_Picture_Marched).
+			record.ParallaxDepth = (stage == 0 || ParallaxLightmappedOn) &&
+				vkrhi::Parallax_Picture_Marched(stage, picture->Rock.Rock || picture->Terrain) ? picture->Normal_Depth_Cm() : 0.0f;		// (cm here)
 		}
 	}
 	record.Skin = texture != nullptr && Skin_Active(SkinOn, texture->Skin) ? texture->Skin : 0.0f;

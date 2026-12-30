@@ -1919,9 +1919,11 @@ private:
 	// The setup's normal maps of stage 0 and 1's pictures for the RT relight (Prepare_Textures, Rt_Record_Draw); null without.
 	GpuImage *DrawRtNormalMap[2] = {};
 	GpuImage *DrawMaterialMap = nullptr;	// this draw's generated material map (Prepare_Textures, MaterialsOn)
-	// Parallax mapping (vk_parallax.h): the setup's map of stage 0's picture and its relief depth (m, the setting applied)
-	// where the draw's states allow it (Prepare_Textures); DrawParallaxActive where the draw uses it (DrawIndexedPrimitive).
+	// Parallax mapping (vk_parallax.h): the setup's map of the picture's stage (DrawParallaxStage: 0, or 1 of a lightmapped
+	// draw) and its relief depth (m, the setting applied) where the draw's states allow it (Prepare_Textures);
+	// DrawParallaxActive where the draw uses it (DrawIndexedPrimitive).
 	GpuImage *DrawParallaxMap = nullptr;
+	int DrawParallaxStage = 0;
 	float DrawParallaxDepth = 0.0f;
 	bool DrawParallaxActive = false;
 	bool ParallaxDraw = false;		// Get_Pipeline: this draw's pipeline has FFP_PARALLAX
@@ -1947,6 +1949,7 @@ private:
 	bool GeneratedNormalMapsRead = false;	// read once: later reads compare with it
 	// ParallaxMapping (OPENW3D_PARALLAX_MAPPING, vk_parallax.h): effective with GeneratedNormalMapsOn (it reads their height).
 	bool ParallaxOn = true;
+	bool ParallaxLightmappedOn = true;	// OPENW3D_PARALLAX_LIGHTMAPPED: stage 1 of lightmapped draws (vk_parallax.h Parallax_Stage)
 	// Metres of march depth per cm of the setup's relief: PARALLAX_RELIEF_GAIN (OPENW3D_PARALLAX_GAIN) x ParallaxDepth
 	// (OPENW3D_PARALLAX_DEPTH, else the setting); read per draw, applies without a rebuild.
 	static float Parallax_Depth_Scale(void);
