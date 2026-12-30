@@ -1052,7 +1052,8 @@ private:
 	float RelitProbeGain = 1.0f;
 	float RelitProbeBlend = 1.0f;
 	float RelitProbeTint[3] = { 1.0f, 1.0f, 1.0f };
-	float RelitProbeMoon = 1.0f;		// direct term's strength (Relit_Night_Moon at night)
+	float RelitProbeMoon = 1.0f;		// direct term's strength (Relit_Night_Probe_Moon at night)
+	float RelitProbeKeep = 1.0f;		// least share of the probe light left without the moon the bake holds (Relit_Night_Probe_Keep at night)
 	float RelitProbeFloor = 0.0f;		// probe light at least this x the bake (Relit_Night_Probe_Floor; by day Relit_Room_Probe_Floor)
 	float RelitProbeBound = 0.0f;		// probe light at most this x the bake (Relit_Night_Probe_Bake at night, 0 = none; negative by day: rooms only, Relit_Room_Probe_Bake)
 	void Release_Relit_Probe_Buffer(bool deferred);		// deferred: the probe buffer only (level change); else both (draw resources gone)

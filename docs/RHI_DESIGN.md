@@ -3367,8 +3367,28 @@ Follow-up of the non-RT verification: `rd_night_soldier_shade` and `rd_night_tan
 The sweep columns ran one exe with the terms set by env; the chosen column is the final exe (floor 1 built in, untinted fill; the tinted fill gave 1.13 / 1.10 / 0.97 / 1.09, the same within a point). `rd_nfar_soldier_near` 0.97: its wall (a lamp-lit bunker face) 0.94 -> 0.91 of off, and the soldier region itself 0.87 vs 0.98 between the two runs although units do not touch the probe path; with the soldier at the before run's level the contrast would be 1.00. By eye the soldier reads the same against that wall.
 
 - **By eye:** the flat sky fill of the night shade is gone, the lamp pools on walls and foliage are back, moonlit faces read brighter than shaded ones with the shadow maps' moon shadows. The Field rooms lose most of their over-brightness (td-a4e495 still covers the roll-off by day).
-- **Left:** the moon is added on top of a bake that already holds moonlight, so moonlit outdoors end 1.1..1.25x today's (td-6904f0). Only Field was measured (the set's only night map).
+- **Left:** the moon is added on top of a bake that already holds moonlight, so moonlit outdoors end 1.1..1.25x today's; fixed by "Relit world: the moon in the night bake" below. Only Field was measured (the set's only night map).
 - **Cost:** a few ALU per probe-shaded pixel (two dot products, a min and a max). Regression batch 3 (`docs/BENCHMARK.md`, with the knee roll-off of td-a4e495): Relit world on without RT +0.04 ms on Field, +0.03 on Islands, +0.08 in the Hourglass GDI power plant against batch 2's build, i.e. nothing measurable.
+
+## Relit world: the moon in the night bake (probe path, 2026-12-30)
+
+- **Why:** at night the probe light is held to the bake's brightness (floor and bound 1), and the bake already holds the moonlight; the direct moon came on top. Moonlit C&C_Field without RT stood at 1.1..1.24x of Relit world off.
+- **A weaker moon is not the answer:** the excess goes with the moon's strength, but so do its shadows. Lit against shadowed ground in front of the Nod tower (`field_nod_shadow_corner`, screen values): Relit world off 2.25, moon 0.5 2.79, 0.25 2.16, 0.15 1.98, i.e. flatter than today while the brightest views still stood at 1.14x (0.25) and 1.10x (0.15).
+- **Change** (`vk_relit_world.h` `Relit_Probe_Light`, mirrored in `ffp.frag Relit_Probe_Pixel`), at night only: the moon that the bake holds (moon x N.L x tint, luminance) is taken off the probe light, which keeps at least `RELIT_NIGHT_PROBE_KEEP` (0.6) of itself; then the direct moon comes through the shadow maps as before (`RELIT_NIGHT_PROBE_MOON` 0.5, the probe path's own constant now). A moonlit face ends at the bake's brightness, a moon shadow on the ground below it.
+- **Where the bake holds the moon:** where the pixel sees it, or where the shadow maps shade the bake (`Shadow_Prelit_Blocked`, now also `g_sun_blocked` in `shadow_map.glsl`): up-facing surfaces outdoors, not under a roof. Without that limit the rooms of Field lost light to a moon that never reached them (frames 0.77..0.89x, the barracks floor 0.52x). Walls in a moon shadow count as not shaded there, so they keep the full bake, as with Relit world off.
+- **Constants per draw:** `relit_sun_color.rgb` is the sun x its strength, `.w` the share kept (1 by day: nothing changes by day). `OPENW3D_RELIT_NIGHT_PROBE_MOON` and `OPENW3D_RELIT_NIGHT_PROBE_KEEP` (1 = nothing taken off) override; `OPENW3D_RELIT_NIGHT_MOON` is the RT relight's alone now. Unit tested in `RelitWorldTests.cpp`.
+- **Result** (non-RT reference flags + `--shadow-maps on`, against Relit world off; captures, metrics, side-by-sides, rendiff and scripts in `~/renegade-captures/td-6904f0/`):
+
+| | before | after |
+| --- | --- | --- |
+| `field_shadow_wall` / `field_nod_shadow_corner` / `dolly_wire` / `field_obelisk` | 1.22 / 1.24 / 1.23 / 1.18 | 1.02 / 1.02 / 1.02 / 1.02 |
+| All Field outdoor frames | 0.96..1.24 | 1.00..1.03 |
+| Lit against shadowed ground, Nod tower (off 2.25) | 2.79 | 2.90 |
+| Unit contrast `rd_night_soldier_shade` / `rd_night_tank_shade` | 1.12 / 1.09 | 1.16 / 1.11 |
+| Unit contrast `rd_nfar_soldier_near` / `rd_nfar_tank_near` | 0.98 / 1.15 | 1.00 / 1.02 |
+| Field rooms (`int_*`; `int_barracks_door_out` looks outside: 1.14 -> 1.02) | 0.99..1.06 | 0.99..1.06 |
+
+- **Limits:** only Field was measured (the set's only night map). The keep share is a judgement by eye and by these numbers (0.6; other values were not tried). Cost: a few ALU per probe-shaded pixel, not measured.
 
 ## Relit world: probe layers 2 m apart (2026-12-29)
 

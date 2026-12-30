@@ -76,10 +76,10 @@ bool Shadow_Cascade_Lit(vec3 p, vec3 face, out float lit_static, out float lit_d
 	return true;
 }
 
-// Prelit receivers (vk_shadowmap.h Shadow_Prelit_Blocked, Shadow_Prelit_Factor): outdoors every caster shades the bake;
+// Prelit receivers (vk_shadowmap.h Shadow_Prelit_Blocked): how much of the sun is blocked, 0..1. Outdoors every caster shades the bake;
 // under a roof only dynamic casters, where no static caster blocks the sun. facing_up: Shadow_Outdoor_Facing of the
 // surface.
-float Shadow_Prelit_Factor(vec3 p, float facing_up, float lit_static, float lit_dynamic)
+float Shadow_Prelit_Blocked(vec3 p, float facing_up, float lit_static, float lit_dynamic)
 {
 	vec4 rp = shadow_roof * vec4(p, 1.0);
 	float outdoor = 1.0;
@@ -88,7 +88,12 @@ float Shadow_Prelit_Factor(vec3 p, float facing_up, float lit_static, float lit_
 	}
 	outdoor *= facing_up;
 	float indoor_blocked = (1.0 - lit_dynamic) * lit_static;
-	float blocked = mix(indoor_blocked, 1.0 - min(lit_static, lit_dynamic), outdoor);
+	return mix(indoor_blocked, 1.0 - min(lit_static, lit_dynamic), outdoor);
+}
+
+// What a prelit pixel's colour is multiplied by (vk_shadowmap.h Shadow_Prelit_Factor).
+float Shadow_Prelit_Factor(float blocked)
+{
 	return max(1.0 - shadow_params.x * blocked, shadow_params.y);
 }
 
@@ -110,7 +115,7 @@ float Shadow_Clutter_Factor(vec3 p)
 	if (!Shadow_Cascade_Lit(p, up, lit_static, lit_dynamic)) {
 		return 1.0;
 	}
-	return Shadow_Fade(Shadow_Prelit_Factor(p, 1.0, lit_static, lit_dynamic), abs(p.z));
+	return Shadow_Fade(Shadow_Prelit_Factor(Shadow_Prelit_Blocked(p, 1.0, lit_static, lit_dynamic)), abs(p.z));
 }
 
 #else
@@ -120,9 +125,10 @@ const int SHADOW_RECEIVE_PRELIT = 2;
 const int SHADOW_RECEIVE_LIT = 4;
 
 // Relit world probe shading (ffp.frag Relit_Probe_Shade): the sun's visibility at the pixel (the lit fraction of every
-// caster, faded to 1 with the shadow distance; 1 where no cascade holds it) and the face normal toward the camera, set by
-// Shadow_Factor for prelit receivers.
+// caster, faded to 1 with the shadow distance; 1 where no cascade holds it), how much of it the maps take off the bake (Shadow_Prelit_Blocked, 0 under a
+// roof) and the face normal toward the camera, set by Shadow_Factor for prelit receivers.
 float g_sun_visible = 1.0;
+float g_sun_blocked = 0.0;
 vec3 g_shadow_face = vec3(0.0, 0.0, -1.0);
 
 // Multiplies the pixel's colour. Call it unconditionally (it takes derivatives).
@@ -145,7 +151,8 @@ float Shadow_Factor()
 	if ((flags & SHADOW_RECEIVE_PRELIT) != 0) {
 		g_sun_visible = Shadow_Fade(min(lit_static, lit_dynamic), depth);
 		// Only surfaces facing up count as outdoors (Shadow_Outdoor_Facing).
-		factor = Shadow_Prelit_Factor(p, smoothstep(0.2, 0.5, dot(face, Shadow_Up())), lit_static, lit_dynamic);
+		g_sun_blocked = Shadow_Prelit_Blocked(p, smoothstep(0.2, 0.5, dot(face, Shadow_Up())), lit_static, lit_dynamic);
+		factor = Shadow_Prelit_Factor(g_sun_blocked);
 	} else {
 		// Lit surfaces lose the sun's share of their light: S N.L / (S N.L + 1) (vk_shadowmap.h Shadow_Sun_Share).
 		int slot = (flags >> 3) & 3;

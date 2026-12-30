@@ -444,7 +444,7 @@ inline float Relit_Night_Moon(const char *env)
 // night the probes' sky lit the shaded walls behind the night units brighter than the bake (rd_night_tank_shade unit contrast
 // 0.64 -> 0.15, the wall 31 -> 45) and filled the moonlit shade around the lamp pools. At night the whole probe term is at
 // most RELIT_NIGHT_PROBE_BAKE x the pixel's own bake (luminance, Relit_Night_Sky_Factor): the bake holds the lamp pools and
-// the dark shade, so neither is lit past it; the direct moon takes RELIT_NIGHT_MOON as on RT. The bound brought the Field
+// the dark shade, so neither is lit past it; the direct moon takes RELIT_NIGHT_PROBE_MOON. The bound brought the Field
 // night rooms from 1.26..1.95x today's frame mean to 0.97..1.15x (td-24bfe5). OPENW3D_RELIT_NIGHT_PROBE_BAKE
 // (0 = no bound) overrides it, read once.
 constexpr float RELIT_NIGHT_PROBE_BAKE = 1.0f;
@@ -456,6 +456,30 @@ constexpr float RELIT_NIGHT_PROBE_BAKE = 1.0f;
 // floor 0 soldier 0.75 / tank 0.90, 0.8 0.78 / 0.63 (the wall rises towards the hull), 1.0 1.13 / 1.10.
 // OPENW3D_RELIT_NIGHT_PROBE_FLOOR (0..1, 0 = none) overrides it, read once.
 constexpr float RELIT_NIGHT_PROBE_FLOOR = 1.0f;
+
+// The direct moon on the probe path. The night bake already holds the moonlight and floor and bound keep it all, so the
+// direct moon came on top of it: the moonlit Field outdoors was 1.1..1.25x of Relit world off (td-6904f0). A weaker moon
+// alone loses the moon's shadows with the brightness, so the moon that the bake holds is taken off the probe term, which
+// keeps at least RELIT_NIGHT_PROBE_KEEP of its light (parts of the bake that never held moonlight, in the bake's own shadows,
+// do not go black): a moonlit face stays near the bake, a moon shadow on the ground is darker than it. Not under a roof
+// (Shadow_Prelit_Blocked): the lamp-lit floors of the Field rooms fell to 0.52x without that limit.
+// OPENW3D_RELIT_NIGHT_PROBE_MOON (0 = none) and OPENW3D_RELIT_NIGHT_PROBE_KEEP (0..1, 1 = nothing taken off) override them,
+// read once; OPENW3D_RELIT_NIGHT_MOON is the RT relight's alone.
+constexpr float RELIT_NIGHT_PROBE_MOON = 0.5f;
+constexpr float RELIT_NIGHT_PROBE_KEEP = 0.6f;
+
+inline float Relit_Night_Probe_Keep(const char *env)
+{
+	float value = RELIT_NIGHT_PROBE_KEEP;
+	return relit_detail::Env_Number(env, value) ? std::min(std::max(value, 0.0f), 1.0f) : RELIT_NIGHT_PROBE_KEEP;
+}
+
+// The probe path's moon strength: env (nullptr = not set; garbage ignored) clamped to 0..RELIT_NIGHT_MOON_MAX, else the constant.
+inline float Relit_Night_Probe_Moon(const char *env)
+{
+	float value = RELIT_NIGHT_PROBE_MOON;
+	return relit_detail::Env_Number(env, value) ? std::min(std::max(value, 0.0f), RELIT_NIGHT_MOON_MAX) : RELIT_NIGHT_PROBE_MOON;
+}
 
 inline float Relit_Night_Probe_Floor(const char *env)
 {
@@ -864,14 +888,18 @@ struct RelitProbePixel
 	float gain;					// Relit_World_Gain of the level
 	float blend;				// Relit_World_Blend of the level
 	float prelit_shadow;		// today's shadow factor of the pixel (Shadow_Prelit_Factor, faded): the blend's bake side only
-	float moon = 1.0f;			// the direct sun term's strength (Relit_Night_Moon at night, 1 by day)
+	float moon = 1.0f;			// the direct sun term's strength (Relit_Night_Probe_Moon at night, 1 by day)
 	float probe_bound = 0.0f;	// the probe light at most this x the bake (Relit_Night_Probe_Bake at night, 0 = no bound)
 	float probe_floor = 0.0f;	// the probe light at least this x the bake, the gap in the bake's colour (Relit_Night_Probe_Floor at night)
 	bool rooms_only = false;	// by day: bound and floor count by Relit_Room_Share(open) (Relit_Room_Probe_Bake / Floor), else everywhere
 	float open = 1.0f;			// the probes' open share at the pixel (Light_Probes_Irradiance)
+	float probe_keep = 1.0f;	// the least share of the probe light left when the moon the bake holds is taken off it (Relit_Night_Probe_Keep at night, 1 = nothing taken off)
+	float sun_blocked = 0.0f;	// how much of the sun the shadow maps take off the bake here (Shadow_Prelit_Blocked): 0 under a roof, whose bake never held it
 };
 
-// The new light of a probe-shaded pixel: (sun x N.L x visibility x moon x tint + probe x bound factor + bake x fill) x gain,
+// The new light of a probe-shaded pixel: (sun x N.L x visibility x moon x tint + (probe x bound factor + bake x fill) x rest) x gain,
+// rest what is left of the probe light without the moon its bake holds (luminance), at least probe_keep. The bake holds the
+// moon where the pixel sees it or an outdoor shadow blocks it (sun_visible + sun_blocked), not in rooms;
 // the bound factor Relit_Night_Sky_Factor(bake, probe, probe_bound) in luminance (1 with no bound), the fill what lifts the
 // bounded probe light to probe_floor x the bake (luminance, 0 with no floor). Only the moon takes the night tint: the probes'
 // sky was tinted in the bake (Relit_Probe_Bake_Sky), their level lights and glowing surfaces keep their colour; the fill is
@@ -881,8 +909,8 @@ struct RelitProbePixel
 inline RelitRgb Relit_Probe_Light(const RelitProbePixel &p)
 {
 	using relit_detail::Finite_Or;
-	const float direct = std::max(Finite_Or(p.n_dot_l, 0.0f), 0.0f) * std::min(std::max(Finite_Or(p.sun_visible, 1.0f), 0.0f), 1.0f) *
-		std::max(Finite_Or(p.moon, 1.0f), 0.0f);
+	const float facing = std::max(Finite_Or(p.n_dot_l, 0.0f), 0.0f) * std::max(Finite_Or(p.moon, 1.0f), 0.0f);
+	const float visible = std::min(std::max(Finite_Or(p.sun_visible, 1.0f), 0.0f), 1.0f);
 	const float gain = std::min(std::max(Finite_Or(p.gain, 1.0f), RELIT_GAIN_MIN), RELIT_GAIN_MAX);
 	const RelitRgb probe = { std::max(Finite_Or(p.probe.r, 0.0f), 0.0f), std::max(Finite_Or(p.probe.g, 0.0f), 0.0f),
 		std::max(Finite_Or(p.probe.b, 0.0f), 0.0f) };
@@ -892,10 +920,15 @@ inline RelitRgb Relit_Probe_Light(const RelitProbePixel &p)
 	const float bound = 1.0f + (Relit_Night_Sky_Factor(bake_luma, Relit_Luma(probe), Finite_Or(p.probe_bound, 0.0f)) - 1.0f) * share;
 	const float gap = std::max(std::min(std::max(Finite_Or(p.probe_floor, 0.0f), 0.0f), 1.0f) * share * bake_luma - Relit_Luma(probe) * bound, 0.0f);
 	const float fill = bake_luma > 1e-6f ? gap / bake_luma : 0.0f;
-	const auto channel = [&](float sun, float probe_c, float bake_c, float tint) {
-		return (std::max(Finite_Or(sun, 0.0f), 0.0f) * direct * std::max(Finite_Or(tint, 1.0f), 0.0f) + probe_c * bound + std::max(bake_c, 0.0f) * fill) * gain;
-	};
-	return { channel(p.sun.r, probe.r, bake.r, p.tint.r), channel(p.sun.g, probe.g, bake.g, p.tint.g), channel(p.sun.b, probe.b, bake.b, p.tint.b) };
+	const auto direct = [&](float sun, float tint) { return std::max(Finite_Or(sun, 0.0f), 0.0f) * std::max(Finite_Or(tint, 1.0f), 0.0f) * facing; };
+	const RelitRgb sun = { direct(p.sun.r, p.tint.r), direct(p.sun.g, p.tint.g), direct(p.sun.b, p.tint.b) };
+	const auto filled = [&](float probe_c, float bake_c) { return probe_c * bound + std::max(bake_c, 0.0f) * fill; };
+	const RelitRgb rest_light = { filled(probe.r, bake.r), filled(probe.g, bake.g), filled(probe.b, bake.b) };
+	const float held = std::min(visible + std::max(Finite_Or(p.sun_blocked, 0.0f), 0.0f), 1.0f);
+	const float keep = std::min(std::max(Finite_Or(p.probe_keep, 1.0f), 0.0f), 1.0f);
+	const float rest = std::max(1.0f - Relit_Luma(sun) * held / std::max(Relit_Luma(rest_light), 1e-4f), keep);
+	return { (sun.r * visible + rest_light.r * rest) * gain, (sun.g * visible + rest_light.g * rest) * gain,
+		(sun.b * visible + rest_light.b * rest) * gain };
 }
 
 // The roll-off of brightened pixels (rt_relight_finish.glsl rt_relight_finish_knee, without the reactive mask): above

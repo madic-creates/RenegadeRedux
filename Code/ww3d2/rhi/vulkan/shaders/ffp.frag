@@ -1071,7 +1071,6 @@ vec3 Relit_Probe_Pixel(vec3 scene, float prelit_shadow, vec3 stage0_texture, out
 		return scene;
 	}
 	float n_dot_l = relit_sun.w > 0.5 ? dot(world_n, relit_sun.xyz) : 0.0;
-	float direct = max(n_dot_l, 0.0) * clamp(g_sun_visible, 0.0, 1.0) * max(relit_sun_color.w, 0.0);
 	float gain = clamp(relit.z, 0.125, 8.0);
 	probe = max(probe, vec3(0.0));
 	// At night the probe light is at most relit_tint.w x the bake (luminance; Relit_Night_Sky_Factor, 0 = no bound).
@@ -1085,7 +1084,14 @@ vec3 Relit_Probe_Pixel(vec3 scene, float prelit_shadow, vec3 stage0_texture, out
 	float probe_floor = clamp(relit_sun.w - 1.0, 0.0, 1.0) * room;
 	float fill = bake_luma > 1e-6 ? max(probe_floor * bake_luma - dot(probe, LUMA) * bound, 0.0) / bake_luma : 0.0;
 	// The night tint on the moon only: the probes' sky was tinted in the bake (Relit_Probe_Bake_Sky), their lamps keep their colour.
-	vec3 light = (max(relit_sun_color.rgb, vec3(0.0)) * direct * max(relit_tint.rgb, vec3(0.0)) + probe * bound + max(bake, vec3(0.0)) * fill) * gain;
+	// The night bake already holds the moon where the pixel sees it or an outdoor shadow blocks it (not under a roof): that is
+	// taken off the probe light, down to relit_sun_color.w of it (1 by day).
+	vec3 sun = max(relit_sun_color.rgb, vec3(0.0)) * max(relit_tint.rgb, vec3(0.0)) * max(n_dot_l, 0.0);
+	vec3 rest_light = probe * bound + max(bake, vec3(0.0)) * fill;
+	float visible = clamp(g_sun_visible, 0.0, 1.0);
+	float held = min(visible + max(g_sun_blocked, 0.0), 1.0);
+	float rest = max(1.0 - dot(sun, LUMA) * held / max(dot(rest_light, LUMA), 1e-4), clamp(relit_sun_color.w, 0.0, 1.0));
+	vec3 light = (sun * visible + rest_light * rest) * gain;
 	// Relit_World_Light
 	vec3 floored = max(bake, vec3(0.04));
 	vec3 ratio = clamp(light / floored, vec3(0.0), vec3(8.0));

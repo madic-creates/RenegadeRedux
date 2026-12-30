@@ -702,6 +702,49 @@ int main()
 		RelitProbePixel moonlit = p;
 		moonlit.moon = 0.5f;
 		Check(std::fabs(Relit_Probe_Shade(moonlit).r - 0.5f * (0.5f + 0.2f)) < 1e-5f, "probe shade: the moon strength scales the direct term only");
+		// The night bake already holds the moonlight: what the direct moon brings unshadowed is taken off the probe term, down
+		// to probe_keep of it, so a moonlit face stays at the bake and a moon shadow is darker.
+		RelitProbePixel share = p;
+		share.moon = 0.25f;
+		share.probe = { 0.5f, 0.5f, 0.5f };
+		share.sun = { 0.8f, 0.8f, 0.8f };
+		share.n_dot_l = 1.0f;		// the moon brings 0.2 of the bake's 0.5
+		share.sun_visible = 1.0f;
+		Check(share.probe_keep == 1.0f && Near(Relit_Probe_Light(share).g, 0.7f), "moon share: nothing taken off unless set");
+		share.probe_keep = 0.5f;
+		Check(Near(Relit_Probe_Light(share).g, 0.5f), "moon share: a moonlit face keeps the bake's brightness");
+		share.sun_visible = 0.0f;
+		Check(Near(Relit_Probe_Light(share).g, 0.5f), "moon share: under a roof (no moonlight in the bake) nothing is taken off");
+		share.sun_blocked = 1.0f;
+		Check(Near(Relit_Probe_Light(share).g, 0.3f), "moon share: the moon's shadow outdoors loses the moonlight in the bake");
+		share.sun_visible = 0.5f;
+		share.sun_blocked = 0.5f;
+		Check(Near(Relit_Probe_Light(share).g, 0.4f), "moon share: half in the shadow, half of the moon left");
+		share.sun_visible = 1.0f;
+		Check(Near(Relit_Probe_Light(share).g, 0.5f), "moon share: never more than the whole moon taken off");
+		share.sun_visible = 0.0f;
+		share.sun_blocked = std::nanf("");
+		Check(Near(Relit_Probe_Light(share).g, 0.5f), "moon share: non-finite blocked counts as 0");
+		share.sun_blocked = 1.0f;
+		share.probe_keep = 0.8f;
+		Check(Near(Relit_Probe_Light(share).g, 0.4f), "moon share: at least probe_keep of the probe light stays");
+		share.n_dot_l = -0.5f;
+		Check(Near(Relit_Probe_Light(share).g, 0.5f), "moon share: a face turned away from the moon loses nothing");
+		share.n_dot_l = 1.0f;
+		share.probe = { 0.0f, 0.0f, 0.0f };
+		Check(Near(Relit_Probe_Light(share).g, 0.0f), "moon share: no probe light stays finite");
+		share.probe_keep = std::nanf("");
+		share.probe = { 0.5f, 0.5f, 0.5f };
+		Check(Near(Relit_Probe_Light(share).g, 0.5f), "moon share: non-finite keep counts as 1");
+		Check(RELIT_NIGHT_PROBE_KEEP > 0.0f && RELIT_NIGHT_PROBE_KEEP < 1.0f, "moon share: on by default, shade not black");
+		Check(Near(Relit_Night_Probe_Keep(nullptr), RELIT_NIGHT_PROBE_KEEP) && Near(Relit_Night_Probe_Keep("0.8"), 0.8f) &&
+			Near(Relit_Night_Probe_Keep("-1"), 0.0f) && Near(Relit_Night_Probe_Keep("9"), 1.0f) && Near(Relit_Night_Probe_Keep("x"), RELIT_NIGHT_PROBE_KEEP),
+			"moon share: env override, clamps to 0..1, garbage ignored");
+		Check(RELIT_NIGHT_PROBE_MOON > 0.0f && RELIT_NIGHT_PROBE_MOON <= RELIT_NIGHT_MOON, "probe moon: on, not above the RT relight's");
+		Check(Near(Relit_Night_Probe_Moon(nullptr), RELIT_NIGHT_PROBE_MOON) && Near(Relit_Night_Probe_Moon("0.8"), 0.8f) &&
+			Near(Relit_Night_Probe_Moon("0"), 0.0f) && Near(Relit_Night_Probe_Moon("-1"), 0.0f) &&
+			Near(Relit_Night_Probe_Moon("99"), RELIT_NIGHT_MOON_MAX) && Near(Relit_Night_Probe_Moon("abc"), RELIT_NIGHT_PROBE_MOON),
+			"probe moon: env override, 0 = none, clamps, garbage ignored");
 		RelitProbePixel lamp = p;	// a lamp pool: bake 0.5 above the sky the probe brings, sun term not bounded
 		lamp.probe_bound = 1.0f;
 		Check(std::fabs(Relit_Probe_Shade(lamp).r - lit.r) < 1e-6f, "probe shade: sun term and probe below the bake untouched by the bound");
