@@ -49,7 +49,7 @@ int main()
 	const uint32_t FVF_LIGHTMAPPED = 0x212;	// XYZ | NORMAL | TEX2
 	unsigned rock_lightmapped_rt = 0, rock_lightmapped_maps = 0, rock_lightmapped_displaced = 0;
 
-	unsigned rock = 0, displaced = 0, displaced_tagged = 0, terrain_tagged = 0, parallax_tagged = 0, wear_tagged = 0;
+	unsigned rock = 0, displaced = 0, displaced_tagged = 0, terrain_tagged = 0, parallax_tagged = 0, wear_tagged = 0, relit_probes = 0;
 	for (const vkrhi::PipelineManifestEntry &entry : shipped.Entries()) {
 		vkrhi::FfpPipelineDesc desc = {};
 		if (!vkrhi::Ffp_From_Manifest_Entry(entry, desc)) continue;
@@ -64,6 +64,7 @@ int main()
 		}
 		if ((desc.Flags & vkrhi::FFP_PARALLAX) && !entry.Maps.empty()) ++parallax_tagged;
 		if ((desc.Flags & vkrhi::FFP_WEAR) && !entry.Maps.empty()) ++wear_tagged;
+		if (desc.Flags & vkrhi::FFP_RELIT_PROBES) ++relit_probes;
 		if (desc.Flags & vkrhi::FFP_DISPLACE) {
 			++displaced;
 			Expect((desc.Flags & vkrhi::FFP_ROCK) != 0, "displaced entries are rock entries");
@@ -87,10 +88,14 @@ int main()
 	Expect(rock_lightmapped_maps > 0, "rock pipelines of lightmapped draws are shipped (RT off, FFP_SHADOW_MAPS)");
 	Expect(rock_lightmapped_displaced > 0, "displaced rock pipelines of lightmapped draws are shipped");
 
+	// RelitWorld is on by default: on GPUs without ray queries every world draw uses FFP_RELIT_PROBES pipelines (the
+	// OPENW3D_RT=0 runs of rrtest.py default-manifest build them; a setting's entries, so without map tags).
+	Expect(relit_probes > 0, "light probe pipelines (FFP_RELIT_PROBES) are shipped");
+
 	if (Failures == 0) {
 		std::cout << "shipped manifest: " << shipped.Entries().size() << " entries, " << rock << " rock, " << displaced
 			<< " displaced, " << terrain_tagged
-			<< " terrain tagged, " << parallax_tagged << " parallax tagged, " << wear_tagged << " wear tagged\n";
+			<< " terrain tagged, " << parallax_tagged << " parallax tagged, " << wear_tagged << " wear tagged, " << relit_probes << " light probe\n";
 	}
 	return Failures == 0 ? 0 : 1;
 }

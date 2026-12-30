@@ -361,9 +361,11 @@ class DefaultManifestTests(unittest.TestCase):
                          ["[Options]", "HDR=1", "Water=0", "[System]", "PrelitMode=2", "[A/B]", "C=1"])
 
     def test_default_combos_draw_lightmapped_surfaces(self):
-        # The setup's INI has no PrelitMode (multi-pass then); the menu and WWConfig set 2, with and without RT.
+        # The setup's INI has no PrelitMode (multi-pass then); the menu and WWConfig set 2: with RT, with the RT options off
+        # and on a GPU without ray queries.
         lightmapped = [c for c in map(rr.parse_combo, rr.MANIFEST_COMBOS) if c.get("System/PrelitMode") == "2"]
-        self.assertEqual(sorted(c.get("RayTracedRelight", "1") for c in lightmapped), ["0", "1"])
+        self.assertEqual(sorted((c.get("RayTracedRelight", "1"), c.get("OPENW3D_RT", "1")) for c in lightmapped),
+                         [("0", "1"), ("1", "0"), ("1", "1")])
 
     def test_extend_manifest_keeps_the_old_list_and_appends_new_entries(self):
         old = f"{self.H}\ntraces 9\nffp 1 @ A.mix:0\n"
@@ -371,6 +373,12 @@ class DefaultManifestTests(unittest.TestCase):
         self.assertEqual(rr.extend_manifest(old, new), f"{self.H}\ntraces 9\nffp 1 @ A.mix:0\nffp 2\n")
         with self.assertRaises(rr.ToolError):
             rr.extend_manifest(old, "OpenW3D pipeline manifest 2\nffp 1\n")
+
+    def test_split_combo_sends_openw3d_names_to_the_environment(self):
+        self.assertEqual(rr.split_combo({"HDR": "0", "OPENW3D_RT": "0"}), ({"HDR": "0"}, {"OPENW3D_RT": "0"}))
+        self.assertEqual(rr.split_combo({}), ({}, {}))
+        # The default combos cover a GPU without ray queries (Relit world's probe pipelines).
+        self.assertIn({"OPENW3D_RT": "0"}, [rr.split_combo(rr.parse_combo(c))[1] for c in rr.MANIFEST_COMBOS])
 
     def test_parse_combo(self):
         self.assertEqual(rr.parse_combo(""), {})

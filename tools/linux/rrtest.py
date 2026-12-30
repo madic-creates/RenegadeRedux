@@ -2281,11 +2281,14 @@ MANIFEST_MAPS = ("C&C_Canyon.mix", "C&C_City.mix", "C&C_City_Flying.mix", "C&C_C
                  "C&C_Volcano.mix", "C&C_Walls.mix", "C&C_Walls_Flying.mix")
 # Settings that change render target formats or pipeline flags, each run on MANIFEST_COMBO_MAPS only: the pipelines a
 # setting adds are mostly the same on every map. "" is the default INI, run on every map.
+# A name that starts with OPENW3D_ goes into the environment: OPENW3D_RT=0 is a GPU without ray queries. Its world draws use
+# Relit world's light probe pipelines, like those of an RT GPU with the RT options off, but without the RT-only passes.
 # The setup's INI has no PrelitMode (multi-pass lightmaps then); the options menu and WWConfig set 2 (multi-texture),
 # whose lightmapped draws have vertex formats and flags of their own.
 MANIFEST_RT_OFF = "RayTracedShadows=0,RayTracedAO=0,RayTracedReflections=0,RayTracedGI=0,RayTracedRelight=0"
 MANIFEST_COMBOS = ("", "HDR=0", "Upscaler=0", MANIFEST_RT_OFF,
-                   "System/PrelitMode=2", "System/PrelitMode=2," + MANIFEST_RT_OFF)
+                   "System/PrelitMode=2", "System/PrelitMode=2," + MANIFEST_RT_OFF,
+                   "OPENW3D_RT=0", "System/PrelitMode=2,OPENW3D_RT=0")
 # Volcano: its lightmapped rock has every variant (two and three UV sets, blended, displaced).
 MANIFEST_COMBO_MAPS = ("C&C_Islands.mix", "C&C_Field.mix", "C&C_Glacier_Flying.mix", "C&C_Volcano.mix")
 MANIFEST_PLAY_SECONDS = 15
@@ -2409,6 +2412,12 @@ def parse_combo(text: str) -> dict:
     return options
 
 
+def split_combo(options: dict) -> tuple[dict, dict]:
+    """A combo's options as (INI keys, environment variables): names that start with OPENW3D_ are variables."""
+    env = {k: v for k, v in options.items() if k.startswith("OPENW3D_")}
+    return {k: v for k, v in options.items() if k not in env}, env
+
+
 def manifest_runs(maps, combos, combo_maps, play: int) -> list[dict]:
     """Every map with the first combo (the 8-view capture and, with play > 0, a play run of that many seconds at the
     spawn: gunfire and tracers the still views never show), then each further combo on combo_maps (that are in maps).
@@ -2454,8 +2463,10 @@ def cmd_default_manifest(cfg: Config, args) -> int:
     for run in runs:
         ini = f"rrtest_ini_{tag}_{run['key']}.ini"
         manifest = f"rrtest_manifest_{tag}_{run['key']}.txt"
-        (cfg.game_dir / ini).write_text(manifest_ini(base_ini, run["options"]))
+        ini_options, combo_env = split_combo(run["options"])
+        (cfg.game_dir / ini).write_text(manifest_ini(base_ini, ini_options))
         env = {"OPENW3D_CONFIG_INI": ini, "OPENW3D_PIPELINE_MANIFEST_OUT": manifest, "OPENW3D_PIPELINE_PREBUILD": "0"}
+        env.update(combo_env)
         env.update(parse_env(args.env))
         run_args = argparse.Namespace(**{**vars(args), "game_args": manifest_game_args(run) + args.game_args})
         try:
@@ -2729,8 +2740,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("name", help="run name")
     p.add_argument("--map", action="append", help="map (repeatable, default: all %d)" % len(MANIFEST_MAPS))
     p.add_argument("--combo", action="append", metavar="K=V[,K=V]",
-                   help="settings combo, [Options] keys or Section/K=V (repeatable; the first runs on every map, use '' "
-                        "for the default INI). "
+                   help="settings combo, [Options] keys, Section/K=V or an environment variable OPENW3D_X=V (repeatable; "
+                        "the first runs on every map, use '' for the default INI). "
                         "Default: %s" % ", ".join(repr(c) for c in MANIFEST_COMBOS))
     p.add_argument("--combo-map", action="append", help="map for the further combos (repeatable, default: %s)"
                    % ", ".join(MANIFEST_COMBO_MAPS))
