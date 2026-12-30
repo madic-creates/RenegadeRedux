@@ -2708,7 +2708,8 @@ void Device::Rt_Log_Relit_Draw(size_t vertex_begin, UINT num_vertices, uint64_t 
 	const bool lightmap_pass = Relit_Lightmap_Pass(Rt_Pass_States()).ok;
 	const bool multi_pass_base = bake.kind == RelitBake::NONE &&
 		Relit_Multi_Pass_Base(Rt_Draw_Stages(has_color), (FVF & D3DFVF_TEXCOUNT_MASK) >> D3DFVF_TEXCOUNT_SHIFT).ok;
-	const char *relit = "yes";
+	// This sees one draw, not its mesh: without Relit world a console's casing is no receiver after all (Rt_Write_Materials).
+	const char *relit = RelitWorldOn ? "yes" : "yes, unless a \"console casing\" line names it";
 	if ((blend || !zwrite) && lightmap_pass) {
 		relit = RelitWorldOn ? "lightmap pass: the bake of its base pass (Relit world, PrelitMode 1)" :
 			"no: lightmap pass (PrelitMode 1), its base pass a receiver in Relit world only";
@@ -2941,6 +2942,8 @@ void Device::Rt_Write_Materials(std::vector<RtInstanceRecord> &records, std::vec
 	};
 	// OPENW3D_RT_LIGHTMAP_PICTURE=0 (comparison): without Relit world the RT passes read a lightmapped draw's lightmap as its picture.
 	static const bool lightmap_pictures = getenv("OPENW3D_RT_LIGHTMAP_PICTURE") == nullptr || atoi(getenv("OPENW3D_RT_LIGHTMAP_PICTURE")) != 0;
+	static const bool relit_log = getenv("OPENW3D_RELIT_LOG") != nullptr;
+	static std::unordered_set<uint64_t> logged_casings;	// OPENW3D_RELIT_LOG: each casing once
 	std::unordered_set<const void *> lit_objects;	// meshes with a self-lit panel
 	std::vector<uint32_t> lightmap_slots;			// after the materials: RtMaterial.lightmaps (its index here + 1 until the address is known)
 	std::vector<const RtLightmapPassInfo *> lightmap_passes;
@@ -3021,12 +3024,23 @@ void Device::Rt_Write_Materials(std::vector<RtInstanceRecord> &records, std::vec
 		if (record.Mask == 8u) {
 			material.flags |= RT_MATERIAL_VIEW_MODEL;
 		}
-		// A console's casing keeps its painted light like its panels (small meshes only, not a room's walls).
+		// Without Relit world a console's casing keeps its painted light like its panels (Relit_Casing_Keeps_Bake).
 		const RtBlas &shape = blas->second;
 		const float sx = shape.Hi[0] - shape.Lo[0], sy = shape.Hi[1] - shape.Lo[1], sz = shape.Hi[2] - shape.Lo[2];
-		const bool console = sx * sx + sy * sy + sz * sz < 100.0f && lit_objects.count(record.Object) != 0;
-		if (record.Relight && !console) {
+		const bool keeps_bake = Relit_Casing_Keeps_Bake(RelitWorldOn, lit_objects.count(record.Object) != 0, sx * sx + sy * sy + sz * sz);
+		if (record.Relight && !keeps_bake) {
 			material.flags |= RT_MATERIAL_RELIGHT;
+		} else if (record.Relight && relit_log && logged_casings.insert(record.Key).second) {
+			float at[3];
+			for (int k = 0; k < 3; ++k) {
+				const float *row = record.Transform.matrix[k];
+				at[k] = row[3];
+				for (int j = 0; j < 3; ++j) {
+					at[k] += row[j] * (shape.Lo[j] + shape.Hi[j]) * 0.5f;
+				}
+			}
+			Log("Relit log: console casing keeps its bake (Relit world off) | centre %.1f %.1f %.1f size %.1f%c", at[0], at[1], at[2],
+				std::sqrt(sx * sx + sy * sy + sz * sz), 10);
 		}
 		// A lightmapped prelit draw: its picture and its bake, the lightmap texel x the lit material's colour (rt_common.glsl
 		// rt_albedo, rt_bake), for every pass that shades it. In Relit world it is a receiver too (Relit_Lightmap_Relights).
@@ -3043,7 +3057,7 @@ void Device::Rt_Write_Materials(std::vector<RtInstanceRecord> &records, std::vec
 				split(base + b.Uv1Offset, material.albedo_uvs);
 				memcpy(material.bake_scale, record.BakeScale, sizeof(material.bake_scale));
 				material.flags |= RT_MATERIAL_LIGHTMAP;
-				if (Relit_Lightmap_Relights(RelitWorldOn, record.PictureOnly, console)) {
+				if (Relit_Lightmap_Relights(RelitWorldOn, record.PictureOnly)) {
 					material.flags |= RT_MATERIAL_RELIGHT;
 					++RtStats.LightmapReceivers;
 				}
@@ -3053,7 +3067,7 @@ void Device::Rt_Write_Materials(std::vector<RtInstanceRecord> &records, std::vec
 		// lightmap its later pass multiplied in goes into the second slot (RT_MATERIAL_LIGHTMAP_PASS: 'albedo' / 'albedo_uvs'
 		// hold the lightmap, rt_common.glsl rt_lightmap_texture). The relight's apply divides the final colour, base pass x
 		// lightmap pass, by that bake once.
-		if (RelitWorldOn && record.Bake == RelitBake::LIGHTMAP_PASS && b.HasUv && b.HasUv1 && slot_index != 0 && !console) {
+		if (RelitWorldOn && record.Bake == RelitBake::LIGHTMAP_PASS && b.HasUv && b.HasUv1 && slot_index != 0) {
 			const RtLightmapSplit *cover = Rt_Find_Lightmaps(record, lightmap_passes);
 			pass_slots.assign(lightmap_passes.size(), 0);
 			bool all = cover != nullptr;

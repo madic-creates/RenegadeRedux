@@ -780,11 +780,20 @@ constexpr int Relit_Glow_Picture_Stage(const RelitDrawStages &s)
 	return !s.dynamic && s.texture[0] && s.texture[1] && Modulates(s.op[1], s.arg1[1], s.arg2[1], D3D_TA_TEXTURE, D3D_TA_CURRENT) ? 1 : 0;
 }
 
-// Does the relight take a lightmapped draw as a receiver? In Relit world only, and neither self-lit draws nor a console's
-// casing. The others keep their picture in the RT scene all the same (RT_MATERIAL_LIGHTMAP without RT_MATERIAL_RELIGHT).
-constexpr bool Relit_Lightmap_Relights(bool relit_world, bool self_lit, bool console)
+// Does the relight take a lightmapped draw as a receiver? In Relit world only, and no self-lit draws. The others keep their
+// picture in the RT scene all the same (RT_MATERIAL_LIGHTMAP without RT_MATERIAL_RELIGHT).
+constexpr bool Relit_Lightmap_Relights(bool relit_world, bool self_lit)
 {
-	return relit_world && !self_lit && !console;
+	return relit_world && !self_lit;
+}
+
+// Does a draw keep its painted light because it is a console's casing (desk, MCT: a small mesh, not a room's walls, that
+// also has a self-lit panel)? Only without Relit world: there the walls and floor next to it get the new light alone, and
+// a casing with its bake plus the glowing-surface light on top stands out (only the panels are self-lit).
+constexpr float RELIT_CASING_SIZE = 10.0f;	// m, diagonal of the mesh's box
+constexpr bool Relit_Casing_Keeps_Bake(bool relit_world, bool has_panel, float size_squared)
+{
+	return !relit_world && has_panel && size_squared < RELIT_CASING_SIZE * RELIT_CASING_SIZE;
 }
 
 // What decides whether a lit draw's colour is its vertex colour alone (D3D8 values; no D3D headers here).
