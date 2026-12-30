@@ -1,0 +1,3 @@
+# M01: a transport helicopter hovers over the grass in the shadow of the cliff
+cmp_lamps_under 52 40 0.8 62 54 2.5
+cmp_lamps_cliff 44 37 1.0 66 47 4.0

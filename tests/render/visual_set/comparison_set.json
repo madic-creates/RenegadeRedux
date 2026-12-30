@@ -1,0 +1,11 @@
+{
+	"entries": [
+		{"key": "cmp_lamps", "map": "C&C_Field.mix", "views": "comparison_lamps.views", "env": {"OPENW3D_CAPTURE_VEHICLES": "GDI_Transport_Helicopter 50 -38 127 2 7; GDI_Orca 66 -40 200 2 6; Nod_Apache 60 -28 180 2 6"}, "note": "aircraft lamps as spot lights at night"},
+		{"key": "cmp_lamps_day", "map": "M01.mix", "views": "comparison_lamps_day.views", "env": {"OPENW3D_CAPTURE_VEHICLES": "GDI_Transport_Helicopter 62 46 105 3 6.5"}, "note": "aircraft lamps by day over a shadowed spot"},
+		{"key": "cmp_headlights", "map": "C&C_Field.mix", "views": "comparison_headlights.views", "env": {"OPENW3D_CAPTURE_VEHICLES": "GDI_Humm-vee_Player 50 -38 127; GDI_Medium_Tank_Player 56 -32 140; Nod_Buggy_Player 46 -44 115; GDI_Mammoth_Tank_Player 60 -40 135"}, "note": "vehicle headlights"},
+		{"key": "cmp_grass_m01", "map": "M01.mix", "views": "comparison_grass_m01.views", "note": "grass fringe at the gorge walls"},
+		{"key": "cmp_grass_field", "map": "C&C_Field.mix", "views": "comparison_grass_field.views", "note": "grass fringe under a green cliff at night"},
+		{"key": "cmp_grass_islands", "map": "C&C_Islands.mix", "views": "comparison_grass_islands.views", "note": "grass at rock feet"},
+		{"key": "cmp_desert", "map": "C&C_Canyon.mix", "views": "comparison_desert.views", "note": "desert plants"}
+	]
+}

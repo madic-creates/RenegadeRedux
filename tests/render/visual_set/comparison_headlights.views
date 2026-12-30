@@ -1,0 +1,4 @@
+# C&C_Field (night): four vehicles with their headlights on by the GDI refinery
+cmp_headlights 62 -20 12 44 -32 0
+cmp_headlights_front 41 -27 1.8 54 -40 1
+cmp_headlights_beam 33 -41 2 45 -31 1.2
