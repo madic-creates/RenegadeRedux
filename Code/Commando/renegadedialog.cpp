@@ -1674,6 +1674,8 @@ static const DialogResourceControl controls_IDD_CONFIG_ENHANCEMENTS[] = {
 	{ CONTROL_BUTTON,     4, 164,  84,  10, IDC_MOTION_BLUR_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Motion blur") },
 	{ CONTROL_BUTTON,     4, 176,  84,  10, IDC_MAX_LOD_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Max detail LOD") },
 	{ CONTROL_BUTTON,     4, 188,  84,  10, IDC_DEBRIS_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Explosion debris") },
+	// Eye adaptation (EyeAdaptation, vk_eye_adapt.h): the exposure follows the scene's brightness (dark rooms open up).
+	{ CONTROL_BUTTON,     4, 200,  84,  10, IDC_EYE_ADAPTATION_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Eye adaptation") },
 	{ CONTROL_STATIC,    88, 153,  88,  10, -1, WS_VISIBLE|WS_CHILD|SS_LEFT|WS_GROUP, U_CHAR("Audio") },
 	{ CONTROL_BUTTON,    92, 164,  84,  10, IDC_HEADPHONE_AUDIO_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Headphone 3D audio") },
 	{ CONTROL_BUTTON,    92, 176,  84,  10, IDC_REVERB_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Room reverb") },
@@ -1706,7 +1708,7 @@ static const DialogResource dialog_IDD_CONFIG_ENHANCEMENTS = {
 // maps" while Bump maps is off, otherwise "Not generated (setup)" without the setup's normal maps. Terrain mapping
 // (row 124), Contact shadows beside it (middle column). Skin shading (row 136), Impact craters beside it (middle column).
 // HD HUD (row 148), Ambient life beside it (middle column). Sun-averted contrast of RT level lighting (row 160), Weapon sun
-// fade beside it (middle column). Weapon shadows (row 172), Eye adaptation beside it (middle column). Impact effects
+// fade beside it (middle column). Weapon shadows (row 172). Impact effects
 // (row 184), Vehicle dirt beside it (middle column). The right column from row 100 down: Relit world, HD movies, Vehicle
 // headlights, Metal glint, Sun shafts, Level colour looks (row 160), its strength slider and value (row 172, under it like
 // the parallax depth) and the forced note (184..194), i.e. dialog y 59 + 194 = 253, inside the 400x300 options screen and
@@ -1785,8 +1787,6 @@ static const DialogResourceControl controls_IDD_CONFIG_VISUAL_UPGRADE[] = {
 	{ CONTROL_BUTTON,   180, 148,  84,  10, IDC_SUN_SHAFTS_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Sun shafts") },
 	// Weapon shadows (ViewModelShadows, wwphys sun_test.h, vk_rt_instance.h): the sun's shadow falls on the gun per pixel.
 	{ CONTROL_BUTTON,     4, 172,  84,  10, IDC_VIEWMODEL_SHADOWS_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Weapon shadows") },
-	// Eye adaptation (EyeAdaptation, vk_eye_adapt.h): the exposure follows the scene's brightness (dark rooms open up).
-	{ CONTROL_BUTTON,    92, 172,  84,  10, IDC_EYE_ADAPTATION_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Eye adaptation") },
 	// Per-map colour looks (LevelGrades, vk_level_look.h): each map family's own grade after the filmic look.
 	{ CONTROL_BUTTON,   180, 160,  84,  10, IDC_LEVEL_GRADES_CHECK, WS_VISIBLE|WS_TABSTOP|WS_CHILD|BS_AUTOCHECKBOX|BS_PUSHBUTTON, U_CHAR("Level colour looks") },
 	// Its strength (LevelGradesStrength, 0..200 %, 0 = neutral), under it like the parallax depth.

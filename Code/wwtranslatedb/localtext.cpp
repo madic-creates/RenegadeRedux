@@ -47,6 +47,7 @@ const LocalTextEntry Entries[] =
 	{ U_CHAR("Motion blur"),				U_CHAR("Bewegungsunsch\u00E4rfe"),		U_CHAR("Flou de mouvement") },
 	{ U_CHAR("Max detail LOD"),				U_CHAR("Maximale Details"),				U_CHAR("D\u00E9tails maximum") },
 	{ U_CHAR("Explosion debris"),			U_CHAR("Explosionstr\u00FCmmer"),		U_CHAR("D\u00E9bris d'explosion") },
+	{ U_CHAR("Eye adaptation"),				U_CHAR("Augenanpassung"),				U_CHAR("Adaptation visuelle") },
 	{ U_CHAR("Headphone 3D audio"),			U_CHAR("3D-Ton f\u00FCr Kopfh\u00F6rer"),	U_CHAR("Audio 3D au casque") },
 	{ U_CHAR("Room reverb"),				U_CHAR("Raumhall"),						U_CHAR("R\u00E9verb\u00E9ration") },
 	{ U_CHAR("Raw mouse input *"),			U_CHAR("Direkte Mauseingabe *"),		U_CHAR("Souris directe *") },

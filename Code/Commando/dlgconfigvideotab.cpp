@@ -145,6 +145,7 @@ static const struct { int Id; RhiEnhancement Which; } EnhancementChecks[] = {
 	{ IDC_HDR_CHECK, RhiEnhancement::HDR },
 	{ IDC_MOTION_BLUR_CHECK, RhiEnhancement::MOTION_BLUR },
 	{ IDC_SHARP_HUD_TEXT_CHECK, RhiEnhancement::SHARP_HUD_TEXT },
+	{ IDC_EYE_ADAPTATION_CHECK, RhiEnhancement::EYE_ADAPTATION },
 };
 
 // Ray tracing checkboxes: option, INI key, the environment variable the device reads, and the value set at start.
@@ -246,7 +247,6 @@ static const struct { int Id; RhiEnhancement Which; } VisualUpgradeChecks[] = {
 	{ IDC_VIEWMODEL_SUN_FADE_CHECK, RhiEnhancement::VIEWMODEL_SUN_FADE },
 	{ IDC_SUN_SHAFTS_CHECK, RhiEnhancement::SUN_SHAFTS },
 	{ IDC_VIEWMODEL_SHADOWS_CHECK, RhiEnhancement::VIEWMODEL_SHADOWS },
-	{ IDC_EYE_ADAPTATION_CHECK, RhiEnhancement::EYE_ADAPTATION },
 	{ IDC_LEVEL_GRADES_CHECK, RhiEnhancement::LEVEL_GRADES },
 	{ IDC_IMPACT_EFFECTS_CHECK, RhiEnhancement::IMPACT_EFFECTS },
 	{ IDC_VEHICLE_DIRT_CHECK, RhiEnhancement::VEHICLE_DIRT },

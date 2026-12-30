@@ -30,7 +30,7 @@ The camera adapts like an eye. Stepping from a sunlit exterior into a barracks o
 
 ## Switches
 
-- Option row `EyeAdaptation` / `--eye-adaptation on|off` / `OPENW3D_EYE_ADAPTATION`, default on, RT and non-RT, applies live (read every frame), checkbox "Eye adaptation" on the Visual upgrade tab. Needs HDR.
+- Option row `EyeAdaptation` / `--eye-adaptation on|off` / `OPENW3D_EYE_ADAPTATION`, default on, RT and non-RT, applies live (read every frame), checkbox "Eye adaptation" on the Enhancements tab, under "Camera and scene" (until 2026-12-30 on the Visual upgrade tab). Needs HDR.
 - `OPENW3D_EYE_ADAPTATION_RANGE`: upper factor (strength), default 1.8; 1 keeps only the slight darkening of bright views.
 - `OPENW3D_EYE_ADAPTATION_NIGHT_RANGE`: upper factor on night levels, default 1.2; never above the day range.
 - `OPENW3D_EYE_ADAPTATION_SPEED`: multiplies both easing speeds, default 1.
