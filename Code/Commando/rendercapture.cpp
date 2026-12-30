@@ -21,6 +21,7 @@
 #include "dlgconfigvideotab.h"
 #include "rendercapture.h"
 #include "capturestar.h"
+#include "capturefade.h"
 #include "nettest.h"
 
 #include "ccamera.h"
@@ -70,6 +71,7 @@
 #include "crandom.h"
 #include "hanim.h"
 #include "bullet.h"
+#include "scriptcommands.h"
 #include "staticanimphys.h"
 #include "weaponmanager.h"
 #include "weaponbag.h"
@@ -2016,6 +2018,11 @@ void RenderCaptureClass::Think(void)
 			Matrix3D tm(true);
 			tm.Look_At(view.Eye, view.Target, 0.0f);
 			COMBAT_CAMERA->Set_Capture_Override(tm);
+			CaptureFade fade;
+			if (Parse_Capture_Fade(getenv("OPENW3D_CAPTURE_FADE"), int(CurrentView), fade)) {
+				Get_Script_Commands()->Set_Screen_Fade_Color(fade.Red, fade.Green, fade.Blue, 0.0f);
+				Get_Script_Commands()->Set_Screen_Fade_Opacity(fade.Opacity, 0.0f);
+			}
 			Set_State(CaptureState::PREROLL);
 			break;
 		}

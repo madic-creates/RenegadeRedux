@@ -491,6 +491,11 @@ w3d_add_test(commando_capture_record_tests
     SOURCES Commando/CaptureRecordTests.cpp)
 target_include_directories(commando_capture_record_tests PRIVATE "${code_dir}/Commando")
 
+# The script screen fades of the capture harness, header-only, portable.
+w3d_add_test(commando_capture_fade_tests
+    SOURCES Commando/CaptureFadeTests.cpp)
+target_include_directories(commando_capture_fade_tests PRIVATE "${code_dir}/Commando")
+
 # What an enhancement checkbox of the options shows when they open and what closing them writes, header-only, portable.
 w3d_add_test(commando_enhancement_check_tests
     SOURCES Commando/EnhancementCheckTests.cpp)

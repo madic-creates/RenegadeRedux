@@ -171,6 +171,9 @@ void	ScreenFadeManager::Init()
 	_Renderer = new Render2DClass();
 	_Renderer->Set_Coordinate_Range( Render2DClass::Get_Screen_Resolution() );
 	_Renderer->Enable_Alpha( true );
+	// The quads have no texture. With texturing on the renderer reads that as black, whatever their colour; D3D ignored
+	// a stage without a texture and showed the colour.
+	_Renderer->Enable_Texturing( false );
 	_Renderer->Set_Coordinate_Range(RectClass(0,0,1,1));
 }
 
@@ -211,8 +214,6 @@ void ScreenFadeManager::Think()
 		_Renderer->Add_Quad(RectClass(0.0f,1.0f - lsize,1.0f,1.0f),RGB_TO_INT32(0,0,0));
 	}
 
-	// The quads have no texture, which draws black whatever their colour while texturing is on.
-	_Renderer->Enable_Texturing(!_WhiteMarker);
 	if (_WhiteMarker) {
 		_Renderer->Add_Quad(RectClass(0.0f,0.0f,1.0f,1.0f),RGB_TO_INT32(255,255,255));
 	}
