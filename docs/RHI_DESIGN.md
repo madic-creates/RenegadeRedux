@@ -3061,6 +3061,16 @@ C&C_Glacier_Flying (the visual set's snow entry) was not relit at all: Relit wor
 - **Non-RT:** `Shadow_Receiver_Flags` makes it a prelit receiver (it had no sun light, so it was no receiver at all), and the probe shading's `DrawLighting != DYNAMIC` test is gone: `Rt_Bake_Source` already says NONE for every other dynamically lit draw. `ffp.frag` takes `in_diffuse` as the bake, which for these draws is the lit vertex colour, i.e. the vertex colour.
 - **Result** (snow entry, this build, off vs on, reference settings): RT 3.2..19.6/255 mean per view (`snow_nod_ref` 19.6, `snow_obelisk` 12.7), non-RT 2.3..20.3/255; the ground and the buildings now take the sun through the cave openings and the probes' light instead of the flat vertex colours.
 
+## Relit world: bounce rays cross the hall (2026-12-30)
+
+With Relit world on, RT, the rock of the Nod cave's roof in `snow_obelisk` (C&C_Glacier_Flying) looked sunlit, while the shadow maps kept it dark. Captures, scripts and numbers: `~/renegade-captures/td-c4d18b/`.
+
+- **Not the sun:** the roof faces away from it (normal x sun -0.83 to -0.91, from the level file), and `rt_relight.comp` adds the sun only to faces turned towards it. No sun ray leaks.
+- **Cause:** a bounce ray that hits nothing within its length brings the sky, i.e. the level's global ambient, which is white on Glacier. The length was the indirect light's 30 m (`RT_GI_RANGE`), but the cave's roof is 33 to 40 m up and its walls are over 100 m apart. An offline ray cast (`scripts/openshare.py`) gives the share of the roof's rays that count as open sky: 91 to 99 % at 30 m, 18 to 31 % at 60 m, 1 to 3 % at 100 m, at most 1 % at 200 m and without a limit.
+- **Change:** `vk_relit_world.h` `RELIT_BOUNCE_RANGE` = 300 m for the relight's bounce rays in Relit world (`Relit_Bounce_Range`, tested in `RelitWorldTests`; specialization constant `RANGE`). `OPENW3D_RELIT_BOUNCE_RANGE` (1 to 10000) overrides it; 30 gives the old picture. With Relit world off the range stays `RT_GI_RANGE`.
+- **Result** (same exe, 30 m vs 300 m, reference settings, HD textures; mean error /255): `snow_obelisk` 17.0 (the roof as dark as without RT), `snow_nod_ref` 14.9 (the cave wall loses its false glow), `snow_wf_exterior` 6.4, other snow views 0.5 to 3.1. Outdoors shaded walls get a little darker, because rays to the ground, sea or cliffs beyond 30 m no longer count as sky: Islands 0.7 to 5.8, Field 0.1 to 5.4, frame means 0.93 to 1.02 of before. Rooms: at most 0.8, except `int_barracks_door_out`, which looks outside (3.7).
+- **Not measured:** the frame cost of the longer rays (next regression batch).
+
 ## Relit world: multi-pass lightmap draws (2026-12-30)
 
 `PrelitMode=1` (multi-pass lightmaps, the engine default without an INI, not offered in the menu) as relight receivers in Relit world, the deferred part of plan `docs/plans/2026-12-29-relit-world.md` Task 4. Captures, side-by-sides, rendiff and numbers: `~/renegade-captures/td-d2e3dc/` (`runs.sh`; mode 1 from the private INI copy `td-d2e3dc_prelit1.ini`).
