@@ -3,6 +3,8 @@
 // Traces (vk_traces.cpp): how a mark changes the surface under it, before the light of the frame is worked out.
 // The result multiplies the picture (2 x source x destination), so light, shadow and colour of the ground stay.
 // Second pass (embers): the glow of a fresh scorch mark, added.
+// The first frames of a mark raise the upscalers' reactive mask where it changes the picture, or their history hides it for
+// many frames (rhi_trace_fresh.h).
 // Fresh holes in metal glint (rhi_metal_glint.h, extra.y = strength): their bare ring is brightened in the multiply.
 
 struct Trace { vec4 start, end, start_side, end_side, start_normal, end_normal, look, state; };
@@ -32,7 +34,7 @@ layout(location = 2) flat in vec4 in_end;
 layout(location = 3) flat in float in_strength;
 
 layout(location = 0) out vec4 out_color;
-layout(location = 1) out vec4 out_reactive;		// embers only
+layout(location = 1) out vec4 out_reactive;		// marks: r and g alone (reactive_mask.glsl)
 
 // Where a pixel's surface is, relative to the eye (world axes).
 vec3 surface(ivec2 p)
@@ -59,6 +61,14 @@ float noise(vec3 p)
 	f = f * f * (3.0 - 2.0 * f);
 	return mix(mix(mix(hash(i), hash(i + vec3(1,0,0)), f.x), mix(hash(i + vec3(0,1,0)), hash(i + vec3(1,1,0)), f.x), f.y),
 		mix(mix(hash(i + vec3(0,0,1)), hash(i + vec3(1,0,1)), f.x), mix(hash(i + vec3(0,1,1)), hash(i + vec3(1,1,1)), f.x), f.y), f.z);
+}
+
+// The reactive mask of a new mark (Trace_Is_Fresh, Trace_Fresh_Mask in rhi_trace_fresh.h); factor: 1 = unchanged.
+vec4 fresh_mask(vec3 factor, float first)
+{
+	vec3 change = abs(factor - 1.0);
+	float f = extra.z - first < extra.w ? smoothstep(0.02, 0.15, max(change.r, max(change.g, change.b))) : 0.0;
+	return vec4(f, f, 0.0, 0.0);
 }
 
 // Lasting impact craters (kind 16, rhi_crater.h): the ground's height in half sizes at r (1 = edge of the mark), as
@@ -205,7 +215,7 @@ void main()
 		else if (cmode == 2) cclear = exp(-(fog.z * cdepth) * (fog.z * cdepth));
 		cclear = clamp(cclear, 0.0, 1.0);
 		out_color = vec4(clamp(mix(vec3(1.0), crater, strength * cclear), 0.0, 2.0) * 0.5, 1.0);
-		out_reactive = vec4(0.0);
+		out_reactive = fresh_mask(out_color.rgb * 2.0, t.state.z);
 		return;
 	}
 
@@ -309,5 +319,5 @@ void main()
 		result = mix(result, vec3(1.0), 0.25);
 	}
 	out_color = vec4(clamp(mix(vec3(1.0), result, strength * clear), 0.0, top) * 0.5, 1.0);
-	out_reactive = vec4(0.0);
+	out_reactive = fresh_mask(out_color.rgb * 2.0, t.state.z);
 }

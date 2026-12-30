@@ -33,6 +33,13 @@ int main()
 	vkrhi::PipelineManifest shipped;
 	Expect(shipped.Parse(text.str()), "shipped manifest parses with this version");
 
+	// The marks' pipelines with the reactive attachment (upscaler or RT, the default): not built at the first shot.
+	bool traces_masked = false;
+	for (const vkrhi::PipelineManifestEntry &entry : shipped.Entries()) {
+		traces_masked = traces_masked || (entry.Kind == "traces" && entry.Params.size() == 4 && entry.Params[2] == 0 && entry.Params[3] == 1);
+	}
+	Expect(traces_masked, "the masked trace pipeline is shipped");
+
 	unsigned rock = 0, displaced = 0, displaced_tagged = 0, terrain_tagged = 0, parallax_tagged = 0;
 	for (const vkrhi::PipelineManifestEntry &entry : shipped.Entries()) {
 		vkrhi::FfpPipelineDesc desc = {};

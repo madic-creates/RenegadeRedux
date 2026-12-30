@@ -1421,6 +1421,7 @@ private:
 	void Destroy_Traces(void);
 	void Traces_Clear(void);
 	void Traces_Draw(void);
+	bool Traces_New(void) const;		// this frame drew marks that are new (rhi_trace_fresh.h)
 	void Traces_Trample_Upload(void);
 	GpuImage *Traces_Trample(void);		// grass pressed flat by tracks and feet (grass.vert); nullptr: none
 	VkPipeline Trace_Pipeline(bool embers);

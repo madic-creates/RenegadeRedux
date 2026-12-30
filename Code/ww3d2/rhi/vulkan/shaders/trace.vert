@@ -11,7 +11,7 @@ struct Trace
 	vec4 start_normal;	// w: strength
 	vec4 end_normal;
 	vec4 look;			// kind, ground, life (s), mirrored
-	vec4 state;			// when it was made, a random number
+	vec4 state;			// when it was made, a random number, its first drawn frame
 };
 
 layout(set = 0, binding = 0, std140) uniform Frame
@@ -25,7 +25,7 @@ layout(set = 0, binding = 0, std140) uniform Frame
 	vec4 sun;			// w: 1 = valid
 	ivec4 rings[4];		// first, size, next, used: tracks, footprints, scorch marks, holes
 	vec4 reach[4];		// fade out from x to y (m)
-	vec4 extra;			// 1 = grass height valid
+	vec4 extra;			// 1 = grass height valid, metal glint, number of this drawn frame, frames a mark is fresh
 };
 layout(set = 0, binding = 1, std430) readonly buffer Traces { Trace traces[]; };
 layout(push_constant) uniform Push { int embers; } pc;

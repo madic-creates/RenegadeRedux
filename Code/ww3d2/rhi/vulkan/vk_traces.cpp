@@ -36,6 +36,7 @@
 #include "trace_vert.h"
 #include "trace_frag.h"
 #include "../rhi_metal_glint.h"
+#include "../rhi_trace_fresh.h"
 
 #include <algorithm>
 #include <chrono>
@@ -63,7 +64,7 @@ constexpr float EMBER_SECONDS = 16.0f;
 struct GpuTrace		// trace.vert
 {
 	RhiTrace Trace;
-	float Born, Random, Unused[2];
+	float Born, Random, FirstDraw, Unused;
 };
 static_assert(sizeof(RhiTrace) == 112 && sizeof(GpuTrace) == 128, "trace.vert, trace.frag");
 
@@ -105,6 +106,9 @@ struct Device::TracesState
 	float LastEmber = -1000.0f;
 	float LastMark[RING_COUNT] = {}, Longest[RING_COUNT] = {};
 	uint64_t Frame = ~0ull;
+	float Draws = 0.0f;						// drawn frames of the pass (rhi_trace_fresh.h)
+	float FirstDraw[TRACE_COUNT] = {};		// ... the first of each mark
+	float LastFirstDraw = -1000.0f;			// ... of the newest one
 
 	// Grass pressed flat (grass.vert): TRAMPLE x TRAMPLE texels of 0.5 m, repeating; slowly rises again.
 	std::vector<uint32_t> Trample;
@@ -303,11 +307,13 @@ int Device::AddTrace(const RhiTrace &trace, int id)
 		s.Next[ring] = (s.Next[ring] + 1) % MARKS[ring];
 		s.Used[ring] = std::min(s.Used[ring] + 1, MARKS[ring]);
 		++s.Generation[index];
+		s.FirstDraw[index] = s.LastFirstDraw = s.Draws + 1.0f;
 	}
 	GpuTrace mark = {};
 	mark.Trace = trace;
 	mark.Born = s.Clock;
 	mark.Random = float((uint32_t(index) * 2654435761u) >> 16) / 65536.0f;
+	mark.FirstDraw = s.FirstDraw[index];
 	// A frame that is still being drawn may see the new mark a moment early: harmless.
 	memcpy(s.Mapped + size_t(index) * sizeof(GpuTrace), &mark, sizeof(mark));
 	vmaFlushAllocation(Allocator, s.Allocation, VkDeviceSize(index) * sizeof(GpuTrace), sizeof(GpuTrace));
@@ -324,7 +330,7 @@ int Device::AddTrace(const RhiTrace &trace, int id)
 
 VkPipeline Device::Trace_Pipeline(bool embers)
 {
-	const bool reactive = embers && World_Masks_Attached();		// glowing embers mark the reactive coverage (also for ray tracing)
+	const bool reactive = World_Masks_Attached();		// new marks (rhi_trace_fresh.h); glowing embers also the coverage (ray tracing)
 	const std::vector<uint32_t> params = { uint32_t(SceneColor.Format), uint32_t(Reactive.Format), embers ? 1u : 0u, reactive ? 1u : 0u };
 	const uint64_t key = (uint64_t(SceneColor.Format) << 2) | (embers ? 2u : 0u) | (reactive ? 1u : 0u);
 	const auto found = TraceData->Pipelines.find(key);
@@ -429,6 +435,20 @@ void Device::OpaqueWorldDone(void)
 	Traces_Draw();
 }
 
+namespace {
+// OPENW3D_TRACE_FRESH: for how many frames a mark is new, 0 = off.
+float Fresh_Frames(void)
+{
+	static const float frames = getenv("OPENW3D_TRACE_FRESH") != nullptr ? float(atof(getenv("OPENW3D_TRACE_FRESH"))) : TRACE_FRESH_FRAMES;
+	return frames;
+}
+} // namespace
+
+bool Device::Traces_New(void) const
+{
+	return TracesOn && TraceData != nullptr && TraceData->Frame == FrameNumber && Trace_Is_Fresh(TraceData->Draws, TraceData->LastFirstDraw, Fresh_Frames());
+}
+
 void Device::Traces_Draw(void)
 {
 	if (!TracesOn || TraceData == nullptr || !World_Redirect() || !HaveWorldCamera || SceneDepth.Image == VK_NULL_HANDLE || TraceData->Frame == FrameNumber ||
@@ -506,6 +526,10 @@ void Device::Traces_Draw(void)
 	// Glinting bare metal at fresh bullet holes (rhi_metal_glint.h): the option every frame, OPENW3D_METAL_GLINT_STRENGTH once.
 	static const float glint_setting = getenv("OPENW3D_METAL_GLINT_STRENGTH") != nullptr ? float(atof(getenv("OPENW3D_METAL_GLINT_STRENGTH"))) : 1.0f;
 	frame.extra[1] = Metal_Glint_Strength(Enhancement_Wanted(RhiEnhancement::METAL_GLINT), glint_setting);
+	// New marks ask the upscalers for the current picture (rhi_trace_fresh.h).
+	s.Draws += 1.0f;
+	frame.extra[2] = s.Draws;
+	frame.extra[3] = Fresh_Frames();
 	memcpy(data, &frame, sizeof(frame));
 
 	End_Rendering();
@@ -557,7 +581,7 @@ void Device::Traces_Draw(void)
 		if (pass == 1 && ember_pipeline == VK_NULL_HANDLE) {
 			break;
 		}
-		rendering.colorAttachmentCount = pass == 1 && masks ? 2 : 1;		// the embers' reactive (Trace_Pipeline)
+		rendering.colorAttachmentCount = masks ? 2 : 1;		// the reactive mask (Trace_Pipeline)
 		vkCmdBeginRendering(cmd, &rendering);
 		vkCmdSetViewport(cmd, 0, 1, &viewport);
 		vkCmdSetScissor(cmd, 0, 1, &scissor);

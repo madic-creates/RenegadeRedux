@@ -51,7 +51,7 @@ struct UpscaleConstants
 {
 	D3DMATRIX reproject;
 	float render[4];	// width, height, jitter x, jitter y
-	float misc[4];		// output width, output height, blend, reset
+	float misc[4];		// output width, output height, 1 = motion.comp drops the history of new marks, reset
 	D3DMATRIX previous_vp;	// motion.comp: previous view-projection
 	D3DMATRIX inverse_vp;	// motion.comp: inverse current view-projection
 };
@@ -514,7 +514,7 @@ bool Device::Run_Temporal_Upscaler(VkCommandBuffer cmd)
 	constants.render[3] = JitterY;
 	constants.misc[0] = float(back->Width);
 	constants.misc[1] = float(back->Height);
-	constants.misc[2] = 0.1f;
+	constants.misc[2] = 0.0f;
 	constants.misc[3] = reset ? 1.0f : 0.0f;
 	// Object term of motion.comp; without a usable camera report it is dropped (zero matrices).
 	const D3DMATRIX zero = {};
@@ -543,24 +543,30 @@ bool Device::Run_Temporal_Upscaler(VkCommandBuffer cmd)
 		return w;
 	};
 
+	const RhiUpscaler upscaler = Rhi_Get_Upscaler();
+	const bool external = ((upscaler == RhiUpscaler::DLSS && Dlss_Available()) || (upscaler == RhiUpscaler::FSR && Fsr_Available())) &&
+		!(constants.misc[3] >= 2.0f);
+
 	// 1. Motion vectors
-	{
-		const VkWriteDescriptorSet writes[3] = {
+	const auto motion_pass = [&](bool drop_new_marks) {
+		constants.misc[2] = drop_new_marks ? 1.0f : 0.0f;
+		const VkWriteDescriptorSet writes[4] = {
 			write(0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &object_info),
 			write(1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &depth_info),
 			write(2, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &motion_write),
+			write(6, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &reactive_info),
 		};
 		vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, MotionPipeline);
-		vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, ComputeLayout, 0, 3, writes);
+		vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, ComputeLayout, 0, 4, writes);
 		vkCmdPushConstants(cmd, ComputeLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(constants), &constants);
 		vkCmdDispatch(cmd, (SceneColor.Width + 7) / 8, (SceneColor.Height + 7) / 8, 1);
 		Barrier_All(cmd);
-	}
+	};
+	const bool drop_new_marks = external && upscaler == RhiUpscaler::DLSS && Traces_New();
+	motion_pass(drop_new_marks);
 	// 2. DLSS / FSR write the output into the history image (RGBA16F storage, output resolution).
 	bool resolved = false;
-	const RhiUpscaler upscaler = Rhi_Get_Upscaler();
-	const bool external = (upscaler == RhiUpscaler::DLSS && Dlss_Available()) || (upscaler == RhiUpscaler::FSR && Fsr_Available());
-	if (external && !(constants.misc[3] >= 2.0f)) {
+	if (external) {
 		UpscaleFrame frame;
 		frame.Cmd = cmd;
 		frame.Color = &SceneColor;
@@ -580,6 +586,9 @@ bool Device::Run_Temporal_Upscaler(VkCommandBuffer cmd)
 			Barrier_All(cmd);
 			Invalidate_Bound_State();		// the SDK leaves its own pipeline/descriptor state bound
 		}
+	}
+	if (drop_new_marks && PostBlurPipeline != VK_NULL_HANDLE) {
+		motion_pass(false);		// the motion blur reads the true vectors
 	}
 	// 2b. Built-in temporal resolve into the history
 	if (!resolved) {

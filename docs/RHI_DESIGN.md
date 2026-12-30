@@ -340,7 +340,7 @@ consumes them, both as the vendor-neutral fallback and to validate the inputs.
   - Blended world draws raise it with a MAX blend: alpha blends write their alpha, additive blends
     their max(rgb), scaled by 0.9 (`OPENW3D_REACTIVE_SCALE`).
   - Opaque draws reset it to 0. Multiplicative blends (decals, shadows) leave it alone.
-  - FSR gets it as `reactive`, DLSS as `kBufferTypeBiasCurrentColorHint`.
+  - FSR gets it as `reactive`, DLSS as `kBufferTypeBiasCurrentColorHint`. DLSS ignores it (2026-12-30: bit-identical picture with and without), see "Bullet holes show in the frame of the impact".
   - TAAU (binding 6) takes the 3×3 maximum around the pixel and scales the history weight by
     1 − 0.9 · mask. The scores are unchanged (the capture views have almost no effects).
 - **Camera cuts:** more than 10 m or 60° of camera change in one frame resets the TAAU history and sends
@@ -3440,3 +3440,16 @@ With `PrelitMode=2` (multi-texture lightmaps, the menu's default) the level draw
 - `OPENW3D_ROCK_LIGHTMAPPED=0` keeps lightmapped draws out (before/after on one exe). The log counts `Rock: lightmapped draw N` and `Terrain mapping: lightmapped draw N` at powers of two.
 - **Look** (`~/renegade-captures/td-c73cb8/`, Islands `surface_close`, PrelitMode 2, Bump maps on, RT and non-RT alike): `sd_isl_rock` mean error 25.0, 80 % of pixels over 8/255 (the stretched `mtn.tga` smears become the rock shader's grain and relief), `sd_isl_sand` 4.8 / 15.5 % (boulders and sand), building views unchanged.
 - **Open:** these draws use ROCK pipelines with vertex lighting that the shipped manifest may not carry yet (built on first use); the generic parallax of td-8a089c excludes rock pictures on stage 1, which now only matters where the rock shader is off.
+
+
+## Bullet holes show in the frame of the impact (2026-12-30)
+
+User report: bullet holes on the ground appear clearly after the shot hits. The mark was drawn in the frame of the impact all along (no batching, no readback, no fade-in); the temporal upscalers hid it. A mark changes the picture of a surface that does not move, so their history looked valid and won over the new pixels: with DLSS a small hole showed 40 to 63 % in its first frame and 90 % after about 17. Marks of every kind took the same path; a large, dark scorch mark was through at once (99 %), small holes were not.
+
+- **Rule** (`rhi/rhi_trace_fresh.h`, test `ww3d2_trace_fresh_tests`): for its first 2 drawn frames (`OPENW3D_TRACE_FRESH`, 0 = off) a mark raises the reactive mask where it changes the picture (`trace.frag` `fresh_mask`). A track piece that grows counts from when it was first laid. TAAU and FSR take the current picture there.
+- **DLSS** ignores the bias hint, so `motion.comp` sends the history of these pixels off the screen (`misc.z`, only for DLSS and only in frames with a new mark, `Device::Traces_New`), which it does drop. Afterwards the true vectors are written again for the motion blur.
+- **AO, contact shadows and wet ground** spare what the mask marks as blended effects. A mark lies on the surface and must not be spared, so it writes r and g alone and those passes read the mask through `Blended_Mask` (`reactive_mask.glsl`): world draws write r alone, embers, sparks and mist all channels.
+- **Pipelines:** the marks' pipeline now has the reactive attachment whenever the world pass has it; the shipped manifest carries it, so the first shot does not build it.
+- **Result** (Islands ground at 4 m, grass off, three soil holes and a metal one at frame 60, share of the settled mark; first / second frame): DLSS 67 % 0.40..0.63 / 0.54..0.71 before, 0.87..0.96 / 0.95..0.97 after; the same with RT off; DLSS 50 % 0.78..0.92 and native 0.86..0.93 in the first frame; TAAU 0.30..0.52 / 0.40..0.62 before, 0.52..0.69 / 0.88..0.94 after; FSR 0.21..0.50 / 0.63..0.77 before, 0.91..0.95 / 0.95..0.97 after. Scorch marks 0.95 or more in the first frame. Trace pass while firing 0.010 ms before, 0.011 ms after (`OPENW3D_RT_LOG`).
+- **Left as it is:** the impact's dust puff covers part of the hole for some frames (the shipped effect), and soil holes are small and close to the ground's colour, so on patterned ground they stay subtle.
+- Captures, side by sides and scripts: `~/renegade-captures/td-d67c4c/`.

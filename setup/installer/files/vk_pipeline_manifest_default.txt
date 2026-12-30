@@ -41,6 +41,7 @@ trees 61 81 1 4c 61 25 1 @ C&C_Canyon.mix:30 C&C_Field.mix:40 C&C_Hourglass.mix:
 ffp 212 28 4 0 0 0 0 f 3 61 81 1 1a43 @ C&C_Canyon.mix:49 C&C_City_Flying.mix:27 C&C_Complex.mix:34 C&C_Field.mix:35 C&C_Hourglass.mix:39 C&C_Mesa.mix:27 C&C_Under.mix:28 C&C_Volcano.mix:39 C&C_Walls_Flying.mix:39
 ffp 212 28 4 1 2 2 1 f 3 61 81 1 1a49 @ C&C_Canyon.mix:50 C&C_City_Flying.mix:28 C&C_Complex.mix:35 C&C_Field.mix:36 C&C_Hourglass.mix:40 C&C_Mesa.mix:28 C&C_Under.mix:29 C&C_Volcano.mix:40 C&C_Walls_Flying.mix:40
 traces 61 25 0 0 @ C&C_Canyon.mix:37 C&C_Complex.mix:33 C&C_Field.mix:36 C&C_Glacier_Flying.mix:24 C&C_Hourglass.mix:33 C&C_Islands.mix:29 C&C_Mesa.mix:27 C&C_Under.mix:26 C&C_Volcano.mix:36 C&C_Walls.mix:26
+traces 61 25 0 1 @ C&C_Canyon.mix:37 C&C_Complex.mix:33 C&C_Field.mix:36 C&C_Glacier_Flying.mix:24 C&C_Hourglass.mix:33 C&C_Islands.mix:29 C&C_Mesa.mix:27 C&C_Under.mix:26 C&C_Volcano.mix:36 C&C_Walls.mix:26
 ffp 252 2c 4 1 5 6 1 f 3 61 81 1 1901 @ C&C_Field.mix:23 C&C_Mesa.mix:18 C&C_Volcano.mix:21 C&C_Walls_Flying.mix:19
 ffp 252 2c 4 0 0 0 0 f 3 61 81 1 1903 @ C&C_Canyon.mix:24 C&C_Mesa.mix:17 C&C_Volcano.mix:18 C&C_Walls_Flying.mix:17
 ffp 252 2c 4 0 0 0 0 f 3 61 81 1 3903 @ C&C_Hourglass.mix:20 C&C_Volcano.mix:20 C&C_Walls.mix:13 C&C_Walls_Flying.mix:18

@@ -431,6 +431,11 @@ w3d_add_test(ww3d2_metal_glint_tests
     SOURCES ww3d2/MetalGlintTests.cpp)
 target_include_directories(ww3d2_metal_glint_tests PRIVATE "${code_dir}/ww3d2/rhi")
 
+# New marks (bullet holes) and the upscalers' history: how long and where they ask for the current picture (portable, header only).
+w3d_add_test(ww3d2_trace_fresh_tests
+    SOURCES ww3d2/TraceFreshTests.cpp)
+target_include_directories(ww3d2_trace_fresh_tests PRIVATE "${code_dir}/ww3d2/rhi")
+
 # Ambient life: dust per ground and speed, sparks on metal, wind drift, birds (portable, header only).
 w3d_add_test(ww3d2_ambient_life_tests
     SOURCES ww3d2/AmbientLifeTests.cpp)

@@ -1,4 +1,5 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
 
 // Camera motion vectors from depth: for every render pixel, where was this surface in the previous
 // frame? Output in render pixels, pointing from the current to the previous position (the DLSS/FSR
@@ -12,6 +13,9 @@
 // current position, 0 for static geometry) into object_motion. Camera motion uses the combined
 // reprojection (best precision with 24-bit depth); the object term is added in the same homogeneous
 // scale: (world, 1) * s = clip * inverse(VP) with s = 1 / w, so prev = reproject * clip + s * VP_prev * (delta, 0).
+//
+// New marks (bullet holes, rhi_trace_fresh.h), DLSS only: it ignores the mask that tells the other upscalers to take the
+// current picture there, but it does drop the history of pixels that come from outside the screen.
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
@@ -19,11 +23,15 @@ layout(set = 0, binding = 0) uniform sampler2D object_motion;	// rgb: world delt
 layout(set = 0, binding = 1) uniform sampler2D scene_depth;
 layout(set = 0, binding = 2, rg16f) uniform writeonly image2D motion;
 
+layout(set = 0, binding = 6) uniform sampler2D reactive;		// read with misc.z = 1
+
+#include "reactive_mask.glsl"
+
 layout(push_constant) uniform Constants
 {
 	mat4 reproject;		// current clip -> previous clip (inverse(VP) * VP_prev, D3D layout)
 	vec4 render;		// width, height, jitter x, jitter y (render pixels)
-	vec4 misc;			// output width, output height, blend, reset
+	vec4 misc;			// output width, output height, 1 = drop the history of new marks, reset
 	mat4 previous_vp;	// previous view-projection (D3D layout)
 	mat4 inverse_vp;	// inverse of the current view-projection (D3D layout)
 } pc;
@@ -45,5 +53,9 @@ void main()
 	}
 	vec2 previous_ndc = previous.xy / previous.w;
 	vec2 previous_screen = vec2((previous_ndc.x + 1.0) * 0.5 * pc.render.x, (1.0 - previous_ndc.y) * 0.5 * pc.render.y);
-	imageStore(motion, p, vec4(previous_screen - screen, 0.0, 0.0));
+	vec2 vector = previous_screen - screen;
+	if (pc.misc.z > 0.5 && New_Mark(texelFetch(reactive, p, 0))) {
+		vector = pc.render.xy * 2.0;
+	}
+	imageStore(motion, p, vec4(vector, 0.0, 0.0));
 }

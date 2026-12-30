@@ -8,6 +8,7 @@
 // pixels are left alone; where the upscaler's reactive mask marks blended effects the darkening fades out by it.
 
 #include "contact_common.glsl"
+#include "reactive_mask.glsl"
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
@@ -45,7 +46,7 @@ void main()
 	}
 	float factor = max(1.0 - pc.apply.x * occlusion, pc.apply.y);
 	if (pc.up.w > 0.5) {
-		factor = mix(factor, 1.0, clamp(texelFetch(reactive, p, 0).r, 0.0, 1.0));
+		factor = mix(factor, 1.0, Blended_Mask(texelFetch(reactive, p, 0)));
 	}
 	vec4 c = imageLoad(scene, p);
 	float share = min(abs(1.0 - c.a), 1.0);		// (Ao_Share_From_Alpha)
