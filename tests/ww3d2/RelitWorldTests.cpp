@@ -249,6 +249,13 @@ int main()
 		source = Relit_Bake_Source(lightmap);
 		Check(source.kind == RelitBake::LIGHTMAP, "stage 1 MODULATE of TEXTURE and CURRENT over a lit stage 0 texture: lightmap bake");
 		Check(source.albedo_uv == 1, "lightmap bake: the albedo's UV set is stage 1's");
+		// Without RT the probe path relights prelit receivers only (vk_shadowmap.cpp Shadow_Receiver_Flags): these lit draws are
+		// such receivers while it runs, else they stay what they are today.
+		Check(Relit_Lit_Draw_Is_Prelit_Receiver(false, RelitBake::LIGHTMAP, true), "lightmapped draw on the probe path: prelit receiver");
+		Check(!Relit_Lit_Draw_Is_Prelit_Receiver(false, RelitBake::LIGHTMAP, false), "lightmapped draw without the probe path: unchanged");
+		Check(Relit_Lit_Draw_Is_Prelit_Receiver(true, RelitBake::VERTEX, false), "lit vertex bake: prelit receiver");
+		Check(!Relit_Lit_Draw_Is_Prelit_Receiver(false, RelitBake::NONE, true), "lit draw without a bake: no prelit receiver");
+		Check(!Relit_Lit_Draw_Is_Prelit_Receiver(false, RelitBake::LIGHTMAP_PASS, true), "multi-pass base (PrelitMode 1): no prelit receiver");
 		RelitDrawStages swapped = lightmap;
 		swapped.arg1[1] = 1;
 		swapped.arg2[1] = 2;

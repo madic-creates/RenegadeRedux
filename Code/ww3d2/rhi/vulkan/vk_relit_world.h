@@ -718,6 +718,15 @@ constexpr RelitBakeSource Relit_Bake_Source(const RelitDrawStages &s)
 	return { RelitBake::LIGHTMAP, s.texcoord[1] & 0xFFFF };
 }
 
+// Is a draw with lighting on (D3DRS_LIGHTING) a prelit receiver of the sun shadow maps (vk_shadowmap.cpp Shadow_Receiver_Flags),
+// which the probe path without RT relights? A lit vertex bake (RelitDrawStages lit_vertex_bake), and a lightmapped draw
+// (PrelitMode 2) while the probe path runs: its light is the lightmap, not the FFP's lights. Off the probe path lightmapped
+// draws stay as they are without Relit world. The multi-pass mode (PrelitMode 1) is not covered.
+constexpr bool Relit_Lit_Draw_Is_Prelit_Receiver(bool lit_vertex_bake, RelitBake bake, bool probe_path)
+{
+	return lit_vertex_bake || (bake == RelitBake::LIGHTMAP && probe_path);
+}
+
 // What decides whether a lit draw's colour is its vertex colour alone (D3D8 values; no D3D headers here).
 struct RelitLitVertexState
 {
