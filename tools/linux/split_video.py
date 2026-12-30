@@ -142,7 +142,7 @@ def wait_until_written(path: Path, timeout: float = 60.0) -> None:
 
 def scene_env(name: str, fps: int) -> dict:
 	_, _, _, start, seconds, extra = SCENES[name]
-	# No vsync: waiting for a 60 Hz display, the game could never catch up after a late frame.
+	# No vsync here and no frame limit (--max-fps 0): held to 60 fps, the game could never catch up after a late frame.
 	return {**extra, "OPENW3D_CAPTURE_RECORD": f"{start} {seconds} {fps}", "OPENW3D_CONFIG_INI": INI_NAME, "OPENW3D_VSYNC": "0"}
 
 
@@ -164,7 +164,7 @@ def record(cfg, name: str, on: bool, args, record_dir: Path | None, parts: Path)
 				views.write_text(next(l for l in lines if l.split()[:1] == [view[1]]) + "\n")
 				staged = rrtest.stage_views_file(cfg, views, run)
 				game_args += ["--capture-views", staged]
-			game_args += sbs_video.game_args(on) + ["--lit-decals", side] + (args.on_args.split() if on else [])
+			game_args += sbs_video.game_args(on) + ["--lit-decals", side, "--max-fps", "0"] + (args.on_args.split() if on else [])
 			before = recordings(record_dir) if record_dir else set()
 			if record_dir:
 				obs("recording", "start")
