@@ -26,15 +26,36 @@ inline bool Rhi_Is_Glow_Name(const char *name)
 }
 
 // Relit world: the level's makers put a W3D light at most terminals, for the light its screens give (C&C_Field: a neutral one at
-// every purchase terminal). Relit world lights the room with it, so a static glowing surface this close to one (metres, centre
-// to light) gives no light of its own: it came twice, the second time in the screen's green and yellow. Ceiling lamps are not
-// asked: their gain is measured with the level lights.
+// the Hand of Nod's purchase terminals, a green one in the barracks). A static glowing surface this close to one (metres, centre to
+// light) takes that light's colour, not its picture's, which painted the walls round a neutral light green and yellow. Its
+// brightness (luma) stays, no channel above its old brightest. Ceiling lamps keep their own colour.
 constexpr float RHI_GLOW_OWN_LIGHT_DISTANCE = 2.0f;
 
-inline bool Rhi_Is_Glows_Own_Light(const float glow[3], const float level_light[3])
+// One level light: takes over 'nearest' (squared distance, start at RHI_GLOW_OWN_LIGHT_DISTANCE squared) when it is closer to
+// the glowing surface than the ones before; true then.
+inline bool Rhi_Is_Glows_Own_Light(const float glow_position[3], const float level_light[3], float &nearest)
 {
-	const float dx = glow[0] - level_light[0], dy = glow[1] - level_light[1], dz = glow[2] - level_light[2];
-	return dx * dx + dy * dy + dz * dz < RHI_GLOW_OWN_LIGHT_DISTANCE * RHI_GLOW_OWN_LIGHT_DISTANCE;
+	const float dx = glow_position[0] - level_light[0], dy = glow_position[1] - level_light[1], dz = glow_position[2] - level_light[2];
+	const float d2 = dx * dx + dy * dy + dz * dz;
+	if (!(d2 < nearest)) {
+		return false;
+	}
+	nearest = d2;
+	return true;
+}
+
+inline void Rhi_Glow_Take_Colour(float glow[3], const float level[3])
+{
+	const float level_luma = 0.299f * level[0] + 0.587f * level[1] + 0.114f * level[2];
+	const float level_max = std::max(level[0], std::max(level[1], level[2]));
+	if (!(level_luma > 1e-3f)) {
+		return;
+	}
+	const float luma = 0.299f * glow[0] + 0.587f * glow[1] + 0.114f * glow[2];
+	const float scale = std::min(luma / level_luma, std::max(glow[0], std::max(glow[1], glow[2])) / level_max);
+	for (int c = 0; c < 3; ++c) {
+		glow[c] = std::max(level[c], 0.0f) * scale;
+	}
 }
 
 // An opaque surface (no blending, no alpha test) as Rhi_Surface_Glows judges it.

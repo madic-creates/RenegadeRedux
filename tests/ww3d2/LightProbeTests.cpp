@@ -897,19 +897,32 @@ int main()
 		Check(Light_Probe_Bake_Glow_Light(floor_marker, plain), "floor marker gives a light");
 		Check(Near(lamp.Position[2], 6.0f - LIGHT_PROBE_CEILING_DROP, 1e-5f) && lamp.DownLobe && lamp.FarEnd >= LIGHT_PROBE_CEILING_RANGE &&
 			Near(lamp.Rgb[0], plain.Rgb[0] * LIGHT_PROBE_CEILING_GAIN, 1e-5f), "ceiling panel: dropped, shining down, gain and range");
-		// A screen beside a level light: that light stands for it. Farther away, or a ceiling lamp, it gives its own.
+		// A screen beside a level light takes its colour and keeps its own brightness. Farther away, or a ceiling lamp: its own colour.
 		{
+			auto luma = [](const float c[3]) { return 0.299f * c[0] + 0.587f * c[1] + 0.114f * c[2]; };
 			RhiProbeBakeScene room;
-			RhiProbeBakeLight level = {}, screen_light, ceiling;
+			RhiProbeBakeLight level = {}, far_level = {}, own, ceiling;
 			level.Position[0] = 2.6f; level.Position[1] = 3.6f; level.Position[2] = 0.8f;
-			room.Lights.push_back(level);
-			Check(Light_Probe_Bake_Glow_Light(screen, screen_light) && Light_Probe_Bake_Has_Own_Light(room, 1, screen_light),
-				"own light: a level light 1.1 m from a screen stands for it");
-			Check(!Light_Probe_Bake_Has_Own_Light(room, 0, screen_light), "own light: another glowing surface's light does not");
+			level.Rgb[0] = level.Rgb[1] = level.Rgb[2] = 0.92f;
+			far_level.Position[0] = 2.0f; far_level.Position[1] = 3.0f; far_level.Position[2] = 3.4f;
+			far_level.Rgb[0] = 1.0f;
+			room.Lights = { far_level, level };
+			Check(Light_Probe_Bake_Glow_Light(screen, out) && Light_Probe_Bake_Glow_Light(screen, own), "own light: a screen");
+			Check(Light_Probe_Bake_Take_Own_Colour(room, 2, own) && Near(own.Rgb[0], own.Rgb[2], 1e-5f) && Near(luma(own.Rgb), luma(out.Rgb), 1e-5f),
+				"own light: the colour of the nearest level light, the screen's brightness");
+			own = out;
+			Check(!Light_Probe_Bake_Take_Own_Colour(room, 0, own) && own.Rgb[2] == out.Rgb[2], "own light: another glowing surface's light does not count");
+			room.Lights = { level };
 			room.Lights[0].Position[0] = 2.0f + RHI_GLOW_OWN_LIGHT_DISTANCE + 0.1f;
-			Check(!Light_Probe_Bake_Has_Own_Light(room, 1, screen_light), "own light: too far away");
+			Check(!Light_Probe_Bake_Take_Own_Colour(room, 1, own) && own.Rgb[2] == out.Rgb[2], "own light: too far away");
 			for (int a = 0; a < 3; ++a) room.Lights[0].Position[a] = panel.Center[a];
-			Check(Light_Probe_Bake_Glow_Light(panel, ceiling) && !Light_Probe_Bake_Has_Own_Light(room, 1, ceiling), "own light: a ceiling lamp keeps its own");
+			Check(Light_Probe_Bake_Glow_Light(panel, ceiling) && !Light_Probe_Bake_Take_Own_Colour(room, 1, ceiling), "own light: a ceiling lamp keeps its colour");
+			float green[3] = { 0.0f, 0.4f, 0.0f };
+			const float blue[3] = { 0.0f, 0.0f, 1.0f }, black[3] = { 0.0f, 0.0f, 0.0f };
+			Rhi_Glow_Take_Colour(green, black);
+			Check(green[1] == 0.4f, "own light: a black level light changes nothing");
+			Rhi_Glow_Take_Colour(green, blue);
+			Check(green[1] == 0.0f && Near(green[2], 0.4f, 1e-5f), "own light: no channel above the old brightest");
 		}
 		Check(plain.Position[2] == 6.0f && !plain.DownLobe && plain.FarEnd < LIGHT_PROBE_CEILING_RANGE, "a panel facing up is no ceiling lamp");
 		RhiProbeBakeGlow box_lamp = panel;

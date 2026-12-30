@@ -500,15 +500,19 @@ inline bool Light_Probe_Bake_Glow_Light(const RhiProbeBakeGlow &glow, RhiProbeBa
 	return true;
 }
 
-// Whether one of the scene's first 'level_lights' lights (the level's own; the glowing surfaces' follow them) stands for the
-// light of the glowing surface that gave 'light' (rhi_glow.h Rhi_Is_Glows_Own_Light). Never for a ceiling lamp.
-inline bool Light_Probe_Bake_Has_Own_Light(const RhiProbeBakeScene &scene, size_t level_lights, const RhiProbeBakeLight &light)
+// Gives a glowing surface's light the colour of the level light beside it (rhi_glow.h Rhi_Glow_Take_Colour), the nearest of the
+// scene's first 'level_lights' lights (the level's own; the glowing surfaces' follow them). False without one, or for a ceiling lamp.
+inline bool Light_Probe_Bake_Take_Own_Colour(const RhiProbeBakeScene &scene, size_t level_lights, RhiProbeBakeLight &light)
 {
 	if (light.DownLobe) return false;
+	const RhiProbeBakeLight *own = nullptr;
+	float nearest = RHI_GLOW_OWN_LIGHT_DISTANCE * RHI_GLOW_OWN_LIGHT_DISTANCE;
 	for (size_t i = 0; i < level_lights && i < scene.Lights.size(); ++i) {
-		if (Rhi_Is_Glows_Own_Light(light.Position, scene.Lights[i].Position)) return true;
+		if (Rhi_Is_Glows_Own_Light(light.Position, scene.Lights[i].Position, nearest)) own = &scene.Lights[i];
 	}
-	return false;
+	if (own == nullptr) return false;
+	Rhi_Glow_Take_Colour(light.Rgb, own->Rgb);
+	return true;
 }
 
 // ---- placement

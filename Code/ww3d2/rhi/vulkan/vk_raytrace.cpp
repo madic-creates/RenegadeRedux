@@ -3208,10 +3208,6 @@ void Device::Rt_Write_Materials(std::vector<RtInstanceRecord> &records, std::vec
 			}
 			const RtEmissiveCandidate &c = *entry.Candidate;
 			const bool ceiling_fixture = Rt_Ceiling_Fixture(c.Flat, c.Normal, c.Position, eye);
-			if (RelitRoomsLit && c.Level && !ceiling_fixture && std::any_of(RtFrameLights.begin(), RtFrameLights.end(),
-				[&c](const RtLight &level) { return Rhi_Is_Glows_Own_Light(c.Position, level.position); })) {
-				continue;		// the level has a light for it, which the relight uses (rhi_glow.h)
-			}
 			bool merged = false;
 			for (size_t k = first_emissive; k < extra.size() && !merged; ++k) {
 				const float dx = extra[k].position[0] - c.Position[0], dy = extra[k].position[1] - c.Position[1], dz = extra[k].position[2] - c.Position[2];
@@ -3224,6 +3220,18 @@ void Device::Rt_Write_Materials(std::vector<RtInstanceRecord> &records, std::vec
 			memcpy(light.position, c.Position, sizeof(light.position));
 			for (int k = 0; k < 3; ++k) {
 				light.color[k] = c.Color[k] * emissive_gain;
+			}
+			if (RelitRoomsLit && c.Level && !ceiling_fixture) {
+				const RtLight *own = nullptr;		// the level's light for it (rhi_glow.h)
+				float nearest = RHI_GLOW_OWN_LIGHT_DISTANCE * RHI_GLOW_OWN_LIGHT_DISTANCE;
+				for (const RtLight &level : RtFrameLights) {
+					if (Rhi_Is_Glows_Own_Light(c.Position, level.position, nearest)) {
+						own = &level;
+					}
+				}
+				if (own != nullptr) {
+					Rhi_Glow_Take_Colour(light.color, own->color);
+				}
 			}
 			light.atten_end = c.Radius;
 			light.atten_start = 0.0f;

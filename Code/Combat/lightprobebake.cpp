@@ -620,8 +620,7 @@ void Wait_For_Textures(void)
 		if (known) {
 			for (int c = 0; c < 3; ++c) g.Shape.Glow[c] = colour[c] * std::min(g.Tint[c], 1.0f);
 			used = g.Kind != 2 && Light_Probe_Bake_Glow_Light(g.Shape, light, Glow_Gain());
-			own_light = used && Light_Probe_Bake_Has_Own_Light(Job->Scene, level_lights, light);
-			used = used && !own_light;
+			own_light = used && Light_Probe_Bake_Take_Own_Colour(Job->Scene, level_lights, light);
 		} else {
 			++no_colour;
 		}
@@ -630,7 +629,7 @@ void Wait_For_Textures(void)
 				g.Kind == 0 ? "static" : (g.Kind == 1 ? "anim" : "dynamic"), g.Texture->Get_Texture_Name().Peek_Buffer(),
 				g.Shape.Center[0], g.Shape.Center[1], g.Shape.Center[2], g.Shape.Half[0], g.Shape.Half[1], g.Shape.Half[2],
 				g.Shape.Normal[0], g.Shape.Normal[1], g.Shape.Normal[2], g.Shape.FacesDown ? "down" : "up", g.Shape.Glow[0], g.Shape.Glow[1],
-				g.Shape.Glow[2], !known ? "no glow colour" : (used ? (light.DownLobe ? "ceiling lamp" : "light") : (g.Kind == 2 ? "dynamic, not used" : (own_light ? "a level light stands for it" : "rejected"))));
+				g.Shape.Glow[2], !known ? "no glow colour" : (used ? (light.DownLobe ? "ceiling lamp" : (own_light ? "light in its level light's colour" : "light")) : (g.Kind == 2 ? "dynamic, not used" : "rejected")));
 		}
 		if (!used) continue;
 		Job->Scene.Lights.push_back(light);
