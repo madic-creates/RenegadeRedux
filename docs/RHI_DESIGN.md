@@ -839,7 +839,8 @@ output, so the menu calls it "Internal HDR, bloom". RT water is on by default to
   `int_nodref_mct` 1.26 -> 1.48, `int_gpwr_mct` 0.57 -> 1.24, `int_npwr_mct` 0.90 -> 1.40; the gain stays 4.
   Cost (Regression batch 3, `docs/BENCHMARK.md`, Relit world on, list on vs `OPENW3D_RT_LEVEL_GLOWS=0`, same exe):
   Field spawn +0.47 ms (`lights` 0.42 -> 0.58, `fog march` 1.04 -> 1.32), Hourglass GDI power plant +0.89 (`lights`
-  0.62 -> 1.42); with Relit world off the list changes no pixel of the visual set (td-9db91b looks at trimming it).
+  0.62 -> 1.42); with Relit world off the list changes no pixel of the visual set.
+  Trimmed on 2026-12-30: the fog march lists the lights its view ray meets once per ray (`Light_Meets_Ray`, `vk_light_rays.h`) and the lights pass the ones that reach the pixel, one bit each, instead of testing all of them at every sample (bit-identical rooms), and a glowing surface that adds less than `GLOW_WEAK_LUMA` 0.02 to a pixel gets one shadow ray instead of two to four (`OPENW3D_RT_GLOW_WEAK`, 0 = off; room means unchanged, at most 0.01 % of pixels over 8/255). Field 8.41 -> 8.08 ms (`fog march` 1.35 -> 1.08, `lights` 0.58 -> 0.50), Hourglass GDI power plant 9.15 -> 8.86 (0.99 -> 0.86, 1.43 -> 1.24). The list still costs +0.20 / +0.77 ms: in the power plant that is the shadow rays of lamps that do light the room. All 24 lights are still picked.
 - **RT water** (`rt_water.comp`, `vk_water.cpp`; before reflections): water surfaces (texture class)
   get six dispersion waves (fading with distance), a reflection ray, a refraction ray (1/1.33) with
   Beer-Lambert absorption over `CLARITY` metres, foam where the bottom is within 0.6 m, and a shadowed
