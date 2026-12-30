@@ -2286,7 +2286,8 @@ MANIFEST_MAPS = ("C&C_Canyon.mix", "C&C_City.mix", "C&C_City_Flying.mix", "C&C_C
 MANIFEST_RT_OFF = "RayTracedShadows=0,RayTracedAO=0,RayTracedReflections=0,RayTracedGI=0,RayTracedRelight=0"
 MANIFEST_COMBOS = ("", "HDR=0", "Upscaler=0", MANIFEST_RT_OFF,
                    "System/PrelitMode=2", "System/PrelitMode=2," + MANIFEST_RT_OFF)
-MANIFEST_COMBO_MAPS = ("C&C_Islands.mix", "C&C_Field.mix", "C&C_Glacier_Flying.mix")
+# Volcano: its lightmapped rock has every variant (two and three UV sets, blended, displaced).
+MANIFEST_COMBO_MAPS = ("C&C_Islands.mix", "C&C_Field.mix", "C&C_Glacier_Flying.mix", "C&C_Volcano.mix")
 MANIFEST_PLAY_SECONDS = 15
 
 
@@ -2728,7 +2729,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("name", help="run name")
     p.add_argument("--map", action="append", help="map (repeatable, default: all %d)" % len(MANIFEST_MAPS))
     p.add_argument("--combo", action="append", metavar="K=V[,K=V]",
-                   help="settings combo, [Options] keys or Section/K=V (repeatable; the first runs on every map, use '' for the default INI). "
+                   help="settings combo, [Options] keys or Section/K=V (repeatable; the first runs on every map, use '' "
+                        "for the default INI). "
                         "Default: %s" % ", ".join(repr(c) for c in MANIFEST_COMBOS))
     p.add_argument("--combo-map", action="append", help="map for the further combos (repeatable, default: %s)"
                    % ", ".join(MANIFEST_COMBO_MAPS))

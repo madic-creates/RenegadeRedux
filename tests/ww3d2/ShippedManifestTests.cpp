@@ -44,12 +44,21 @@ int main()
 	// regenerated list lacks this entry: carry it over by hand.
 	Expect(traces_plain, "the trace pipeline without masks is shipped");
 
+	// Lightmapped draws (PrelitMode 2, multi-texture lightmaps: the options menu's and WWConfig's value, not the setup INI's)
+	// have a vertex format of their own: a normal and two UV sets, no vertex colour. With RT and with shadow maps.
+	const uint32_t FVF_LIGHTMAPPED = 0x212;	// XYZ | NORMAL | TEX2
+	unsigned rock_lightmapped_rt = 0, rock_lightmapped_maps = 0, rock_lightmapped_displaced = 0;
+
 	unsigned rock = 0, displaced = 0, displaced_tagged = 0, terrain_tagged = 0, parallax_tagged = 0, wear_tagged = 0;
 	for (const vkrhi::PipelineManifestEntry &entry : shipped.Entries()) {
 		vkrhi::FfpPipelineDesc desc = {};
 		if (!vkrhi::Ffp_From_Manifest_Entry(entry, desc)) continue;
 		if (desc.Flags & vkrhi::FFP_ROCK) {
 			++rock;
+			if (desc.Fvf == FVF_LIGHTMAPPED) {
+				++((desc.Flags & vkrhi::FFP_SHADOW_MAPS) ? rock_lightmapped_maps : rock_lightmapped_rt);
+				if (desc.Flags & vkrhi::FFP_DISPLACE) ++rock_lightmapped_displaced;
+			}
 			// Terrain mapping (vk_terrain.cpp) draws ground with the rock shader's pipelines, never displaced.
 			if (!(desc.Flags & vkrhi::FFP_DISPLACE) && !entry.Maps.empty()) ++terrain_tagged;
 		}
@@ -73,6 +82,10 @@ int main()
 
 	// SurfaceWear is on by default: its static prelit world draws use FFP_WEAR pipelines.
 	Expect(wear_tagged > 0, "surface wear pipelines (FFP_WEAR) carry map tags (default-settings runs built them)");
+
+	Expect(rock_lightmapped_rt > 0, "rock pipelines of lightmapped draws are shipped (RT)");
+	Expect(rock_lightmapped_maps > 0, "rock pipelines of lightmapped draws are shipped (RT off, FFP_SHADOW_MAPS)");
+	Expect(rock_lightmapped_displaced > 0, "displaced rock pipelines of lightmapped draws are shipped");
 
 	if (Failures == 0) {
 		std::cout << "shipped manifest: " << shipped.Entries().size() << " entries, " << rock << " rock, " << displaced
