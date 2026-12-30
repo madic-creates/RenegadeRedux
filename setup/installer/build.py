@@ -9,6 +9,8 @@ import argparse, ast, hashlib, json, os, shutil, subprocess, sys, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SETUP = os.path.dirname(HERE)
+sys.path.insert(0, os.path.join(HERE, "tools"))
+import sizes  # noqa: E402  (setup/sizes.json, disk sizes of the options)
 REPO = os.path.dirname(SETUP)
 _ap = argparse.ArgumentParser()
 for _a in ("build", "streamline", "fidelityfx", "vcpkg-share", "dl", "renegade"):
@@ -123,6 +125,8 @@ def user_name_in(root):
 
 def main():
     hdver = hd_version() + movies_version()
+    size_table = sizes.load()
+    stale = sizes.outdated(size_table, sizes.current())
     if os.path.isdir(STAGE):
         shutil.rmtree(STAGE)
     for f in OURS:
@@ -188,6 +192,7 @@ def main():
             f.write(f'Source: "{{code:SrcDir}}\\{r}"; DestDir: "{dest}"; '
                     f'Flags: external skipifsourcedoesntexist onlyifdoesntexist ignoreversion uninsneveruninstall; Check: CopyOrig\n')
     os.makedirs(OUT, exist_ok=True)
+    hdver += sizes.defines(size_table, sizes.tree_bytes(APP))
     r = subprocess.run([ISCC, "/Q", "/O" + OUT, "/DSourceURL=" + SOURCE_URL, *hdver, os.path.join(HERE, "OpenW3D.iss")])
     if r.returncode:
         sys.exit(r.returncode)
@@ -196,6 +201,10 @@ def main():
     named = user_name_in(STAGE)
     if named:
         print("DO NOT PUBLISH: your Windows user name is in " + ", ".join(named) + ". Build them in a neutral folder.")
+    for line in stale:      # last, so that it is not lost in the output
+        print("WARNING: " + line)
+    if stale:
+        print("WARNING: the setup shows old disk sizes; measure them again (setup/README.md, Sizes of the options)")
     sys.exit(rc or (3 if named else 0))
 
 if __name__ == "__main__":

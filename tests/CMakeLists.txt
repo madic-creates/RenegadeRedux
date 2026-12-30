@@ -388,6 +388,8 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME hd_height_tests COMMAND Python3::Interpreter -I "${CMAKE_CURRENT_SOURCE_DIR}/linux/test_hd_height.py")
     # setup/hd/make_hd.py (upscaler model per texture class; numpy and Pillow, skipped where they are missing).
     add_test(NAME make_hd_tests COMMAND Python3::Interpreter -I "${CMAKE_CURRENT_SOURCE_DIR}/linux/test_make_hd.py")
+    # setup/sizes.json and setup/installer/tools/sizes.py (disk sizes the setup shows for its options).
+    add_test(NAME setup_sizes_tests COMMAND Python3::Interpreter -I "${CMAKE_CURRENT_SOURCE_DIR}/linux/test_setup_sizes.py")
     # setup/hd/make_movies.py (HD cutscene movies) and the moviehd tool: end to end with a synthetic movie and a stand-in
     # upscaler when moviehd is built and the ffmpeg command line is there, else only the helpers.
     if(TARGET moviehd)

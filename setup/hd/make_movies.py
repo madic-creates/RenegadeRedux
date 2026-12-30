@@ -14,8 +14,9 @@ Each picture is upscaled 4x with 4xLSDIRCompactC3 (the model of the HD textures'
 blocks without inventing detail) and scaled down to twice the size with Lanczos. moviehd (Code/MovieHD, next to the game's
 FFmpeg DLLs) decodes the Bink files and encodes the result; nothing else is needed and nothing from the game is shipped.
 On an RTX 5060 Ti the upscaler alone takes 0.11 s a picture, about 40 minutes for the 14 movies (21,780 pictures, 24 minutes
-of film); with the graphics card shared with a running game it was 0.22 s (80 minutes). The movies take about 900 MB; about
-2.5 GB must be free while it runs.
+of film); with the graphics card shared with a running game it was 0.22 s (80 minutes). A whole
+run with decoding and encoding takes 1 to 1.5 hours. The movies take about 1.7 GB; about 2.5 GB must be free while it runs
+(measured, setup/sizes.json).
 
 Prints "PROGRESS <done> <total> <stage>" lines (also written to --progress <file>, last line only).
 Exit code 0: done. 2: no usable Vulkan GPU for the upscaler (nothing written). 1: error.

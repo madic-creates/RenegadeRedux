@@ -1,0 +1,28 @@
+{
+ "hd": {
+  "version": 26,
+  "mb": 1261,
+  "work_mb": 471
+ },
+ "meshes1": {
+  "version": 26,
+  "mb": 161
+ },
+ "meshes2": {
+  "version": 26,
+  "mb": 282
+ },
+ "movies": {
+  "version": 1,
+  "mb": 1699,
+  "work_mb": 790
+ },
+ "dlss": {
+  "version": "d00b5b0ab29c3ca1",
+  "mb": 57
+ },
+ "fsr": {
+  "version": "38a56a01fb3565c0 4a7e895af6e0b615",
+  "mb": 35
+ }
+}

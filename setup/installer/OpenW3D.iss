@@ -25,16 +25,13 @@
 #define AppGuid "{6B0E5C1A-3F0D-4C7E-9A61-0F3D2E8B7A15}"
 #define RefAlwaysSize "578539390"
 #define RefAlways2Sha "6cec7388c51b5b8591d8aa0cce974243621701990576574eda28dcd03c5e1611"
-#define HDNeedMB "2500"
-; Smooth vehicle, character and building shapes (make_hd.py --meshes): about 254 / 381 MB for the 887 files written
-; (vehicles and props 44 / 119 MB, characters 30 / 82 MB, buildings about 180 MB at either level: 8 MB building files,
-; 60 MB multiplayer terrain files with the shells and about 115 MB campaign level files; docs/BENCHMARK.md "Smooth
-; buildings").
-#define MeshesL1NeedMB "270"
-#define MeshesL2NeedMB "400"
-#define BaseNeedMB "450"
-; HD cutscene movies (make_movies.py): about 900 MB for the 14 movies, plus up to 1.5 GB of work files while it runs.
-#define MoviesNeedMB "2500"
+; Disk sizes in MB: ProgramMB is what build.py packed, the others are measured and come from setup/sizes.json
+; (tools/sizes.py). *WorkMB: room for work files on top of that while Setup generates the files.
+#ifndef ProgramMB
+  #error Compile with build.py
+#endif
+; Kept free on top: settings, savegames, logs and the graphics driver's shader cache.
+#define ReserveMB "100"
 #ifndef MovieNames
   #error Compile with build.py
 #endif
@@ -89,16 +86,17 @@ Name: "de"; MessagesFile: "compiler:Languages\German.isl"
 #include "messages.iss"
 
 [Tasks]
-Name: "hd"; Description: "{cm:TaskHD}"; Check: OfferHD
-Name: "dlss"; Description: "{cm:TaskDlss}"; Flags: unchecked; Check: OfferDlss
-Name: "fsr"; Description: "{cm:TaskFsr}"; Flags: unchecked; Check: OfferFsr
+; TaskText puts the approximate size (setup/sizes.json) into the text.
+Name: "hd"; Description: "{code:TaskText|TaskHD}"; Check: OfferHD
+Name: "dlss"; Description: "{code:TaskText|TaskDlss}"; Flags: unchecked; Check: OfferDlss
+Name: "fsr"; Description: "{code:TaskText|TaskFsr}"; Flags: unchecked; Check: OfferFsr
 ; Smooth vehicle shapes: the HD tools generate them from the player's files (no GPU needed), so always offered.
 Name: "meshes"; Description: "{cm:TaskMeshes}"; Flags: unchecked
-Name: "meshes\level1"; Description: "{cm:TaskMeshesL1}"; Flags: exclusive
-Name: "meshes\level2"; Description: "{cm:TaskMeshesL2}"; Flags: exclusive unchecked
-; HD cutscene movies: upscaled from the player's own Bink files (make_movies.py, a Vulkan graphics card, about an hour).
+Name: "meshes\level1"; Description: "{code:TaskText|TaskMeshesL1}"; Flags: exclusive
+Name: "meshes\level2"; Description: "{code:TaskText|TaskMeshesL2}"; Flags: exclusive unchecked
+; HD cutscene movies: upscaled from the player's own Bink files (make_movies.py, a Vulkan graphics card, 1 to 1.5 hours).
 ; Unticked, an update keeps the movies made before; the game plays them as long as the option HD movies is on.
-Name: "movies"; Description: "{cm:TaskMovies}"; Flags: unchecked
+Name: "movies"; Description: "{code:TaskText|TaskMovies}"; Flags: unchecked
 Name: "desktopicon"; Description: "{cm:TaskIcon}"
 
 [Files]
@@ -153,6 +151,7 @@ var
   ModeUpd, ModeNew: TNewRadioButton;
   ModeDir, ModeVers: TNewStaticText;
   TaskInfo: TNewStaticText;
+  TaskState: String;          { lines about the installed optional parts, below the disk space in TaskInfo }
   FoundDir: String;           { installation offered on ModePage, '' = none }
   IsUpd, UpdFromDirPage: Boolean;
   UpdDir, UpdVer: String;
@@ -527,11 +526,64 @@ begin
     (FileExists(AddBackslash(D) + KeptName) and not FileExists(AddBackslash(D) + 'renegade.exe'));
 end;
 
+{ Approximate size for the player: "57 MB", "160 MB", "1.4 GB". }
+function SizeText(MB: Int64): String;
+var
+  T: Int64;
+begin
+  if MB < 100 then Result := IntToStr(MB) + ' MB'
+  else if MB < 995 then Result := IntToStr((MB + 5) div 10 * 10) + ' MB'
+  else
+  begin
+    T := (MB * 10 + 512) div 1024;
+    Result := IntToStr(T div 10) + CustomMessage('DecimalSep') + IntToStr(T mod 10) + ' GB';
+  end;
+end;
+
+{ Text of an option with its size, for [Tasks]. }
+function TaskText(Msg: String): String;
+var
+  MB: Int64;
+begin
+  MB := 0;
+  case Msg of
+    'TaskHD': MB := {#HDMB};
+    'TaskDlss': MB := {#DlssMB};
+    'TaskFsr': MB := {#FsrMB};
+    'TaskMeshesL1': MB := {#MeshesL1MB};
+    'TaskMeshesL2': MB := {#MeshesL2MB};
+    'TaskMovies': MB := {#MoviesMB};
+  end;
+  Result := FmtMessage(CustomMessage(Msg), [SizeText(MB)]);
+end;
+
+{ The game without options: program files and the copied Renegade files (an update leaves those where they are). }
+function GameMB: Int64;
+begin
+  Result := {#ProgramMB};
+  if not IsUpd then Result := Result + OrigBytes div (1024 * 1024);
+end;
+
+{ Free space Setup needs for the game with the given options at the worst moment. The movies are made after the HD
+  textures, when the work files of those are gone. }
+function NeedWith(HD, Movies: Boolean; OtherMB: Int64): Int64;
+var
+  Work: Int64;
+begin
+  Result := GameMB + {#ReserveMB} + OtherMB;
+  Work := 0;
+  if HD then
+  begin
+    Result := Result + {#HDMB};
+    Work := {#HDWorkMB};
+  end;
+  if Movies and (Work < {#MoviesMB} + {#MoviesWorkMB}) then Work := {#MoviesMB} + {#MoviesWorkMB};
+  Result := Result + Work;
+end;
+
 function NeedMB(WithHD: Boolean): Int64;
 begin
-  Result := {#BaseNeedMB};
-  if not IsUpd then Result := Result + OrigBytes div (1024 * 1024);
-  if WithHD then Result := Result + {#HDNeedMB};
+  Result := NeedWith(WithHD, False, 0);
 end;
 
 { Smooth vehicle shapes: the --meshes level the player picked, '' without the option. }
@@ -544,9 +596,32 @@ end;
 
 function MeshesMB: Int64;
 begin
-  if MeshLevel = '2' then Result := {#MeshesL2NeedMB}
-  else if MeshLevel = '1' then Result := {#MeshesL1NeedMB}
+  if MeshLevel = '2' then Result := {#MeshesL2MB}
+  else if MeshLevel = '1' then Result := {#MeshesL1MB}
   else Result := 0;
+end;
+
+function VendorMB: Int64;
+begin
+  Result := 0;
+  if WizardIsTaskSelected('dlss') then Result := Result + {#DlssMB};
+  if WizardIsTaskSelected('fsr') then Result := Result + {#FsrMB};
+end;
+
+{ Disk space with the options the player has ticked, including everything generated after the files are copied. }
+function SpaceLine: String;
+var
+  HD, Movies: Boolean;
+  Total, Need: Int64;
+begin
+  HD := WizardIsTaskSelected('hd');
+  Movies := WizardIsTaskSelected('movies');
+  Need := NeedWith(HD, Movies, MeshesMB + VendorMB);
+  Total := GameMB + MeshesMB + VendorMB;
+  if HD then Total := Total + {#HDMB};
+  if Movies then Total := Total + {#MoviesMB};
+  if IsUpd then Result := FmtMessage(CustomMessage('SpaceUpdate'), [SizeText(Need)])
+  else Result := FmtMessage(CustomMessage('SpaceNew'), [SizeText(Total), SizeText(Need)]);
 end;
 
 function MeshArgs: String;
@@ -563,6 +638,17 @@ begin
   Result := -1;
   D := AddBackslash(ExtractFileDrive(ExpandFileName(T)));
   if GetSpaceOnDisk64(D, Free, Total) then Result := Free div (1024 * 1024);
+end;
+
+{ Message Msg if the target drive has too little space for the game with the given options, else ''. }
+function NoSpaceFor(HD, Movies: Boolean; const Msg: String): String;
+var
+  Free, Need: Int64;
+begin
+  Result := '';
+  Free := FreeMB(WizardDirValue);
+  Need := NeedWith(HD, Movies, MeshesMB + VendorMB);
+  if (Free >= 0) and (Free < Need) then Result := FmtMessage(CustomMessage(Msg), [IntToStr(Need), IntToStr(Free)]);
 end;
 
 function CheckTarget(T: String; var Err: String): Boolean;
@@ -782,6 +868,12 @@ begin
   Result.AdjustHeight;
 end;
 
+{ The options page: disk space of the ticked options, then the state of the installed parts. }
+procedure ShowTaskInfo(Sender: TObject);
+begin
+  TaskInfo.Caption := SpaceLine + #13#10 + TaskState;
+end;
+
 procedure ShowFound;
 var
   C: Integer;
@@ -895,9 +987,10 @@ begin
   TaskInfo.WordWrap := True;
   TaskInfo.Left := WizardForm.TasksList.Left;
   TaskInfo.Width := WizardForm.TasksList.Width;
-  TaskInfo.Height := ScaleY(76);
+  TaskInfo.Height := ScaleY(90);
   TaskInfo.Top := WizardForm.TasksList.Top + WizardForm.TasksList.Height - TaskInfo.Height;
   WizardForm.TasksList.Height := WizardForm.TasksList.Height - TaskInfo.Height - ScaleY(8);
+  WizardForm.TasksList.OnClickCheck := @ShowTaskInfo;
   { /DIR decides; otherwise the installation known to Windows is offered for an update. }
   D := ExpandConstant('{param:DIR|}');
   if D = '' then
@@ -976,7 +1069,7 @@ begin
     end;
     S := S + VendorLine('NVIDIA DLSS', DlssState) + VendorLine('AMD FSR', FsrState);
   end;
-  TaskInfo.Caption := S;
+  TaskState := S;
   if TasksFor = UpdVer + '|' + WizardDirValue then Exit;    { the player has been here and may have changed them }
   TasksFor := UpdVer + '|' + WizardDirValue;
   if ExpandConstant('{param:TASKS|-}') <> '-' then T := '!hd,!dlss,!fsr,!meshes,!movies,!desktopicon,' + ExpandConstant('{param:TASKS|}');
@@ -987,11 +1080,16 @@ end;
 
 procedure CurPageChanged(CurPageID: Integer);
 begin
-  if CurPageID = wpSelectTasks then SetTaskDefaults;
+  if CurPageID = wpSelectTasks then
+  begin
+    SetTaskDefaults;
+    ShowTaskInfo(nil);
+    Log(SpaceLine);
+  end;
   if CurPageID = wpSelectDir then
   begin
     SetNew;
-    WizardForm.DiskSpaceLabel.Caption := FmtMessage(CustomMessage('DirSpace'), [IntToStr(NeedMB(False)), IntToStr(NeedMB(True))]);
+    WizardForm.DiskSpaceLabel.Caption := FmtMessage(CustomMessage('DirSpace'), [SizeText(NeedMB(False)), SizeText(NeedMB(True))]);
   end;
 end;
 
@@ -1084,6 +1182,7 @@ begin
   else
     Result := MemoDirInfo + NewLine + NewLine + CustomMessage('MemoSource') + NewLine + Space + SrcPath;
   if MemoTasksInfo <> '' then Result := Result + NewLine + NewLine + MemoTasksInfo;
+  Result := Result + NewLine + NewLine + CustomMessage('MemoSpace') + NewLine + Space + SpaceLine;
 end;
 
 procedure NoteCreated;
@@ -1121,23 +1220,11 @@ begin
     Result := Err;
     Exit;
   end;
-  if WizardIsTaskSelected('hd') and (FreeMB(WizardDirValue) >= 0) and (FreeMB(WizardDirValue) < NeedMB(True) + MeshesMB) then
-  begin
-    Result := FmtMessage(CustomMessage('NoSpaceHD'), [IntToStr(NeedMB(True) + MeshesMB), IntToStr(FreeMB(WizardDirValue))]);
-    Exit;
-  end;
-  if (MeshesMB > 0) and (FreeMB(WizardDirValue) >= 0) and (FreeMB(WizardDirValue) < NeedMB(False) + MeshesMB) then
-  begin
-    Result := FmtMessage(CustomMessage('NoSpaceMeshes'), [IntToStr(NeedMB(False) + MeshesMB), IntToStr(FreeMB(WizardDirValue))]);
-    Exit;
-  end;
-  if WizardIsTaskSelected('movies') and (FreeMB(WizardDirValue) >= 0) and
-     (FreeMB(WizardDirValue) < NeedMB(WizardIsTaskSelected('hd')) + MeshesMB + {#MoviesNeedMB}) then
-  begin
-    Result := FmtMessage(CustomMessage('NoSpaceMovies'), [IntToStr(NeedMB(WizardIsTaskSelected('hd')) + MeshesMB + {#MoviesNeedMB}),
-      IntToStr(FreeMB(WizardDirValue))]);
-    Exit;
-  end;
+  { one option after the other, so that the message names the one that does not fit any more }
+  if WizardIsTaskSelected('hd') then Result := NoSpaceFor(True, False, 'NoSpaceHD');
+  if (Result = '') and (MeshLevel <> '') then Result := NoSpaceFor(WizardIsTaskSelected('hd'), False, 'NoSpaceMeshes');
+  if (Result = '') and WizardIsTaskSelected('movies') then Result := NoSpaceFor(WizardIsTaskSelected('hd'), True, 'NoSpaceMovies');
+  if Result <> '' then Exit;
   Log('Source: ' + SrcPath);
   HadIni := FileExists(AddBackslash(WizardDirValue) + 'openw3d.ini');
   if IsUpd then

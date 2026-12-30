@@ -11,6 +11,7 @@ a Renegade installation or of its archives.
 - `installer/`: Inno Setup script (`OpenW3D.iss`), its texts in English and German (`messages.iss`), default settings,
   notices, list of the original files to copy (`origfiles.txt`), and `files/vk_pipeline_manifest_default.txt`, the
   pipelines the game prebuilds at the first level load (see below)
+- `sizes.json`: measured disk sizes of the options (see "Sizes of the options")
 - `hd/`: `make_hd.py`, the HD texture generator (`python make_hd.py --game <game folder>`); `hd_recipe.json` holds only
   names and settings, no image data
 - `hd/hd_meshes.py`: smooth vehicle, character and building shapes (setup option "Smooth vehicle, character and building
@@ -32,7 +33,7 @@ a Renegade installation or of its archives.
   read from the map archives too; only meshes named after a structure change, the file is listed under `"buildings"` in
   `meshes.json`). Collision meshes keep their flags: the game takes the collision shape from the original file. About 66 MB
   more at either level (60 MB of it the terrain files), under a second more.
-- `hd/make_movies.py`: HD cutscene movies (setup option "HD cutscene movies", unchecked; needs a Vulkan graphics card). It upscales the player's own `Data/Movies/*.BIK` (800 x 600, 15 pictures a second, 14 movies, 21,780 pictures) and writes `Data/HD/movies/<name>.mkv` at twice the size, plus `movies.json` (the files it made) and `version.txt` (last). Each picture goes through `4xLSDIRCompactC3` (4x, the model of the natural surfaces of the HD textures) and Lanczos down to 2x; `moviehd.exe` (`Code/MovieHD`, installed next to the game's FFmpeg DLLs) decodes the Bink files and encodes MPEG-4 video (quantizer 2) with the movie's own sound as FLAC, both with FFmpeg's built-in codecs only, so the setup needs no other program and ships nothing from the game. The sound ends with the last picture (the game's player counts pictures by the file's length). The game plays the `.mkv` instead of the `.BIK` when the option HD movies (`HdMovies`, `--hd-movies`, `OPENW3D_HD_MOVIES`, on by default) is on and the file exists (`Code/BinkMovie/hdmovie.h`); unticking the option plays the originals. On the reference PC (RTX 5060 Ti) the upscaler alone takes 0.11 s a picture (about 40 minutes for all movies; 0.22 s with the graphics card shared with a running game), and the movies take about 900 MB, with up to 1.5 GB of work files in `_movies_work` while it runs; a cancelled run keeps the finished movies and goes on with the rest next time. `hd/movies_version.txt` holds the version and a digest of `make_movies.py` and `moviehd.cpp` (`build.py` stops when they changed and the digest did not); an update keeps the movies, and ticking the option again remakes those of another version. The uninstaller removes the 14 names, the lists and the work folder.
+- `hd/make_movies.py`: HD cutscene movies (setup option "HD cutscene movies", unchecked; needs a Vulkan graphics card). It upscales the player's own `Data/Movies/*.BIK` (800 x 600, 15 pictures a second, 14 movies, 21,780 pictures) and writes `Data/HD/movies/<name>.mkv` at twice the size, plus `movies.json` (the files it made) and `version.txt` (last). Each picture goes through `4xLSDIRCompactC3` (4x, the model of the natural surfaces of the HD textures) and Lanczos down to 2x; `moviehd.exe` (`Code/MovieHD`, installed next to the game's FFmpeg DLLs) decodes the Bink files and encodes MPEG-4 video (quantizer 2) with the movie's own sound as FLAC, both with FFmpeg's built-in codecs only, so the setup needs no other program and ships nothing from the game. The sound ends with the last picture (the game's player counts pictures by the file's length). The game plays the `.mkv` instead of the `.BIK` when the option HD movies (`HdMovies`, `--hd-movies`, `OPENW3D_HD_MOVIES`, on by default) is on and the file exists (`Code/BinkMovie/hdmovie.h`); unticking the option plays the originals. On the reference PC (RTX 5060 Ti) the upscaler alone takes 0.11 s a picture (about 40 minutes for all movies; 0.22 s with the graphics card shared with a running game), a whole run with decoding and encoding 1 to 1.5 hours, and the movies take about 1.7 GB, with up to 0.8 GB of work files in `_movies_work` while it runs; a cancelled run keeps the finished movies and goes on with the rest next time. `hd/movies_version.txt` holds the version and a digest of `make_movies.py` and `moviehd.cpp` (`build.py` stops when they changed and the digest did not); an update keeps the movies, and ticking the option again remakes those of another version. The uninstaller removes the 14 names, the lists and the work folder.
 
 ## Update and uninstall
 
@@ -76,6 +77,20 @@ The setup recognises an installation by its uninstall entry in Windows or when i
   player chooses to delete everything. It does not follow links that lead out of the folder.
 
 Silent use is described at the top of `OpenW3D.iss`.
+
+## Sizes of the options
+
+The options page shows the approximate size of every option and, below the list, the disk space with the ticked options; the folder page and the summary page show totals too. They include what is generated after the files are copied. Where the numbers come from:
+
+- `sizes.json` holds the measured sizes of the options in MB (2^20 bytes): `mb` stays on the disk, `work_mb` is needed on top while the setup generates the files, `version` is what was measured (HD version, movies version, or the start of the pinned SHA-256 of the DLSS / FSR files). It is the only place for them; no size belongs in `OpenW3D.iss` or `messages.iss`.
+- `build.py` measures the program files when it packs them, and the setup measures the player's Renegade files.
+- `build.py` ends with a `WARNING` for every option whose version has changed since it was measured. `python -I installer/tools/sizes.py check` says the same without a build.
+
+To measure again after raising `hd/hd_version.txt` or `hd/movies_version.txt`, or after changing the pinned DLSS / FSR files:
+
+- A game folder with a finished, current set is enough for the sizes: `python -I installer/tools/sizes.py measure --game <game folder>`. It updates the options it finds complete and current there, and keeps `work_mb`. The two levels of the smooth shapes need a run each (`make_hd.py --game <folder> --no-textures --meshes 1`, measure, then the same with 2).
+- When the way of generating changes (chunk sizes, work files), measure `work_mb` too, by letting the tool watch a full run in a game folder without `Data/HD` (for the movies without `Data/HD/movies`): `python -I installer/tools/sizes.py measure --game <folder> --run python -I hd/make_hd.py --game <folder> --meshes 2`, and the same with `hd/make_movies.py --game <folder>`.
+- If the movies need more than `NEED_MB` in `hd/make_movies.py`, raise that too (`tests/linux/test_setup_sizes.py` checks it).
 
 ## Shipped pipeline manifest
 
