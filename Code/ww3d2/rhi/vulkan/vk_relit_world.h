@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <map>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -952,6 +953,18 @@ inline bool Relit_Split_Lightmaps(const std::vector<RelitTriangle> &base, const 
 		}
 	}
 	return true;
+}
+
+// Whether a draw blended over a mesh lies on its base passes alone: every triangle is one of theirs. Then it is a further picture
+// of the same surface (Islands' sand over grass) and takes the surface's new light. Glass in the same mesh has its own triangles.
+inline bool Relit_Layer_On_Bases(const std::vector<RelitTriangle> &layer, const std::vector<const std::vector<RelitTriangle> *> &bases)
+{
+	std::set<RelitTriangle> ground;
+	for (const std::vector<RelitTriangle> *base : bases) {
+		ground.insert(base->begin(), base->end());
+	}
+	return !layer.empty() && !ground.empty() &&
+		std::all_of(layer.begin(), layer.end(), [&](const RelitTriangle &t) { return t.Degenerate() || ground.count(t) != 0; });
 }
 
 // The colour the FFP gives a lit draw without vertex colours apart from its lights' diffuse: emissive + material ambient x

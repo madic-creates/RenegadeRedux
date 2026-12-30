@@ -1774,6 +1774,7 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 	const TreeSway tree_sway(*this, UINT(vertex_begin / StreamStride), num_vertices);
 
 	SurfaceLayerDraw = false;
+	RelitLayerDraw = false;		// (Rt_Record_Draw, before the pipeline is picked)
 	SurfaceShape = 0;
 	// Prelit level surfaces: unlit (vertex bake), or opaque lightmapped ones (lit by their material, stage 0 the lightmap:
 	// Lightmapped_Surface), so the rock and terrain shaders take those too (td-c73cb8).

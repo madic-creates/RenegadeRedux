@@ -462,6 +462,7 @@ void Device::LevelChanged(void)
 	RtPersistentViews.clear();
 	RtRelitTriangles.clear();		// (Relit world, PrelitMode 1)
 	RtLightmapSplits.clear();
+	RtRelitLayers.clear();
 	Shadow_Clear_Static(true);		// the old level's casters (vk_shadowmap.cpp)
 	RtLevelGlows.clear();			// the old level's glowing surfaces (SetLevelGlows; the game hands the next level's over)
 	RtLevelEmissive.clear();

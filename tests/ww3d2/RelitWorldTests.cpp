@@ -437,6 +437,12 @@ int main()
 			Check(!Relit_Split_Lightmaps(base_tris, {}, split) && !Relit_Split_Lightmaps({}, { &all }, split), "no pass or no triangle: no");
 			const Tris with_strip = { tri(0, 1, 2), tri(1, 1, 3) };
 			Check(Relit_Split_Lightmaps(with_strip, { &all }, split) && split == std::vector<uint16_t>({ 0, 0 }), "a degenerate triangle shows nothing: it needs no pass");
+			// A picture blended over a base (grass and sand): part of the surface, unlike glass or smoke in front of it.
+			Check(Relit_Layer_On_Bases(first, { &all }), "a layer over part of the base");
+			Check(Relit_Layer_On_Bases(all, { &first, &base_tris }), "a layer over two base draws");
+			Check(!Relit_Layer_On_Bases(all, { &first }), "a triangle on no base (glass in the same mesh): not a layer");
+			Check(!Relit_Layer_On_Bases(first, {}) && !Relit_Layer_On_Bases({}, { &all }), "no base or no triangle: not a layer");
+			Check(Relit_Layer_On_Bases(with_strip, { &all }), "a degenerate triangle needs no base");
 		}
 		RelitDrawStages base_unlit = base;
 		base_unlit.lighting = false;

@@ -847,8 +847,10 @@ void Device::Destroy_Rt_Resources(void)
 	RtFrameBaseKeys.clear();
 	RtEnvMarks.clear();
 	RtLightmapPasses.clear();
+	RtRelitBases.clear();
 	RtRelitTriangles.clear();
 	RtLightmapSplits.clear();
+	RtRelitLayers.clear();
 	Destroy_Volumetric_Pipeline();
 	Destroy_Smoke_Pipeline();
 	Destroy_Fire();
@@ -979,6 +981,33 @@ uint64_t Device::Rt_Note_Relit_Triangles(uint32_t first_vertex, UINT min_index, 
 		}
 	}
 	return key;
+}
+
+// Whether the current blended draw is a further picture on this frame's multi-pass bases (PrelitMode 1).
+bool Device::Rt_Relit_Layer(uint32_t first_vertex, UINT num_vertices, UINT min_index, UINT start_index, UINT index_count)
+{
+	if (RtRelitBases.empty() || RenderStates[D3DRS_SRCBLEND] != D3DBLEND_SRCALPHA || RenderStates[D3DRS_DESTBLEND] != D3DBLEND_INVSRCALPHA) {
+		return false;
+	}
+	const auto found = RtRelitBases.find(Relit_Pass_Key());
+	if (found == RtRelitBases.end()) {
+		return false;
+	}
+	const uint64_t geometry = Rt_Note_Relit_Triangles(first_vertex, min_index, start_index, index_count);
+	uint64_t key = geometry;
+	std::vector<const std::vector<RelitTriangle> *> bases;
+	for (const RtRelitBaseInfo &base : found->second) {
+		if (Relit_Ranges_Meet(base.First, base.Count, first_vertex, num_vertices)) {
+			bases.push_back(&RtRelitTriangles[base.Geometry]);
+			key = Mix(key, base.Geometry);
+		}
+	}
+	if (bases.empty()) {
+		return false;
+	}
+	const auto known = RtRelitLayers.find(key);
+	return known != RtRelitLayers.end() ? known->second :
+		RtRelitLayers.emplace(key, Relit_Layer_On_Bases(RtRelitTriangles[geometry], bases)).first->second;
 }
 
 // This frame's lightmap passes over a multi-pass base (PrelitMode 1) and which one each of its triangles takes; null unless
@@ -1126,6 +1155,7 @@ bool Device::Rt_Record_Draw(D3DPRIMITIVETYPE type, INT base_vertex, UINT min_ind
 			info.Scale[1] = pass.scale * lit.g;
 			info.Scale[2] = pass.scale * lit.b;
 		}
+		RelitLayerDraw = lightmap == nullptr && Rt_Relit_Layer(uint32_t(first_vertex), num_vertices, min_index, start_index, index_count);
 		return false;
 	}
 
@@ -1451,6 +1481,9 @@ bool Device::Rt_Record_Draw(D3DPRIMITIVETYPE type, INT base_vertex, UINT min_ind
 			record.PassFirst = uint32_t(first_vertex);
 			record.PassCount = num_vertices;
 			record.PassUv = multi_pass.lightmap_uv;
+			if (!other_camera) {
+				RtRelitBases[record.PassKey].push_back({ record.PassGeometry, record.PassFirst, record.PassCount });
+			}
 		} else {
 			record.Bake = RelitBake::LIGHTMAP;
 			record.Albedo = albedo_image->View;
@@ -1596,6 +1629,7 @@ void Device::Rt_Begin_Frame(void)
 	RtFrameBaseKeys.clear();
 	RtEnvMarks.clear();
 	RtLightmapPasses.clear();
+	RtRelitBases.clear();
 	RtFogValid = false;
 	RtFrameLights.clear();
 	RtEmissive.clear();

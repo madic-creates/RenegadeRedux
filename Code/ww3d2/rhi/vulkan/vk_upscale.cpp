@@ -337,7 +337,7 @@ bool Device::Writes_Object_Motion(void) const
 // then trust the current frame there instead of the history.
 int Device::Reactive_Mode(void) const
 {
-	if (RenderStates[D3DRS_ALPHABLENDENABLE] == 0 || (RenderStates[D3DRS_COLORWRITEENABLE] & 0xF) == 0 || SurfaceLayerDraw) {
+	if (RenderStates[D3DRS_ALPHABLENDENABLE] == 0 || (RenderStates[D3DRS_COLORWRITEENABLE] & 0xF) == 0 || SurfaceLayerDraw || RelitLayerDraw) {
 		return 0;
 	}
 	const DWORD src = RenderStates[D3DRS_SRCBLEND], dst = RenderStates[D3DRS_DESTBLEND];

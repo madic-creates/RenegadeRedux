@@ -1639,6 +1639,17 @@ private:
 		std::vector<uint16_t> PassOf;	// per triangle: index in the passes found over the draw
 	};
 	std::unordered_map<uint64_t, RtLightmapSplit> RtLightmapSplits;
+	// This frame's base draws by Relit_Pass_Key, and whether a picture blended over them lies on them alone (kept like the splits):
+	// RelitLayerDraw, SurfaceLayerDraw's counterpart for these bases (drawn with lighting on, so not in OpaqueShapes).
+	struct RtRelitBaseInfo
+	{
+		uint64_t Geometry = 0;		// its triangles (RtRelitTriangles)
+		uint32_t First = 0, Count = 0;
+	};
+	std::unordered_map<uint64_t, std::vector<RtRelitBaseInfo>> RtRelitBases;
+	std::unordered_map<uint64_t, bool> RtRelitLayers;
+	bool RelitLayerDraw = false;	// this draw: not a transparent thing for the reactive mask
+	bool Rt_Relit_Layer(uint32_t first_vertex, UINT num_vertices, UINT min_index, UINT start_index, UINT index_count);
 	uint64_t Rt_Note_Relit_Triangles(uint32_t first_vertex, UINT min_index, UINT start_index, UINT index_count);
 	const RtLightmapSplit *Rt_Find_Lightmaps(const RtInstanceRecord &record, std::vector<const RtLightmapPassInfo *> &passes);
 	uint64_t Relit_Pass_Key(void);
