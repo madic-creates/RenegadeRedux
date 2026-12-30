@@ -61,7 +61,6 @@ int main()
 		CHECK(std::strcmp(info.flag, "--depth-of-field") != 0);
 		CHECK(info.env == nullptr || std::strncmp(info.env, "OPENW3D_DOF", 11) != 0);
 	}
-	Check_Row(RhiEnhancement::RELIT_WORLD, "RelitWorld", "--relit-world", true);	// on by default since 2026-12-30 (docs/specs/relit-world.md "Default"; RT traces, non-RT uses the baked probes)
 	Check_Row(RhiEnhancement::VOLUMETRIC_SMOKE, "VolumetricSmoke", "--volumetric-smoke", true);
 	Check_Row(RhiEnhancement::GRASS, "Grass", "--grass", true);
 
@@ -225,9 +224,9 @@ int main()
 		std::strcmp(Rhi_Enhancement_Info(RhiEnhancement::IMPACT_EFFECTS).env, "OPENW3D_IMPACT_EFFECTS") == 0);
 	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::IMPACT_EFFECTS).needs_ray_query);
 	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::IMPACT_EFFECTS).restart);
-	// Relit world (vk_relit_world.h, docs/specs/relit-world.md, 2026-12-29): off by default until the plan's last task, applied
-	// live by rebuilding the relight pipelines. Not ray-query-only: non-RT GPUs get it from probes (later plan tasks).
-	Check_Row(RhiEnhancement::RELIT_WORLD, "RelitWorld", "--relit-world", false);
+	// Relit world (vk_relit_world.h, docs/specs/relit-world.md, 2026-12-29): on by default since 2026-12-30, applied
+	// live by rebuilding the relight pipelines. Not ray-query-only: non-RT GPUs get it from the baked probes.
+	Check_Row(RhiEnhancement::RELIT_WORLD, "RelitWorld", "--relit-world", true);
 	CHECK(Rhi_Enhancement_Info(RhiEnhancement::RELIT_WORLD).env != nullptr &&
 		std::strcmp(Rhi_Enhancement_Info(RhiEnhancement::RELIT_WORLD).env, "OPENW3D_RELIT_WORLD") == 0);
 	CHECK(!Rhi_Enhancement_Info(RhiEnhancement::RELIT_WORLD).needs_ray_query);

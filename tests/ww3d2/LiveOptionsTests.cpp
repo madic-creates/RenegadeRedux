@@ -230,7 +230,10 @@ int main()
 		CHECK(Live_Rebuild_Set(a, c, true) == (REBUILD_FLAGS | REBUILD_HISTORY));
 		CHECK(Live_Rebuild_Set(a, c, false) == 0);
 
-		RhiOptionState d = a;
+		// Relit world off (it is on by default): RT relighting then leaves the glowing-surface lights alone, see r below.
+		RhiOptionState a_plain = a;
+		a_plain.enhancement[int(RhiEnhancement::RELIT_WORLD)] = false;
+		RhiOptionState d = a_plain;
 		d.rt_shadows = false;
 		d.rt_ao = false;
 		d.rt_reflections = false;
@@ -238,10 +241,10 @@ int main()
 		// RT AO on/off also decides whether SSAO runs (made with the HDR resources, vk_ssao.cpp); RT sun shadows on/off
 		// whether the shadow maps run (they stand in for them, Shadow_Maps_Active) and whether the contact shadows run
 		// (made with the HDR resources too, vk_contact_shadows.cpp).
-		CHECK(Live_Rebuild_Set(a, d, true) == (REBUILD_FLAGS | REBUILD_HISTORY | REBUILD_HDR | REBUILD_SHADOW_MAPS));
+		CHECK(Live_Rebuild_Set(a_plain, d, true) == (REBUILD_FLAGS | REBUILD_HISTORY | REBUILD_HDR | REBUILD_SHADOW_MAPS));
 		d.rt_ao = true;
-		CHECK(Live_Rebuild_Set(a, d, true) == (REBUILD_FLAGS | REBUILD_HISTORY | REBUILD_HDR | REBUILD_SHADOW_MAPS));
-		CHECK(Live_Rebuild_Set(a, d, false) == 0);
+		CHECK(Live_Rebuild_Set(a_plain, d, true) == (REBUILD_FLAGS | REBUILD_HISTORY | REBUILD_HDR | REBUILD_SHADOW_MAPS));
+		CHECK(Live_Rebuild_Set(a_plain, d, false) == 0);
 
 		RhiOptionState e = a;
 		e.rt_reflections = false;
@@ -261,8 +264,8 @@ int main()
 
 		// With Relit world on, RT relighting decides whether the glowing-surface lights run (Rt_Glowing_Lights_Wanted):
 		// flipping it rebuilds them too. Without Relit world it does not (d above).
-		RhiOptionState r = Flipped(RhiEnhancement::RELIT_WORLD);
-		CHECK(r.enhancement[int(RhiEnhancement::RELIT_WORLD)]);
+		RhiOptionState r = a;
+		r.enhancement[int(RhiEnhancement::RELIT_WORLD)] = true;
 		RhiOptionState r_off = r;
 		r_off.rt_relight = false;
 		CHECK(Live_Rebuild_Set(r, r_off, true) == (REBUILD_FLAGS | REBUILD_HISTORY | REBUILD_DYNLIGHT));
