@@ -25,6 +25,18 @@ inline bool Rhi_Is_Glow_Name(const char *name)
 		has("flour") || has("fluor") || has("led_");
 }
 
+// Relit world: the level's makers put a W3D light at most terminals, for the light its screens give (C&C_Field: a neutral one at
+// every purchase terminal). Relit world lights the room with it, so a static glowing surface this close to one (metres, centre
+// to light) gives no light of its own: it came twice, the second time in the screen's green and yellow. Ceiling lamps are not
+// asked: their gain is measured with the level lights.
+constexpr float RHI_GLOW_OWN_LIGHT_DISTANCE = 2.0f;
+
+inline bool Rhi_Is_Glows_Own_Light(const float glow[3], const float level_light[3])
+{
+	const float dx = glow[0] - level_light[0], dy = glow[1] - level_light[1], dz = glow[2] - level_light[2];
+	return dx * dx + dy * dy + dz * dz < RHI_GLOW_OWN_LIGHT_DISTANCE * RHI_GLOW_OWN_LIGHT_DISTANCE;
+}
+
 // An opaque surface (no blending, no alpha test) as Rhi_Surface_Glows judges it.
 struct RhiGlowSurface
 {
@@ -33,6 +45,7 @@ struct RhiGlowSurface
 	bool EmissiveFromVertex;	// the emissive colour comes from the vertex colours
 	float Emissive[3];			// the material's emissive colour
 	bool GlowName;				// Rhi_Is_Glow_Name of its picture (on a lightmapped surface the albedo, never the lightmap)
+	bool Darkened = false;		// a later pass multiplies it down (dst x src colour); on a prelit surface that pass is its lightmap
 };
 
 // Whether the surface is a light source, and its tint. One rule for the ray traced path's draws (vk_raytrace.cpp) and the
@@ -42,6 +55,9 @@ struct RhiGlowSurface
 inline bool Rhi_Surface_Glows(const RhiGlowSurface &surface, float tint[3])
 {
 	tint[0] = tint[1] = tint[2] = 1.0f;
+	if (surface.Darkened && !surface.Prelit) {
+		return false;		// what the first pass says is not what shows: a purchase terminal's bars are nearly black on screen
+	}
 	if (surface.Prelit || !surface.Lighting) {
 		return surface.GlowName;
 	}

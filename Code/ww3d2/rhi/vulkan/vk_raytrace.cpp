@@ -3207,6 +3207,11 @@ void Device::Rt_Write_Materials(std::vector<RtInstanceRecord> &records, std::vec
 				break;
 			}
 			const RtEmissiveCandidate &c = *entry.Candidate;
+			const bool ceiling_fixture = Rt_Ceiling_Fixture(c.Flat, c.Normal, c.Position, eye);
+			if (RelitRoomsLit && c.Level && !ceiling_fixture && std::any_of(RtFrameLights.begin(), RtFrameLights.end(),
+				[&c](const RtLight &level) { return Rhi_Is_Glows_Own_Light(c.Position, level.position); })) {
+				continue;		// the level has a light for it, which the relight uses (rhi_glow.h)
+			}
 			bool merged = false;
 			for (size_t k = first_emissive; k < extra.size() && !merged; ++k) {
 				const float dx = extra[k].position[0] - c.Position[0], dy = extra[k].position[1] - c.Position[1], dz = extra[k].position[2] - c.Position[2];
@@ -3224,7 +3229,7 @@ void Device::Rt_Write_Materials(std::vector<RtInstanceRecord> &records, std::vec
 			light.atten_start = 0.0f;
 			memcpy(light.spot, c.Axes, sizeof(light.spot));
 			light.spot_cos = -3.0f;		// a glowing surface: spot = its half axes
-			if (Rt_Ceiling_Fixture(c.Flat, c.Normal, c.Position, eye)) {
+			if (ceiling_fixture) {
 				// A lamp panel in a ceiling: its light lies in the ceiling's plane at the panel's centre, where the ceiling
 				// next to it gets none (N.L 0) and the floor 4 m below a fraction. Moved under the panel, reaching the floor,
 				// brighter, and shining down (rt_dynlight.comp: spot.w -4, a hemisphere facing down).

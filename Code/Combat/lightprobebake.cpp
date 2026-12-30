@@ -203,7 +203,7 @@ TextureClass *Polygon_Picture(MeshModelClass *model, int p)
 
 // Whether polygon p glows, by the RT path's rule (rhi_glow.h Rhi_Surface_Glows): an opaque draw (no blending, no alpha test)
 // that is unlit or prelit with a glowing picture name, or lit and self-lit (emissive vertex colours, or a material emissive
-// over 0.2, which is then the tint).
+// over 0.2, which is then the tint). Not when a later pass multiplies it down (a purchase terminal's bars under their gradient).
 bool Polygon_Glows(MeshModelClass *model, int p, const TriIndex &tri, TextureClass *picture, CopyStats &stats, float tint[3])
 {
 	const ShaderClass shader = model->Get_Shader(p, 0);
@@ -228,6 +228,10 @@ bool Polygon_Glows(MeshModelClass *model, int p, const TriIndex &tri, TextureCla
 		known = stats.GlowNames.emplace(picture, Rhi_Is_Glow_Name(picture->Get_Texture_Name().Peek_Buffer())).first;
 	}
 	surface.GlowName = known->second;
+	for (int pass = 1; pass < model->Get_Pass_Count() && !surface.Darkened; ++pass) {
+		const ShaderClass later = model->Get_Shader(p, pass);
+		surface.Darkened = later.Get_Src_Blend_Func() == ShaderClass::SRCBLEND_ZERO && later.Get_Dst_Blend_Func() == ShaderClass::DSTBLEND_SRC_COLOR;
+	}
 	return Rhi_Surface_Glows(surface, tint);
 }
 
@@ -607,14 +611,17 @@ void Wait_For_Textures(void)
 	// Glowing surfaces become lights (their colours wait for their textures like the meshes'; the cache hash has their place
 	// and shape, the bake version their rule).
 	int glow_lights = 0, ceiling_lamps = 0, no_colour = 0, anim_lights = 0;
+	const size_t level_lights = Job->Scene.Lights.size();
 	for (GlowSource &g : Job->Glows) {
 		float colour[3];
 		const bool known = Texture_Glow(g.Texture, colour);
 		RhiProbeBakeLight light;
-		bool used = false;
+		bool used = false, own_light = false;
 		if (known) {
 			for (int c = 0; c < 3; ++c) g.Shape.Glow[c] = colour[c] * std::min(g.Tint[c], 1.0f);
 			used = g.Kind != 2 && Light_Probe_Bake_Glow_Light(g.Shape, light, Glow_Gain());
+			own_light = used && Light_Probe_Bake_Has_Own_Light(Job->Scene, level_lights, light);
+			used = used && !own_light;
 		} else {
 			++no_colour;
 		}
@@ -623,7 +630,7 @@ void Wait_For_Textures(void)
 				g.Kind == 0 ? "static" : (g.Kind == 1 ? "anim" : "dynamic"), g.Texture->Get_Texture_Name().Peek_Buffer(),
 				g.Shape.Center[0], g.Shape.Center[1], g.Shape.Center[2], g.Shape.Half[0], g.Shape.Half[1], g.Shape.Half[2],
 				g.Shape.Normal[0], g.Shape.Normal[1], g.Shape.Normal[2], g.Shape.FacesDown ? "down" : "up", g.Shape.Glow[0], g.Shape.Glow[1],
-				g.Shape.Glow[2], !known ? "no glow colour" : (used ? (light.DownLobe ? "ceiling lamp" : "light") : (g.Kind == 2 ? "dynamic, not used" : "rejected")));
+				g.Shape.Glow[2], !known ? "no glow colour" : (used ? (light.DownLobe ? "ceiling lamp" : "light") : (g.Kind == 2 ? "dynamic, not used" : (own_light ? "a level light stands for it" : "rejected"))));
 		}
 		if (!used) continue;
 		Job->Scene.Lights.push_back(light);

@@ -815,6 +815,12 @@ int main()
 			Check(!glows(false, true, false, 0.2f, 0.2f, 0.2f, true, tint), "glow rule: a lit surface at emissive 0.2 does not");
 			Check(glows(false, false, false, 0.0f, 0.0f, 0.0f, true, tint) && !glows(false, false, false, 1.0f, 1.0f, 1.0f, false, tint),
 				"glow rule: an unlit surface goes by its name");
+			const RhiGlowSurface bars = { false, true, false, { 1.0f, 1.0f, 0.0f }, false, true };
+			Check(!Rhi_Surface_Glows(bars, tint), "glow rule: a self-lit strip a later pass multiplies down is no lamp (a purchase terminal's bars)");
+			const RhiGlowSurface unlit_bars = { false, false, false, { 0.0f, 0.0f, 0.0f }, true, true };
+			Check(!Rhi_Surface_Glows(unlit_bars, tint), "glow rule: nor an unlit one with a lamp's name");
+			const RhiGlowSurface lightmapped_lamp = { true, true, false, { 0.0f, 0.0f, 0.0f }, true, true };
+			Check(Rhi_Surface_Glows(lightmapped_lamp, tint), "glow rule: a prelit lamp under its lightmap pass (PrelitMode 1) stays a lamp");
 		}
 		Check(LIGHT_PROBE_GLOW_STRENGTH == 0.4f && LIGHT_PROBE_GLOW_GAIN > 0.0f && LIGHT_PROBE_GLOW_GAIN <= vkrhi::RELIT_EMISSIVE_GAIN &&
 			LIGHT_PROBE_CEILING_GAIN == vkrhi::RT_CEILING_FIXTURE_GAIN && LIGHT_PROBE_CEILING_DROP == vkrhi::RT_CEILING_FIXTURE_DROP &&
@@ -891,6 +897,20 @@ int main()
 		Check(Light_Probe_Bake_Glow_Light(floor_marker, plain), "floor marker gives a light");
 		Check(Near(lamp.Position[2], 6.0f - LIGHT_PROBE_CEILING_DROP, 1e-5f) && lamp.DownLobe && lamp.FarEnd >= LIGHT_PROBE_CEILING_RANGE &&
 			Near(lamp.Rgb[0], plain.Rgb[0] * LIGHT_PROBE_CEILING_GAIN, 1e-5f), "ceiling panel: dropped, shining down, gain and range");
+		// A screen beside a level light: that light stands for it. Farther away, or a ceiling lamp, it gives its own.
+		{
+			RhiProbeBakeScene room;
+			RhiProbeBakeLight level = {}, screen_light, ceiling;
+			level.Position[0] = 2.6f; level.Position[1] = 3.6f; level.Position[2] = 0.8f;
+			room.Lights.push_back(level);
+			Check(Light_Probe_Bake_Glow_Light(screen, screen_light) && Light_Probe_Bake_Has_Own_Light(room, 1, screen_light),
+				"own light: a level light 1.1 m from a screen stands for it");
+			Check(!Light_Probe_Bake_Has_Own_Light(room, 0, screen_light), "own light: another glowing surface's light does not");
+			room.Lights[0].Position[0] = 2.0f + RHI_GLOW_OWN_LIGHT_DISTANCE + 0.1f;
+			Check(!Light_Probe_Bake_Has_Own_Light(room, 1, screen_light), "own light: too far away");
+			for (int a = 0; a < 3; ++a) room.Lights[0].Position[a] = panel.Center[a];
+			Check(Light_Probe_Bake_Glow_Light(panel, ceiling) && !Light_Probe_Bake_Has_Own_Light(room, 1, ceiling), "own light: a ceiling lamp keeps its own");
+		}
 		Check(plain.Position[2] == 6.0f && !plain.DownLobe && plain.FarEnd < LIGHT_PROBE_CEILING_RANGE, "a panel facing up is no ceiling lamp");
 		RhiProbeBakeGlow box_lamp = panel;
 		box_lamp.Half[2] = 0.3f;

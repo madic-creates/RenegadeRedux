@@ -16,6 +16,7 @@
 // Units: engine colour units. A surface that shows colour V reflects radiance V / pi, the sky ambient A arrives as radiance
 // A / pi from every open direction, so a probe under an open sky reconstructs irradiance A, as the engine's ambient term.
 
+#include "rhi_glow.h"
 #include "rhi_light_probes.h"
 
 #include <algorithm>
@@ -497,6 +498,17 @@ inline bool Light_Probe_Bake_Glow_Light(const RhiProbeBakeGlow &glow, RhiProbeBa
 		out.Glow = false;	// the room's lamp, not a stacked panel: not rolled off
 	}
 	return true;
+}
+
+// Whether one of the scene's first 'level_lights' lights (the level's own; the glowing surfaces' follow them) stands for the
+// light of the glowing surface that gave 'light' (rhi_glow.h Rhi_Is_Glows_Own_Light). Never for a ceiling lamp.
+inline bool Light_Probe_Bake_Has_Own_Light(const RhiProbeBakeScene &scene, size_t level_lights, const RhiProbeBakeLight &light)
+{
+	if (light.DownLobe) return false;
+	for (size_t i = 0; i < level_lights && i < scene.Lights.size(); ++i) {
+		if (Rhi_Is_Glows_Own_Light(light.Position, scene.Lights[i].Position)) return true;
+	}
+	return false;
 }
 
 // ---- placement
