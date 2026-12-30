@@ -89,6 +89,14 @@ constexpr bool Headlight_Beam_On_Screen(float beam)
 	return beam > 0.0f;
 }
 
+// Whether a light's beam shows in the air: only a narrow one. The lamps of aircraft (Code/Combat/aircraft_lamp.h) are SPOT lights with
+// a cone of 70 degrees to each side or all round, whose beam would be a ball of fog.
+constexpr float HEADLIGHT_BEAM_MIN_COS = 0.7f;
+constexpr bool Headlight_Beam_Shows(float spot_cos)
+{
+	return spot_cos >= HEADLIGHT_BEAM_MIN_COS;
+}
+
 // Which dynamic lights the device keeps (SetDynamicLights): headlights are the SPOT ones; with the option off they go.
 constexpr bool Headlight_Keep(bool is_spot, bool headlights_on)
 {
@@ -164,6 +172,14 @@ inline float Headlight_Light_Level(const float ambient[3], const float sun[3])
 {
 	const auto luma = [](const float *c) { return c[0] * 0.299f + c[1] * 0.587f + c[2] * 0.114f; };
 	return std::min(std::max(luma(ambient) + 0.5f * luma(sun), HEADLIGHT_LIGHT_LEVEL_MIN), HEADLIGHT_LIGHT_LEVEL_MAX);
+}
+
+// Strength of an aircraft lamp on surfaces, times HEADLIGHT_STRENGTH. These also shine by day, where they matter in the shade: a
+// shaded pixel has only a part of the scene's light level, so the albedo estimate from it is that much too dark. Made up for as
+// the level rises from a night's (0.7 on C&C_Field) to a day's (0.95 on M01); at night there is nothing to make up for.
+inline float Headlight_Lamp_Strength(float light_level)
+{
+	return 1.0f + 1.8f * Headlight_Smoothstep(0.7f, 1.0f, light_level);
 }
 
 // One channel of the albedo estimate of a pixel without RT.

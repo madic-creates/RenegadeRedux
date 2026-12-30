@@ -285,6 +285,7 @@ public:
 
 	void Set_Dazzle_Color(const Vector3& col) { dazzle_color=col; }
 	void Set_Halo_Color(const Vector3& col) { halo_color=col; }
+	const Vector3 & Get_Dazzle_Color(void) const { return dazzle_color; }
 	void Set_Lensflare_Intensity (float intensity) {lensflare_intensity=intensity;}
 
 	unsigned int					Get_Dazzle_Type(void) { return type; }

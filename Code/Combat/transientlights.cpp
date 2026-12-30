@@ -17,6 +17,8 @@
 */
 #include "transientlights.h"
 #include "transientlights_scale.h"
+#include "aircraft_lamp.h"
+#include "headlight_place.h"
 #include "timemgr.h"
 #include "dx8wrapper.h"
 #include "phys.h"
@@ -32,6 +34,9 @@
 #include "animobj.h"
 #include "gameobjmanager.h"
 #include "physicalgameobj.h"
+#include "vehicle.h"
+#include "dazzle.h"
+#include "aabox.h"
 
 #include <algorithm>
 #include <cctype>
@@ -61,8 +66,11 @@ namespace
 		Vector3 Pos, Direction, Color;
 		float Range;
 		float Born;
+		float Start = 0.15f;		// share of the range at full strength
+		float SpotCos = 0.82f;	// 35 degrees to each side, soft towards the edge
 	};
 	std::vector<Headlight> Headlights;
+	std::vector<Headlight> Spots;		// this frame's: the headlights and the lamps of aircraft
 	const size_t MAX_HEADLIGHT_BEAMS = 10;		// the nearest ones; each costs a shadow ray per pixel it reaches
 	const size_t MAX_LIGHTS = 48;		// RT_MAX_DYNAMIC_LIGHTS in vk_raytrace.cpp
 
@@ -362,6 +370,124 @@ void TransientLights::Add_Headlight(const void *owner, const Vector3 &pos, const
 	Headlights.push_back(light);
 }
 
+Vector3	TransientLights::Lamp_Outside_Model( RenderObjClass * model, const Vector3 & pos, const Vector3 & axis )
+{
+	Vector3 lamp = pos;
+	for ( int pass = 0; pass < 4; pass++ ) {
+		float moved = 0.0f;
+		for ( int i = 0; i < model->Get_Num_Sub_Objects(); i++ ) {
+			RenderObjClass * sub = model->Get_Sub_Object( i );
+			if ( sub == nullptr ) {
+				continue;
+			}
+			// Hidden by the animation counts too (a muzzle flash mesh between shots).
+			if ( sub->Class_ID() == RenderObjClass::CLASSID_MESH && !sub->Is_Hidden() && !sub->Is_Animation_Hidden() ) {
+				Vector3 local_lamp, local_axis;
+				Matrix3D::Inverse_Transform_Vector( sub->Get_Transform(), lamp, &local_lamp );
+				Matrix3D::Inverse_Rotate_Vector( sub->Get_Transform(), axis, &local_axis );
+				AABoxClass box;
+				sub->Get_Obj_Space_Bounding_Box( box );
+				const float exit = Box_Exit_Distance( &local_lamp.X, &local_axis.X, &box.Center.X, &box.Extent.X );
+				if ( exit > 0.0f ) {
+					lamp += axis * exit;
+					moved += exit;
+				}
+			}
+			sub->Release_Ref();
+		}
+		if ( moved == 0.0f ) {
+			break;
+		}
+	}
+	return lamp;
+}
+
+// Type name of a light sprite; nullptr for any other object.
+static const char *Dazzle_Type_Name( RenderObjClass * obj )
+{
+	if ( obj == nullptr || obj->Class_ID() != RenderObjClass::CLASSID_DAZZLE ) {
+		return nullptr;
+	}
+	return DazzleRenderObjClass::Get_Type_Name( static_cast<DazzleRenderObjClass *>( obj )->Get_Dazzle_Type() );
+}
+
+// OPENW3D_AIRCRAFT_LAMPS: strength of the aircraft lamps, 0 = none (the headlight beam an aircraft has at night stays).
+static float Aircraft_Lamp_Strength( void )
+{
+	static const float strength = getenv( "OPENW3D_AIRCRAFT_LAMPS" ) != nullptr ?
+		WWMath::Clamp( float( atof( getenv( "OPENW3D_AIRCRAFT_LAMPS" ) ) ), 0.0f, 8.0f ) : 1.0f;
+	return strength;
+}
+
+// Whether the model is an aircraft with light sprites (aircraft_lamp.h).
+static bool Has_Aircraft_Lamps( RenderObjClass * model )
+{
+	if ( model == nullptr || model->Class_ID() != RenderObjClass::CLASSID_HLOD ) {
+		return false;
+	}
+	bool found = false;
+	for ( int i = 0; i < model->Get_Num_Sub_Objects() && !found; i++ ) {
+		RenderObjClass * sub = model->Get_Sub_Object( i );
+		found = Aircraft_Lamp_Marks( Dazzle_Type_Name( sub ) );
+		REF_PTR_RELEASE( sub );
+	}
+	return found;
+}
+
+/*
+** The lamps of every aircraft near the eye: vehicles as well as the props of a mission's cinematics (M01's transports are such),
+** so by the light sprites on the model, not by a vehicle's bones. A lamp shines while its sprite shows (blinking lights hide
+** theirs, an Apache with its engine off has a black one).
+*/
+static void Add_Aircraft_Lamps( const Vector3 & eye, float night )
+{
+	const float strength = Aircraft_Lamp_Strength();
+	if ( strength <= 0.0f ) {
+		return;
+	}
+	for ( SLNode<BaseGameObj> * node = GameObjManager::Get_Game_Obj_List()->Head(); node != nullptr; node = node->Next() ) {
+		PhysicalGameObj * obj = node->Data()->As_PhysicalGameObj();
+		RenderObjClass * model = obj != nullptr ? obj->Peek_Model() : nullptr;
+		if ( model == nullptr || !model->Is_Not_Hidden_At_All() || (model->Get_Position() - eye).Length2() > 250.0f * 250.0f ||
+			!Has_Aircraft_Lamps( model ) ) {
+			continue;
+		}
+		if ( obj->As_VehicleGameObj() != nullptr && obj->As_VehicleGameObj()->Is_Stealthed() ) {
+			continue;
+		}
+		const Matrix3D & tm = model->Get_Transform();
+		const size_t first = Spots.size();
+		for ( int i = 0; i < model->Get_Num_Sub_Objects(); i++ ) {
+			RenderObjClass * sub = model->Get_Sub_Object( i );
+			const AircraftLamp kind = Aircraft_Lamp_Kind( Dazzle_Type_Name( sub ) );
+			if ( kind != AircraftLamp::NONE && sub->Is_Not_Hidden_At_All() &&
+				static_cast<DazzleRenderObjClass *>( sub )->Get_Dazzle_Color().Length2() > 0.0f ) {
+				const AircraftLampLight light = Aircraft_Lamp_Light( kind, night );
+				Vector3 direction;
+				Matrix3D::Rotate_Vector( tm, Vector3( light.Direction[0], light.Direction[1], light.Direction[2] ), &direction );
+				Vector3 pos = sub->Get_Position();
+				if ( kind == AircraftLamp::LANDING ) {
+					pos = TransientLights::Lamp_Outside_Model( model, pos, -tm.Get_Z_Vector() );
+				}
+				pos += direction * 0.1f;
+				// The Apache has its sprites once per level of detail.
+				bool known = false;
+				for ( size_t k = first; k < Spots.size() && !known; k++ ) {
+					known = (Spots[k].Pos - pos).Length2() < 0.3f * 0.3f;
+				}
+				const float weight = strength * Aircraft_Lamp_Distance_Weight( (pos - eye).Length() );
+				if ( !known && weight > 0.0f ) {
+					Headlight lamp = { obj, pos, direction, Vector3( light.Color[0], light.Color[1], light.Color[2] ) * weight, light.Range, 0.0f };
+					lamp.Start = 0.05f;
+					lamp.SpotCos = light.SpotCos;
+					Spots.push_back( lamp );
+				}
+			}
+			REF_PTR_RELEASE( sub );
+		}
+	}
+}
+
 /*
 ** The ion cannon strike is a plain animated model (XG_IonC_Part1: rays gather from frame 60, the beam stands from
 ** 150, bursts from 320; Part2: the aftermath). Its light: cyan, seen across the base. Returns false for anything else.
@@ -462,24 +588,34 @@ void TransientLights::Submit(void)
 	Headlights.erase(std::remove_if(Headlights.begin(), Headlights.end(), [now](const Headlight &light) {
 		return now - light.Born > 0.25f || now < light.Born - 1.0f;
 	}), Headlights.end());
-	if (COMBAT_CAMERA != nullptr && Headlights.size() > MAX_HEADLIGHT_BEAMS) {
-		const Vector3 eye = COMBAT_CAMERA->Get_Position();
-		std::sort(Headlights.begin(), Headlights.end(), [&eye](const Headlight &a, const Headlight &b) {
-			return (a.Pos - eye).Length2() < (b.Pos - eye).Length2();
-		});
+	Spots = Headlights;
+	float first_dropped = -1.0f;
+	Vector3 eye(0.0f, 0.0f, 0.0f);
+	if (COMBAT_CAMERA != nullptr) {
+		eye = COMBAT_CAMERA->Get_Position();
+		Add_Aircraft_Lamps(eye, Get_Headlight_Need());
 	}
-	for (size_t i = 0; i < Headlights.size() && i < MAX_HEADLIGHT_BEAMS; ++i) {
-		const Headlight &light = Headlights[i];
+	const auto priority = [&eye](const Headlight &light) { return Spot_Light_Priority((light.Pos - eye).Length(), light.Range); };
+	if (Spots.size() > MAX_HEADLIGHT_BEAMS) {
+		std::sort(Spots.begin(), Spots.end(), [&priority](const Headlight &a, const Headlight &b) { return priority(a) < priority(b); });
+		first_dropped = priority(Spots[MAX_HEADLIGHT_BEAMS]);
+	}
+	for (size_t i = 0; i < Spots.size() && i < MAX_HEADLIGHT_BEAMS; ++i) {
+		const Headlight &light = Spots[i];
+		const float weight = Spot_Light_Cap_Weight(priority(light), first_dropped);
+		if (weight <= 0.0f) {
+			continue;
+		}
 		RhiLightSource source = {};
 		source.type = RhiLightSource::SPOT;
 		for (int k = 0; k < 3; ++k) {
 			source.position[k] = light.Pos[k];
-			source.diffuse[k] = light.Color[k];
+			source.diffuse[k] = light.Color[k] * weight;
 			source.spot_direction[k] = light.Direction[k];
 		}
-		source.atten_start = light.Range * 0.15f;
+		source.atten_start = light.Range * light.Start;
 		source.atten_end = light.Range;
-		source.spot_cos = 0.82f;		// 35 degrees to each side, soft towards the edge
+		source.spot_cos = light.SpotCos;
 		sources.push_back(source);
 	}
 	DX8Wrapper::Set_Dynamic_Lights(unsigned(sources.size()), sources.empty() ? nullptr : sources.data());
@@ -490,4 +626,5 @@ void TransientLights::Reset(void)
 	Lights.clear();
 	FrameLights.clear();
 	Headlights.clear();
+	Spots.clear();
 }

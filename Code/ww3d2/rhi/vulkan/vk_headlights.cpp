@@ -246,6 +246,11 @@ void Device::Headlight_Pass(VkCommandBuffer cmd)
 	bool is_point[MAX_CANDIDATES];
 	int n = 0;
 	const float *view = &WorldView._11;
+	// The world's global ambient: RT keeps the one its lit draws used; without RT the render state the last world draw left.
+	const DWORD global_ambient = RtGlobalAmbient != 0 ? RtGlobalAmbient : DWORD(RenderStates[D3DRS_AMBIENT]);
+	const float ambient[3] = { float((global_ambient >> 16) & 255) / 255.0f, float((global_ambient >> 8) & 255) / 255.0f,
+		float(global_ambient & 255) / 255.0f };
+	const float light_level = Headlight_Light_Level(ambient, SunColor);
 	for (const RtLight &light : RtDynamicLights) {
 		if (n >= MAX_CANDIDATES) {
 			break;
@@ -254,7 +259,8 @@ void Device::Headlight_Pass(VkCommandBuffer cmd)
 			continue;
 		}
 		const bool spot = light.spot_cos > -1.5f;
-		if (spot ? !(spot_surfaces || beam) : !points) {
+		const bool in_air = spot && beam && Headlight_Beam_Shows(light.spot_cos);
+		if (spot ? !(spot_surfaces || in_air) : !points) {
 			continue;
 		}
 		HeadlightData out = {};
@@ -271,7 +277,10 @@ void Device::Headlight_Pass(VkCommandBuffer cmd)
 		memcpy(out.color, light.color, sizeof(light.color));
 		out.color[3] = light.atten_end;
 		out.extra[0] = spot ? (spot_surfaces ? HeadlightStrength : 0.0f) : PointLightStrength;
-		out.extra[2] = spot && beam ? 1.0f : 0.0f;
+		if (spot && !Headlight_Beam_Shows(light.spot_cos)) {
+			out.extra[0] *= Headlight_Lamp_Strength(light_level);		// an aircraft's lamp
+		}
+		out.extra[2] = in_air ? 1.0f : 0.0f;
 		out.extra[3] = spot ? 0.0f : 1.0f;
 		const float eye_distance = std::sqrt(out.position[0] * out.position[0] + out.position[1] * out.position[1] +
 			out.position[2] * out.position[2]);
@@ -307,10 +316,6 @@ void Device::Headlight_Pass(VkCommandBuffer cmd)
 	memcpy(ptr, &block, sizeof(block));
 	const VkDescriptorBufferInfo lights_info = { Frames[FrameIndex].Ring, offset, sizeof(HeadlightBlock) };
 
-	// The world's global ambient: RT keeps the one its lit draws used; without RT the render state the last world draw left.
-	const DWORD global_ambient = RtGlobalAmbient != 0 ? RtGlobalAmbient : DWORD(RenderStates[D3DRS_AMBIENT]);
-	const float ambient[3] = { float((global_ambient >> 16) & 255) / 255.0f, float((global_ambient >> 8) & 255) / 255.0f,
-		float(global_ambient & 255) / 255.0f };
 	const bool temporal = Temporal_Active();
 	HeadlightConstants constants = {};
 	constants.inverse_proj = inverse;
@@ -319,7 +324,7 @@ void Device::Headlight_Pass(VkCommandBuffer cmd)
 	constants.size[1] = float(SceneColor.Height);
 	constants.size[2] = float(count);
 	constants.size[3] = temporal ? float((HeadlightFrame++ & 1023) + 1) : 0.0f;
-	constants.params[1] = Headlight_Light_Level(ambient, SunColor);
+	constants.params[1] = light_level;
 	constants.params[2] = HeadlightBeam;
 	constants.flags[0] = surfaces ? 1.0f : 0.0f;
 	constants.flags[1] = beam ? 1.0f : 0.0f;

@@ -616,6 +616,8 @@ GameObjReference TestVehicleRef;	// cleared by the game when the vehicle is dest
 // A plain array: a referencer is a node of its target's list and must not be copied (as a vector would when it grows).
 static GameObjReference PlacedVehicles[12];
 static int PlacedVehicleCount = 0;
+static bool PlacedVehicleHover[12] = {};		// held at its height
+static Matrix3D PlacedVehicleHome[12];
 static int PlacedVehicleFrames = 0;
 static float TestVehicleSpeed = 0.0f;
 static float TestVehicleTurn = 0.0f;
@@ -887,9 +889,10 @@ static void Spawn_Test_Models(void)
 			getenv("OPENW3D_CAPTURE_UNSEEN") != nullptr && atoi(getenv("OPENW3D_CAPTURE_UNSEEN")) != 0 ? " unseen by enemies" : "");
 		Manifest.push_back(line);
 	}
-	// OPENW3D_CAPTURE_VEHICLES="<preset> x y facing_degrees [ground_z]; ...": real vehicle game objects at those places (on the ground,
+	// OPENW3D_CAPTURE_VEHICLES="<preset> x y facing_degrees [ground_z [hover_height]]; ...": real vehicle game objects at those places (on the ground,
 	// facing that way), e.g. several vehicles whose headlight beams light the ground and each other at night
 	// (VehicleGameObj::Update_Headlight_Beam). Engine on, nobody steers them; they are kept awake while they settle.
+	// With a hover height (metres over that ground) an aircraft is held there (its lamps light what is under it).
 	if (const char *placed_text = getenv("OPENW3D_CAPTURE_VEHICLES")) {
 		std::string all(placed_text);
 		for (size_t start = 0; start < all.size() && PlacedVehicleCount < int(sizeof(PlacedVehicles) / sizeof(PlacedVehicles[0]));) {
@@ -898,10 +901,10 @@ static void Spawn_Test_Models(void)
 				end = all.size();
 			}
 			char preset[96] = {};
-			float x = 0.0f, y = 0.0f, deg = 0.0f, floor_z = 0.0f;
+			float x = 0.0f, y = 0.0f, deg = 0.0f, floor_z = 0.0f, hover = 0.0f;
 			const std::string entry = all.substr(start, end - start);
 			start = end + 1;
-			const int words = sscanf(entry.c_str(), "%95s %f %f %f %f", preset, &x, &y, &deg, &floor_z);
+			const int words = sscanf(entry.c_str(), "%95s %f %f %f %f %f", preset, &x, &y, &deg, &floor_z, &hover);
 			if (words < 4) {
 				continue;
 			}
@@ -918,14 +921,16 @@ static void Spawn_Test_Models(void)
 			// A fifth number, the height of the ground there: looked for from 1.5 m above it (under an overhang or a roof
 			// edge; from far above, the vehicle would stand on top).
 			CastResultStruct result;
-			LineSegClass ray(Vector3(x, y, words == 5 ? floor_z + 1.5f : 500.0f), Vector3(x, y, -500.0f));
+			LineSegClass ray(Vector3(x, y, words >= 5 ? floor_z + 1.5f : 500.0f), Vector3(x, y, -500.0f));
 			PhysRayCollisionTestClass test(ray, &result, TERRAIN_ONLY_COLLISION_GROUP, COLLISION_TYPE_PROJECTILE);
 			COMBAT_SCENE->Cast_Ray(test);
 			Vector3 ground;
 			ray.Compute_Point(result.Fraction, &ground);
 			Matrix3D tm(true);
 			tm.Rotate_Z(deg * 3.14159265f / 180.0f);
-			tm.Set_Translation(ground + Vector3(0.0f, 0.0f, 1.0f));	// above its collision box, so it drops and settles
+			tm.Set_Translation(ground + Vector3(0.0f, 0.0f, hover > 0.0f ? hover : 1.0f));	// above its collision box, so it drops and settles
+			PlacedVehicleHover[PlacedVehicleCount] = hover > 0.0f;
+			PlacedVehicleHome[PlacedVehicleCount] = tm;
 			obj->Set_Transform(tm);
 			obj->As_VehicleGameObj()->Enable_Engine(true);		// headlights shine with the engine on (a stand-in driver sits in)
 			// OPENW3D_CAPTURE_UNSEEN=1 hides these from enemy AI as well (see the soldiers).
@@ -1030,6 +1035,15 @@ static void Update_Test_Soldiers(float frame_seconds)
 static void Update_Test_Vehicle(void)
 {
 	// The placed vehicles (OPENW3D_CAPTURE_VEHICLES) settle like the test vehicle: awake for their first 90 frames.
+	for (int i = 0; i < PlacedVehicleCount; ++i) {
+		PhysicalGameObj *obj = PlacedVehicleHover[i] && PlacedVehicles[i].Get_Ptr() != nullptr ? PlacedVehicles[i].Get_Ptr()->As_PhysicalGameObj() : nullptr;
+		if (obj != nullptr) {
+			obj->Set_Transform(PlacedVehicleHome[i]);
+			if (obj->Peek_Physical_Object() != nullptr && obj->Peek_Physical_Object()->As_MoveablePhysClass() != nullptr) {
+				obj->Peek_Physical_Object()->As_MoveablePhysClass()->Set_Velocity(Vector3(0.0f, 0.0f, 0.0f));
+			}
+		}
+	}
 	if (PlacedVehicleCount > 0 && PlacedVehicleFrames < 90) {
 		++PlacedVehicleFrames;
 		for (int i = 0; i < PlacedVehicleCount; ++i) {

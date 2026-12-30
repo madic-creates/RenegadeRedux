@@ -523,6 +523,11 @@ w3d_add_test(combat_headlight_place_tests
     SOURCES Combat/HeadlightPlaceTests.cpp)
 target_include_directories(combat_headlight_place_tests PRIVATE "${code_dir}/Combat")
 
+# Lights of aircraft from their light sprites, Code/Combat/transientlights.cpp (portable header).
+w3d_add_test(combat_aircraft_lamp_tests
+    SOURCES Combat/AircraftLampTests.cpp)
+target_include_directories(combat_aircraft_lamp_tests PRIVATE "${code_dir}/Combat")
+
 # Off-screen units whose ray traced shadow reaches the view, Code/Combat/combat.cpp (portable header).
 w3d_add_test(combat_unit_shadow_reach_tests
     SOURCES Combat/UnitShadowReachTests.cpp)

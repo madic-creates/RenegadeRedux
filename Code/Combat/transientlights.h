@@ -59,6 +59,9 @@ namespace TransientLights
 	float Get_Headlight_Need( void );
 	void Add_Headlight(const void *owner, const Vector3 &pos, const Vector3 &direction, const Vector3 &color, float range);
 
+	// 'lamp' moved along 'axis' out of every visible mesh box of the model it is in (headlight_place.h).
+	Vector3 Lamp_Outside_Model(RenderObjClass *model, const Vector3 &lamp, const Vector3 &axis);
+
 	// Ages the lights to the current game time and reports the live ones to the renderer.
 	void Submit(void);
 

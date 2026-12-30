@@ -205,6 +205,14 @@ int main()
 		Check(Headlight_In_Cone(xin, apex, axis, sc) && !Headlight_In_Cone(xout, apex, axis, sc), "in cone");
 	}
 
+	{
+		// Only a narrow beam shows in the air: a wide landing light would be a ball of fog.
+		Check(Headlight_Beam_Shows(0.82f), "vehicle headlight beam in the air");
+		Check(!Headlight_Beam_Shows(0.35f) && !Headlight_Beam_Shows(-1.0f), "aircraft lamps: no beam in the air");
+		Check(Near(Headlight_Lamp_Strength(HEADLIGHT_LIGHT_LEVEL_MIN), 1.0f) && Near(Headlight_Lamp_Strength(0.7f), 1.0f) &&
+			Headlight_Lamp_Strength(HEADLIGHT_LIGHT_LEVEL_MAX) > 2.0f, "aircraft lamps by day: the shade's dark albedo estimate made up for");
+	}
+
 	if (Failures != 0) {
 		std::cerr << Failures << " failure(s)\n";
 		return 1;

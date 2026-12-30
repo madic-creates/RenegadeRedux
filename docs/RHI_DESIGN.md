@@ -1365,6 +1365,18 @@ the other passes); `OPENW3D_FIRE=0` turns all of it off, `OPENW3D_FIRE_SHIMMER` 
   `OPENW3D_CAPTURE_EMITTER_ANIM=<anim>@<frame>` holds the test emitter's model at that animation frame
   (e.g. `XG_AG_IonC_P1` with `XG_IONC_PART1.XG_IONC_PART1@250`).
 
+## Aircraft lamps as light sources (2026-12-30)
+
+The lamps on aircraft were only glow sprites by day: the headlight beam (`VehicleGameObj::Update_Headlight_Beam`) exists for vehicles only, needs their HEADLIGHT bones and is off in daylight, and many aircraft in the missions are props of a cinematic. A GDI transport hovering in front of a shadowed cliff in M01 carried a white lamp that lit nothing.
+
+- **Which lamps** (`Code/Combat/aircraft_lamp.h`, `combat_aircraft_lamp_tests`; `TransientLights::Submit`): every physical game object within 250 m whose model carries a `REN_BLINKLIGHT*` or `REN_VEHICLELIGHT*` dazzle, which only the aircraft models have (both transports, Orca, Apache, A-10, C-130). So it works for vehicles and for cinematic props alike. A lamp shines while its sprite shows: blinking lights hide theirs, an Apache with its engine off has a black one, a stealthed vehicle has none.
+- **The light:** the white lamp (`REN_VEHICLELIGHT_WHITE`, the Apache's `REN_HEADLIGHT`) is a SPOT light down and a little ahead, 70 degrees to each side, 32 m, strength 2.2 by day and 1.4 at night (concrete near it burnt out with more). The position lights are small red or white ones, 10 m, almost all round. At night an aircraft that is a vehicle keeps its headlight beam ahead as well. The white lamp is moved down out of the visible mesh boxes it is in (`Lamp_Outside_Model`, shared with the headlights; meshes hidden by the animation no longer count, the Apache's lamp sits in the box of its muzzle flash).
+- **Path:** the same as the headlights, option "Vehicle headlights" (`Headlights`, `--headlights`, `OPENW3D_HEADLIGHTS`, default on): `rt_dynlight.comp` with a shadow ray per light, or `headlights.comp` without it. No beam in the air for them (`Headlight_Beam_Shows`: only cones up to 45 degrees to each side), a wide one would be a ball of fog. Without RT the albedo estimate from a shaded pixel is too dark by day; `Headlight_Lamp_Strength` makes up for it from light level 0.7 on (x 2.7 on M01 at 0.95, x 1 on C&C_Field at 0.72).
+- **Cap:** headlights and lamps share the 10 places of `MAX_HEADLIGHT_BEAMS`, by distance, small lights later (`Spot_Light_Priority`). The kept ones fade out over the last fifth before the first one left out (`Spot_Light_Cap_Weight`), so a light leaving the cap or taking another's place does not pop; lamps also fade out between 150 and 200 m.
+- `OPENW3D_AIRCRAFT_LAMPS=<strength>` (default 1, at most 8, 0 = none: before/after on one exe). `OPENW3D_CAPTURE_VEHICLES` takes a sixth number, the height at which an aircraft is held over the ground.
+- **Captures:** `~/renegade-captures/td-dd5e58/` (M01 by day at the spot of the report, C&C_Field at night, RT and non-RT; `sidebyside/`, `rendiff/`, scripts `caps.sh`, `run.sh`).
+- **Open:** frame-time cost not measured on its own; deferred to the next regression batch. Each lamp is one more light in the pass that already does the headlights (0.21 ms without RT and 0.41 ms with RT for four beams, `docs/BENCHMARK.md`).
+
 ## Sky and weather
 
 `vk_weather.cpp` (backend), `Combat/skyweather.cpp` (the game's side: `RhiDevice::SetWeather` once per frame). Only looks:
