@@ -61,7 +61,7 @@ World surfaces are lit by the renderer's own sun, sky, bounce and local lights i
 ### 6. Switches and live apply
 
 - Row `RELIT_WORLD` in `RhiEnhancementTable`: INI `RelitWorld`, `--relit-world`, `OPENW3D_RELIT_WORLD`, checkbox "Relit world" on the Visual upgrade tab. Applies live (the relight pipelines are rebuilt with the new specialization; `rhi_live_options.h`).
-- Needs: RT relighting (`RayTracedRelight`) on an RT GPU; on non-RT, a finished probe bake for the level. Otherwise it reports "Could not turn on" like other dependent rows, and the world keeps the bake.
+- Needs: RT relighting (`RayTracedRelight`) on an RT GPU; on non-RT, or with RT relighting off, the sun shadow maps and a finished probe bake for the level. Otherwise it reports "Could not turn on" like other dependent rows, and the world keeps the bake.
 - Diagnostics: `OPENW3D_RELIT_LOG=1` logs per draw (once per mesh) the prelit mode, the bake source and whether it is relit; `OPENW3D_RELIT_DEBUG=1..3` shows albedo, new light, and the bake for relit pixels (both paths).
 
 ## Final constants
