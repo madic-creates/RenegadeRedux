@@ -3486,6 +3486,24 @@ Non-RT Relit world left hard-edged patches of today's bake in rooms: the C&C_Fie
 - **Relit world off:** bit-identical in 7 of the 9 interior views in both modes. The run's first two views (`int_barracks_door_in`, `_door_out`) differ by 0.02/255 on average from run to run, the parent build from itself too (mode 0); a run of this build equals a parent run exactly there. In mode 2 the parent's runs matched each other and this build's did not.
 - **Captures:** `~/renegade-captures/td-14e8ba/` (`run.sh`, `sbs/`, `rendiff/`, `before/`, `after/`, `diag/`). Night outdoors and Hourglass were not captured again.
 
+## Relit world: how bright the night rooms are, RT against probes (2026-12-30)
+
+The C&C_Field rooms without RT looked as if the probes added almost nothing (about Relit world off, 0.65x the RT relight). That is the night rule, not light missing from the bake.
+
+- **Why:** C&C_Field is a night level, so the probe light's luminance is held at the pixel's own bake (`RELIT_NIGHT_PROBE_BAKE` and `_FLOOR` 1, "Relit world: night readability on the probe path"). The probes change the colour (the refinery's green wash goes), not the brightness. The bake's glow gain and level light filter cannot make these rooms darker or brighter while the rule holds.
+- **Measured** (one exe, `PrelitMode` 0, frame luminance, Relit world on over off of the same path):
+
+| | probes | RT | RT over probes, Relit world off | RT over probes, on |
+| --- | --- | --- | --- | --- |
+| `int_ref_corridor` | 0.99 | 1.08 | 1.12 | 1.22 |
+| `int_ref_mct` | 0.98 | 1.05 | 1.13 | 1.20 |
+| `int_wf_mct` | 1.00 | 0.93 | 1.38 | 1.28 |
+| `int_nodref_mct` | 1.00 | 0.94 | 1.12 | 1.05 |
+
+  The RT relight's 1.4x was measured before the glowing-surface bake bound. What is left between the paths is mostly there with Relit world off too, so no constant was changed.
+- **Debug views on the probe path:** `OPENW3D_RELIT_DEBUG` was read in the ray tracing setup only and did nothing without RT. `Relit_Debug_View` (`vk_relit_world.h`, tested in `RelitWorldTests`) now reads it for both paths, and `ffp.frag` shows the light and the bake at half scale like `rt_relight_apply.comp`. The later raster passes (ambient occlusion, contact shadows) still darken the view.
+- **Captures:** `~/renegade-captures/td-4b90db/` (`mean_rgb.txt`, `sidebyside/`, `run.sh`).
+
 ## Relit world: probe layers 2 m apart (2026-12-29)
 
 - **Why:** with glowing surfaces in the bake the Hourglass power plant walls were lit on the probe path but the floors stayed at 0.2..0.5 of Relit world off. Hourglass baked at 4 m every way (2 m did not fit the 262 144 cap); its grid layers fell at z -4 (inside the floor, invalid) and 0 (just under the 3.5 m ceiling). A floor pixel read only the layer under the ceiling, which sees the ceiling lamps from the side: irradiance for an upward normal 0.08 against 0.2..0.3 downward (cache dump, `~/renegade-captures/td-5463f9/scripts/probe_column.py`).
