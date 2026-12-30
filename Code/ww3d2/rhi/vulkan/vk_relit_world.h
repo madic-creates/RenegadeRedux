@@ -748,8 +748,8 @@ constexpr bool Relit_Lit_Draw_Is_Prelit_Receiver(bool lit_vertex_bake, RelitBake
 }
 
 // The picture (stage 1) of a lightmapped draw, a self-lit one's too: those are no receivers (Relit_Bake_Source says NONE), but
-// the light that falls on them (rt_dynlight.comp: lamps, flashes) still needs their picture instead of the lightmap in stage 0.
-// The MCT housings (mct_*) are such draws. NONE if the draw is not lightmapped that way.
+// the RT passes that meet them (rt_dynlight.comp's lamps and flashes, reflections, bounces) still need their picture instead of
+// the lightmap in stage 0. The MCT housings (mct_*) are such draws. NONE if the draw is not lightmapped that way.
 constexpr RelitBakeSource Relit_Lightmap_Picture(RelitDrawStages s)
 {
 	s.self_lit = false;
@@ -764,6 +764,13 @@ constexpr int Relit_Glow_Picture_Stage(const RelitDrawStages &s)
 {
 	using namespace relit_detail;
 	return !s.dynamic && s.texture[0] && s.texture[1] && Modulates(s.op[1], s.arg1[1], s.arg2[1], D3D_TA_TEXTURE, D3D_TA_CURRENT) ? 1 : 0;
+}
+
+// Does the relight take a lightmapped draw as a receiver? In Relit world only, and neither self-lit draws nor a console's
+// casing. The others keep their picture in the RT scene all the same (RT_MATERIAL_LIGHTMAP without RT_MATERIAL_RELIGHT).
+constexpr bool Relit_Lightmap_Relights(bool relit_world, bool self_lit, bool console)
+{
+	return relit_world && !self_lit && !console;
 }
 
 // What decides whether a lit draw's colour is its vertex colour alone (D3D8 values; no D3D headers here).

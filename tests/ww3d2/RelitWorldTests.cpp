@@ -268,6 +268,20 @@ int main()
 		RelitDrawStages lm_self_lit = lightmap;
 		lm_self_lit.self_lit = true;
 		Check(Relit_Bake_Source(lm_self_lit).kind == RelitBake::NONE, "self-lit lightmapped draw: none");
+		// The RT passes shade a hit on a lightmapped draw as picture x lightmap whatever the options; only Relit world relights it.
+		Check(Relit_Lightmap_Picture(lightmap).kind == RelitBake::LIGHTMAP && Relit_Lightmap_Picture(lightmap).albedo_uv == 1, "lightmapped draw: its picture is stage 1's");
+		Check(Relit_Lightmap_Picture(lm_self_lit).kind == RelitBake::LIGHTMAP, "self-lit lightmapped draw: its picture is kept");
+		RelitDrawStages lm_one_stage = lightmap;
+		lm_one_stage.texture[1] = false;
+		Check(Relit_Lightmap_Picture(lm_one_stage).kind == RelitBake::NONE, "one texture: no lightmap picture");
+		RelitDrawStages vertex_picture = lightmap;
+		vertex_picture.lighting = false;
+		vertex_picture.vertex_color = true;
+		Check(Relit_Lightmap_Picture(vertex_picture).kind == RelitBake::NONE, "unlit vertex bake: no lightmap picture");
+		Check(Relit_Lightmap_Relights(true, false, false), "Relit world: a lightmapped draw is a receiver");
+		Check(!Relit_Lightmap_Relights(false, false, false), "Relit world off: a lightmapped draw is no receiver, its picture is still known");
+		Check(!Relit_Lightmap_Relights(true, true, false), "self-lit lightmapped draw: no receiver");
+		Check(!Relit_Lightmap_Relights(true, false, true), "a console's casing: no receiver");
 		RelitDrawStages lm_dynamic = lightmap;
 		lm_dynamic.dynamic = true;
 		Check(Relit_Bake_Source(lm_dynamic).kind == RelitBake::NONE, "dynamically lit two-texture draw: none");

@@ -213,12 +213,7 @@ void main()
 				bake_luma = luma(rt_bake(m, tri, w));
 			}
 			float lod = log2(max(distance * 100.0 / pc.render.y, 1.0));
-			// The picture, not a lightmapped draw's lightmap (PrelitMode 2, Relit world): that made the light x the bake.
-			uint picture = rt_albedo_texture(m);
-			vec4 texel = (m.flags & RT_MATERIAL_UV) != 0u ?
-				textureLod(rt_textures[nonuniformEXT(picture)], rt_albedo_uv(m, tri, w), lod) :
-				textureLod(rt_textures[nonuniformEXT(picture)], vec2(0.5), 16.0);
-			albedo = texel.rgb;
+			albedo = rt_albedo(m, tri, w, lod);	// (not a lightmapped draw's lightmap: that made the light x the bake)
 			bool prelit = (m.flags & RT_MATERIAL_COLOR) != 0u && (m.flags & RT_MATERIAL_DYNAMIC) == 0u;
 			if (!prelit && (m.flags & RT_MATERIAL_GI) != 0u) {
 				albedo *= clamp(vec3(m.diffuse_r, m.diffuse_g, m.diffuse_b), 0.0, 1.0);

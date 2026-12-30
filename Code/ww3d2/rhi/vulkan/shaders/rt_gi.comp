@@ -127,9 +127,7 @@ void main()
 			}
 		}
 	}
-	vec4 texel = (m.flags & RT_MATERIAL_UV) != 0u ?
-		textureLod(rt_textures[nonuniformEXT(m.texture)], rt_uv(m, tri, w), 0.0) :
-		textureLod(rt_textures[nonuniformEXT(m.texture)], vec2(0.5), 16.0);
+	vec3 picture = rt_albedo(m, tri, w, 0.0);
 	vec3 vertex_color = (m.flags & RT_MATERIAL_COLOR) != 0u ? rt_color(m, tri, w).rgb : vec3(1.0);
 	vec3 diffuse = vec3(m.diffuse_r, m.diffuse_g, m.diffuse_b) * ((m.flags & RT_MATERIAL_DIFFUSE_VERTEX) != 0u ? vertex_color : vec3(1.0));
 	vec3 ambient = vec3(m.ambient_r, m.ambient_g, m.ambient_b) * ((m.flags & RT_MATERIAL_AMBIENT_VERTEX) != 0u ? vertex_color : vec3(1.0));
@@ -181,12 +179,9 @@ void main()
 		uvec3 htri = rt_triangle(h, rayQueryGetIntersectionPrimitiveIndexEXT(ray, true));
 		vec3 hw = rt_weights(rayQueryGetIntersectionBarycentricsEXT(ray, true));
 		float lod = log2(max(t * 100.0 / pc.render.y, 1.0)) + 1.0;
-		vec3 albedo = ((h.flags & RT_MATERIAL_UV) != 0u ?
-			textureLod(rt_textures[nonuniformEXT(h.texture)], rt_uv(h, htri, hw), lod) :
-			textureLod(rt_textures[nonuniformEXT(h.texture)], vec2(0.5), 16.0)).rgb;
-		vec3 hit_color = (h.flags & RT_MATERIAL_COLOR) != 0u ? rt_color(h, htri, hw).rgb : vec3(1.0);
+		vec3 albedo = rt_albedo(h, htri, hw, lod);
 		if ((h.flags & RT_MATERIAL_DYNAMIC) == 0u) {
-			radiance += albedo * hit_color;		// prelit: the vertex colour is its (baked) lighting
+			radiance += albedo * (rt_has_bake(h.flags) ? rt_bake(h, htri, hw) : vec3(1.0));		// prelit: its baked lighting
 		} else {
 			vec3 hn = world_normal(rayQueryGetIntersectionObjectToWorldEXT(ray, true), rt_object_normal(h, htri));
 			if (dot(hn, direction) > 0.0) {
@@ -211,8 +206,8 @@ void main()
 		vec3 hue = clamp(radiance / max(around, 0.004), 0.0, 1.8);
 		vec3 shown = texelFetch(scene_color, p, 0).rgb;
 		vec3 wanted = shown * mix(vec3(1.0), hue, 0.6) * mix(0.55, 1.0, smoothstep(0.0, 0.12, around));
-		change = (wanted - shown) / max(texel.rgb, vec3(0.03)) + max(change, vec3(0.0));
+		change = (wanted - shown) / max(picture, vec3(0.03)) + max(change, vec3(0.0));
 	}
 	imageStore(result, p, vec4(change, distance));
-	imageStore(surface_texture, p, vec4(max(texel.rgb, held ? vec3(0.03) : vec3(0.0)), held ? 0.5 : 1.0));
+	imageStore(surface_texture, p, vec4(max(picture, held ? vec3(0.03) : vec3(0.0)), held ? 0.5 : 1.0));
 }

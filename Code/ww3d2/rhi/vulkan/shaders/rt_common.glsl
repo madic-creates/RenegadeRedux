@@ -27,8 +27,9 @@ const uint RT_MATERIAL_AMBIENT_VERTEX = 128u;	// FFP ambient material = vertex c
 const uint RT_MATERIAL_CONTAINS_EYE = 256u;	// dynamic instance around the camera (own body in first person): not a primary hit
 const uint RT_MATERIAL_RELIGHT = 512u;		// prelit, colour = texture x vertex colour: level relighting receiver
 const uint RT_MATERIAL_VIEW_MODEL = 1024u;	// the weapon in first person: not shaded by the player's own body
-// Relit world only: a lightmapped prelit receiver (with RT_MATERIAL_RELIGHT). 'texture' / 'uvs' are its lightmap (stage 0),
-// 'albedo' / 'albedo_uvs' its picture (stage 1); the bake is the lightmap texel x bake_scale (rt_bake).
+// A lightmapped prelit draw (PrelitMode 2), a receiver of the relight with RT_MATERIAL_RELIGHT (Relit world). 'texture' / 'uvs'
+// are its lightmap (stage 0), 'albedo' / 'albedo_uvs' its picture (stage 1); the bake is the lightmap texel x bake_scale
+// (rt_bake). Read the picture with rt_albedo, never 'texture' alone.
 const uint RT_MATERIAL_LIGHTMAP = 2048u;
 // With RT_MATERIAL_LIGHTMAP, PrelitMode 1 (multi-pass lightmaps): the roles swap. 'texture' / 'uvs' are the base pass's
 // picture (as every other pass reads it), 'albedo' / 'albedo_uvs' the lightmap a later blended pass multiplied in.
@@ -294,6 +295,15 @@ vec2 rt_albedo_uv(RtMaterial m, uvec3 tri, vec3 w)
 	return uvs.v[tri.x] * w.x + uvs.v[tri.y] * w.y + uvs.v[tri.z] * w.z;
 }
 
+// The surface's colour without its light: its picture at the hit, or the picture's average without UVs.
+vec3 rt_albedo(RtMaterial m, uvec3 tri, vec3 w, float lod)
+{
+	uint picture = rt_albedo_texture(m);
+	return ((m.flags & RT_MATERIAL_UV) != 0u ?
+		textureLod(rt_textures[nonuniformEXT(picture)], rt_albedo_uv(m, tri, w), lod) :
+		textureLod(rt_textures[nonuniformEXT(picture)], vec2(0.5), 16.0)).rgb;
+}
+
 // A lightmapped receiver's lightmap and its UVs (RT_MATERIAL_LIGHTMAP): stage 0's, or the later pass's (_PASS).
 uint rt_lightmap_texture(RtMaterial m)
 {
@@ -315,6 +325,12 @@ vec3 rt_bake(RtMaterial m, uvec3 tri, vec3 w)
 		return textureLod(rt_textures[nonuniformEXT(rt_lightmap_texture(m))], uv, 0.0).rgb * vec3(m.bake_r, m.bake_g, m.bake_b);
 	}
 	return rt_color(m, tri, w).rgb;
+}
+
+// A prelit surface whose baked light is known (rt_bake): a ray that hits it sees rt_albedo x rt_bake, as the raster draws it.
+bool rt_has_bake(uint flags)
+{
+	return (flags & RT_MATERIAL_DYNAMIC) == 0u && (flags & (RT_MATERIAL_COLOR | RT_MATERIAL_LIGHTMAP)) != 0u;
 }
 
 vec3 rt_position(RtMaterial m, uint index)

@@ -1092,8 +1092,8 @@ bool Device::Rt_Record_Draw(D3DPRIMITIVETYPE type, INT base_vertex, UINT min_ind
 	// Which bake the draw multiplies (Relit world). A lightmapped draw (PrelitMode 2: stage 0 the lightmap, stage 1 the albedo)
 	// also keeps its albedo's UVs for the relight; the BLAS key says so (the same vertices without them are another BLAS).
 	RelitBakeSource bake = Rt_Bake_Source(has_color);
-	bool picture_only = false;		// a self-lit lightmapped draw: no receiver, but its picture is kept for rt_dynlight.comp
-	if (RelitWorldOn && bake.kind == RelitBake::NONE && !transient) {
+	bool picture_only = false;		// a self-lit lightmapped draw: no receiver, but the RT passes need its picture
+	if (bake.kind == RelitBake::NONE && !transient) {
 		const RelitBakeSource picture = Relit_Lightmap_Picture(Rt_Draw_Stages(has_color));
 		if (picture.kind == RelitBake::LIGHTMAP) {
 			bake = picture;
@@ -1493,6 +1493,9 @@ bool Device::Rt_Record_Draw(D3DPRIMITIVETYPE type, INT base_vertex, UINT min_ind
 		}
 		if (record.NormalMap != VK_NULL_HANDLE) {
 			RtPersistentViews.insert(record.NormalMap);
+		}
+		if (record.Albedo != VK_NULL_HANDLE) {
+			RtPersistentViews.insert(record.Albedo);
 		}
 		return false;
 	}
@@ -2820,6 +2823,8 @@ void Device::Rt_Write_Materials(std::vector<RtInstanceRecord> &records, std::vec
 		out[0] = uint32_t(address);
 		out[1] = uint32_t(address >> 32);
 	};
+	// OPENW3D_RT_LIGHTMAP_PICTURE=0 (comparison): without Relit world the RT passes read a lightmapped draw's lightmap as its picture.
+	static const bool lightmap_pictures = getenv("OPENW3D_RT_LIGHTMAP_PICTURE") == nullptr || atoi(getenv("OPENW3D_RT_LIGHTMAP_PICTURE")) != 0;
 	std::unordered_set<const void *> lit_objects;	// meshes with a self-lit panel
 	for (const RtInstanceRecord &record : records) {
 		if (record.SelfLit && record.Object != nullptr) {
@@ -2904,10 +2909,9 @@ void Device::Rt_Write_Materials(std::vector<RtInstanceRecord> &records, std::vec
 		if (record.Relight && !console) {
 			material.flags |= RT_MATERIAL_RELIGHT;
 		}
-		// Relit world: a lightmapped prelit draw is a receiver too, its bake the lightmap texel x the lit material's colour
-		// (rt_common.glsl rt_bake). Off, its material stays as it was (no flag, the extra fields unread). A console's casing
-		// and a self-lit draw (MCT housing) are no receivers but get their picture too: rt_dynlight.comp lights the picture, not the lightmap.
-		if (RelitWorldOn && record.Bake == RelitBake::LIGHTMAP && b.HasUv && b.HasUv1 && slot_index != 0) {
+		// A lightmapped prelit draw: its picture and its bake, the lightmap texel x the lit material's colour (rt_common.glsl
+		// rt_albedo, rt_bake), for every pass that shades it. In Relit world it is a receiver too (Relit_Lightmap_Relights).
+		if (record.Bake == RelitBake::LIGHTMAP && (RelitWorldOn || lightmap_pictures) && record.Albedo != VK_NULL_HANDLE && b.HasUv && b.HasUv1 && slot_index != 0) {
 			auto slot = texture_slot.find(record.Albedo);
 			if (slot != texture_slot.end()) {
 				material.albedo = slot->second;
@@ -2920,7 +2924,7 @@ void Device::Rt_Write_Materials(std::vector<RtInstanceRecord> &records, std::vec
 				split(base + b.Uv1Offset, material.albedo_uvs);
 				memcpy(material.bake_scale, record.BakeScale, sizeof(material.bake_scale));
 				material.flags |= RT_MATERIAL_LIGHTMAP;
-				if (!console && !record.PictureOnly) {
+				if (Relit_Lightmap_Relights(RelitWorldOn, record.PictureOnly, console)) {
 					material.flags |= RT_MATERIAL_RELIGHT;
 					++RtStats.LightmapReceivers;
 				}
@@ -2956,7 +2960,7 @@ void Device::Rt_Write_Materials(std::vector<RtInstanceRecord> &records, std::vec
 		material.sun_ratio = record.SunRatio;
 		material.bump_scale = record.BumpScale;
 		material.normal_texture = -1;
-		if (record.NormalMap != VK_NULL_HANDLE && b.HasUv && (record.Bake != RelitBake::LIGHTMAP || material.albedo != 0)) {
+		if (record.NormalMap != VK_NULL_HANDLE && b.HasUv && (record.Bake != RelitBake::LIGHTMAP || (material.flags & RT_MATERIAL_RELIGHT) != 0)) {
 			auto slot = texture_slot.find(record.NormalMap);
 			if (slot != texture_slot.end()) {
 				material.normal_texture = int32_t(slot->second);
@@ -3324,6 +3328,9 @@ void Device::Rt_Forget_Dead_Views(void)
 			}
 			if (entry.second.Record.GlassMap == view) {
 				entry.second.Record.GlassMap = VK_NULL_HANDLE;
+			}
+			if (entry.second.Record.Albedo == view) {
+				entry.second.Record.Albedo = VK_NULL_HANDLE;
 			}
 			if (entry.second.Record.NormalMap == view) {
 				entry.second.Record.NormalMap = VK_NULL_HANDLE;

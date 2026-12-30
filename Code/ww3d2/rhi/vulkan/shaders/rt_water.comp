@@ -140,7 +140,7 @@ bool blocked(vec3 origin, vec3 direction, float range)
 	return rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionNoneEXT;
 }
 
-// A ray's hit shaded from its material: texture x vertex colour (baked light) or sun-lit texture.
+// A ray's hit shaded from its material: picture x baked light (vertex colour or lightmap) or sun-lit picture.
 vec3 shade_hit(rayQueryEXT ray, vec3 direction, float lod)
 {
 	int material_index = rt_material_index(rayQueryGetIntersectionInstanceCustomIndexEXT(ray, true));
@@ -150,13 +150,9 @@ vec3 shade_hit(rayQueryEXT ray, vec3 direction, float lod)
 		RtMaterial m = rt_materials[material_index];
 		uvec3 tri = rt_triangle(m, rayQueryGetIntersectionPrimitiveIndexEXT(ray, true));
 		vec3 w = rt_weights(rayQueryGetIntersectionBarycentricsEXT(ray, true));
-		vec4 texel = (m.flags & RT_MATERIAL_UV) != 0u ?
-			textureLod(rt_textures[nonuniformEXT(m.texture)], rt_uv(m, tri, w), lod) :
-			textureLod(rt_textures[nonuniformEXT(m.texture)], vec2(0.5), 16.0);
-		albedo = texel.rgb;
-		bool dynamic_lit = (m.flags & RT_MATERIAL_DYNAMIC) != 0u;
-		if ((m.flags & RT_MATERIAL_COLOR) != 0u && !dynamic_lit) {
-			albedo *= rt_color(m, tri, w).rgb;
+		albedo = rt_albedo(m, tri, w, lod);
+		if (rt_has_bake(m.flags)) {
+			albedo *= rt_bake(m, tri, w);
 			light = 1.0;
 		} else {
 			mat4x3 to_world = rayQueryGetIntersectionObjectToWorldEXT(ray, true);

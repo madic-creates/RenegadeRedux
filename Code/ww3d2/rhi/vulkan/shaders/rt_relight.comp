@@ -498,19 +498,9 @@ void main()
 		uvec3 htri = rt_triangle(h, rayQueryGetIntersectionPrimitiveIndexEXT(q, true));
 		vec3 hw = rt_weights(rayQueryGetIntersectionBarycentricsEXT(q, true));
 		float lod = log2(max(t * 100.0 / pc.render.y, 1.0)) + 1.0;
-		vec3 albedo, hit_color;
-		if ((h.flags & RT_MATERIAL_LIGHTMAP) != 0u) {	// (Relit world) texture x lightmap, as the raster draws it
-			RtUvRef huvs = RtUvRef(rt_albedo_uvs(h));
-			albedo = textureLod(rt_textures[nonuniformEXT(rt_albedo_texture(h))], huvs.v[htri.x] * hw.x + huvs.v[htri.y] * hw.y + huvs.v[htri.z] * hw.z, lod).rgb;
-			hit_color = rt_bake(h, htri, hw);
-		} else {
-			albedo = ((h.flags & RT_MATERIAL_UV) != 0u ?
-				textureLod(rt_textures[nonuniformEXT(h.texture)], rt_uv(h, htri, hw), lod) :
-				textureLod(rt_textures[nonuniformEXT(h.texture)], vec2(0.5), 16.0)).rgb;
-			hit_color = (h.flags & RT_MATERIAL_COLOR) != 0u ? rt_color(h, htri, hw).rgb : vec3(1.0);
-		}
+		vec3 albedo = rt_albedo(h, htri, hw, lod);
 		if ((h.flags & RT_MATERIAL_DYNAMIC) == 0u) {
-			radiance += albedo * hit_color;
+			radiance += albedo * (rt_has_bake(h.flags) ? rt_bake(h, htri, hw) : vec3(1.0));		// as the raster draws it
 		} else {
 			vec3 hn = world_normal(rayQueryGetIntersectionObjectToWorldEXT(q, true), rt_object_normal(h, htri));
 			if (dot(hn, direction) > 0.0) {

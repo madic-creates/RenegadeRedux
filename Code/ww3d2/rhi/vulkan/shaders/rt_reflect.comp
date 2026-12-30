@@ -282,18 +282,14 @@ void main()
 				uvec3 tri = rt_triangle(m, rayQueryGetIntersectionPrimitiveIndexEXT(ray, true));
 				vec3 w = rt_weights(rayQueryGetIntersectionBarycentricsEXT(ray, true));
 				float lod = log2(max((distance + t) * 100.0 / pc.render.y, 1.0));
-				vec4 texel = (m.flags & RT_MATERIAL_UV) != 0u ?
-					textureLod(rt_textures[nonuniformEXT(m.texture)], rt_uv(m, tri, w), lod) :
-					textureLod(rt_textures[nonuniformEXT(m.texture)], vec2(0.5), 16.0);	// no UVs: its average
-				albedo = texel.rgb;
+				albedo = rt_albedo(m, tri, w, lod);
 				if (m.dirt.x > 0.0) {
 					vec3 dirt_rgb;
 					float share = Rt_Vehicle_Dirt(m, hit, dirt_rgb);
 					albedo = mix(albedo, dirt_rgb, share);
 				}
-				bool dynamic_lit = (m.flags & RT_MATERIAL_DYNAMIC) != 0u;
-				if ((m.flags & RT_MATERIAL_COLOR) != 0u && !dynamic_lit) {
-					albedo *= rt_color(m, tri, w).rgb;	// prelit: the vertex colour is the baked lighting
+				if (rt_has_bake(m.flags)) {
+					albedo *= rt_bake(m, tri, w);	// prelit: its baked lighting
 					light = vec3(1.0);
 				} else {
 					mat4x3 to_world = rayQueryGetIntersectionObjectToWorldEXT(ray, true);
