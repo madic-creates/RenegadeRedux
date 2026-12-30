@@ -10,7 +10,7 @@ The game only runs on Windows (its only Vulkan surface is Win32), but `renegade.
 - The installed release has no FSR DLLs (`amd_fidelityfx_loader_vk.dll`, `amd_fidelityfx_upscaler_vk.dll`; its setup only downloads them when the player accepts AMD's licence). For a run test with `--upscaler fsr` they have to be put into the game folder; `rrtest.py deploy` does that.
 - Sound and movies link against the DLLs of an **installed release** (import libraries generated from their exports), not against libraries built here. The test build therefore only runs next to that release's `avcodec-63.dll` etc., which is where it runs anyway.
 - The cross-built `renegade.exe` imports `VCRUNTIME140.dll` but not `VCRUNTIME140_1.dll`: clang-cl emits the older C++ exception tables (`__CxxFrameHandler3`), MSVC the FH4 ones that live in `VCRUNTIME140_1.dll`. Both DLLs ship with the release, so this changes nothing at run time.
-- Tools (`W3D_TOOLS`) and the server (`W3D_FDS`) are not covered.
+- Tools (`W3D_TOOLS`) are not covered. A `--media` configure line with `-DW3D_FDS=ON` also builds `renegadeserver` and `moviehd` (checked 2026-12-30, the server was not run). `launcher` does not compile with clang (header case, a resource file, one const conversion).
 
 ## Requirements
 
