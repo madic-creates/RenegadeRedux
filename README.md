@@ -8,7 +8,7 @@ A modified version of the Command & Conquer: Renegade engine with a new Vulkan r
 
 ![A tiberium field on C&C_Islands: the original look on the left, Renegade Redux on the right](docs/images/readme_comparison.jpg)
 
-The same tiberium field in the original look and in Renegade Redux. More before and after pictures: [docs/COMPARISON.md](docs/COMPARISON.md), or with a slider in [docs/comparison.html](docs/comparison.html) (download the repository and open it in a browser). In motion: [comparison video of version 0.3.1](https://www.youtube.com/watch?v=tJctmFpw_Ug).
+The same tiberium field in the original look and in Renegade Redux. More before and after pictures: [docs/COMPARISON.md](docs/COMPARISON.md), or with a slider in [docs/comparison.html](docs/comparison.html) (download the repository and open it in a browser). In motion: [comparison video of version 0.3.1](https://www.youtube.com/watch?v=tJctmFpw_Ug) and [a walk through the rock gorge of mission 1](https://www.youtube.com/watch?v=sK0c2EDDu-w).
 
 What is new in each version: [releases](https://github.com/madic-creates/RenegadeRedux/releases).
 

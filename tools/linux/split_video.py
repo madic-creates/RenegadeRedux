@@ -91,7 +91,7 @@ SCENES = {
 	"slabs": ("Surface relief: concrete", FIELD, (PATHS, "v_slabs_1", "v_slabs_2"), 3, 6, HELD),
 }
 # Scenes on the lightmaps (PrelitMode 2, multi-texture, what the options menu sets), both sides. The others run on vertex
-# light (0, what the setup's INI gives): grass does not grow on lightmapped ground yet.
+# light (0; the setup's INI has no PrelitMode, which means lightmaps): grass does not grow on lightmapped ground yet.
 LIGHTMAPPED = {"barracks", "refinery", "hand", "nodpower"}
 # Scenes that start from the savegame given with --save; the text is what to look for in the player's list.
 SAVED = {"rocks": "M01, at the gorge entrance by the first buildings, facing north-west"}
