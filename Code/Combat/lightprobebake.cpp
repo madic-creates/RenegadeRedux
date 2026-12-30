@@ -192,33 +192,43 @@ struct CopyStats
 	int NotInitialized = 0;						// textures asked to load
 };
 
-// Whether polygon p glows as the RT path decides it (vk_raytrace.cpp, before Rt_Add_Emissive): an opaque draw (no blending,
-// no alpha test) that is either unlit with a glowing texture name, or lit and self-lit (emissive vertex colours, or a material
-// emissive over 0.2, which is then the tint).
-bool Polygon_Glows(MeshModelClass *model, int p, const TriIndex &tri, TextureClass *texture, CopyStats &stats, float tint[3])
+// The picture of polygon p: stage 0's, or stage 1's on a mesh with multi-texture lightmaps (PrelitMode 2: stage 0 is the lightmap).
+TextureClass *Polygon_Picture(MeshModelClass *model, int p)
+{
+	if (model->Get_Flag(MeshGeometryClass::PRELIT_MASK) == MeshGeometryClass::PRELIT_LIGHTMAP_MULTI_TEXTURE) {
+		if (TextureClass *picture = model->Peek_Texture(p, 0, 1)) return picture;
+	}
+	return model->Peek_Texture(p, 0, 0);
+}
+
+// Whether polygon p glows, by the RT path's rule (rhi_glow.h Rhi_Surface_Glows): an opaque draw (no blending, no alpha test)
+// that is unlit or prelit with a glowing picture name, or lit and self-lit (emissive vertex colours, or a material emissive
+// over 0.2, which is then the tint).
+bool Polygon_Glows(MeshModelClass *model, int p, const TriIndex &tri, TextureClass *picture, CopyStats &stats, float tint[3])
 {
 	const ShaderClass shader = model->Get_Shader(p, 0);
 	if (shader.Get_Alpha_Test() != ShaderClass::ALPHATEST_DISABLE || shader.Get_Src_Blend_Func() != ShaderClass::SRCBLEND_ONE ||
 		shader.Get_Dst_Blend_Func() != ShaderClass::DSTBLEND_ZERO) {
 		return false;
 	}
-	tint[0] = tint[1] = tint[2] = 1.0f;
+	RhiGlowSurface surface = {};
+	surface.Prelit = model->Get_Flag(MeshGeometryClass::PRELIT_MASK) != 0;
 	VertexMaterialClass *material = model->Peek_Material(tri[0], 0);
 	if (material != nullptr && material->Get_Lighting()) {
-		if (material->Get_Emissive_Color_Source() == VertexMaterialClass::COLOR1 && model->Get_DCG_Array(0) != nullptr) return true;
+		surface.Lighting = true;
+		surface.EmissiveFromVertex = material->Get_Emissive_Color_Source() == VertexMaterialClass::COLOR1 && model->Get_DCG_Array(0) != nullptr;
 		Vector3 emissive;
 		material->Get_Emissive(&emissive);
-		if (std::max(emissive.X, std::max(emissive.Y, emissive.Z)) <= 0.2f) return false;
-		tint[0] = emissive.X;
-		tint[1] = emissive.Y;
-		tint[2] = emissive.Z;
-		return true;
+		surface.Emissive[0] = emissive.X;
+		surface.Emissive[1] = emissive.Y;
+		surface.Emissive[2] = emissive.Z;
 	}
-	auto known = stats.GlowNames.find(texture);
+	auto known = stats.GlowNames.find(picture);
 	if (known == stats.GlowNames.end()) {
-		known = stats.GlowNames.emplace(texture, Rhi_Is_Glow_Name(texture->Get_Texture_Name().Peek_Buffer())).first;
+		known = stats.GlowNames.emplace(picture, Rhi_Is_Glow_Name(picture->Get_Texture_Name().Peek_Buffer())).first;
 	}
-	return known->second;
+	surface.GlowName = known->second;
+	return Rhi_Surface_Glows(surface, tint);
 }
 
 // The glowing surfaces of a mesh, one per glowing texture and tint: their bounds in the mesh's own axes (as the RT path takes
@@ -236,7 +246,7 @@ void Copy_Glows(MeshClass *mesh, MeshModelClass *model, const TriIndex *poly, in
 	const Vector3 *vertex = model->Get_Vertex_Array();
 	const Matrix3D &tm = mesh->Get_Transform();
 	for (int p = 0; p < polys; ++p) {
-		TextureClass *texture = model->Peek_Texture(p, 0, 0);
+		TextureClass *texture = Polygon_Picture(model, p);
 		if (texture == nullptr) continue;
 		const TriIndex &tri = poly[p];
 		if (tri[0] < 0 || tri[0] >= verts || tri[1] < 0 || tri[1] >= verts || tri[2] < 0 || tri[2] >= verts) continue;
@@ -702,6 +712,10 @@ void Glow_List_Update(const std::string &level)
 			out.Half[a] = g.Shape.Half[a];
 			out.Glow[a] = colour[a] * std::min(g.Tint[a], 1.0f);
 			for (int k = 0; k < 3; ++k) out.Axis[a][k] = g.Axis[a][k];
+		}
+		if (Glow_Log()) {
+			Log("  level glow %s at %.1f %.1f %.1f half %.2f %.2f %.2f colour %.2f %.2f %.2f", g.Texture->Get_Texture_Name().Peek_Buffer(), out.Center[0],
+				out.Center[1], out.Center[2], out.Half[0], out.Half[1], out.Half[2], out.Glow[0], out.Glow[1], out.Glow[2]);
 		}
 		glows.push_back(out);
 	}

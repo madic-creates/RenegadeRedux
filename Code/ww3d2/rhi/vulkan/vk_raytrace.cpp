@@ -1091,7 +1091,15 @@ bool Device::Rt_Record_Draw(D3DPRIMITIVETYPE type, INT base_vertex, UINT min_ind
 
 	// Which bake the draw multiplies (Relit world). A lightmapped draw (PrelitMode 2: stage 0 the lightmap, stage 1 the albedo)
 	// also keeps its albedo's UVs for the relight; the BLAS key says so (the same vertices without them are another BLAS).
-	const RelitBakeSource bake = Rt_Bake_Source(has_color);
+	RelitBakeSource bake = Rt_Bake_Source(has_color);
+	bool picture_only = false;		// a self-lit lightmapped draw: no receiver, but its picture is kept for rt_dynlight.comp
+	if (RelitWorldOn && bake.kind == RelitBake::NONE && !transient) {
+		const RelitBakeSource picture = Relit_Lightmap_Picture(Rt_Draw_Stages(has_color));
+		if (picture.kind == RelitBake::LIGHTMAP) {
+			bake = picture;
+			picture_only = true;
+		}
+	}
 	Texture *albedo_texture = nullptr;
 	GpuImage *albedo_image = nullptr;
 	uint32_t uv1_offset = 0;
@@ -1299,23 +1307,15 @@ bool Device::Rt_Record_Draw(D3DPRIMITIVETYPE type, INT base_vertex, UINT min_ind
 	}
 	record.Texture = view;
 	if (EmissiveLightsOn && texture != nullptr && !alpha) {
-		// Emissive surfaces as lights: self-lit lit draws, unlit draws of glowing textures.
-		float tint[3] = { 0.0f, 0.0f, 0.0f };
-		if (RenderStates[D3DRS_LIGHTING] != 0) {
-			const bool emissive_vertex = RenderStates[D3DRS_COLORVERTEX] != 0 && has_color && RenderStates[D3DRS_EMISSIVEMATERIALSOURCE] == D3DMCS_COLOR1;
-			const float e = std::max(Material.Emissive.r, std::max(Material.Emissive.g, Material.Emissive.b));
-			if (emissive_vertex) {
-				tint[0] = tint[1] = tint[2] = 1.0f;
-			} else if (e > 0.2f) {
-				tint[0] = Material.Emissive.r;
-				tint[1] = Material.Emissive.g;
-				tint[2] = Material.Emissive.b;
-			}
-		} else if (texture->Glow && RenderStates[D3DRS_ALPHABLENDENABLE] == 0) {
-			tint[0] = tint[1] = tint[2] = 1.0f;
-		}
-		if (tint[0] + tint[1] + tint[2] > 0.0f) {
-			Rt_Add_Emissive(texture, w, found->second.Lo, found->second.Hi, tint);
+		// Emissive surfaces as lights (rhi_glow.h): self-lit lit draws, unlit and prelit draws of glowing textures.
+		const bool prelit = DrawLighting == RhiDrawLighting::BAKED;
+		Texture *picture = prelit && Relit_Glow_Picture_Stage(Rt_Draw_Stages(has_color)) == 1 ? static_cast<Texture *>(Textures[1]) : texture;
+		const RhiGlowSurface surface = { prelit, RenderStates[D3DRS_LIGHTING] != 0,
+			RenderStates[D3DRS_COLORVERTEX] != 0 && has_color && RenderStates[D3DRS_EMISSIVEMATERIALSOURCE] == D3DMCS_COLOR1,
+			{ Material.Emissive.r, Material.Emissive.g, Material.Emissive.b }, picture->Glow };
+		float tint[3];
+		if (Rhi_Surface_Glows(surface, tint)) {
+			Rt_Add_Emissive(picture, w, found->second.Lo, found->second.Hi, tint);
 		}
 	}
 	// Indirect lighting replaces the FFP ambient term of dynamically lit surfaces whose colour is
@@ -1373,6 +1373,7 @@ bool Device::Rt_Record_Draw(D3DPRIMITIVETYPE type, INT base_vertex, UINT min_ind
 		} else {
 			record.Bake = RelitBake::LIGHTMAP;
 			record.Albedo = albedo_image->View;
+			record.PictureOnly = picture_only;
 		}
 		const RelitRgb scale = Rt_Lit_Bake_Scale();
 		record.BakeScale[0] = scale.r;
@@ -2904,8 +2905,9 @@ void Device::Rt_Write_Materials(std::vector<RtInstanceRecord> &records, std::vec
 			material.flags |= RT_MATERIAL_RELIGHT;
 		}
 		// Relit world: a lightmapped prelit draw is a receiver too, its bake the lightmap texel x the lit material's colour
-		// (rt_common.glsl rt_bake). Off, its material stays as it was (no flag, the extra fields unread).
-		if (RelitWorldOn && record.Bake == RelitBake::LIGHTMAP && b.HasUv && b.HasUv1 && slot_index != 0 && !console) {
+		// (rt_common.glsl rt_bake). Off, its material stays as it was (no flag, the extra fields unread). A console's casing
+		// and a self-lit draw (MCT housing) are no receivers but get their picture too: rt_dynlight.comp lights the picture, not the lightmap.
+		if (RelitWorldOn && record.Bake == RelitBake::LIGHTMAP && b.HasUv && b.HasUv1 && slot_index != 0) {
 			auto slot = texture_slot.find(record.Albedo);
 			if (slot != texture_slot.end()) {
 				material.albedo = slot->second;
@@ -2917,8 +2919,11 @@ void Device::Rt_Write_Materials(std::vector<RtInstanceRecord> &records, std::vec
 			if (material.albedo != 0) {
 				split(base + b.Uv1Offset, material.albedo_uvs);
 				memcpy(material.bake_scale, record.BakeScale, sizeof(material.bake_scale));
-				material.flags |= RT_MATERIAL_LIGHTMAP | RT_MATERIAL_RELIGHT;
-				++RtStats.LightmapReceivers;
+				material.flags |= RT_MATERIAL_LIGHTMAP;
+				if (!console && !record.PictureOnly) {
+					material.flags |= RT_MATERIAL_RELIGHT;
+					++RtStats.LightmapReceivers;
+				}
 			}
 		}
 		// PrelitMode 1: the base pass's material keeps its picture ('texture' / 'uvs', as every other RT pass reads it); the

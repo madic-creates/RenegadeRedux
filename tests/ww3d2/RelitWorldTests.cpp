@@ -352,6 +352,33 @@ int main()
 		unlit_two.vertex_color = true;
 		Check(Relit_Bake_Source(unlit_two).kind == RelitBake::VERTEX, "lighting off with a second stage: vertex bake as today");
 
+		// The picture whose name makes a prelit surface a lamp (rhi_glow.h): stage 1's in PrelitMode 2, also for a self-lit one.
+		{
+			Check(Relit_Glow_Picture_Stage(lightmap) == 1, "lightmapped draw: the picture is stage 1's");
+			RelitDrawStages lamp = lightmap;
+			lamp.self_lit = true;
+			Check(Relit_Glow_Picture_Stage(lamp) == 1 && Relit_Bake_Source(lamp).kind == RelitBake::NONE, "lightmapped lamp: no receiver, still stage 1's picture");
+			RelitBakeSource kept = Relit_Lightmap_Picture(lamp);
+			Check(kept.kind == RelitBake::LIGHTMAP && kept.albedo_uv == Relit_Bake_Source(lightmap).albedo_uv,
+				"self-lit lightmapped draw (MCT housing): its picture and UV set are known all the same");
+			RelitDrawStages lit_object = lamp;
+			lit_object.dynamic = true;
+			Check(Relit_Lightmap_Picture(lit_object).kind == RelitBake::NONE, "dynamically lit: no lightmap picture");
+			RelitDrawStages vertex = lamp;
+			vertex.lighting = false;
+			vertex.vertex_color = true;
+			Check(Relit_Lightmap_Picture(vertex).kind == RelitBake::NONE, "vertex bake: stage 0 is the picture already");
+			RelitDrawStages off = lightmap;
+			off.op[1] = 1;
+			Check(Relit_Glow_Picture_Stage(off) == 0, "stage 1 off: stage 0's picture");
+			RelitDrawStages one = lightmap;
+			one.texture[1] = false;
+			Check(Relit_Glow_Picture_Stage(one) == 0, "one texture: stage 0's picture");
+			RelitDrawStages moving = lightmap;
+			moving.dynamic = true;
+			Check(Relit_Glow_Picture_Stage(moving) == 0, "dynamically lit: stage 0's picture");
+		}
+
 		// PrelitMode 1 (multi-pass lightmaps) as the game draws it: a base pass of the albedo x lit material (lighting on,
 		// stage 0 TEXTURE x DIFFUSE, stage 1 off, UV set 0 of two), then a blended pass of the lightmap on the other set.
 		RelitDrawStages base = {};

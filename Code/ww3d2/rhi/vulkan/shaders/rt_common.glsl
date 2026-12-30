@@ -287,6 +287,13 @@ uvec2 rt_albedo_uvs(RtMaterial m)
 	return rt_albedo_second(m.flags) ? m.albedo_uvs : m.uvs;
 }
 
+// The picture's UV at the hit (rt_uv: stage 0's, a multi-texture lightmapped draw's lightmap).
+vec2 rt_albedo_uv(RtMaterial m, uvec3 tri, vec3 w)
+{
+	RtUvRef uvs = RtUvRef(rt_albedo_uvs(m));
+	return uvs.v[tri.x] * w.x + uvs.v[tri.y] * w.y + uvs.v[tri.z] * w.z;
+}
+
 // A lightmapped receiver's lightmap and its UVs (RT_MATERIAL_LIGHTMAP): stage 0's, or the later pass's (_PASS).
 uint rt_lightmap_texture(RtMaterial m)
 {

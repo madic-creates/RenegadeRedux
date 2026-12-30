@@ -747,6 +747,25 @@ constexpr bool Relit_Lit_Draw_Is_Prelit_Receiver(bool lit_vertex_bake, RelitBake
 	return lit_vertex_bake || (bake == RelitBake::LIGHTMAP && probe_path);
 }
 
+// The picture (stage 1) of a lightmapped draw, a self-lit one's too: those are no receivers (Relit_Bake_Source says NONE), but
+// the light that falls on them (rt_dynlight.comp: lamps, flashes) still needs their picture instead of the lightmap in stage 0.
+// The MCT housings (mct_*) are such draws. NONE if the draw is not lightmapped that way.
+constexpr RelitBakeSource Relit_Lightmap_Picture(RelitDrawStages s)
+{
+	s.self_lit = false;
+	const RelitBakeSource source = Relit_Bake_Source(s);
+	return source.kind == RelitBake::LIGHTMAP ? source : RelitBakeSource{ RelitBake::NONE, 0 };
+}
+
+// The stage that holds a prelit draw's picture, whose name says whether the surface is a lamp (rhi_glow.h Rhi_Surface_Glows): 1
+// when stage 1 multiplies a second texture in (PrelitMode 2: stage 0 the lightmap), else 0. Unlike Relit_Bake_Source also for
+// self-lit pictures: a lightmapped lamp is no receiver, but it is a lamp.
+constexpr int Relit_Glow_Picture_Stage(const RelitDrawStages &s)
+{
+	using namespace relit_detail;
+	return !s.dynamic && s.texture[0] && s.texture[1] && Modulates(s.op[1], s.arg1[1], s.arg2[1], D3D_TA_TEXTURE, D3D_TA_CURRENT) ? 1 : 0;
+}
+
 // What decides whether a lit draw's colour is its vertex colour alone (D3D8 values; no D3D headers here).
 struct RelitLitVertexState
 {

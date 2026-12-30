@@ -924,6 +924,7 @@ private:
 		float Dirt[24] = {};		// vehicle dirt (DrawRtDirt; Dirt[0] 0 = none)
 		bool Relight = false;		// prelit, colour = texture x vertex colour (baked light): level relighting receiver
 		RelitBake Bake = RelitBake::NONE;	// LIGHTMAP: a lightmapped prelit draw (receiver in Relit world; Relight is for VERTEX)
+		bool PictureOnly = false;			// Bake LIGHTMAP of a self-lit draw: its picture is kept, but it is no receiver (Relit_Lightmap_Picture)
 		VkImageView Albedo = VK_NULL_HANDLE;	// LIGHTMAP: stage 1's picture (Texture is stage 0's, the lightmap)
 		float BakeScale[3] = { 1.0f, 1.0f, 1.0f };	// LIGHTMAP(_PASS): the lit material's colour the lightmap is multiplied with
 		uint64_t PassKey = 0;		// LIGHTMAP_PASS: geometry + transform without the index range: matches its lightmap pass

@@ -727,6 +727,27 @@ int main()
 			"glow names: lamps, neon, screens");
 		Check(!Rhi_Is_Glow_Name("wall_concrete.tga") && !Rhi_Is_Glow_Name("highlight") && !Rhi_Is_Glow_Name("lamp_off") &&
 			!Rhi_Is_Glow_Name(nullptr), "glow names: not walls, highlights or switched-off lamps");
+		// Which surfaces glow, the same in every PrelitMode (the lightmap modes draw ordinary walls lit with emissive 1).
+		{
+			const auto glows = [](bool prelit, bool lighting, bool from_vertex, float r, float g, float b, bool named, float tint[3]) {
+				const RhiGlowSurface surface = { prelit, lighting, from_vertex, { r, g, b }, named };
+				return Rhi_Surface_Glows(surface, tint);
+			};
+			float tint[3];
+			Check(!glows(true, true, false, 1.0f, 1.0f, 1.0f, false, tint), "glow rule: a lightmapped wall (prelit, lit, emissive 1) is no lamp");
+			Check(!glows(true, true, true, 1.0f, 1.0f, 1.0f, false, tint), "glow rule: a prelit wall with emissive vertex colours is no lamp");
+			Check(!glows(true, false, false, 1.0f, 1.0f, 1.0f, false, tint), "glow rule: a vertex-lit wall (prelit, unlit) is no lamp");
+			Check(glows(true, true, false, 0.5f, 0.5f, 0.5f, true, tint) && tint[0] == 1.0f && tint[1] == 1.0f && tint[2] == 1.0f,
+				"glow rule: a prelit lamp glows by its picture's name in the lightmap modes, untinted");
+			Check(glows(true, false, false, 0.0f, 0.0f, 0.0f, true, tint) && tint[0] == 1.0f && tint[2] == 1.0f,
+				"glow rule: and in the vertex mode");
+			Check(glows(false, true, false, 0.9f, 0.5f, 0.1f, false, tint) && tint[0] == 0.9f && tint[1] == 0.5f && tint[2] == 0.1f,
+				"glow rule: a self-lit terminal that is not prelit glows in its emissive colour");
+			Check(glows(false, true, true, 0.0f, 0.0f, 0.0f, false, tint) && tint[1] == 1.0f, "glow rule: emissive vertex colours glow");
+			Check(!glows(false, true, false, 0.2f, 0.2f, 0.2f, true, tint), "glow rule: a lit surface at emissive 0.2 does not");
+			Check(glows(false, false, false, 0.0f, 0.0f, 0.0f, true, tint) && !glows(false, false, false, 1.0f, 1.0f, 1.0f, false, tint),
+				"glow rule: an unlit surface goes by its name");
+		}
 		Check(LIGHT_PROBE_GLOW_STRENGTH == 0.4f && LIGHT_PROBE_GLOW_GAIN > 0.0f && LIGHT_PROBE_GLOW_GAIN <= vkrhi::RELIT_EMISSIVE_GAIN &&
 			LIGHT_PROBE_CEILING_GAIN == vkrhi::RT_CEILING_FIXTURE_GAIN && LIGHT_PROBE_CEILING_DROP == vkrhi::RT_CEILING_FIXTURE_DROP &&
 			LIGHT_PROBE_CEILING_RANGE == vkrhi::RT_CEILING_FIXTURE_RANGE, "glow constants mirror the RT path's");
