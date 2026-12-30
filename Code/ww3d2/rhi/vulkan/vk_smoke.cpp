@@ -93,8 +93,9 @@ bool Device::Create_Smoke_Pipeline(void)
 	SmokeFlashShadow = Smoke_Flash_Shadow(getenv("OPENW3D_SMOKE_FLASH_SHADOW"));
 	SmokeFlashShadowDay = Smoke_Flash_Shadow_Day(getenv("OPENW3D_SMOKE_FLASH_SHADOW_DAY"));
 	SmokeSunDepth = Smoke_Sun_Depth(getenv("OPENW3D_SMOKE_SUN_DEPTH"));
-	Log("RT: volumetric smoke pipeline (%d steps, density %.2f, albedo %.2f, flash shadow %.2f, by day %.2f, sun depth %.2f)%c", steps, SmokeDensity,
-		SmokeAlbedo, SmokeFlashShadow, SmokeFlashShadowDay, SmokeSunDepth, 10);
+	SmokeSunSide = Smoke_Sun_Side_Strength(getenv("OPENW3D_SMOKE_SUN_SIDE"));
+	Log("RT: volumetric smoke pipeline (%d steps, density %.2f, albedo %.2f, flash shadow %.2f, by day %.2f, sun depth %.2f, sun side %.2f)%c", steps, SmokeDensity,
+		SmokeAlbedo, SmokeFlashShadow, SmokeFlashShadowDay, SmokeSunDepth, SmokeSunSide, 10);
 	return true;
 }
 
@@ -209,7 +210,7 @@ void Device::Rt_Smoke_Pass(VkCommandBuffer cmd)
 	header[16] = SmokeFlashShadowDay;	// rt_smoke.comp flash.x: share of the blast light's occlusion by day
 	header[17] = SMOKE_FLASH_DAY_RIM;	// rt_smoke.comp flash.y: the share a cloud's rim keeps by day (0.3 at night)
 	header[18] = SmokeSunDepth;		// rt_smoke.comp flash.z: falloff of the sun into a deep cloud
-	header[19] = 0.0f;
+	header[19] = SmokeSunSide;		// rt_smoke.comp flash.w: light and dark side of the billows by day
 	float *out = reinterpret_cast<float *>(frame.Smoke.Mapped + SMOKE_HEADER);
 	for (const RhiVolumeParticle &p : RtSmokeParticles) {
 		memcpy(out + 0, p.Position, 12);

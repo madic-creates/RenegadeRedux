@@ -65,6 +65,24 @@ int main()
 	}
 	Check(SMOKE_DUST_CHORD > 0.2f * sum && SMOKE_DUST_CHORD < 0.6f * sum, "dust as thick as it is drawn");
 
+	// The sunlit side of the billows (Smoke_Sun_Side).
+	Check(Smoke_Sun_Side_Strength(nullptr) == 1.0f, "side: on by default");
+	Check(Smoke_Sun_Side_Strength("0") == 0.0f, "side: 0 turns it off");
+	Check(Smoke_Sun_Side_Strength("-1") == 0.0f, "side: negative is off");
+	Check(Smoke_Sun_Side_Strength("9") == SMOKE_SIDE_MAX, "side: clamped high");
+	Check(Smoke_Side_Day(0.8f) == 0.0f && Smoke_Side_Day(0.9f) == 0.0f, "side: none at night");
+	Check(Smoke_Side_Day(1.2f) == 1.0f && Smoke_Side_Day(1.44f) == 1.0f, "side: full by day");
+	Check(Smoke_Sun_Side(-1.0f, -0.5f, 0.0f) == 1.0f, "side: off is the even floor from before");
+	Check(std::fabs(Smoke_Sun_Side(0.0f, SMOKE_SIDE_BIAS / SMOKE_SIDE_RELIEF, 1.0f) - 1.0f) < 1e-6f, "side: a visible billow's mean relief keeps its light");
+	Check(Smoke_Sun_Side(0.3f, 0.0f, 1.0f) > 1.5f * Smoke_Sun_Side(-0.3f, 0.0f, 1.0f), "side: sun side much lighter than the far side");
+	Check(Smoke_Sun_Side(0.0f, 0.1f, 1.0f) > Smoke_Sun_Side(0.0f, -0.1f, 1.0f), "side: a billow's sun side is lighter");
+	for (float facing = -1.0f; facing <= 1.0f; facing += 0.25f) {
+		for (float relief = -1.0f; relief <= 1.0f; relief += 0.25f) {
+			const float side = Smoke_Sun_Side(facing, relief, SMOKE_SIDE_MAX);
+			Check(side >= SMOKE_SIDE_DARK && side <= SMOKE_SIDE_LIGHT, "side: neither black nor a glowing wall");
+		}
+	}
+
 	if (Failures == 0) {
 		std::cout << "smoke sun: all checks passed\n";
 	}

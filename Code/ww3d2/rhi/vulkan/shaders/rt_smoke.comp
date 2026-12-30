@@ -75,7 +75,7 @@ layout(buffer_reference, std430, buffer_reference_align = 16) buffer SmokeRef
 	vec4 ambient;		// rgb global ambient (sky)
 	vec4 shape;			// x = noise frequency (per metre), y = coverage scale, z = erosion, w = billow contrast
 	vec4 fire;			// x = game time (s), y = strength of the heat shimmer, z, w = address of the noise table (uint bits)
-	vec4 flash;			// x = share of the blast light's plume occlusion by day (OPENW3D_SMOKE_FLASH_SHADOW_DAY), y = rim by day, z = falloff of the sun into a deep cloud (OPENW3D_SMOKE_SUN_DEPTH), w unused
+	vec4 flash;			// x = share of the blast light's plume occlusion by day (OPENW3D_SMOKE_FLASH_SHADOW_DAY), y = rim by day, z = falloff of the sun into a deep cloud (OPENW3D_SMOKE_SUN_DEPTH), w = light and dark side of the billows by day (OPENW3D_SMOKE_SUN_SIDE)
 	uint blue[1024];	// 64 x 64 blue noise tile, a byte per texel, four to a uint (vk_blue_noise.h)
 	SmokeParticle particles[];
 };
@@ -384,6 +384,15 @@ void prepass(SmokeRef smoke, int count)
 		smoke.particles[i].sun_light.rgb *= mix(shade, 1.0, sunny);
 		smoke.particles[i].light *= shade;
 	}
+}
+
+// The light and the dark side of the billows by day (vk_smoke_sun.h Smoke_Sun_Side).
+const float SIDE_FACING = 0.9;
+const float SIDE_RELIEF = 2.5;
+const float SIDE_BIAS = 0.3;		// the visible samples' mean relief (dense noise)
+float sun_side(float facing, float relief, float weight)
+{
+	return clamp(1.0 + weight * (SIDE_FACING * facing + SIDE_RELIEF * relief - SIDE_BIAS), 0.45, 1.12);
 }
 
 float phase_hg(float cos_theta, float g)
@@ -695,6 +704,7 @@ void main()
 	float transmittance = 1.0;
 	vec3 inscatter = vec3(0.0);
 	float ground = clamp(luma(smoke.ambient.rgb + (sun_on ? rt_sun_color.rgb : vec3(0.0))), 0.05, 1.0);
+	float side_weight = sun_on ? smoke.flash.w * smoothstep(0.9, 1.2, luma(smoke.ambient.rgb + rt_sun_color.rgb)) : 0.0;
 	for (int k = 0; k < steps; ++k) {
 		float t = t_start + (float(k) + jitter) * dt;
 		vec3 x = pc.eye.xyz + view_dir * t;
@@ -796,8 +806,11 @@ void main()
 		// Self-shadowing towards the sun: the plume's own density a step that way.
 		float shadow = 1.0;
 		float multi = 0.0;
+		float side = 1.0;
 		if (sun_on) {
-			float sigma_sun = peak * density_shape(coverage_sun, smoke_noise(xs, time, shape.x), shape);
+			float n_sun = smoke_noise(xs, time, shape.x);
+			float sigma_sun = peak * density_shape(coverage_sun, n_sun, shape);
+			side = sun_side(dot(facing_dir * inv, pc.sun.xyz), n - n_sun, side_weight);
 			// Multiple scattering: light-coloured smoke is lit deep inside, not only on its sun side
 			// (single scattering would leave white steam grey); dark smoke keeps more contrast.
 			float tau = sigma_sun * SHADOW_STEP * 2.0;
@@ -814,6 +827,9 @@ void main()
 		vec3 radiance = surface * (light * inv * sky_facing + sun_light * inv * sun_phase * shadow * mix(1.0, facing, 1.0 - multi));
 		// Smoke that was drawn with the "screen" blend only brightened the scene: keep it at least unlit white.
 		radiance = max(radiance, surface * glow * inv);
+		// By day the billows have a light and a dark side. On the result: that floor knows no sun, and lowering the floor
+		// itself mixed its blue with the red and green of the fire's light (olive smoke).
+		radiance *= side;
 		if (DEBUG == 1) {
 			radiance = sun_light * inv * shadow * facing * 0.5;
 		} else if (DEBUG == 2) {

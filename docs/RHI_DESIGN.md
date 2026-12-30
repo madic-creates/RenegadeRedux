@@ -1135,7 +1135,7 @@ default on, applies after a restart), `--volumetric-smoke on|off`, `OPENW3D_SMOK
     self-shadowed detail (softened for light-coloured smoke, a cheap multiple-scattering term),
     forward scattering (`_SUN_G` 0.35). Dark smoke colours are lifted a little
     (colour^0.6 x `_ALBEDO` 0.85) so the shading shows. Composite: scene x transmittance + in-scatter.
-  - `OPENW3D_SMOKE_STEPS` (32), `OPENW3D_SMOKE_DEBUG` = 1 sun light, 2 sky + lamps, 3 noise, `OPENW3D_SMOKE_TILE_CULL=0` no culling per workgroup (see "Volumetric smoke: particles culled per workgroup"), `OPENW3D_SMOKE_SUN_DEPTH` (1; 0 = the sun keeps 45 % in the deepest cloud, see "Volumetric smoke: the sun falls off into a deep cloud"), `OPENW3D_SMOKE_HALF_COVERAGE` (0.35; 0 = only fire halves the march, see "Volumetric smoke: half-resolution march when smoke covers the view").
+  - `OPENW3D_SMOKE_STEPS` (32), `OPENW3D_SMOKE_DEBUG` = 1 sun light, 2 sky + lamps, 3 noise, `OPENW3D_SMOKE_TILE_CULL=0` no culling per workgroup (see "Volumetric smoke: particles culled per workgroup"), `OPENW3D_SMOKE_SUN_DEPTH` (1; 0 = the sun keeps 45 % in the deepest cloud, see "Volumetric smoke: the sun falls off into a deep cloud"), `OPENW3D_SMOKE_SUN_SIDE` (1; 0 = the billows have no light and dark side by day, see "Volumetric smoke: a light and a dark side by day"), `OPENW3D_SMOKE_HALF_COVERAGE` (0.35; 0 = only fire halves the march, see "Volumetric smoke: half-resolution march when smoke covers the view").
     `OPENW3D_RT_LOG` logs the particle count, mean opacity, radius and colour every 30 frames.
   - Cost at 1280x720 with a wreck plume in view: about 0.1 ms GPU.
 - **Test hook.** `OPENW3D_CAPTURE_EMITTER=<emitter>` (with `OPENW3D_CAPTURE_EFFECTS`) also places that
@@ -2875,6 +2875,23 @@ Now the sun's column counts dust as thin as it is drawn (`DUST_CHORD` 0.13 x opa
 Region means RGB, `OPENW3D_SMOKE_SUN_DEPTH=0` / default, same exe: `effects_day` `seq_004` left veil (`200x200+1000+250`) 188/173/121 / 165/154/123, low dust (`250x150+900+650`) 172/159/128 / 150/140/130, fireball (`200x200+1750+600`) 142/108/87 / 132/99/86; `effects_sun` `seq_004` top (`300x200+1000+150`) 186/173/130 / 165/155/133, sun side (`300x200+700+350`) 170/159/127 / 146/139/129. Field night `effects` `seq_004` left 109/113/110 / 98/103/108: the moonlit haze is back near its look before 2026-12-29 (100/104/109). Cost: none measurable, smoke march +0.03 to +0.04 ms of a 14.3 ms fight frame (`docs/BENCHMARK.md`, "Regression batch 4").
 
 Captures: `~/renegade-captures/td-7b62cb/`.
+
+## Volumetric smoke: a light and a dark side by day (2026-12-30)
+
+A sunlit blast cloud had no form: its dust was as light on the side away from the sun as on the side towards it. The issue named two causes. The sun's floor of 0.45 in the prepass had already gone with "Volumetric smoke: the sun falls off into a deep cloud". The other, the blown dust (fire kind 4) that takes its sun without direction, is true in the code but not the cause: painted red in a diagnostic build it shows in no frame of `effects_day` and `effects_sun` (thin puffs behind and inside the smoke), and shading it changed at most 0.07/255 on average. It is left as it was.
+
+What one sees is smoke drawn with the screen blend, and most of it sat on its glow floor (`max(radiance, surface * glow)`, "at least unlit white"), which knows no sun; the lower half of the cloud completely, up to a hard plane through the centre of the ~30 m particles, where the normalized direction from the centre flips from down to up.
+
+Now the light of each smoke sample, floor included, is scaled (`sun_side` in `rt_smoke.comp`, `Smoke_Sun_Side` in `vk_smoke_sun.h`) by `clamp(1 + 0.9 x facing + 2.5 x relief - 0.3, 0.45, 1.12)`: facing is the sample's mean place in its puffs along the sun's direction, relief is the billow noise at the sample less the noise 1.5 m towards the sun (the self-shadow sample, so no extra lookups). Fire keeps its own light.
+
+- **Only by day:** fades in between a sky + sun brightness of 0.9 and 1.2, as the daytime blast occlusion. Field sits inside the fade and changes a little (mean error up to 1.1).
+- **The bias of 0.3:** the samples that show are those where the noise is dense, so their relief is above 0 on average. With 0.2 and a light side up to 1.25 the sun side of the cloud got lighter as a whole (`effects_day` `seq_004` left veil 166 -> 184), nearly the veil that the sun's falloff had just removed.
+- **On the result, not on the floor:** scaling the floor alone gave olive smoke, since the `max` is per channel: blue came from the lowered floor, red and green from the fire's light.
+- **Option:** `OPENW3D_SMOKE_SUN_SIDE` (`ww3d2_smoke_sun_tests`): strength, default 1, 0 = the old look, up to 2. Smoke header `flash.w`. RT volumetric smoke only. Not benchmarked (no extra rays, loops or noise).
+
+Region means RGB and green deviation, `OPENW3D_SMOKE_SUN_SIDE=0` / default, same exe: `effects_sun` `seq_004` sun side (`300x200+700+350`) 147/140/130 sd 5.2 / 148/141/131 sd 8.9, far side (`300x200+2550+500`) 140/131/125 / 117/110/108; `effects_day` `seq_004` left veil (`200x200+1000+250`) 166/155/124 / 170/158/126, low dust (`250x150+900+650`) 150/141/131 sd 5.2 / 147/138/129 sd 7.9. `readability_smoke`: mean error up to 0.3, tank and soldier as visible as before.
+
+Captures: `~/renegade-captures/td-a25f60/`.
 
 ## Water edge without a dark seam, swashing shore foam (2026-12-29)
 

@@ -38,4 +38,36 @@ inline float Smoke_Sun_Through(float tau, float depth)
 	return std::min(thin, 1.0f / (1.0f + depth * tau));
 }
 
+// The sunlit side of the billows by day (rt_smoke.comp march). Smoke drawn with the "screen" blend, which is nearly all of a
+// blast's dust cloud, never went below its own unlit colour, and that floor is above its shaded light over most of the
+// cloud: it had no light and no dark side. The light of a sample, floor included, now follows its place: 'facing' = its
+// mean place in the puffs along the sun's direction (-1 far side .. 1 sun side), 'relief' = the billow noise there less the
+// noise a step towards the sun (each billow gets a light and a dark side).
+constexpr float SMOKE_SIDE_MAX = 2.0f;
+constexpr float SMOKE_SIDE_FACING = 0.9f;		// rt_smoke.comp SIDE_FACING
+constexpr float SMOKE_SIDE_RELIEF = 2.5f;		// rt_smoke.comp SIDE_RELIEF
+constexpr float SMOKE_SIDE_DARK = 0.45f, SMOKE_SIDE_LIGHT = 1.12f;	// (the light side not much over 1: no cream wall)
+// The samples that show are those where the noise is dense, so their relief is above 0 on average: without this the whole
+// cloud got lighter instead of its far sides darker.
+constexpr float SMOKE_SIDE_BIAS = 0.3f;		// rt_smoke.comp SIDE_BIAS
+
+// OPENW3D_SMOKE_SUN_SIDE: 0 = off (the same floor on every side), 1 = the default, up to 2.
+inline float Smoke_Sun_Side_Strength(const char *env)
+{
+	return env == nullptr ? 1.0f : std::min(std::max(float(atof(env)), 0.0f), SMOKE_SIDE_MAX);
+}
+
+// Only by day: 'ref' = the brightness of sky + sun (the fade of vk_smoke_flash.h's daylight).
+inline float Smoke_Side_Day(float ref)
+{
+	const float t = std::min(std::max((ref - 0.9f) / 0.3f, 0.0f), 1.0f);
+	return t * t * (3.0f - 2.0f * t);
+}
+
+// The factor on the light of a smoke sample, after the floor (so the hue stays); weight = strength x Smoke_Side_Day.
+inline float Smoke_Sun_Side(float facing, float relief, float weight)
+{
+	return std::min(std::max(1.0f + weight * (SMOKE_SIDE_FACING * facing + SMOKE_SIDE_RELIEF * relief - SMOKE_SIDE_BIAS), SMOKE_SIDE_DARK), SMOKE_SIDE_LIGHT);
+}
+
 } // namespace vkrhi
