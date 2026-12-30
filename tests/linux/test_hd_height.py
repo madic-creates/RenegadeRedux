@@ -7,6 +7,7 @@ import importlib.util
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -98,6 +99,72 @@ class HeightTests(unittest.TestCase):
         self.assertGreater(stats["relief"], 0.0)
         self.assertEqual(self.h.DEPTH_CM["unknown"], 0.4)
         self.assertEqual(self.h.DEPTH_CM["rock"], 3.0)
+
+    def test_faint_snow_is_lifted(self):
+        # a snow picture with hardly any contrast gets a readable relief, one with plenty (snowy mountains) stays as it is,
+        # an even one stays flat, and other categories are not lifted
+        faint = grain(256, seed=5, amp=0.006, base=0.8)
+        strong = grain(256, seed=5, amp=0.2, base=0.5)
+        rock = self.h.height_field(faint, "rubber")     # (no grooves, no lift: the plain relief)
+        snow = self.h.height_field(faint, "snow")
+        self.assertGreater(float(snow.std()), 2.5 * float(rock.std()))
+        self.assertLessEqual(float(snow.std()), self.h.LIFT_RELIEF * 1.05)
+        self.assertTrue(np.array_equal(self.h.height_field(strong, "snow"), self.h.height_field(strong, "rubber")))
+        self.assertTrue(np.allclose(self.h.height_field(np.full((64, 64, 3), 0.8, np.float32), "snow"), 0.5, atol=1e-4))
+
+    def test_lift_is_capped(self):
+        # 8-bit noise of an almost even picture is not blown up to the full relief
+        noise = grain(256, seed=6, amp=0.0005, base=0.8)
+        plain = float(self.h.height_field(noise, "rubber").std())
+        self.assertLessEqual(float(self.h.height_field(noise, "snow").std()), plain * self.h.LIFT_MAX * 1.01)
+
+    def test_concrete_grain_in_normals_only(self):
+        # the fine grain of concrete bends the normals; the height (the parallax marches it, the roughness reads it) has none
+        rgb = grain(512, seed=7, amp=0.05)
+        im = Image.fromarray((rgb * 255 + 0.5).astype(np.uint8), "RGB").convert("RGBA")
+        arr, stats = self.h.analyse(im, "x", "concrete")
+        with mock.patch.dict(self.h.NORMAL_BANDS, clear=True):
+            plain, plain_stats = self.h.analyse(im, "x", "concrete")
+        self.assertTrue(np.array_equal(arr[..., 3], plain[..., 3]))
+        self.assertEqual(stats, plain_stats)
+
+        def slope(a):
+            return float((a[..., :2].astype(np.float32) / 255 * 2 - 1).std())
+        self.assertGreater(slope(arr), 1.3 * slope(plain))
+
+    def test_concrete_stains_are_no_lumps(self):
+        # soft stains of a slab (about 10 px) hardly show in the height the parallax marches 12 cm deep, a joint stays cut
+        rgb = grain(256, seed=8, amp=0.01, base=0.55)
+        yy, xx = np.mgrid[0:256, 0:256]
+        for cx, cy in ((60, 60), (60, 190), (190, 60), (190, 190)):
+            rgb *= (1 - 0.35 * np.exp(-((xx - cx) ** 2 + (yy - cy) ** 2) / (2 * 4.0 ** 2)))[..., None].astype(np.float32)
+        rgb[:, 127:129] *= 0.4
+        concrete, plain = self.h.height_field(rgb, "concrete"), self.h.height_field(rgb, "rust")    # (both with grooves)
+
+        def stain(h):
+            return float(0.5 - h[58:63, 58:63].mean())
+
+        def joint(h):
+            return float(0.5 - h[100:156, 127:129].mean())
+        self.assertLess(stain(concrete), 0.5 * stain(plain))
+        self.assertGreater(joint(concrete), 0.75 * joint(plain))
+
+    def test_concrete_faint_lines_are_no_grooves(self):
+        # a thin line a little darker than the slab is a stain, a dark one a joint
+        rgb = np.full((128, 128, 3), 0.5, np.float32)
+        rgb[:, 30:32] = 0.46
+        rgb[:, 90:92] = 0.2
+        h = self.h.height_field(rgb, "concrete")
+        self.assertLess(float(0.5 - h[:, 30:32].mean()), 0.04)
+        self.assertGreater(float(0.5 - h[:, 90:92].mean()), 0.3)
+
+    def test_grain_is_limited(self):
+        # a hard dark line is a groove already: the grain adds at most GRAIN_MAX (log contrast) on it
+        rgb = np.full((128, 128, 3), 0.8, np.float32)
+        rgb[:, 64] = 0.02
+        g = self.h.fine_grain(rgb, "concrete")
+        self.assertLessEqual(float(np.abs(g).max()), self.h.GRAIN_MAX * 1.0001)
+        self.assertIsNone(self.h.fine_grain(rgb, "metal"))
 
     def test_output_size(self):
         # at most NRM_SIZE, never more than the source, aspect kept

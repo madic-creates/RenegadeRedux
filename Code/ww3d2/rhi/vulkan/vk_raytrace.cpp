@@ -1409,10 +1409,12 @@ bool Device::Rt_Record_Draw(D3DPRIMITIVETYPE type, INT base_vertex, UINT min_ind
 		if (DrawRtNormalMap[stage] != nullptr && DrawRtNormalMap[stage]->View != VK_NULL_HANDLE && picture != nullptr &&
 			has_uv && StageStates[stage][D3DTSS_TEXTURETRANSFORMFLAGS] == 0) {
 			record.NormalMap = DrawRtNormalMap[stage]->View;
+			record.BumpScale = picture->GeneratedBumpScale;
 			// The relief the raster parallax moves the picture by (Rt_Write_Materials applies the option and its depth): stage 0's,
 			// or a lightmapped draw's stage 1 (vk_parallax.h Parallax_Stage; rt_relight.comp marches the albedo's UV either way).
-			// Lightmapped ground (rock, terrain) stays flat there (Prepare_Textures, Parallax_Picture_Marched).
-			record.ParallaxDepth = (stage == 0 || ParallaxLightmappedOn) &&
+			// Lightmapped ground (rock, terrain) stays flat there (Prepare_Textures, Parallax_Picture_Marched), and the terrain
+			// shader never marches this relief.
+			record.ParallaxDepth = (stage == 0 || ParallaxLightmappedOn) && !(TerrainOn && picture->Terrain) &&
 				vkrhi::Parallax_Picture_Marched(stage, picture->Rock.Rock || picture->Terrain) ? picture->Normal_Depth_Cm() : 0.0f;		// (cm here)
 		}
 	}
@@ -2331,6 +2333,7 @@ void Device::SetTextureName(RhiBaseTexture *texture, const char *name)
 			named->Concrete ? 1.0f : has({ "bchsnd", "beach", "snd.", "sand", "snow" }) ? 0.0f :
 			(has({ "mtn", "mnt", "cliff", "rock", "rck", "drt", "dirt", "grass", "gras", "grs", "gravel", "scree", "cave", "grnd", "bushes", "mud" }) ? 0.3f :
 			(has({ "brick", "brk", "stone", "stn", "plast", "wall", "wood" }) ? 0.25f : 0.35f));
+		named->GeneratedBumpScale = vkrhi::Generated_Bump_Scale(lower.c_str(), named->BumpScale);
 	}
 }
 

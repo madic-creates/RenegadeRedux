@@ -254,6 +254,14 @@ inline float Detail_Sheen(float amount, float tile, float blend, float light)
 	return amount * (2.0f * tile - 1.0f) * blend * (t * t * (3.0f - 2.0f * t));
 }
 
+// The RT relight's bump scale (Texture::BumpScale) of a picture (lower case file name) whose normals come from the setup's
+// map: the scales were made for the luminance as height, which turns the faint clouds of snow into noise, so snow has 0;
+// the setup's snow maps have a relief of their own (hd_height.py LIFT_RELIEF) and show it in full.
+inline float Generated_Bump_Scale(const char *name, float luminance_scale)
+{
+	return luminance_scale <= 0.0f && name != nullptr && std::strstr(name, "snow") != nullptr ? 1.0f : luminance_scale;
+}
+
 // A draw blends its tile in only with the option on, a tile for its picture and that tile read from disk (no tiles: the
 // look of before).
 inline bool Detail_Active(bool option_on, int tile, bool tile_loaded)

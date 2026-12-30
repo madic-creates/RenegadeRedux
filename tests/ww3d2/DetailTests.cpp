@@ -149,6 +149,14 @@ int main()
 		Check(Detail_Sheen_For_Name(plain) == 0.0f, plain);
 	}
 	Check(Detail_Sheen_For_Name(nullptr) == 0.0f, "no name: no sheen");
+	// The RT relight's bump: snow gets none from its luminance (scale 0), but the setup's normal map holds a relief made for it.
+	for (const char *snow : { "l02_snow.tga", "cht_cornsnow.tga", "d_tk_snow.tga" }) {
+		Check(Generated_Bump_Scale(snow, 0.0f) == 1.0f, snow);
+	}
+	Check(Generated_Bump_Scale("l03_bchsnd.tga", 0.0f) == 0.0f, "sand stays flat");
+	Check(Generated_Bump_Scale("gdi_wall.tga", 0.25f) == 0.25f, "other pictures keep their scale");
+	Check(Generated_Bump_Scale("l05_snwmnt01.tga", 0.3f) == 0.3f, "snowy mountains keep their scale (photographs, rock relief)");
+	Check(Generated_Bump_Scale(nullptr, 0.35f) == 0.35f, "no name: unchanged");
 	// The sheen at the tile's 1st and 99th percentile (0.38 and 0.60, setup/hd/build_detail.py polished) moves the colour
 	// clearly (over 6/255 on a full-light pixel) but stays a sheen (under 32/255), never a glow.
 	Check(Detail_Sheen(DETAIL_DARK_POLISHED_SHEEN, 0.60f, 1.0f, 1.0f) > 6.0f / 255.0f, "sheen visible at a bright tile texel");

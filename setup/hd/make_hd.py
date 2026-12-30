@@ -98,6 +98,9 @@ Version 26 changed only the material maps: the grey sheet and door panels of the
 wall, was brass trim by its name; gd_metl, atr_metal, atr_metal02, nod_tridoor1, nod_dr bare metal) are painted metal, the
 Advanced Guard Tower's wall gd_top2 concrete (no broad metallic sheen in sun and lamp light); the maps and normals are made
 again (MATERIALS_SAME_FROM, CPU only).
+Version 27 changed only the normals and, for concrete, snow and ice, the roughness: the height of concrete has flat slabs
+with cut joints instead of its stains as lumps (hd_height.CATEGORY_BANDS, CATEGORY_GROOVES), its fine grain is in the normals
+(NORMAL_BANDS), faint snow and ice pictures get a readable relief (LIFT_RELIEF); the roughness follows the height; the maps and normals are made again (MATERIALS_SAME_FROM, CPU only).
 
 Prints "PROGRESS <done> <total> <stage>" lines (also written to --progress <file>, last line only).
 Exit code 0: done. 2: no usable Vulkan GPU for the upscaler: the monitor repair is written, no HD
@@ -121,7 +124,7 @@ with open(os.path.join(HERE, 'hd_version.txt')) as _f:
     _v = _f.read().split()
 VERSION, REPAIR_FROM = int(_v[0]), int(_v[2])       # textures of REPAIR_FROM .. VERSION - 1 need only a repair
 TEXTURES_SAME_FROM = 9          # textures of this version and later are the same as VERSION's (9: BC7 for painted textures)
-MATERIALS_SAME_FROM = 26        # material maps of this version and later are the same as VERSION's (26: building panels)
+MATERIALS_SAME_FROM = 27        # material maps of this version and later are the same as VERSION's (27: concrete grain, snow)
 
 SCALE = 4
 MAX_OUT = 2048

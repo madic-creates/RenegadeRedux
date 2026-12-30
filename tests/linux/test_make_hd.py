@@ -236,9 +236,11 @@ class CompressionChoice(unittest.TestCase):
         # made again by the CPU-only remake, the textures stay
         # version 26 changed only the material maps (the grey sheet and door panels of the buildings painted metal, not
         # bare metal): they are made again by the CPU-only remake, the textures stay
-        self.assertEqual(self.m.VERSION, 26)
+        # version 27 changed only the normals and roughness of concrete, snow and ice: they
+        # are made again by the CPU-only remake, the textures stay
+        self.assertEqual(self.m.VERSION, 27)
         self.assertEqual(self.m.TEXTURES_SAME_FROM, 9)
-        self.assertEqual(self.m.MATERIALS_SAME_FROM, 26)
+        self.assertEqual(self.m.MATERIALS_SAME_FROM, 27)
         self.assertEqual(self.m.REPAIR_FROM, 9)
 
 

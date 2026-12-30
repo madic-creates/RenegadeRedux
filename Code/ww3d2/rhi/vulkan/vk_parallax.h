@@ -33,7 +33,8 @@ constexpr int PARALLAX_SHADOW_STEPS = 8;
 // The setup's relief depths (normals.txt, hd_height.py DEPTH_CM: 0.4 cm metal, 0.8 cm concrete) are what the paint suggests
 // physically, but marched as they are they shift the picture by about a texel at 1 to 3 m: nothing to see (td-4186ef
 // captures; gain 6 still only hinted at the grooves, 15 shows them clearly at 1 to 3 m). The march scales them by this gain (OPENW3D_PARALLAX_GAIN overrides it for tuning); the bump keeps the setup's
-// slopes. Tuning the depths themselves per material class is td-49d645.
+// slopes. The depths stay as they are for that reason: hd_height.py tunes the relief's shape instead
+// (CATEGORY_BANDS, NORMAL_BANDS, LIFT_RELIEF).
 constexpr float PARALLAX_RELIEF_GAIN = 15.0f;
 
 // ParallaxDepth (INI, percent of the relief depth above; OPENW3D_PARALLAX_DEPTH): 50..200, default 100.

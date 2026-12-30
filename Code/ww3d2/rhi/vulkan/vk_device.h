@@ -213,6 +213,7 @@ public:
 	RockKind Rock;			// natural rock: gets a relief (vk_rocks.cpp)
 	bool Terrain = false;	// ground (sand, dirt, grass, snow): laid on from the sides on steep slopes (vk_terrain.cpp)
 	float BumpScale = 1.0f;	// surface detail from the picture: photographs of rock and soil hold their own shading
+	float GeneratedBumpScale = 1.0f;	// the same where the setup's normal map gives the relief (Generated_Bump_Scale)
 	bool Glow = false;		// name says it glows (lamp, screen, neon...): a light source when drawn unlit
 
 	D3DFORMAT Format;
