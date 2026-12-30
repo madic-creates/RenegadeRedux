@@ -635,13 +635,16 @@ inline float Relit_Level_Light_Factor(float total, float bake_luma, float bound)
 // 0.61 (the wall there is at its bake); the share's 5 % bring it to today's.
 constexpr float RELIT_LIGHTMAP_FILL = 0.5f;
 constexpr float RELIT_LIGHTMAP_FILL_SHARE = 1.05f;
+// At night the walls are lit by lamps, and units read dark against them (rd_night_tank_shade: unit contrast 0.25 with Relit world
+// off; cap 0.32 leaves the walls at the tank's own brightness, 0.03, 0.5 gives 0.24, 0.7 0.31), so more of the lightmap is kept.
+constexpr float RELIT_LIGHTMAP_FILL_NIGHT = 0.7f;
 
-inline float Relit_Lightmap_Fill_Cap(bool relit_world, const char *env)
+inline float Relit_Lightmap_Fill_Cap(bool relit_world, bool night, const char *env)
 {
 	if (!relit_world) {
 		return 0.0f;
 	}
-	float value = RELIT_LIGHTMAP_FILL;
+	float value = night ? RELIT_LIGHTMAP_FILL_NIGHT : RELIT_LIGHTMAP_FILL;
 	if (relit_detail::Env_Number(env, value)) {
 		value = std::min(std::max(value, 0.0f), 4.0f);
 	}

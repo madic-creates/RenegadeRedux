@@ -752,11 +752,13 @@ int main()
 	// it is darker, up to the cap (luminance).
 	{
 		Check(RELIT_LIGHTMAP_FILL > 0.0f && RELIT_LIGHTMAP_FILL <= 1.0f, "lightmap fill on by default");
-		Check(Relit_Lightmap_Fill_Cap(false, nullptr) == 0.0f && Relit_Lightmap_Fill_Cap(false, "1") == 0.0f, "Relit world off: no fill");
-		Check(Near(Relit_Lightmap_Fill_Cap(true, nullptr), RELIT_LIGHTMAP_FILL), "Relit world on: the constant");
-		Check(Near(Relit_Lightmap_Fill_Cap(true, "0.2"), 0.2f) && Relit_Lightmap_Fill_Cap(true, "0") == 0.0f, "fill override");
-		Check(Near(Relit_Lightmap_Fill_Cap(true, "9"), 4.0f) && Relit_Lightmap_Fill_Cap(true, "-1") == 0.0f, "fill override clamped to 0..4");
-		Check(Near(Relit_Lightmap_Fill_Cap(true, "0.2x"), RELIT_LIGHTMAP_FILL), "fill garbage ignored");
+		Check(Relit_Lightmap_Fill_Cap(false, false, nullptr) == 0.0f && Relit_Lightmap_Fill_Cap(false, false, "1") == 0.0f, "Relit world off: no fill");
+		Check(Near(Relit_Lightmap_Fill_Cap(true, false, nullptr), RELIT_LIGHTMAP_FILL), "Relit world on: the constant");
+		Check(Near(Relit_Lightmap_Fill_Cap(true, false, "0.2"), 0.2f) && Relit_Lightmap_Fill_Cap(true, false, "0") == 0.0f, "fill override");
+		Check(Near(Relit_Lightmap_Fill_Cap(true, false, "9"), 4.0f) && Relit_Lightmap_Fill_Cap(true, false, "-1") == 0.0f, "fill override clamped to 0..4");
+		Check(Near(Relit_Lightmap_Fill_Cap(true, true, nullptr), RELIT_LIGHTMAP_FILL_NIGHT) && RELIT_LIGHTMAP_FILL_NIGHT > RELIT_LIGHTMAP_FILL, "a higher cap at night");
+		Check(Near(Relit_Lightmap_Fill_Cap(true, true, "0.2"), 0.2f) && Relit_Lightmap_Fill_Cap(false, true, nullptr) == 0.0f, "night: override and off");
+		Check(Near(Relit_Lightmap_Fill_Cap(true, false, "0.2x"), RELIT_LIGHTMAP_FILL), "fill garbage ignored");
 
 		const RelitRgb dim = { 0.05f, 0.05f, 0.05f };
 		const RelitRgb pool = Relit_Lightmap_Fill(dim, { 0.2f, 0.2f, 0.2f }, 0.4f);

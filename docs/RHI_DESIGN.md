@@ -3364,6 +3364,20 @@ After the roll-off and the level-light bound the C&C_Field refinery still came o
 - **Other rooms** (reference flags with eye adaptation, before -> after): Field barracks 1.11..1.29 -> 0.98..1.06 (`int_barracks_door_out` 0.85 both). Hourglass power plants `int_gpwr_door` 1.06 -> 0.95, `int_gpwr_mct` 1.19 -> 1.03, `int_npwr_door` 1.22 -> 0.96, `int_npwr_mct` 1.34 -> 1.08. Mesa by day: GDI refinery 1.50 -> 1.13 and 1.43 -> 1.08, Nod refinery 1.34 -> 1.10, all rooms 0.90..1.13, outdoor views unchanged.
 - **Captures:** `~/renegade-captures/td-d6501d/` (`README.md`, `sidebyside/`, `rendiff/`, `final_*.txt`).
 
+## Relit world: lightmap fill (2026-12-30)
+
+In PrelitMode 2 on RT, Relit world left the Nod power plant at 0.60 (`int_npwr_door`) and 0.78 (`int_npwr_mct`) of today, and the day soldier in the shade of the Islands wall lost his contrast (0.62 -> 0.27). Both are light that only the lightmap has: painted pools and corners in the rooms, the lit shade at the foot of the wall. Vertex bakes (PrelitMode 0) are too coarse to hold it, so there was nothing to lose there, and no existing constant brings it back.
+
+- **Fill** (`vk_relit_world.h` `Relit_Lightmap_Fill`, mirrored in `rt_relight_apply.comp`; `RelitWorldTests`): on a lightmapped pixel (`RT_MATERIAL_LIGHTMAP`, PrelitMode 1 and 2) the denoised new light times the gain is raised to `RELIT_LIGHTMAP_FILL_SHARE` 1.05 x its bake where it is darker, but to at most the luminance `RELIT_LIGHTMAP_FILL` 0.5 by day and `RELIT_LIGHTMAP_FILL_NIGHT` 0.7 at night. What is missing is added in the bake's colour. The cap keeps traced shadows on brightly baked walls visible, softer than without the fill. `rt_relight.comp` marks lightmapped pixels by the sign of the baked image's alpha (`Relit_Pack_Detail`). `OPENW3D_RELIT_LIGHTMAP_FILL` overrides the cap (0 = none, up to 4). Cost: a few ALU per relit pixel, no rays; not measured.
+- **Glowing surfaces** (`Relit_Glow_Bake_Bound`): a lightmap already holds its lamps, so with the fill the whole bound of 0.3 x bake came on top (the power plants evenly at about 1.4x today, also without eye adaptation). A lightmapped pixel gets `RELIT_GLOW_LIGHTMAP_SHARE` 0.35 of the bound and `RELIT_BAKE_FLOOR` instead of `RELIT_GLOW_BAKE_MIN` as the least bake.
+- **Trade-off:** where the relight is darker than the lightmap, rooms in the lightmap modes stay close to the painted light; Relit world shows where its light is brighter.
+- **Result**, PrelitMode 2, RT, reference flags with HD textures and fov 110, on over off:
+
+RESULT_TABLE
+
+- **Unchanged:** Relit world off (12 views) and PrelitMode 0 with Relit world on (8 views) are bit-identical to the builds before.
+- **Captures:** `~/renegade-captures/td-638911/`.
+
 ## Relit world: RT verification of the whole set (2026-12-29)
 
 Task 6 of `docs/plans/2026-12-29-relit-world.md`: the whole visual set with RT, Relit world off vs on, same exe (main `54bbaa83`), reference settings, player INI (`PrelitMode=0`). Captures, side-by-sides (`sidebyside/`, `sidebyside_cine/`), frame means of every view (`frame_means.txt`), region numbers (`metrics_off_on.txt`) and the run script in `~/renegade-captures/td-1f7901/`.
