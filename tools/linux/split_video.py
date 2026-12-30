@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Split-screen video with sound: one picture, left half every enhancement off, right half every enhancement on.
 
-Usage: python -I tools/linux/split_video.py <out.mp4> [--only NAME ...] [--skip-record] [--size WxH]
+Usage: python -I tools/linux/split_video.py <out.mp4> [--video RELEASE] [--only NAME ...] [--skip-record] [--size WxH]
 Example: python -I tools/linux/split_video.py ~/renegade-captures/td-e25f2f/split.mp4 --only intro
 
 Both sides are real recordings: OBS (started, its scene showing the desktop or the game window, with the game's audio)
@@ -40,14 +40,18 @@ END_MARKER_SECONDS = 0.5		# ... and this one 1 s; shorter white runs are the sce
 PROBE_W, PROBE_H = 32, 18
 SAMPLE_FPS = 4					# coarse search for the marker
 
-FIELD, ISLANDS = "C&C_Field.mix", "C&C_Islands.mix"
+FIELD, ISLANDS, HOURGLASS = "C&C_Field.mix", "C&C_Islands.mix", "C&C_Hourglass.mix"
 VEHICLE_ROW = {"OPENW3D_CAPTURE_MODELS": "v_gdi_medtnk,v_gdi_mammth,v_gdi_humvee,v_nod_buggy,v_gdi_apc",
 			   "OPENW3D_CAPTURE_MODELS_AT": "-3 -115 180", "OPENW3D_CAPTURE_MODELS_SPACING": "9"}
 BLASTS = ("60 20 Explosion_Tank_01,Explosion_Shell_Heavy,Explosion_Rocket_Light,Explosion_Grenade_01,"
 		  "Explosion_Barrel_Fuel,Ground Explosion 01,Explosion_Shell_Artillery,Explosion_Rocket_SAM")
 
-# name: (title, map, views file and view or None, start s, length s, extra environment). Frame numbers in the hooks
-# count 1/30 s of game time from the level's start; OPENW3D_PLAY_INPUT counts seconds from the scene's start.
+PATHS = "video_031.views"
+HELD = {"OPENW3D_CAPTURE_SEQUENCE_VIEW": "1"}
+
+# name: (title, map, (views file, view, ...) or None, start s, length s, extra environment). With more than one view the
+# camera glides through them (OPENW3D_CAPTURE_PATH). Frame numbers in the hooks count 1/30 s of game time from the
+# level's start; OPENW3D_PLAY_INPUT counts seconds from the scene's start.
 SCENES = {
 	"intro": ("Mission 1: intro", "M01.mix", None, 0, 73, {"OPENW3D_CAPTURE_CAMPAIGN": "1"}),
 	"fight": ("Field: explosions, fire, smoke", FIELD, ("effects.views", "effects_fight"), 1.5, 8,
@@ -61,6 +65,33 @@ SCENES = {
 			 {"OPENW3D_CAPTURE_SEQUENCE_VIEW": "1", "OPENW3D_CAPTURE_RAIN": "2"}),
 	"vehicles": ("Hourglass: vehicles", "C&C_Hourglass.mix", ("geo_vehicles_day.views", "geo_vday_row"), 3, 5,
 				 {"OPENW3D_CAPTURE_SEQUENCE_VIEW": "1", **VEHICLE_ROW}),
+	"barracks": ("Relit world: GDI barracks", FIELD, (PATHS, "v_barracks_1", "v_barracks_2", "v_barracks_3"), 3, 8, HELD),
+	"refinery": ("Relit world: GDI refinery", FIELD, (PATHS, "v_refinery_1", "v_refinery_2", "v_refinery_3"), 3, 7, HELD),
+	"hand": ("Relit world: Hand of Nod", FIELD, (PATHS, "v_hand_1", "v_hand_2"), 3, 7, HELD),
+	"nodpower": ("Relit world: Nod power plant", HOURGLASS, (PATHS, "v_nodpower_1", "v_nodpower_2"), 3, 7, HELD),
+	"eye": ("Eye adaptation: out of the sun and back", HOURGLASS, None, 3, 14,
+			{"OPENW3D_CAPTURE_PLAYER_AT": "-21.77 -215 90", "OPENW3D_PLAY_INPUT": "0.5 forward 1; 4 forward 0"}),
+	"aircraft": ("Aircraft lamps light the ground", FIELD, (PATHS, "v_aircraft_1", "v_aircraft_2", "v_aircraft_3"), 4, 8,
+				 {**HELD, "OPENW3D_CAPTURE_VEHICLES": "GDI_Transport_Helicopter 50 -38 127 2 7; GDI_Orca 66 -40 200 2 6; "
+													  "Nod_Apache 60 -28 180 2 6"}),
+	"fringe": ("Grass grows up the rock foot", ISLANDS, (PATHS, "v_fringe_1", "v_fringe_2", "v_fringe_3"), 3, 7, HELD),
+	"gorge": ("Mission 1: desert plants", "M01.mix", (PATHS, "v_gorge_1", "v_gorge_2"), 3, 7, HELD),
+	"holes": ("Bullet holes and impact dust", ISLANDS, ("impacts_concrete.views", "impacts_concrete"), 2, 6,
+			  {"OPENW3D_CAPTURE_FIRE": "75 195 Weapon_Chaingun_Player 3"}),
+	"spray": ("Water spray", ISLANDS, ("impacts_water.views", "impacts_water"), 2, 5,
+			  {"OPENW3D_CAPTURE_FIRE": "75 165 Weapon_Chaingun_Player 2"}),
+	"spray_night": ("Water spray at night", FIELD, ("impacts_water_night.views", "impacts_water_night"), 2, 5,
+					{"OPENW3D_CAPTURE_FIRE": "75 165 Weapon_Chaingun_Player 2"}),
+	"blasts": ("Explosions in the sun", HOURGLASS, (PATHS, "v_blasts_1", "v_blasts_2"), 1.5, 10,
+			   {**HELD, "OPENW3D_CAPTURE_BLASTS": BLASTS.replace("60 20", "60 36"), "OPENW3D_CAPTURE_EFFECTS_AT": "-15 -85"}),
+	"slabs": ("Surface relief: concrete", FIELD, (PATHS, "v_slabs_1", "v_slabs_2"), 3, 6, HELD),
+	"snow": ("Surface relief: snow", "M02.mix", (PATHS, "v_snow_1", "v_snow_2"), 3, 6, HELD),
+}
+# What each release's video shows, in order (--video).
+VIDEOS = {
+	"0.3.0": ["intro", "fight", "firing", "walk", "rain", "vehicles"],
+	"0.3.1": ["barracks", "refinery", "hand", "nodpower", "eye", "aircraft", "fringe", "gorge", "holes", "spray",
+			  "spray_night", "blasts", "slabs", "snow"],
 }
 
 
@@ -216,9 +247,27 @@ def wait_until_written(path: Path, timeout: float = 60.0) -> None:
 # ---- game ----
 
 def scene_env(name: str, fps: int) -> dict:
-	_, _, _, start, seconds, extra = SCENES[name]
+	_, _, view, start, seconds, extra = SCENES[name]
+	path = {"OPENW3D_CAPTURE_PATH": "1"} if view is not None and len(view) > 2 else {}
 	# No vsync here and no frame limit (--max-fps 0): held to 60 fps, the game could never catch up after a late frame.
-	return {**extra, "OPENW3D_CAPTURE_RECORD": f"{start} {seconds} {fps}", "OPENW3D_CONFIG_INI": INI_NAME, "OPENW3D_VSYNC": "0"}
+	return {**extra, **path, "OPENW3D_CAPTURE_RECORD": f"{start} {seconds} {fps}", "OPENW3D_CONFIG_INI": INI_NAME, "OPENW3D_VSYNC": "0"}
+
+
+def views_text(view: tuple) -> str:
+	"""The lines of (views file, view, ...), in the order named."""
+	lines = {l.split()[0]: l for l in (sbs_video.VISUAL_SET / view[0]).read_text().splitlines() if l.split() and l[0] != "#"}
+	return "".join(lines[name] + "\n" for name in view[1:])
+
+
+def staged_ini(text: str, width: int, height: int) -> str:
+	"""The player's INI in a window of that size, with the lightmaps the options menu sets (PrelitMode 2), which the
+	2002 game used at its best setting too."""
+	text = rrtest.windowed_ini(text, width, height)
+	text, found = re.subn(r"(?m)^PrelitMode=.*$", "PrelitMode=2", text)
+	if found:
+		return text
+	text, found = re.subn(r"(?mi)^\[System\][ \t]*$", "[System]\nPrelitMode=2", text, count=1)
+	return text if found else text + "\n[System]\nPrelitMode=2\n"
 
 
 def record(cfg, name: str, on: bool, args, record_dir: Path | None, parts: Path) -> None:
@@ -234,9 +283,8 @@ def record(cfg, name: str, on: bool, args, record_dir: Path | None, parts: Path)
 	with cfg.lock(f"split_video {run}"):
 		try:
 			if view is not None:
-				lines = (sbs_video.VISUAL_SET / view[0]).read_text().splitlines()
 				views = parts / f"{run}.views"
-				views.write_text(next(l for l in lines if l.split()[:1] == [view[1]]) + "\n")
+				views.write_text(views_text(view))
 				staged = rrtest.stage_views_file(cfg, views, run)
 				game_args += ["--capture-views", staged]
 			game_args += sbs_video.game_args(on) + ["--lit-decals", side, "--max-fps", "0"] + (args.on_args.split() if on else [])
@@ -347,6 +395,8 @@ def main() -> int:
 	ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 	ap.add_argument("out", help="output .mp4, outside the repo")
 	ap.add_argument("--only", nargs="+", metavar="SCENE", choices=list(SCENES), help="only these scenes: " + ", ".join(SCENES))
+	ap.add_argument("--video", choices=list(VIDEOS), default=list(VIDEOS)[-1], help="the scenes of this release's video "
+					"(default %(default)s)")
 	ap.add_argument("--prefix", default="split", help="run name prefix (default split)")
 	ap.add_argument("--fps", type=int, default=60, help="frame rate of game and video (default 60, as OBS records)")
 	ap.add_argument("--size", default="1920x1080", help="run the game in a window of this size (default 1920x1080)")
@@ -368,7 +418,7 @@ def main() -> int:
 	out = Path(args.out).expanduser().resolve()
 	if not outside_repo(out, TREE):
 		ap.error("the video contains game picture and sound: write it outside the repo")
-	names = args.only or list(SCENES)
+	names = args.only or VIDEOS[args.video]
 	parts = out.parent / f"{out.stem}_parts"
 	parts.mkdir(parents=True, exist_ok=True)
 	try:
@@ -386,7 +436,7 @@ def main() -> int:
 			cfg.require_game()
 			ini = cfg.game_dir / "openw3d.ini"
 			text = ini.read_text(errors="replace") if ini.is_file() else ""
-			(cfg.game_dir / INI_NAME).write_text(rrtest.windowed_ini(text, width, height))
+			(cfg.game_dir / INI_NAME).write_text(staged_ini(text, width, height))
 			try:
 				if base != output:
 					set_output_size(base)

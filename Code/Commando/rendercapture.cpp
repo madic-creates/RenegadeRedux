@@ -87,6 +87,7 @@
 #include "win.h"
 
 #include "capturerecord.h"
+#include "capturepath.h"
 #include "screenfademanager.h"
 
 #include <chrono>
@@ -194,6 +195,7 @@ bool Load_Views_File(void)
 	if (!in) {
 		return false;
 	}
+	Views.clear();		// several hooks of one run load it
 	std::string line;
 	while (std::getline(in, line)) {
 		if (line.empty() || line[0] == '#') {
@@ -1519,6 +1521,27 @@ void Fail(const char *reason)
 } // namespace
 
 
+// OPENW3D_CAPTURE_PATH=1 (see capturepath.h): the held view glides through the views file; 'at' runs from 0 to 1 over the scene.
+static void Update_Capture_Path(float at)
+{
+	static const char *wanted = getenv("OPENW3D_CAPTURE_PATH");
+	if (wanted == nullptr || atoi(wanted) == 0 || !SequenceViewSet || Views.size() < 2) {
+		return;
+	}
+	static std::vector<CapturePathPoint> points;
+	if (points.empty()) {
+		for (const CaptureView &view : Views) {
+			points.push_back({ { view.Eye.X, view.Eye.Y, view.Eye.Z, view.Target.X, view.Target.Y, view.Target.Z } });
+		}
+		Manifest.push_back("camera path of " + std::to_string(points.size()) + " views");
+	}
+	const CapturePathPoint p = Capture_Path_At(points, at);
+	Matrix3D tm(true);
+	tm.Look_At(Vector3(p.V[0], p.V[1], p.V[2]), Vector3(p.V[3], p.V[4], p.V[5]), 0.0f);
+	COMBAT_CAMERA->Set_Capture_Override(tm);
+}
+
+
 /*
 ** OPENW3D_CAPTURE_RECORD="start seconds [fps]": plays a scene at normal speed for an outside recorder, see capturerecord.h.
 ** One call per frame of the settling level; the hooks of OPENW3D_CAPTURE_SEQUENCE work, counted in 1/30 s of game time
@@ -1579,6 +1602,7 @@ static bool Record_Step(void)
 		}
 		Update_Test_Soldiers(TimeManager::Get_Frame_Seconds());
 		if (phase == SCENE) {
+			Update_Capture_Path(float(game_frames - start_frames) / float(std::max(scene_frames - 1, 1)));
 			NetTest::Play_Step(double(game_frames - start_frames) / record.Fps, OutDir.c_str());
 		}
 		TimeManager::Set_Fixed_Frame_Ticks(Capture_Record_Ticks(game_frames, record.Fps));

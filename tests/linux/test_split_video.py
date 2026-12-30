@@ -9,7 +9,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools/linux"))
-import sbs_video  # noqa: E402
 import split_video as sv  # noqa: E402
 
 
@@ -61,8 +60,22 @@ class Scenes(unittest.TestCase):
         for name, (_, _, view, start, seconds, _) in sv.SCENES.items():
             self.assertGreater(seconds, 0, name)
             if view is not None:
-                lines = (sbs_video.VISUAL_SET / view[0]).read_text().splitlines()
-                self.assertTrue(any(l.split()[:1] == [view[1]] for l in lines), name)
+                self.assertEqual([l.split()[0] for l in sv.views_text(view).splitlines()], list(view[1:]), name)
+
+    def test_videos_name_scenes(self):
+        for video, names in sv.VIDEOS.items():
+            self.assertEqual([n for n in names if n not in sv.SCENES], [], video)
+
+    def test_path_only_with_several_views(self):
+        self.assertEqual(sv.scene_env("barracks", 60)["OPENW3D_CAPTURE_PATH"], "1")
+        self.assertNotIn("OPENW3D_CAPTURE_PATH", sv.scene_env("rain", 60))
+
+    def test_staged_ini_sets_prelit_mode(self):
+        for text in ("[System]\nPrelitMode=0\nA=1\n", "[System]\nA=1\n", "[Options]\nB=1\n"):
+            ini = sv.staged_ini(text, 1920, 1080)
+            self.assertEqual(ini.count("PrelitMode=2"), 1)
+            self.assertNotIn("PrelitMode=0", ini)
+            self.assertIn("Width=1920", ini)
 
     def test_env(self):
         self.assertEqual(sv.scene_env("intro", 60)["OPENW3D_CAPTURE_RECORD"], "0 73 60")
