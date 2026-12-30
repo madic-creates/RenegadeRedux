@@ -1257,7 +1257,7 @@ the other passes); `OPENW3D_FIRE=0` turns all of it off, `OPENW3D_FIRE_SHIMMER` 
   and cast no shadows: their pixels store their height above the ground (`GrassHeight`), and the ray traced passes light
   them like the ground point below (`rt_grass_to_ground`). `RhiDevice::LevelChanged` (level unload) forgets everything. Purely visual: no effect on collision, visibility checks or the network.
 - **Trees** (2026-12-17, with the `Grass` option; `OPENW3D_TREES=0` off, `OPENW3D_TREES_LOG`; `vk_trees.cpp`, `tree.vert/.frag`):
-  alpha-tested leaf cards, found by texture name (`TREE_TYPES`), are drawn by `Tree_Draw_All` from a fuller mesh made once per draw
+  alpha-tested leaf cards, found by texture name (`TREE_TYPES`, `vk_tree_types.h`), are drawn by `Tree_Draw_All` from a fuller mesh made once per draw
   (bent cards, turned and smaller copies inside the old outline; on tall bushes only above a soldier's head). The tree's sway is a shear matrix shared
   by leaves, trunk (`TreeSway`) and the ray traced scene; branch and leaf movement is in the vertex shader only. Leaf pixels store
   minus the sun's share of their light in `GrassHeight` (`rt_leaf`); `rt_lighting.comp` takes it away where the sun is blocked. Visual only.
@@ -3453,3 +3453,12 @@ User report: bullet holes on the ground appear clearly after the shot hits. The 
 - **Result** (Islands ground at 4 m, grass off, three soil holes and a metal one at frame 60, share of the settled mark; first / second frame): DLSS 67 % 0.40..0.63 / 0.54..0.71 before, 0.87..0.96 / 0.95..0.97 after; the same with RT off; DLSS 50 % 0.78..0.92 and native 0.86..0.93 in the first frame; TAAU 0.30..0.52 / 0.40..0.62 before, 0.52..0.69 / 0.88..0.94 after; FSR 0.21..0.50 / 0.63..0.77 before, 0.91..0.95 / 0.95..0.97 after. Scorch marks 0.95 or more in the first frame. Trace pass while firing 0.010 ms before, 0.011 ms after (`OPENW3D_RT_LOG`).
 - **Left as it is:** the impact's dust puff covers part of the hole for some frames (the shipped effect), and soil holes are small and close to the ground's colour, so on patterned ground they stay subtle.
 - Captures, side by sides and scripts: `~/renegade-captures/td-d67c4c/`.
+
+## Desert tufts are foliage (2026-12-30)
+
+The tufts of dry grass in M01 (`desergrass1`, first seen in the intro cutscene at 7.5 s) were nearly black with the enhancements on.
+
+- **Cause:** each tuft is two to four crossed, alpha-tested cards lit at run time, and the picture was not in `TREE_TYPES`, so the lighting passes took the cards for solid walls that block each other's light. Mean brightness of the two front tufts: 71 of 255 with the raster light alone, 68 with only the RT shadows added, 53 with only the RT indirect light, 34 with only the RT AO, 20 with everything. Without ray tracing 19: SSAO does the same. Relighting and HD textures have no part in it.
+- **Fix:** a `TREE_TYPES` row for `desergrass1.` without added cards. The tufts are drawn by `vk_trees.cpp`, their pixels count as leaves (`rt_leaf`, `foliage_at`), which AO and indirect light leave alone and whose sun is taken away only where something blocks it. They also sway a little. Same two tufts now: 98 with ray tracing, 101 without.
+- **Limits:** like all trees it needs the `Grass` option (and `OPENW3D_TREES` not 0); with it off the cards are drawn as before. Pictures of other crossed cards that are not in the table still have the problem.
+- **Table:** `TREE_TYPES` and the lookup by name moved to `vk_tree_types.h` (tests/ww3d2/TreeTypesTests.cpp).
