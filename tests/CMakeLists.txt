@@ -496,6 +496,12 @@ w3d_add_test(commando_capture_fade_tests
     SOURCES Commando/CaptureFadeTests.cpp)
 target_include_directories(commando_capture_fade_tests PRIVATE "${code_dir}/Commando")
 
+# The time and date order of the load and save game lists, header-only, portable.
+w3d_add_test(commando_save_list_sort_tests
+    SOURCES Commando/SaveListSortTests.cpp)
+target_include_directories(commando_save_list_sort_tests PRIVATE "${code_dir}/Commando")
+target_compile_features(commando_save_list_sort_tests PRIVATE cxx_std_20)
+
 # What an enhancement checkbox of the options shows when they open and what closing them writes, header-only, portable.
 w3d_add_test(commando_enhancement_check_tests
     SOURCES Commando/EnhancementCheckTests.cpp)

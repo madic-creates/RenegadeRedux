@@ -42,6 +42,7 @@
 #include "gamemode.h"
 #include "gameinitmgr.h"
 #include "savegame.h"
+#include "savelistsort.h"
 #include "ffactory.h"
 #include "commandosaveload.h"
 #include "translatedb.h"
@@ -211,16 +212,11 @@ SaveGameMenuClass::LoadListSortCallback (ListCtrlClass *list_ctrl, int item_inde
 		if (sort_col_index == 0 || sort_col_index == 1) {
 
 			//
-			//	Sort by time
+			//	Sort by date and time
 			//
 			std::chrono::time_point<std::chrono::system_clock> *file_time1 = (std::chrono::time_point<std::chrono::system_clock> *)list_ctrl->Get_Entry_Data (item_index1, 0);
 			std::chrono::time_point<std::chrono::system_clock> *file_time2 = (std::chrono::time_point<std::chrono::system_clock> *)list_ctrl->Get_Entry_Data (item_index2, 0);
-			retval = 0;
-			if (*file_time1 < *file_time2) {
-				retval = -1;
-			} else if (*file_time1 < *file_time2) {
-				retval = 1;
-			}
+			retval = Compare_Save_Times (*file_time1, *file_time2);
 
 		} else {
 

@@ -319,6 +319,7 @@ set(COMMANDO_SRC
     DlgRestart.h
     dlgsavegame.cpp
     dlgsavegame.h
+    savelistsort.h
     dlgserversaveload.cpp
     dlgserversaveload.h
     dlgsidebarhelp.cpp
