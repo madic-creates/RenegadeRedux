@@ -74,7 +74,7 @@ SCENES = {
 			 "OPENW3D_PLAY_INPUT": "1.5 forward 1; 3.8 forward 0; 6 turnleft 1; 9 turnleft 0; 9.5 forward 1; 10.8 forward 0"}),
 	"aircraft": ("Aircraft lamps light the ground", "M01.mix", (PATHS, "v_aircraft_1", "v_aircraft_2"), 4, 8,
 				 {**HELD, "OPENW3D_CAPTURE_VEHICLES": "GDI_Transport_Helicopter 62 46 105 3 6.5"}),
-	"fringe": ("Grass grows up the rock foot", ISLANDS, (PATHS, "v_fringe_1", "v_fringe_2", "v_fringe_3"), 3, 7, HELD),
+	"fringe": ("Grass grows up the rock foot", "M01.mix", (PATHS, "v_fringe_1", "v_fringe_2", "v_fringe_3"), 3, 7, HELD),
 	"plants": ("Mission 1: desert plants", "M01.mix", None, 4, 9, {"OPENW3D_CAPTURE_CAMPAIGN": "1"}),
 	"holes": ("Bullet holes and impact dust", ISLANDS, ("impacts_concrete.views", "impacts_concrete"), 2, 6,
 			  {"OPENW3D_CAPTURE_FIRE": "75 195 Weapon_Chaingun_Player 3"}),

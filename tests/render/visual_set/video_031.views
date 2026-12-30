@@ -17,10 +17,10 @@ v_nodpower_2 18.22 207.88 -1.9 18.22 200.88 -2.4
 # M01: a transport helicopter hovers in front of a shadowed cliff
 v_aircraft_1 53 38.5 0.9 62 54 2.3
 v_aircraft_2 51.5 41 0.9 61.5 54 2.8
-# C&C_Islands: green rock wall with grass up its foot
-v_fringe_1 31 -128 2 24 -122 0.5
-v_fringe_2 27 -129 2 20 -121 0.8
-v_fringe_3 22 -126 1.6 14 -114 0.6
+# M01: along the green south wall of the gorge, its foot in the right half of the picture
+v_fringe_1 -6 99.6 2.2 -8.5 93.5 1.4
+v_fringe_2 -8.5 99.4 2.1 -11.5 93.4 1.4
+v_fringe_3 -11 99.4 2 -14 93.4 1.4
 # C&C_Field: concrete slabs, then the building wall behind them
 v_slabs_1 30 -75 1.7 27 -70 0
 v_slabs_2 27 -73.5 1.5 24 -68.5 0
