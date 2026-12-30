@@ -962,16 +962,27 @@ void ParticleBufferClass::Render_Particles(RenderInfoClass & rinfo)
 	PointGroup->Set_Arrays(Position[pingpong], Diffuse, apt, Size, Orientation, Frame, active_point_count);
 	Update_Bounding_Box();
 	// OpenW3D: smoke and dust emitters may be drawn as volumes (volumetric smoke, see pointgr.cpp).
-	// Decided once, from the emitter's name: rocks, glass, wood chips and leaves share the blend mode.
-	if (VolumeSmoke < 0 && Emitter != nullptr) {
-		VolumeSmoke = Is_Smoke_Emitter_Name(Emitter->Get_Name()) ? 1 : 0;
-	}
+	Resolve_Volume_Kinds();
 	PointGroup->Set_Volume_Candidate(VolumeSmoke > 0);
-	if (VolumeFire < 0 && Emitter != nullptr) {
-		VolumeFire = PointGroupClass::Fire_Emitter_Kind(Emitter->Get_Name());
-	}
 	PointGroup->Set_Fire_Candidate(VolumeFire, MaxSize);
 	PointGroup->Render(rinfo);
+}
+
+/*
+** OpenW3D: decided once, from the emitter's name: rocks, glass, wood chips and leaves share the blend mode. At the first
+** draw, or when the emitter goes before that (a one-shot burst): its water splash was taken for a fireball otherwise.
+*/
+void ParticleBufferClass::Resolve_Volume_Kinds(void)
+{
+	if (Emitter == nullptr) {
+		return;
+	}
+	if (VolumeSmoke < 0) {
+		VolumeSmoke = Is_Smoke_Emitter_Name(Emitter->Get_Name()) ? 1 : 0;
+	}
+	if (VolumeFire < 0) {
+		VolumeFire = PointGroupClass::Fire_Emitter_Kind(Emitter->Get_Name());
+	}
 }
 
 /*
@@ -2365,6 +2376,7 @@ void ParticleBufferClass::Reset_Blur_Times(ParticlePropertyStruct<float> &new_bl
 // out.
 void ParticleBufferClass::Emitter_Is_Dead(void)
 {
+	Resolve_Volume_Kinds();		// (the name goes with the emitter)
 	IsEmitterDead = true;
 	// We do not have a ref for the emitter (see DTor for detailed explanation)
 	// Emitter->Release_Ref();

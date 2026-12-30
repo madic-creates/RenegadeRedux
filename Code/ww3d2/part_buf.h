@@ -423,6 +423,7 @@ class ParticleBufferClass : public RenderObjClass
 		// OpenW3D: volumetric smoke: -1 not decided yet, 0 no, 1 smoke / dust (see Render_Particles)
 		int									VolumeSmoke = -1;
 		int									VolumeFire = -1;		// (PointGroupClass::Fire_Emitter_Kind)
+		void									Resolve_Volume_Kinds(void);
 		static bool							Is_Smoke_Emitter_Name(const char *name);
 
 		// These are used for decimating particles for LOD purposes. The
