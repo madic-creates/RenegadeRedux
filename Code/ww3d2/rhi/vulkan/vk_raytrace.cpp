@@ -683,6 +683,7 @@ uint64_t Device::Create_Dynamic_Lights(void)
 	CeilingFixtureDrop = Rt_Env_Float("OPENW3D_EMISSIVE_CEILING_DROP", RT_CEILING_FIXTURE_DROP, 0.0f, 2.0f);
 	RelitEmissiveGain = Rt_Env_Float("OPENW3D_RELIT_EMISSIVE_GAIN", RELIT_EMISSIVE_GAIN, 0.0f, RT_EMISSIVE_GAIN_MAX);
 	RelitEmissiveCap = Rt_Env_Float("OPENW3D_RELIT_EMISSIVE_CAP", RELIT_EMISSIVE_CAP, 0.0f, 16.0f);
+	RelitGlowBake = Rt_Env_Float("OPENW3D_RELIT_GLOW_BAKE", RELIT_GLOW_BAKE, 0.0f, 16.0f);
 	if (EmissiveLightsOn && RtDynLightPipeline == VK_NULL_HANDLE && !Create_Dynlight_Pipeline()) {
 		EmissiveLightsOn = false;
 		failed |= Enhancement_Bit(RhiEnhancement::EMISSIVE_LIGHTS);

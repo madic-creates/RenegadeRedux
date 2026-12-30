@@ -1461,6 +1461,7 @@ private:
 	float CeilingFixtureDrop = RT_CEILING_FIXTURE_DROP;		// OPENW3D_EMISSIVE_CEILING_DROP
 	float RelitEmissiveGain = RELIT_EMISSIVE_GAIN;			// OPENW3D_RELIT_EMISSIVE_GAIN (Relit world only, Rt_Emissive_Gain)
 	float RelitEmissiveCap = RELIT_EMISSIVE_CAP;			// OPENW3D_RELIT_EMISSIVE_CAP (Relit world only, Relit_Glow_Roll_Off; 0 none)
+	float RelitGlowBake = RELIT_GLOW_BAKE;					// OPENW3D_RELIT_GLOW_BAKE (Relit world only, Relit_Glow_Bake_Bound; 0 none)
 	std::vector<RtEmissiveCandidate> RtEmissive;	// this frame's
 	std::vector<RhiLevelGlow> RtLevelGlows;				// the level's glowing surfaces (SetLevelGlows)
 	std::vector<RtEmissiveCandidate> RtLevelEmissive;	// their lights, at RtLevelEmissiveStrength

@@ -3273,6 +3273,26 @@ With Relit world on, the C&C_Field weapons factory (`int_wf_mct`) came out 1.6..
   At 0.5 the factory keeps its grey walls and shading instead of the pale flood, and the refinery keeps its warm lamp pool, softer. The other barracks views and `sd_fld_int_floor` move by at most 0.02; the Hourglass power plants (no level lights near them) are unchanged (`final_hg.txt`). 0.3 takes the Hand of Nod MCT towards the spec's 80 % floor (0.87) for little gain; 1 leaves the factory at 1.31. Only Field (night) and Hourglass were measured; day interiors on other maps get the same bound.
 - **Cost** (Regression batch 3, `docs/BENCHMARK.md`): together with the glowing-surface roll-off (td-5d798a) about +0.1 ms on Relit world RT, see there; one multiply per relit pixel.
 
+## Relit world: glowing-surface bake bound (2026-12-30)
+
+After the roll-off and the level-light bound the C&C_Field refinery still came out at 1.26..1.37x Relit world off. Neither source is too bright alone: without eye adaptation `int_ref_mct` reads 1.37 with everything, 0.95 without the level lights, 0.77 without the glowing surfaces and 0.38 without both. Two sources each light the room to about today's brightness and nothing held their sum. The roll-off cannot fix it: it never goes below the light at gain 1, which alone leaves the room at 1.25, while a lower gain or cap takes the weapons factory to 0.81.
+
+- **Bound** (`vk_ceiling_fixture.h` `Relit_Glow_Bake_Bound`, mirrored in `rt_dynlight.comp` `glow_bake_bound`; `CeilingFixtureTests`): on relit pixels the rolled-off glowing-surface light eases, with the same curve, towards `RELIT_GLOW_BAKE` x the pixel's bake luminance. Here it may fall below the light at gain 1. A bake under `RELIT_GLOW_BAKE_MIN` 0.25 counts as that much, so screens still light dark corners. Dynamic objects, leaves, weapon lights and headlights are not bounded. `OPENW3D_RELIT_GLOW_BAKE` overrides (0 = no bound, up to 16). Cost: one bake lookup and a few ALU per relit pixel in reach of a light, no rays; not measured yet.
+- **Value** 0.3. Field at night, Relit on over off, frame means without eye adaptation:
+
+| View | no bound | 0.3 | 0.2 | 0.12 |
+|---|---|---|---|---|
+| `int_ref_mct` | 1.37 | 1.04 | 0.96 | 0.89 |
+| `int_ref_corridor` | 1.35 | 1.02 | 0.94 | 0.87 |
+| `sd_fld_int_ref_wall` | 1.26 | 1.01 | 0.93 | 0.87 |
+| `int_nodref_mct` | 1.26 | 0.95 | 0.88 | 0.83 |
+| `int_barracks_e` | 1.07 | 0.92 | 0.88 | 0.84 |
+| `int_wf_mct` | 0.99 | 0.92 | 0.88 | 0.82 |
+| `int_hon_mct` | 0.97 | 0.93 | 0.89 | 0.85 |
+
+- **Other rooms** (reference flags with eye adaptation, before -> after): Field barracks 1.11..1.29 -> 0.98..1.06 (`int_barracks_door_out` 0.85 both). Hourglass power plants `int_gpwr_door` 1.06 -> 0.95, `int_gpwr_mct` 1.19 -> 1.03, `int_npwr_door` 1.22 -> 0.96, `int_npwr_mct` 1.34 -> 1.08. Mesa by day: GDI refinery 1.50 -> 1.13 and 1.43 -> 1.08, Nod refinery 1.34 -> 1.10, all rooms 0.90..1.13, outdoor views unchanged.
+- **Captures:** `~/renegade-captures/td-d6501d/` (`README.md`, `sidebyside/`, `rendiff/`, `final_*.txt`).
+
 ## Relit world: RT verification of the whole set (2026-12-29)
 
 Task 6 of `docs/plans/2026-12-29-relit-world.md`: the whole visual set with RT, Relit world off vs on, same exe (main `54bbaa83`), reference settings, player INI (`PrelitMode=0`). Captures, side-by-sides (`sidebyside/`, `sidebyside_cine/`), frame means of every view (`frame_means.txt`), region numbers (`metrics_off_on.txt`) and the run script in `~/renegade-captures/td-1f7901/`.

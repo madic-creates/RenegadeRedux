@@ -86,6 +86,8 @@ void Device::Rt_Dynamic_Light_Pass(VkCommandBuffer cmd)
 	// Relit world: the glowing surfaces' gain and the cap their summed light eases towards per pixel (Relit_Glow_Roll_Off).
 	constants.sun[0] = Rt_Emissive_Gain(RelitRoomsLit, RelitEmissiveGain);
 	constants.sun[1] = RelitRoomsLit ? RelitEmissiveCap : 0.0f;
+	// ... and its bound against the relit pixel's bake (Relit_Glow_Bake_Bound).
+	constants.sun[3] = RelitRoomsLit ? RelitGlowBake : 0.0f;
 	// The relight's debug views stay readable on relit pixels (Relit_Debug_Glow).
 	constants.sun[2] = float(int(Relit_Debug_Glow(RelitRoomsLit, RelitDebug, Rt_Relight_On() ? RtRelightDebug : 0)));
 	GpuImage &relief = Rocks != nullptr && Object_Motion_Attached() ? ObjectMotion : DummyTexture;

@@ -35,6 +35,12 @@ constexpr float RELIT_EMISSIVE_GAIN = 4.0f;
 // "Relit world: glowing-surface roll-off"): 1 and 0.5 barely tame the refinery (2.07, 1.81 of today), 0.25 brings it to
 // 1.57 with every power plant view kept, 0.12 adds little on Field and drops int_npwr_mct to 0.83.
 constexpr float RELIT_EMISSIVE_CAP = 0.25f;
+// On a relit pixel that light also eases towards this x the pixel's bake (luminance, at least RELIT_GLOW_BAKE_MIN):
+// vk_ceiling_fixture.h Relit_Glow_Bake_Bound. OPENW3D_RELIT_GLOW_BAKE overrides (0 none, up to 16).
+// Level lights and glowing surfaces together lit the C&C_Field refinery at 1.26..1.37x today; 0.3 gives 1.01..1.04 with the
+// other measured rooms at 0.9 or more, 0.12 takes the weapons factory to 0.82 (docs/RHI_DESIGN.md "Relit world: glowing-surface bake bound").
+constexpr float RELIT_GLOW_BAKE = 0.3f;
+constexpr float RELIT_GLOW_BAKE_MIN = 0.25f;
 
 // Per-level gain (spec decision 3): the new light in absolute engine units times this. OPENW3D_RELIT_WORLD_GAIN overrides it
 // for every level, clamped to this range.

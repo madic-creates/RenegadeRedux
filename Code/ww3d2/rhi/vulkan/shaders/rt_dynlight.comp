@@ -29,7 +29,8 @@ layout(push_constant) uniform Constants
 	vec4 render;		// width, height, jitter x, jitter y (render pixels)
 	vec4 sun;			// x = Relit world gain of the glowing surfaces, y = their roll-off cap (0: none; vk_ceiling_fixture.h
 						// Relit_Glow_Roll_Off), z = relit pixels show a debug view of the relight (vk_relit_world.h
-						// Relit_Debug_Glow): 0 no, 1 add nothing to it, 2 add the light alone (half scale)
+						// Relit_Debug_Glow): 0 no, 1 add nothing to it, 2 add the light alone (half scale),
+						// w = their bound against a relit pixel's bake (0: none; Relit_Glow_Bake_Bound)
 	vec4 params;		// x = strength, y = shadow rays per glowing surface: 0 four, 1 adaptive, 2 one (surface_visible),
 						// z = 1: no shadow rays (OPENW3D_RT_DYNLIGHT_SHADOWS=0),
 						// w = a glowing surface that adds less than this (luma) gets one ray (GLOW_WEAK_LUMA, vk_light_rays.h)
@@ -129,6 +130,17 @@ float luma(vec3 c)
 	return dot(c, vec3(0.299, 0.587, 0.114));
 }
 
+// Relit world, relit pixels: the rolled-off light eases towards 'bound' x the pixel's bake too (at least
+// RELIT_GLOW_BAKE_MIN), with the same curve but no floor. The same as vk_ceiling_fixture.h Relit_Glow_Bake_Bound.
+const float RELIT_GLOW_BAKE_MIN = 0.25;		// vk_relit_world.h
+vec3 glow_bake_bound(vec3 glow, float bake_luma, float bound)
+{
+	if (bound <= 0.0 || isnan(bake_luma) || isinf(bake_luma)) {
+		return glow;
+	}
+	return glow_roll_off(glow, 1e30, bound * max(bake_luma, RELIT_GLOW_BAKE_MIN));
+}
+
 void main()
 {
 	ivec2 p = ivec2(gl_GlobalInvocationID.xy);
@@ -186,6 +198,7 @@ void main()
 	vec3 surface = world;
 	vec3 geometric = normal;
 	bool relit = false;		// a receiver of the relight (rt_relight.comp)
+	float bake_luma = 0.0;	// its baked light (Relit world)
 
 	RtSurface here = rt_surface(p);
 	if (here.found) {
@@ -196,6 +209,9 @@ void main()
 			relit = rt_relit(m.flags);
 			uvec3 tri = rt_triangle(m, here.primitive);
 			vec3 w = rt_weights(here.barycentrics);
+			if (relit && pc.sun.w > 0.0) {
+				bake_luma = luma(rt_bake(m, tri, w));
+			}
 			float lod = log2(max(distance * 100.0 / pc.render.y, 1.0));
 			vec4 texel = (m.flags & RT_MATERIAL_UV) != 0u ?
 				textureLod(rt_textures[nonuniformEXT(m.texture)], rt_uv(m, tri, w), lod) :
@@ -280,7 +296,8 @@ void main()
 		}
 		light += c;
 	}
-	light += glow_roll_off(glow, pc.sun.x, pc.sun.y);
+	glow = glow_roll_off(glow, pc.sun.x, pc.sun.y);
+	light += relit && !leaf ? glow_bake_bound(glow, bake_luma, pc.sun.w) : glow;
 	color.rgb += (debug_view == 2 ? vec3(0.5) : albedo) * light * pc.params.x;
 	imageStore(result, p, color);
 }

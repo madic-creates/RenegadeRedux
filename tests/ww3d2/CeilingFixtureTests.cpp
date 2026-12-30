@@ -88,6 +88,19 @@ int main()
 	Expect("roll-off: gain 1 is today's light", near(Relit_Glow_Roll_Off(2.0f, 1.0f, cap), 2.0f), true);
 	Expect("roll-off: NaN light gives 0", near(Relit_Glow_Roll_Off(std::nanf(""), gain, cap), 0.0f), true);
 
+	// Relit world: on a relit pixel that light is held to a share of the pixel's own bake too, so a room the level lights already
+	// light (C&C_Field refinery) is not lit twice. A dark bake counts as RELIT_GLOW_BAKE_MIN: screens still light dark corners.
+	using vkrhi::Relit_Glow_Bake_Bound;
+	const float low = vkrhi::RELIT_GLOW_BAKE_MIN;
+	Expect("bake bound: 0 keeps the light", near(Relit_Glow_Bake_Bound(2.0f, 0.5f, 0.0f), 2.0f), true);
+	Expect("bake bound: dim light unchanged", near(Relit_Glow_Bake_Bound(0.1f, 0.5f, 0.4f), 0.1f), true);
+	Expect("bake bound: bright light stays under share x bake", Relit_Glow_Bake_Bound(3.0f, 0.5f, 0.4f) <= 0.2f && Relit_Glow_Bake_Bound(3.0f, 0.5f, 0.4f) > 0.19f, true);
+	Expect("bake bound: rises with the light", Relit_Glow_Bake_Bound(0.12f, 0.5f, 0.4f) < Relit_Glow_Bake_Bound(0.2f, 0.5f, 0.4f), true);
+	Expect("bake bound: a brighter bake keeps more", Relit_Glow_Bake_Bound(1.0f, 0.4f, 0.4f) < Relit_Glow_Bake_Bound(1.0f, 0.8f, 0.4f), true);
+	Expect("bake bound: a black bake counts as the minimum", near(Relit_Glow_Bake_Bound(1.0f, 0.0f, 0.4f), Relit_Glow_Bake_Bound(1.0f, low, 0.4f)) && Relit_Glow_Bake_Bound(1.0f, 0.0f, 0.4f) > 0.0f, true);
+	Expect("bake bound: NaN bake keeps the light", near(Relit_Glow_Bake_Bound(1.0f, std::nanf(""), 0.4f), 1.0f), true);
+	Expect("bake bound: NaN light gives 0", near(Relit_Glow_Bake_Bound(std::nanf(""), 0.5f, 0.4f), 0.0f), true);
+
 	if (Failures != 0) {
 		std::cerr << Failures << " failure(s)\n";
 		return 1;
