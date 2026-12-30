@@ -36,6 +36,26 @@ class Markers(unittest.TestCase):
         self.assertEqual(sv.darkest_pixels(bytes([255] * size + [255] * (size - 1) + [7])), [255, 7])
 
 
+class GamePicture(unittest.TestCase):
+    def test_marker_sample_ignores_white_desktop(self):
+        # 200 of 1000 cells are always white; a short flash; then the marker; then the scene
+        counts = [200] * 5 + [600] * 2 + [200] * 3 + [620] * 8 + [210] * 20
+        self.assertEqual(sv.marker_sample(counts, 1000), (10, 18))
+        with self.assertRaises(sv.SplitError):
+            sv.marker_sample([200] * 50, 1000)
+
+    def test_white_rect_in_desktop(self):
+        w, h = 40, 20
+        def frame(value):
+            f = bytearray([90]) * (w * h)
+            for y in range(4, 13):
+                f[y * w + 7:y * w + 23] = bytes([value]) * 16
+            f[0:w] = bytes([255]) * w           # a white panel that stays
+            f[6 * w + 9] = 0                    # the mouse
+            return bytes(f)
+        self.assertEqual(sv.white_rect(frame(250), frame(30), w), (7, 4, 16, 9))
+
+
 class Scenes(unittest.TestCase):
     def test_views_exist(self):
         for name, (_, _, view, start, seconds, _) in sv.SCENES.items():
@@ -48,11 +68,13 @@ class Scenes(unittest.TestCase):
         self.assertEqual(sv.scene_env("intro", 60)["OPENW3D_CAPTURE_RECORD"], "0 73 60")
 
     def test_graph_cuts_both_at_their_marker(self):
-        graph = sv.split_graph("A: b", 100, 160, 300, 60)
+        graph = sv.split_graph("A: b", 100, 160, 300, 60, (760, 181, 1920, 1080), (0, 0, 960, 540), (1920, 1080))
         self.assertIn("trim=start_frame=100:end_frame=400", graph)
         self.assertIn("trim=start_frame=160:end_frame=460", graph)
         self.assertIn("atrim=start=2.666667:end=7.666667", graph)
         self.assertIn(r"A\: b", graph)
+        self.assertIn("crop=1920:1080:760:181,setsar", graph)
+        self.assertIn("crop=960:540:0:0,scale=1920:1080", graph)
 
 
 class Paths(unittest.TestCase):
@@ -60,6 +82,12 @@ class Paths(unittest.TestCase):
         self.assertEqual(sv.record_dir_of('Record Directory: "/home/x/My Videos"\n'), Path("/home/x/My Videos"))
         with self.assertRaises(sv.SplitError):
             sv.record_dir_of("nothing")
+
+    def test_video_settings(self):
+        text = "Video Settings:\n  Base Resolution: 3440x1440\n  Output Resolution: 1720x720\n  FPS: 60/1\n"
+        self.assertEqual(sv.video_settings_of(text), ((3440, 1440), (1720, 720), 60.0))
+        with self.assertRaises(sv.SplitError):
+            sv.video_settings_of("?")
 
     def test_outside_repo(self):
         self.assertFalse(sv.outside_repo(ROOT / "build/x.mp4", ROOT))

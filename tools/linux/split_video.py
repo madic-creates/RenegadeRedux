@@ -4,13 +4,15 @@
 Usage: python -I tools/linux/split_video.py <out.mp4> [--only NAME ...] [--skip-record] [--size WxH]
 Example: python -I tools/linux/split_video.py ~/renegade-captures/td-e25f2f/split.mp4 --only intro
 
-Both sides are real recordings: OBS (started, its scene showing the game window and game audio) is driven through
-obs-cmd, one recording per scene and side. The game runs with OPENW3D_CAPTURE_RECORD (Code/Commando/capturerecord.h):
+Both sides are real recordings: OBS (started, its scene showing the desktop or the game window, with the game's audio)
+is driven through obs-cmd, one recording per scene and side. The game window is found in the recording by itself (the
+area that turns white), nothing may cover it. The game runs with OPENW3D_CAPTURE_RECORD (Code/Commando/capturerecord.h):
 fixed time steps, so both runs simulate the same frames, paced to the wall clock, so picture and sound run at normal
 speed. A white screen before and after each scene marks where to cut. The sound comes from the "on" run.
 
 OBS websocket: obs-cmd reads the address and password from OBS_WEBSOCKET_URL (obsws://localhost:4455/<password>); the
-tool never prints it. It changes no OBS setting, profile or scene. Recordings are moved to <out>_parts/ and kept for
+tool never prints it. While it records, OBS writes the full canvas size (a downscaled output would halve the game
+picture); the old output size is set again afterwards. Nothing else in OBS is changed. Recordings are moved to <out>_parts/ and kept for
 --skip-record; --clean deletes them after the merge. <out> must lie outside the repo (game picture and sound).
 Needs ffmpeg with drawtext. Pure standard library otherwise.
 """
@@ -35,6 +37,7 @@ WHITE = 225						# darkest pixel of a marker frame (video levels, encoder noise)
 START_MARKER_SECONDS = 1.5		# the game shows it 2 s ...
 END_MARKER_SECONDS = 0.5		# ... and this one 1 s; shorter white runs are the scene's own
 PROBE_W, PROBE_H = 32, 18
+SAMPLE_FPS = 4					# coarse search for the marker
 
 FIELD, ISLANDS = "C&C_Field.mix", "C&C_Islands.mix"
 VEHICLE_ROW = {"OPENW3D_CAPTURE_MODELS": "v_gdi_medtnk,v_gdi_mammth,v_gdi_humvee,v_nod_buggy,v_gdi_apc",
@@ -50,9 +53,9 @@ SCENES = {
 			  {"OPENW3D_CAPTURE_SEQUENCE_VIEW": "1", "OPENW3D_CAPTURE_BLASTS": BLASTS, "OPENW3D_CAPTURE_EFFECTS_AT": "45 -27"}),
 	"firing": ("Islands: chaingun", ISLANDS, ("firing.views", "firing_wall"), 2, 6,
 			   {"OPENW3D_CAPTURE_FIRE": "75 195 Weapon_Chaingun_Player 3"}),
-	"walk": ("Islands: at the hangar", ISLANDS, None, 2, 8,
-			 {"OPENW3D_CAPTURE_PLAYER_AT": "-106 35 135",
-			  "OPENW3D_PLAY_INPUT": "1 left 1; 4 left 0; 4 fire 1; 5.5 fire 0; 5.5 right 1; 7.5 right 0"}),
+	"walk": ("Islands: GDI refinery on foot", ISLANDS, None, 2, 8,
+			 {"OPENW3D_CAPTURE_PLAYER_AT": "-62 50 144",
+			  "OPENW3D_PLAY_INPUT": "0.5 forward 1; 3 forward 0; 3 left 1; 4.5 left 0; 4.5 fire 1; 6 fire 0; 6 right 1; 7.5 right 0"}),
 	"rain": ("Islands in rain: shore", ISLANDS, ("rain.views", "rain_shore_water"), 3, 6,
 			 {"OPENW3D_CAPTURE_SEQUENCE_VIEW": "1", "OPENW3D_CAPTURE_RAIN": "2"}),
 	"vehicles": ("Hourglass: vehicles", "C&C_Hourglass.mix", ("geo_vehicles_day.views", "geo_vday_row"), 3, 5,
@@ -84,7 +87,7 @@ def scene_range(darkest: list[int], fps: int) -> tuple[int, int]:
 	start = next((r for r in runs if r[1] - r[0] >= START_MARKER_SECONDS * fps), None)
 	if start is None:
 		raise SplitError("no start marker: the recording shows no full white game picture of "
-						 f"{START_MARKER_SECONDS} s (is the game window in the OBS scene and filling the picture?)")
+						 f"{START_MARKER_SECONDS} s (is the game window covered?)")
 	end = next((r for r in runs if r[0] >= start[1] and r[1] - r[0] >= END_MARKER_SECONDS * fps), None)
 	if end is None:
 		raise SplitError("no end marker after the scene")
@@ -96,12 +99,70 @@ def darkest_pixels(raw: bytes) -> list[int]:
 	return [min(raw[i:i + size]) for i in range(0, len(raw) - size + 1, size)]
 
 
-def probe(video: Path, fps: int) -> list[int]:
-	# The middle of the picture only: chat lines, frames and OBS overlays at the edges do not matter.
-	done = subprocess.run(["ffmpeg", "-v", "error", "-i", str(video), "-an", "-vf",
-						   f"fps={fps},crop=iw/2:ih/2,scale={PROBE_W}:{PROBE_H}:flags=area,format=gray",
-						   "-f", "rawvideo", "-"], check=True, stdout=subprocess.PIPE)
-	return darkest_pixels(done.stdout)
+def gray_frames(video: Path, filters: str, before: list[str] = (), after: list[str] = ()) -> bytes:
+	return subprocess.run(["ffmpeg", "-v", "error", *before, "-i", str(video), "-an", "-vf", filters + ",format=gray", *after,
+						   "-f", "rawvideo", "-"], check=True, stdout=subprocess.PIPE).stdout
+
+
+def marker_sample(counts: list[int], cells: int) -> tuple[int, int]:
+	"""[first, end) of the first run of coarse samples in which at least 10 % of the picture turned white and stayed so,
+	from the number of white cells of each sample (the desktop around the game may hold white areas of its own)."""
+	need = max(1, cells // 10)
+	for i in range(1, len(counts)):
+		if counts[i] - counts[i - 1] >= need:
+			base = counts[i - 1] + need
+			end = i
+			while end < len(counts) and counts[end] >= base:
+				end += 1
+			if end - i >= int(START_MARKER_SECONDS * SAMPLE_FPS) and end < len(counts):
+				return i, end
+	raise SplitError("no white marker of the game in the recording (is the game on the recorded screen, uncovered?)")
+
+
+def white_rect(marker: bytes, scene: bytes, width: int) -> tuple[int, int, int, int]:
+	"""x, y, w, h of the area that is white in the marker frame and not in the scene frame."""
+	height = len(marker) // width
+	is_white = bytes(1 if v >= WHITE else 0 for v in range(256))
+	is_dark = bytes(0 if v >= WHITE else 1 for v in range(256))
+	white, dark = marker.translate(is_white), scene.translate(is_dark)
+	both = (int.from_bytes(white, "big") & int.from_bytes(dark, "big")).to_bytes(len(marker), "big")
+
+	def span(sums: list[int]) -> tuple[int, int]:
+		limit = max(sums) // 2
+		hits = [i for i, n in enumerate(sums) if n > limit]
+		return (hits[0], hits[-1] + 1) if hits else (0, 0)
+	y0, y1 = span([both.count(1, y * width, (y + 1) * width) for y in range(height)])
+	x0, x1 = span([both[x::width].count(1) for x in range(width)])
+	return x0, y0, x1 - x0, y1 - y0
+
+
+def video_size(video: Path) -> tuple[int, int]:
+	text = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height",
+						   "-of", "csv=p=0:s=x", str(video)], check=True, stdout=subprocess.PIPE, text=True).stdout
+	w, h = text.strip().strip("x").split("x")
+	return int(w), int(h)
+
+
+def game_rect(video: Path, aspect: float) -> tuple[int, int, int, int]:
+	"""Where the game picture is in the recording (the whole desktop or only the game)."""
+	width, height = video_size(video)
+	w, h = width // 16, height // 16
+	raw = gray_frames(video, f"fps={SAMPLE_FPS},scale={w}:{h}:flags=area")
+	counts = [sum(raw[i:i + w * h].count(v) for v in range(WHITE, 256)) for i in range(0, len(raw) - w * h + 1, w * h)]
+	first, end = marker_sample(counts, w * h)
+	still = lambda sample: gray_frames(video, "null", ["-ss", f"{sample / SAMPLE_FPS:.3f}"], ["-frames:v", "1"])
+	rect = white_rect(still((first + end) / 2), still(end + 1), width)
+	if rect[2] < 320 or abs(rect[2] / max(rect[3], 1) / aspect - 1.0) > 0.01:
+		raise SplitError(f"the white area {rect[2]}x{rect[3]} at {rect[0]},{rect[1]} is not the whole game picture; "
+						 "something covers the game window")
+	return rect
+
+
+def probe(video: Path, fps: int, rect: tuple[int, int, int, int]) -> list[int]:
+	# The middle of the game picture only: chat lines and the mouse at the edges do not matter.
+	x, y, w, h = rect
+	return darkest_pixels(gray_frames(video, f"fps={fps},crop={w // 2}:{h // 2}:{x + w // 4}:{y + h // 4},"
+											 f"scale={PROBE_W}:{PROBE_H}:flags=area"))
 
 
 # ---- OBS ----
@@ -121,6 +182,19 @@ def record_dir_of(text: str) -> Path:
 	if found is None:
 		raise SplitError("obs-cmd record-directory get printed no folder; pass --record-dir")
 	return Path(found.group(1).strip())
+
+
+def video_settings_of(text: str) -> tuple[tuple[int, int], tuple[int, int], float]:
+	"""Base size, output size and frame rate in the output of `obs-cmd video-settings get`."""
+	base, output, fps = (re.search(p, text) for p in (r"Base Resolution: (\d+)x(\d+)", r"Output Resolution: (\d+)x(\d+)",
+													  r"FPS: (\d+)/(\d+)"))
+	if base is None or output is None or fps is None:
+		raise SplitError("obs-cmd video-settings get: output not understood")
+	return (int(base[1]), int(base[2])), (int(output[1]), int(output[2])), int(fps[1]) / int(fps[2])
+
+
+def set_output_size(size: tuple[int, int]) -> None:
+	obs("video-settings", "set", "--output-width", str(size[0]), "--output-height", str(size[1]))
 
 
 def recordings(folder: Path) -> set[Path]:
@@ -195,22 +269,30 @@ def record(cfg, name: str, on: bool, args, record_dir: Path | None, parts: Path)
 
 # ---- merge ----
 
-def text_box(text: str, x: str, y: str, size: str) -> str:
+def text_box(text: str, x: str, y: str, size: int) -> str:
 	text = text.replace(":", r"\:").replace("'", "")
 	return (f"drawtext=text='{text}':x={x}:y={y}:fontsize={size}:fontcolor=white:"
 			"box=1:boxcolor=black@0.5:boxborderw=10")
 
 
-def split_graph(title: str, off_start: int, on_start: int, frames: int, fps: int) -> str:
-	"""Filter graph: left half of input 0, right half of input 1, both cut at their markers, sound of input 1."""
-	cut = lambda start: (f"fps={fps},trim=start_frame={start}:end_frame={start + frames},setpts=PTS-STARTPTS,setsar=1")
+def split_graph(title: str, off_start: int, on_start: int, frames: int, fps: int, off_rect, on_rect, size) -> str:
+	"""Filter graph: left half of input 0, right half of input 1, both cut out of the recording (rect x, y, w, h) and
+	at their markers, brought to the same size (w, h); sound of input 1."""
+	width, height = size
+
+	def picture(start: int, rect) -> str:
+		x, y, w, h = rect
+		scale = "" if (w, h) == (width, height) else f"scale={width}:{height}:flags=lanczos,"
+		return (f"fps={fps},trim=start_frame={start}:end_frame={start + frames},setpts=PTS-STARTPTS,"
+				f"format=yuv444p,crop={w}:{h}:{x}:{y},{scale}setsar=1")
+	half = width // 4 * 2
 	a = on_start / fps
-	size = "h/30"
-	return (f"[0:v]{cut(off_start)},crop=floor(iw/4)*2:ih:0:0[l];"
-			f"[1:v]{cut(on_start)},crop=iw-floor(iw/4)*2:ih:floor(iw/4)*2:0[r];"
-			f"[l][r]hstack,drawbox=x=iw/2-1:y=0:w=2:h=ih:color=white@0.8:t=fill,"
-			f"{text_box('Original', 'w/4-text_w/2', 'h/30', size)},{text_box('Redux', '3*w/4-text_w/2', 'h/30', size)},"
-			f"{text_box(title, '(w-text_w)/2', 'h-text_h-h/30', 'h/40')},format=yuv420p[v];"
+	font = height // 30
+	return (f"[0:v]{picture(off_start, off_rect)},crop={half}:{height}:0:0[l];"
+			f"[1:v]{picture(on_start, on_rect)},crop={width - half}:{height}:{half}:0[r];"
+			f"[l][r]hstack,drawbox=x={half - 1}:y=0:w=2:h=ih:color=white@0.8:t=fill,"
+			f"{text_box('Original', 'w/4-text_w/2', 'h/30', font)},{text_box('Redux', '3*w/4-text_w/2', 'h/30', font)},"
+			f"{text_box(title, '(w-text_w)/2', 'h-text_h-h/30', height // 40)},format=yuv420p[v];"
 			f"[1:a]atrim=start={a:.6f}:end={a + frames / fps:.6f},asetpts=PTS-STARTPTS,aresample=48000,"
 			"aformat=channel_layouts=stereo[a]")
 
@@ -225,17 +307,21 @@ def recording_of(parts: Path, name: str, side: str) -> Path:
 def merge(name: str, args, parts: Path) -> Path:
 	videos = {side: recording_of(parts, name, side) for side in ("off", "on")}
 	expected = round(SCENES[name][4] * args.fps)
-	ranges = {}
+	size = tuple(int(v) for v in args.size.split("x"))
+	ranges, rects = {}, {}
 	for side, video in videos.items():
 		try:
-			ranges[side] = scene_range(probe(video, args.fps), args.fps)
+			rects[side] = game_rect(video, size[0] / size[1])
+			ranges[side] = scene_range(probe(video, args.fps, rects[side]), args.fps)
 		except SplitError as e:
 			raise SplitError(f"{video}: {e}") from None
 		length = ranges[side][1] - ranges[side][0]
-		print(f"split_video: {name} {side}: scene at frame {ranges[side][0]}, {length} frames (expected {expected})")
+		print(f"split_video: {name} {side}: scene at frame {ranges[side][0]}, {length} frames (expected {expected}), "
+			  "game picture {2}x{3} at {0},{1}".format(*rects[side]))
 	frames = min(expected, *(r[1] - r[0] for r in ranges.values()))
 	out = parts / f"split_{name}.mp4"
-	graph = split_graph(SCENES[name][0], ranges["off"][0], ranges["on"][0], frames, args.fps)
+	graph = split_graph(SCENES[name][0], ranges["off"][0], ranges["on"][0], frames, args.fps,
+						rects["off"], rects["on"], size)
 	subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(videos["off"]), "-i", str(videos["on"]),
 					"-filter_complex", graph, "-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-preset", "slow",
 					"-crf", "18", "-c:a", "aac", "-b:a", "192k", str(out)], check=True)
@@ -277,8 +363,13 @@ def main() -> int:
 	try:
 		if not args.skip_record:
 			record_dir = None
+			base = output = None
 			if not args.dry_run:
-				obs("info")
+				if "Active: false" not in obs("recording", "status"):
+					raise SplitError("OBS is recording already")
+				base, output, rate = video_settings_of(obs("video-settings", "get"))
+				if abs(rate - args.fps) > 0.1:
+					print(f"split_video: note: OBS records {rate:g} fps, the game runs at {args.fps}", flush=True)
 				record_dir = (args.record_dir or record_dir_of(obs("record-directory", "get"))).expanduser()
 			cfg = rrtest.Config()
 			cfg.require_game()
@@ -286,10 +377,14 @@ def main() -> int:
 			text = ini.read_text(errors="replace") if ini.is_file() else ""
 			(cfg.game_dir / INI_NAME).write_text(rrtest.windowed_ini(text, width, height))
 			try:
+				if base != output:
+					set_output_size(base)
 				for name in names:
 					for on in (False, True):
 						record(cfg, name, on, args, record_dir, parts)
 			finally:
+				if base != output:
+					set_output_size(output)
 				(cfg.game_dir / INI_NAME).unlink(missing_ok=True)
 		if args.dry_run:
 			return 0
