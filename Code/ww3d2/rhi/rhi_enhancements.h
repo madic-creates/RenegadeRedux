@@ -172,7 +172,7 @@ inline constexpr RhiEnhancementInfo RhiEnhancementTable[] = {
 	{ RhiEnhancement::LEVEL_GRADES,        "LevelGrades",       "--level-grades",       "OPENW3D_LEVEL_GRADES",    true,  false, false },
 	{ RhiEnhancement::IMPACT_EFFECTS,      "ImpactEffects",     "--impact-effects",     "OPENW3D_IMPACT_EFFECTS",  true,  false, false },
 	{ RhiEnhancement::VEHICLE_DIRT,        "VehicleDirt",       "--vehicle-dirt",       "OPENW3D_VEHICLE_DIRT",    true,  false, false },
-	{ RhiEnhancement::RELIT_WORLD,         "RelitWorld",        "--relit-world",        "OPENW3D_RELIT_WORLD",     false, false, false },
+	{ RhiEnhancement::RELIT_WORLD,         "RelitWorld",        "--relit-world",        "OPENW3D_RELIT_WORLD",     true,  false, false },
 	{ RhiEnhancement::GENERATED_NORMAL_MAPS, "GeneratedNormalMaps", "--generated-normal-maps", "OPENW3D_GENERATED_NORMAL_MAPS", true, false, false },
 	{ RhiEnhancement::PARALLAX_MAPPING,    "ParallaxMapping",   "--parallax-mapping",   "OPENW3D_PARALLAX_MAPPING", true,  false, false },
 	{ RhiEnhancement::SURFACE_WEAR,        "SurfaceWear",       "--surface-wear",       "OPENW3D_SURFACE_WEAR",    true,  false, false },

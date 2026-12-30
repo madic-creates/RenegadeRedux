@@ -61,6 +61,7 @@ int main()
 		CHECK(std::strcmp(info.flag, "--depth-of-field") != 0);
 		CHECK(info.env == nullptr || std::strncmp(info.env, "OPENW3D_DOF", 11) != 0);
 	}
+	Check_Row(RhiEnhancement::RELIT_WORLD, "RelitWorld", "--relit-world", true);	// on by default since 2026-12-30 (docs/specs/relit-world.md "Default"; RT traces, non-RT uses the baked probes)
 	Check_Row(RhiEnhancement::VOLUMETRIC_SMOKE, "VolumetricSmoke", "--volumetric-smoke", true);
 	Check_Row(RhiEnhancement::GRASS, "Grass", "--grass", true);
 
