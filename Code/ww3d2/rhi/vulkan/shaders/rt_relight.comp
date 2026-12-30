@@ -500,8 +500,8 @@ void main()
 		float lod = log2(max(t * 100.0 / pc.render.y, 1.0)) + 1.0;
 		vec3 albedo, hit_color;
 		if ((h.flags & RT_MATERIAL_LIGHTMAP) != 0u) {	// (Relit world) texture x lightmap, as the raster draws it
-			RtUvRef huvs = RtUvRef(h.albedo_uvs);
-			albedo = textureLod(rt_textures[nonuniformEXT(h.albedo)], huvs.v[htri.x] * hw.x + huvs.v[htri.y] * hw.y + huvs.v[htri.z] * hw.z, lod).rgb;
+			RtUvRef huvs = RtUvRef(rt_albedo_uvs(h));
+			albedo = textureLod(rt_textures[nonuniformEXT(rt_albedo_texture(h))], huvs.v[htri.x] * hw.x + huvs.v[htri.y] * hw.y + huvs.v[htri.z] * hw.z, lod).rgb;
 			hit_color = rt_bake(h, htri, hw);
 		} else {
 			albedo = ((h.flags & RT_MATERIAL_UV) != 0u ?

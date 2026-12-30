@@ -30,6 +30,9 @@ const uint RT_MATERIAL_VIEW_MODEL = 1024u;	// the weapon in first person: not sh
 // Relit world only: a lightmapped prelit receiver (with RT_MATERIAL_RELIGHT). 'texture' / 'uvs' are its lightmap (stage 0),
 // 'albedo' / 'albedo_uvs' its picture (stage 1); the bake is the lightmap texel x bake_scale (rt_bake).
 const uint RT_MATERIAL_LIGHTMAP = 2048u;
+// With RT_MATERIAL_LIGHTMAP, PrelitMode 1 (multi-pass lightmaps): the roles swap. 'texture' / 'uvs' are the base pass's
+// picture (as every other pass reads it), 'albedo' / 'albedo_uvs' the lightmap a later blended pass multiplied in.
+const uint RT_MATERIAL_LIGHTMAP_PASS = 4096u;
 // Instance masks: 1 level, 2 dynamic, 4 the player's body in first person (not drawn), 8 the weapon held then.
 const uint RT_SEEN = 0xFBu;		// what is on screen: rays from the eye
 const uint RT_CASTS = 0xF7u;	// what casts shadows and shows in reflections
@@ -267,15 +270,32 @@ bool rt_relit(uint flags)
 	return (flags & RT_MATERIAL_RELIGHT) != 0u && (flags & (RT_MATERIAL_COLOR | RT_MATERIAL_LIGHTMAP)) != 0u;
 }
 
-// The picture the bake multiplies (the albedo) and its UVs: stage 1's for a lightmapped receiver, else stage 0's.
+// The picture the bake multiplies (the albedo) and its UVs: stage 1's for a multi-texture lightmapped receiver, else stage
+// 0's (a multi-pass one's base pass included).
+bool rt_albedo_second(uint flags)
+{
+	return (flags & (RT_MATERIAL_LIGHTMAP | RT_MATERIAL_LIGHTMAP_PASS)) == RT_MATERIAL_LIGHTMAP;
+}
+
 uint rt_albedo_texture(RtMaterial m)
 {
-	return (m.flags & RT_MATERIAL_LIGHTMAP) != 0u ? m.albedo : m.texture;
+	return rt_albedo_second(m.flags) ? m.albedo : m.texture;
 }
 
 uvec2 rt_albedo_uvs(RtMaterial m)
 {
-	return (m.flags & RT_MATERIAL_LIGHTMAP) != 0u ? m.albedo_uvs : m.uvs;
+	return rt_albedo_second(m.flags) ? m.albedo_uvs : m.uvs;
+}
+
+// A lightmapped receiver's lightmap and its UVs (RT_MATERIAL_LIGHTMAP): stage 0's, or the later pass's (_PASS).
+uint rt_lightmap_texture(RtMaterial m)
+{
+	return rt_albedo_second(m.flags) ? m.texture : m.albedo;
+}
+
+uvec2 rt_lightmap_uvs(RtMaterial m)
+{
+	return rt_albedo_second(m.flags) ? m.uvs : m.albedo_uvs;
 }
 
 // The baked light a prelit receiver's colour was multiplied with: the lightmap texel (its own UVs, finest mip: lightmaps
@@ -283,7 +303,9 @@ uvec2 rt_albedo_uvs(RtMaterial m)
 vec3 rt_bake(RtMaterial m, uvec3 tri, vec3 w)
 {
 	if ((m.flags & RT_MATERIAL_LIGHTMAP) != 0u) {
-		return textureLod(rt_textures[nonuniformEXT(m.texture)], rt_uv(m, tri, w), 0.0).rgb * vec3(m.bake_r, m.bake_g, m.bake_b);
+		RtUvRef luvs = RtUvRef(rt_lightmap_uvs(m));
+		vec2 uv = luvs.v[tri.x] * w.x + luvs.v[tri.y] * w.y + luvs.v[tri.z] * w.z;
+		return textureLod(rt_textures[nonuniformEXT(rt_lightmap_texture(m))], uv, 0.0).rgb * vec3(m.bake_r, m.bake_g, m.bake_b);
 	}
 	return rt_color(m, tri, w).rgb;
 }

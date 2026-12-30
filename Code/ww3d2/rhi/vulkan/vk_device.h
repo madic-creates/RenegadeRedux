@@ -924,7 +924,9 @@ private:
 		bool Relight = false;		// prelit, colour = texture x vertex colour (baked light): level relighting receiver
 		RelitBake Bake = RelitBake::NONE;	// LIGHTMAP: a lightmapped prelit draw (receiver in Relit world; Relight is for VERTEX)
 		VkImageView Albedo = VK_NULL_HANDLE;	// LIGHTMAP: stage 1's picture (Texture is stage 0's, the lightmap)
-		float BakeScale[3] = { 1.0f, 1.0f, 1.0f };	// LIGHTMAP: the lit material's colour the lightmap is multiplied with
+		float BakeScale[3] = { 1.0f, 1.0f, 1.0f };	// LIGHTMAP(_PASS): the lit material's colour the lightmap is multiplied with
+		uint64_t PassKey = 0;		// LIGHTMAP_PASS: geometry + transform without the index range: matches its lightmap pass
+		uint32_t PassUv = 0;		// LIGHTMAP_PASS: the UV set the BLAS keeps as its second set (the lightmap pass must use it)
 		bool Gi = false;			// dynamically lit with the FFP ambient term ray traced indirect lighting replaces
 		uint32_t GiFlags = 0;		// RT_MATERIAL_*_VERTEX: material colours taken from the vertex colour
 		float BumpScale = 1.0f;
@@ -1450,8 +1452,11 @@ private:
 	void Rt_Log_Emissive_Candidate(size_t vertex_begin, UINT num_vertices, uint64_t reflect_key);
 	// OPENW3D_RELIT_LOG=1: once per unlit surface and pass setup near the camera, its stages, bake and whether it is relit.
 	void Rt_Log_Relit_Draw(size_t vertex_begin, UINT num_vertices, uint64_t reflect_key);
+	RelitDrawStages Rt_Draw_Stages(bool has_color);	// the current draw's stages as vk_relit_world.h reads them
 	RelitBakeSource Rt_Bake_Source(bool has_color);	// which bake the current draw multiplies (vk_relit_world.h)
 	bool Relit_Lit_Vertex_Bake(bool has_color);		// Relit world on and a lit level draw whose colour is the vertex colour alone
+	RelitPassStates Rt_Pass_States(void);			// the current draw as a later pass of a multi-pass material
+	RelitRgb Rt_Lit_Bake_Scale(void);				// the current lit material's colour without its lights' diffuse
 	// Water (vk_water.cpp, --water / OPENW3D_WATER).
 	VkPipeline RtWaterPipeline = VK_NULL_HANDLE;
 	bool WaterOn = false;
@@ -1579,6 +1584,15 @@ private:
 	int RtReflectDebug = 0;			// OPENW3D_RT_REFLECT_DEBUG=1: colour-coded reflection sources
 	std::unordered_set<uint64_t> RtFrameBaseKeys;	// ReflectKeys of this frame's opaque draws
 	std::unordered_set<uint64_t> RtEnvMarks;		// ReflectKeys of this frame's environment-map passes
+	// Relit world, PrelitMode 1: this frame's multiplicative lightmap passes (vk_relit_world.h Relit_Lightmap_Pass) by
+	// RtInstanceRecord.PassKey. Read where the materials are made: the base instance takes the lightmap as its bake.
+	struct RtLightmapPassInfo
+	{
+		VkImageView Lightmap = VK_NULL_HANDLE;
+		uint32_t Uv = 0;			// its UV set
+		float Scale[3] = { 1.0f, 1.0f, 1.0f };	// 2x modulate, x its own lit colour for texture x diffuse
+	};
+	std::unordered_map<uint64_t, RtLightmapPassInfo> RtLightmapPasses;
 	std::unordered_set<VkImageView> RtPersistentViews;	// textures kept prelit instances refer to
 	std::vector<VkImageView> RtDeadViews;			// views of images being destroyed (DeferredMutex)
 	bool RtReflectionsInFrame = false;

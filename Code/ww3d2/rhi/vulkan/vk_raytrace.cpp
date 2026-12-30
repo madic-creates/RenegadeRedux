@@ -270,8 +270,9 @@ struct RtMaterial
 	float to_world[12];		// the instance's transform
 	uint32_t glass_map;		// slot in rt_textures[] of the material map whose alpha flags glass texels (0: none; vk_glass.h)
 	float glass_strength;	// their reflection's strength
-	uint32_t albedo_uvs[2];	// RT_MATERIAL_LIGHTMAP: float2 UVs of the albedo (stage 1) per vertex
+	uint32_t albedo_uvs[2];	// RT_MATERIAL_LIGHTMAP: float2 UVs of the albedo (stage 1) per vertex (with _PASS: of the lightmap)
 	uint32_t albedo;		// RT_MATERIAL_LIGHTMAP: slot in rt_textures[] of the albedo (stage 1); 'texture' is the lightmap
+							// (with RT_MATERIAL_LIGHTMAP_PASS the roles swap: 'texture' the albedo, this the lightmap pass's lightmap)
 	float bake_scale[3];	// RT_MATERIAL_LIGHTMAP: the lit material's colour the lightmap is multiplied with (Relit_Lit_Bake_Scale)
 	int32_t normal_texture;	// slot in rt_textures[] of the setup's normal map of the relit picture (Generated normal maps; -1 none)
 	float parallax_depth;	// its relief depth (m; 0 none)
@@ -281,7 +282,7 @@ struct RtMaterial
 static_assert(sizeof(RtMaterial) == 288, "std430 layout of rt_common.glsl");
 const uint32_t RT_MATERIAL_ALPHA = 1, RT_MATERIAL_UV = 2, RT_MATERIAL_COLOR = 4, RT_MATERIAL_DYNAMIC = 8, RT_MATERIAL_NORMAL = 16,
 	RT_MATERIAL_GI = 32, RT_MATERIAL_DIFFUSE_VERTEX = 64, RT_MATERIAL_AMBIENT_VERTEX = 128, RT_MATERIAL_CONTAINS_EYE = 256,
-	RT_MATERIAL_RELIGHT = 512, RT_MATERIAL_VIEW_MODEL = 1024, RT_MATERIAL_LIGHTMAP = 2048;
+	RT_MATERIAL_RELIGHT = 512, RT_MATERIAL_VIEW_MODEL = 1024, RT_MATERIAL_LIGHTMAP = 2048, RT_MATERIAL_LIGHTMAP_PASS = 4096;
 const uint32_t RT_TEXTURES = 1024;
 const uint32_t RT_MAX_MATERIALS = (1u << 21) - 2;		// (rt_pack_surface has 23 bits for the custom index)
 const size_t RT_MAX_LIGHTS = 2048;			// local lights per frame (indices go through RGBA16F reservoirs)
@@ -840,6 +841,7 @@ void Device::Destroy_Rt_Resources(void)
 	RtEvictedKeys.clear();
 	RtFrameBaseKeys.clear();
 	RtEnvMarks.clear();
+	RtLightmapPasses.clear();
 	Destroy_Volumetric_Pipeline();
 	Destroy_Smoke_Pipeline();
 	Destroy_Fire();
@@ -879,7 +881,7 @@ bool Device::Relit_Lit_Vertex_Bake(bool has_color)
 // Which bake a prelit draw multiplies (vk_relit_world.h Relit_Bake_Source): record.Relight / record.Bake and what
 // OPENW3D_RELIT_LOG reports, so the two cannot disagree. Stage 0's picture is the albedo of an unlit draw; a lit draw's may
 // sit on either stage.
-RelitBakeSource Device::Rt_Bake_Source(bool has_color)
+RelitDrawStages Device::Rt_Draw_Stages(bool has_color)
 {
 	const auto tex_of = [&](int stage) {
 		return Textures[stage] != nullptr && Textures[stage]->GetType() == D3DRTYPE_TEXTURE ? static_cast<Texture *>(Textures[stage]) : nullptr;
@@ -902,7 +904,54 @@ RelitBakeSource Device::Rt_Bake_Source(bool has_color)
 		(RenderStates[D3DRS_DIFFUSEMATERIALSOURCE] == D3DMCS_COLOR1 || RenderStates[D3DRS_AMBIENTMATERIALSOURCE] == D3DMCS_COLOR1 ||
 		 RenderStates[D3DRS_EMISSIVEMATERIALSOURCE] == D3DMCS_COLOR1);
 	stages.lit_vertex_bake = stages.lighting && Relit_Lit_Vertex_Bake(has_color);
-	return Relit_Bake_Source(stages);
+	return stages;
+}
+
+RelitBakeSource Device::Rt_Bake_Source(bool has_color)
+{
+	return Relit_Bake_Source(Rt_Draw_Stages(has_color));
+}
+
+// The current draw as a later pass of a multi-pass material (vk_relit_world.h Relit_Lightmap_Pass).
+RelitPassStates Device::Rt_Pass_States(void)
+{
+	const Texture *t0 = Textures[0] != nullptr && Textures[0]->GetType() == D3DRTYPE_TEXTURE ? static_cast<Texture *>(Textures[0]) : nullptr;
+	const bool has_color = (FVF & D3DFVF_DIFFUSE) != 0;
+	RelitPassStates pass = {};
+	pass.blend = RenderStates[D3DRS_ALPHABLENDENABLE] != 0;
+	pass.src_blend = RenderStates[D3DRS_SRCBLEND];
+	pass.dst_blend = RenderStates[D3DRS_DESTBLEND];
+	pass.zwrite = RenderStates[D3DRS_ZWRITEENABLE] != 0;
+	pass.op = StageStates[0][D3DTSS_COLOROP];
+	pass.arg1 = StageStates[0][D3DTSS_COLORARG1];
+	pass.arg2 = StageStates[0][D3DTSS_COLORARG2];
+	pass.texture = t0 != nullptr;
+	pass.texcoord = StageStates[0][D3DTSS_TEXCOORDINDEX];
+	pass.transformed = StageStates[0][D3DTSS_TEXTURETRANSFORMFLAGS] != 0;
+	pass.op1 = StageStates[1][D3DTSS_COLOROP];
+	pass.lighting = RenderStates[D3DRS_LIGHTING] != 0;
+	pass.material_from_vertex = pass.lighting && has_color && RenderStates[D3DRS_COLORVERTEX] != 0 &&
+		(RenderStates[D3DRS_DIFFUSEMATERIALSOURCE] == D3DMCS_COLOR1 || RenderStates[D3DRS_AMBIENTMATERIALSOURCE] == D3DMCS_COLOR1 ||
+		 RenderStates[D3DRS_EMISSIVEMATERIALSOURCE] == D3DMCS_COLOR1);
+	pass.self_lit = t0 != nullptr && t0->SelfLit;
+	return pass;
+}
+
+// vk_relit_world.h Relit_Lit_Bake_Scale of the current material, global ambient and enabled lights.
+RelitRgb Device::Rt_Lit_Bake_Scale(void)
+{
+	const DWORD g = RenderStates[D3DRS_AMBIENT];
+	RelitRgb lights_ambient = { 0.0f, 0.0f, 0.0f };
+	for (int i = 0; i < 8; ++i) {
+		if (LightEnabled[i]) {
+			lights_ambient.r += Lights[i].Ambient.r;
+			lights_ambient.g += Lights[i].Ambient.g;
+			lights_ambient.b += Lights[i].Ambient.b;
+		}
+	}
+	return Relit_Lit_Bake_Scale({ Material.Emissive.r, Material.Emissive.g, Material.Emissive.b },
+		{ float((g >> 16) & 255) / 255.0f, float((g >> 8) & 255) / 255.0f, float(g & 255) / 255.0f },
+		{ Material.Ambient.r, Material.Ambient.g, Material.Ambient.b }, lights_ambient);
 }
 
 /*
@@ -935,10 +984,18 @@ bool Device::Rt_Record_Draw(D3DPRIMITIVETYPE type, INT base_vertex, UINT min_ind
 	base_key = Mix(base_key, (uint64_t(start_index) << 32) | index_count);
 	base_key = Mix(base_key, (uint64_t(StreamStride) << 32) | min_index);
 	uint64_t reflect_key = base_key;
+	// The same, but without where its indices start: a multi-pass material's lightmap pass (PrelitMode 1) draws the base
+	// pass's vertices and triangle count from its own copy of the indices.
+	uint64_t pass_key = Mix(0x9A55, uint64_t(uintptr_t(&Stream->Storage)));
+	pass_key = Mix(pass_key, Stream->Storage.Version);
+	pass_key = Mix(pass_key, (uint64_t(first_vertex) << 32) | num_vertices);
+	pass_key = Mix(pass_key, (uint64_t(index_count) << 32) | StreamStride);
+	pass_key = Mix(pass_key, min_index);
 	for (int i = 0; i < 16; ++i) {
 		uint32_t bits;
 		memcpy(&bits, &(&w._11)[i], 4);
 		reflect_key = Mix(reflect_key, bits);
+		pass_key = Mix(pass_key, bits);
 	}
 
 	// Environment-mapped passes (camera-space normal / reflection vector texture coordinates), blended
@@ -968,6 +1025,25 @@ bool Device::Rt_Record_Draw(D3DPRIMITIVETYPE type, INT base_vertex, UINT min_ind
 	static const bool relit_log = getenv("OPENW3D_RELIT_LOG") != nullptr;
 	if (relit_log && !other_camera) {
 		Rt_Log_Relit_Draw(vertex_begin, num_vertices, reflect_key);
+	}
+
+	// Relit world: a multiplicative lightmap pass over a base pass drawn this frame (PrelitMode 1). Not in the RT scene (no
+	// depth write); its lightmap becomes the base instance's bake where the materials are made.
+	if (RelitWorldOn && !other_camera && RenderStates[D3DRS_ALPHABLENDENABLE] != 0 && (FVF & D3DFVF_POSITION_MASK) != D3DFVF_XYZRHW &&
+		DrawLighting == RhiDrawLighting::BAKED) {
+		const RelitLightmapPass pass = Relit_Lightmap_Pass(Rt_Pass_States());
+		Texture *lightmap = pass.ok ? static_cast<Texture *>(Textures[0]) : nullptr;
+		GpuImage *lightmap_image = lightmap != nullptr ? lightmap->Get_Gpu_Image() : nullptr;
+		if (lightmap_image != nullptr && lightmap_image->View != VK_NULL_HANDLE) {
+			RtLightmapPassInfo &info = RtLightmapPasses[pass_key];
+			info.Lightmap = lightmap_image->View;
+			info.Uv = pass.uv;
+			const RelitRgb lit = pass.lit_modulate ? Rt_Lit_Bake_Scale() : RelitRgb{ 1.0f, 1.0f, 1.0f };
+			info.Scale[0] = pass.scale * lit.r;
+			info.Scale[1] = pass.scale * lit.g;
+			info.Scale[2] = pass.scale * lit.b;
+		}
+		return false;
 	}
 
 	// The surfaces that define the depth buffer: opaque, depth-writing, transformed (not XYZRHW).
@@ -1020,6 +1096,14 @@ bool Device::Rt_Record_Draw(D3DPRIMITIVETYPE type, INT base_vertex, UINT min_ind
 		albedo_image = albedo_texture->Get_Gpu_Image();
 		has_uv1 = albedo_image != nullptr && albedo_image->View != VK_NULL_HANDLE && Rt_Texcoord_Offset(FVF, bake.albedo_uv, uv1_offset) &&
 			uv1_offset + 8 <= StreamStride;
+	}
+	// A multi-pass base (PrelitMode 1: the albedo here, the lightmap in a later blended pass) keeps the other UV set for the
+	// lightmap, in Relit world only: off, its BLAS stays as it was.
+	RelitMultiPassBase multi_pass = { false, 0 };
+	if (RelitWorldOn && bake.kind == RelitBake::NONE && has_uv && StageStates[0][D3DTSS_TEXTURETRANSFORMFLAGS] == 0) {
+		multi_pass = Relit_Multi_Pass_Base(Rt_Draw_Stages(has_color), (FVF & D3DFVF_TEXCOUNT_MASK) >> D3DFVF_TEXCOUNT_SHIFT);
+		multi_pass.ok = multi_pass.ok && Rt_Texcoord_Offset(FVF, multi_pass.lightmap_uv, uv1_offset) && uv1_offset + 8 <= StreamStride;
+		has_uv1 = multi_pass.ok;
 	}
 
 	// What stays is named by its contents, not by where it lies in the buffers (vk_geometry.cpp). A skin by its index
@@ -1274,22 +1358,18 @@ bool Device::Rt_Record_Draw(D3DPRIMITIVETYPE type, INT base_vertex, UINT min_ind
 	// Not lamps, screens and lit windows: they shine by themselves.
 	// Lightmapped prelit draws (stage 0 the lightmap x the lit material, stage 1 the albedo) are receivers in Relit world only
 	// (RT_MATERIAL_LIGHTMAP, set where the materials are made): the bake is the lightmap texel x the material's colour.
+	// A multi-pass base (PrelitMode 1) is a receiver in Relit world once its lightmap pass is seen (RtLightmapPasses).
 	record.Relight = bake.kind == RelitBake::VERTEX;
 	if (has_uv1) {
-		record.Bake = RelitBake::LIGHTMAP;
-		record.Albedo = albedo_image->View;
-		const DWORD g = RenderStates[D3DRS_AMBIENT];
-		RelitRgb lights_ambient = { 0.0f, 0.0f, 0.0f };
-		for (int i = 0; i < 8; ++i) {
-			if (LightEnabled[i]) {
-				lights_ambient.r += Lights[i].Ambient.r;
-				lights_ambient.g += Lights[i].Ambient.g;
-				lights_ambient.b += Lights[i].Ambient.b;
-			}
+		if (multi_pass.ok) {
+			record.Bake = RelitBake::LIGHTMAP_PASS;
+			record.PassKey = pass_key;
+			record.PassUv = multi_pass.lightmap_uv;
+		} else {
+			record.Bake = RelitBake::LIGHTMAP;
+			record.Albedo = albedo_image->View;
 		}
-		const RelitRgb scale = Relit_Lit_Bake_Scale({ Material.Emissive.r, Material.Emissive.g, Material.Emissive.b },
-			{ float((g >> 16) & 255) / 255.0f, float((g >> 8) & 255) / 255.0f, float(g & 255) / 255.0f },
-			{ Material.Ambient.r, Material.Ambient.g, Material.Ambient.b }, lights_ambient);
+		const RelitRgb scale = Rt_Lit_Bake_Scale();
 		record.BakeScale[0] = scale.r;
 		record.BakeScale[1] = scale.g;
 		record.BakeScale[2] = scale.b;
@@ -1421,6 +1501,7 @@ void Device::Rt_Begin_Frame(void)
 	RtInstanceKeys.clear();
 	RtFrameBaseKeys.clear();
 	RtEnvMarks.clear();
+	RtLightmapPasses.clear();
 	RtFogValid = false;
 	RtFrameLights.clear();
 	RtEmissive.clear();
@@ -2495,14 +2576,23 @@ void Device::Rt_Log_Relit_Draw(size_t vertex_begin, UINT num_vertices, uint64_t 
 	const bool stage0_bake = Relit_Stage0_Is_Bake(op0, StageStates[0][D3DTSS_COLORARG1], StageStates[0][D3DTSS_COLORARG2]);
 	const bool lightmap_stage = t1 != nullptr && op1 != D3DTOP_DISABLE;
 	const RelitBakeSource bake = Rt_Bake_Source(has_color);
+	const bool lightmap_pass = Relit_Lightmap_Pass(Rt_Pass_States()).ok;
+	const bool multi_pass_base = bake.kind == RelitBake::NONE &&
+		Relit_Multi_Pass_Base(Rt_Draw_Stages(has_color), (FVF & D3DFVF_TEXCOUNT_MASK) >> D3DFVF_TEXCOUNT_SHIFT).ok;
 	const char *relit = "yes";
-	if (blend || !zwrite) {
-		relit = "no: blended or no depth write (not in the RT scene; a multi-pass lightmap is this)";
+	if ((blend || !zwrite) && lightmap_pass) {
+		relit = RelitWorldOn ? "lightmap pass: the bake of its base pass (Relit world, PrelitMode 1)" :
+			"no: lightmap pass (PrelitMode 1), its base pass a receiver in Relit world only";
+	} else if (blend || !zwrite) {
+		relit = "no: blended or no depth write (not in the RT scene)";
 	} else if (lit && bake.kind == RelitBake::VERTEX) {
 		relit = "yes: lit, but the colour is the vertex colour alone (Relit world)";
 	} else if (DrawLighting == RhiDrawLighting::DYNAMIC) {
 		relit = lit ? "no: dynamically lit level geometry (not prelit; a vertex bake in Relit world if its colour is the vertex colour alone)" :
 			"no: dynamically lit";
+	} else if (lit && multi_pass_base) {
+		relit = RelitWorldOn ? "yes: multi-pass base, its lightmap from a later pass (Relit world)" :
+			"no: multi-pass base (PrelitMode 1), a receiver in Relit world only";
 	} else if (lit && bake.kind == RelitBake::LIGHTMAP) {
 		relit = RelitWorldOn ? "yes: lightmap (stage 0) x lit material, albedo stage 1 (Relit world)" :
 			"no: lightmap (stage 0) x lit material, a receiver in Relit world only";
@@ -2517,11 +2607,11 @@ void Device::Rt_Log_Relit_Draw(size_t vertex_begin, UINT num_vertices, uint64_t 
 	} else if (lightmap_stage) {
 		relit = "yes, but stage 1 multiplies a lightmap the relight keeps";
 	}
-	Log("Relit log: relit %s | pass %d lighting %d d3d-lighting %d | tex0 %s op0 %u arg %u/%u | tex1 %s op1 %u arg %u/%u tci1 %u | blend %d src %u dst %u zwrite %d "
+	Log("Relit log: relit %s | pass %d lighting %d d3d-lighting %d | tex0 %s op0 %u arg %u/%u tci0 %u | tex1 %s op1 %u arg %u/%u tci1 %u | blend %d src %u dst %u zwrite %d "
 		"| vcol %d mean %.2f %.2f %.2f luma %.2f..%.2f | centre %.1f %.1f %.1f size %.1f dist %.1f verts %u | mat emissive %.2f %.2f %.2f ambient %.2f %.2f %.2f "
 		"global ambient %08x lights %d | colorvertex %d src diffuse %u ambient %u emissive %u%c",
 		relit, pass, int(DrawLighting), int(lit), t0 != nullptr ? t0->Name.c_str() : "-", unsigned(op0), unsigned(StageStates[0][D3DTSS_COLORARG1]),
-		unsigned(StageStates[0][D3DTSS_COLORARG2]), t1 != nullptr ? t1->Name.c_str() : "-", unsigned(op1), unsigned(StageStates[1][D3DTSS_COLORARG1]),
+		unsigned(StageStates[0][D3DTSS_COLORARG2]), unsigned(StageStates[0][D3DTSS_TEXCOORDINDEX]), t1 != nullptr ? t1->Name.c_str() : "-", unsigned(op1), unsigned(StageStates[1][D3DTSS_COLORARG1]),
 		unsigned(StageStates[1][D3DTSS_COLORARG2]), unsigned(StageStates[1][D3DTSS_TEXCOORDINDEX]), int(blend), unsigned(RenderStates[D3DRS_SRCBLEND]),
 		unsigned(RenderStates[D3DRS_DESTBLEND]), int(zwrite), int(has_color), num_vertices > 0 ? sum[0] / num_vertices : 0.0,
 		num_vertices > 0 ? sum[1] / num_vertices : 0.0, num_vertices > 0 ? sum[2] / num_vertices : 0.0, has_color ? cmin : 0.0f, has_color ? cmax : 0.0f,
@@ -2819,6 +2909,33 @@ void Device::Rt_Write_Materials(std::vector<RtInstanceRecord> &records, std::vec
 				memcpy(material.bake_scale, record.BakeScale, sizeof(material.bake_scale));
 				material.flags |= RT_MATERIAL_LIGHTMAP | RT_MATERIAL_RELIGHT;
 				++RtStats.LightmapReceivers;
+			}
+		}
+		// PrelitMode 1: the base pass's material keeps its picture ('texture' / 'uvs', as every other RT pass reads it); the
+		// lightmap its later pass multiplied in goes into the second slot (RT_MATERIAL_LIGHTMAP_PASS: 'albedo' / 'albedo_uvs'
+		// hold the lightmap, rt_common.glsl rt_lightmap_texture). The relight's apply divides the final colour, base pass x
+		// lightmap pass, by that bake once.
+		if (RelitWorldOn && record.Bake == RelitBake::LIGHTMAP_PASS && b.HasUv && b.HasUv1 && slot_index != 0 && !console) {
+			auto pass = RtLightmapPasses.find(record.PassKey);
+			if (pass != RtLightmapPasses.end() && pass->second.Uv == record.PassUv) {
+				uint32_t lightmap_slot = 0;
+				auto slot = texture_slot.find(pass->second.Lightmap);
+				if (slot != texture_slot.end()) {
+					lightmap_slot = slot->second;
+				} else if (textures.size() < RT_TEXTURES) {
+					lightmap_slot = uint32_t(textures.size());
+					texture_slot.emplace(pass->second.Lightmap, lightmap_slot);
+					textures.push_back(pass->second.Lightmap);
+				}
+				if (lightmap_slot != 0) {
+					material.albedo = lightmap_slot;
+					split(base + b.Uv1Offset, material.albedo_uvs);
+					for (int k = 0; k < 3; ++k) {
+						material.bake_scale[k] = record.BakeScale[k] * pass->second.Scale[k];
+					}
+					material.flags |= RT_MATERIAL_LIGHTMAP | RT_MATERIAL_LIGHTMAP_PASS | RT_MATERIAL_RELIGHT;
+					++RtStats.LightmapReceivers;
+				}
 			}
 		}
 		material.sun_ratio = record.SunRatio;

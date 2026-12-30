@@ -595,12 +595,15 @@ inline void Relit_Unpack_Detail(float packed, float &detail, float &saturation)
 //             Also level meshes drawn lit whose lit colour is the vertex colour alone (Relit_Lit_Vertex_Is_Bake, Relit world
 //             only): C&C_Glacier_Flying's meshes are not prelit but carry their light in the vertex colours that way.
 //   NONE      anything else: dynamically lit, self-lit (lamps, screens), lit with one texture, generated coordinates.
-// The multi-pass lightmap mode (PrelitMode 1, a blended second pass) is not covered: its lightmap pass is not in the RT scene.
+//   LIGHTMAP_PASS  the multi-pass lightmap mode (PrelitMode 1): a base pass of the albedo x lit material (Relit_Multi_Pass_Base)
+//             whose lightmap a later blended pass multiplies in (Relit_Lightmap_Pass). That pass is not in the RT scene; the
+//             device matches it to the base draw by geometry and transform and records the lightmap on the base instance.
 enum class RelitBake
 {
 	NONE,
 	VERTEX,
 	LIGHTMAP,
+	LIGHTMAP_PASS,
 };
 
 // A draw's texture stages as the device has them (D3D8 values; no D3D headers here).
@@ -626,7 +629,7 @@ struct RelitBakeSource
 
 namespace relit_detail {
 
-constexpr uint32_t D3D_TOP_SELECTARG1 = 2, D3D_TOP_SELECTARG2 = 3, D3D_TOP_MODULATE = 4;
+constexpr uint32_t D3D_TOP_DISABLE = 1, D3D_TOP_SELECTARG1 = 2, D3D_TOP_SELECTARG2 = 3, D3D_TOP_MODULATE = 4;
 constexpr uint32_t D3D_TA_DIFFUSE = 0, D3D_TA_CURRENT = 1, D3D_TA_TEXTURE = 2, D3D_TA_SELECTMASK = 0xF;
 
 constexpr bool Modulates(uint32_t op, uint32_t arg1, uint32_t arg2, uint32_t a, uint32_t b)
@@ -696,6 +699,78 @@ inline bool Relit_Lit_Vertex_Is_Bake(const RelitLitVertexState &s)
 	};
 	return s.lighting && s.level && s.vertex_color && s.color_vertex && s.ambient_source == D3D_MCS_COLOR1 &&
 		s.emissive_source != D3D_MCS_COLOR1 && s.lights == 0 && black(s.emissive) && white(s.global_ambient);
+}
+
+// The base pass of PrelitMode 1 (multi-pass lightmaps) as the game draws it: lighting on (prelit, not dynamic, no material
+// colour from the vertex colours), stage 0 = albedo texture x lit diffuse on plain coordinates, stage 1 off, the vertices with
+// exactly two UV sets (texcoord_count): the albedo takes one, the lightmap pass the other (lightmap_uv). With one set there
+// is nothing for the lightmap; with three the device cannot know which it takes. Not relit unless a lightmap pass matches.
+struct RelitMultiPassBase
+{
+	bool ok;
+	uint32_t lightmap_uv;	// the UV set the lightmap pass is expected on (the one the albedo does not use)
+};
+
+constexpr RelitMultiPassBase Relit_Multi_Pass_Base(const RelitDrawStages &s, uint32_t texcoord_count)
+{
+	using namespace relit_detail;
+	const uint32_t set = s.texcoord[0] & 0xFFFF;
+	if (s.dynamic || s.self_lit || !s.lighting || s.material_from_vertex || !s.texture[0] || texcoord_count != 2 ||
+		(s.texcoord[0] >> 16) != 0 || set > 1 || (s.texture[1] && s.op[1] != D3D_TOP_DISABLE) ||
+		!Modulates(s.op[0], s.arg1[0], s.arg2[0], D3D_TA_TEXTURE, D3D_TA_DIFFUSE)) {
+		return { false, 0 };
+	}
+	return { true, 1 - set };
+}
+
+// A later pass of a multi-pass material as the device sees it (D3D8 values).
+struct RelitPassStates
+{
+	bool blend;					// D3DRS_ALPHABLENDENABLE
+	uint32_t src_blend, dst_blend;	// D3DRS_SRCBLEND / DESTBLEND
+	bool zwrite;				// D3DRS_ZWRITEENABLE
+	uint32_t op, arg1, arg2;	// stage 0 D3DTSS_COLOROP / COLORARG1 / COLORARG2
+	bool texture;				// a texture on stage 0
+	uint32_t texcoord;			// stage 0 D3DTSS_TEXCOORDINDEX (bits 16+: generated coordinates)
+	bool transformed;			// stage 0 D3DTSS_TEXTURETRANSFORMFLAGS set
+	uint32_t op1;				// stage 1 D3DTSS_COLOROP
+	bool lighting;				// D3DRS_LIGHTING
+	bool material_from_vertex;	// lighting on and a material colour taken from the vertex colours
+	bool self_lit;				// stage 0's picture is self-lit
+};
+
+struct RelitLightmapPass
+{
+	bool ok;
+	uint32_t uv;		// the lightmap's UV set
+	float scale;		// 2 for DESTCOLOR x SRCCOLOR (2x modulate), else 1
+	bool lit_modulate;	// the pass draws texture x lit diffuse: the bake is also x its own lit colour (Relit_Lit_Bake_Scale)
+};
+
+// A multiplicative later pass that draws a lightmap over the base pass (PrelitMode 1, e.g. mgref_int_n+\0.tga with ZERO /
+// SRCCOLOR, no depth write, stage 0 SELECTARG1 TEXTURE on UV set 1): the framebuffer is multiplied by the texture (x its lit
+// colour for texture x diffuse, x 2 for 2x modulate). Additive and alpha blends (glows, decals), depth-writing passes,
+// generated or transformed coordinates, a second stage and self-lit pictures are not lightmaps.
+constexpr RelitLightmapPass Relit_Lightmap_Pass(const RelitPassStates &p)
+{
+	using namespace relit_detail;
+	constexpr uint32_t ZERO = 1, SRCCOLOR = 3, DESTCOLOR = 9;
+	float scale = 0.0f;
+	if (p.src_blend == ZERO && p.dst_blend == SRCCOLOR) {
+		scale = 1.0f;
+	} else if (p.src_blend == DESTCOLOR && p.dst_blend == ZERO) {
+		scale = 1.0f;
+	} else if (p.src_blend == DESTCOLOR && p.dst_blend == SRCCOLOR) {
+		scale = 2.0f;
+	}
+	const uint32_t arg1 = p.arg1 & D3D_TA_SELECTMASK, arg2 = p.arg2 & D3D_TA_SELECTMASK;
+	const bool select = (p.op == D3D_TOP_SELECTARG1 && arg1 == D3D_TA_TEXTURE) || (p.op == D3D_TOP_SELECTARG2 && arg2 == D3D_TA_TEXTURE);
+	const bool lit_modulate = p.lighting && !p.material_from_vertex && Modulates(p.op, p.arg1, p.arg2, D3D_TA_TEXTURE, D3D_TA_DIFFUSE);
+	if (!p.blend || p.zwrite || scale == 0.0f || !p.texture || p.self_lit || (p.texcoord >> 16) != 0 || p.transformed ||
+		p.op1 != D3D_TOP_DISABLE || !(select || lit_modulate)) {
+		return { false, 0, 1.0f, false };
+	}
+	return { true, p.texcoord & 0xFFFF, scale, lit_modulate };
 }
 
 // The colour the FFP gives a lit draw without vertex colours apart from its lights' diffuse: emissive + material ambient x
