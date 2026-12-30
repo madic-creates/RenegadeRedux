@@ -364,6 +364,7 @@ if(Python3_Interpreter_FOUND)
     if(NOT WIN32)
         # tools/linux/rrtest.py uses flock and Proton: Linux only.
         add_test(NAME rrtest_tests COMMAND Python3::Interpreter -I "${CMAKE_CURRENT_SOURCE_DIR}/linux/test_rrtest.py")
+        add_test(NAME split_video_tests COMMAND Python3::Interpreter -I "${CMAKE_CURRENT_SOURCE_DIR}/linux/test_split_video.py")
     endif()
     # setup/hd/build_detail.py (numpy, as the HD generator; skipped where numpy is missing).
     add_test(NAME build_detail_tests COMMAND Python3::Interpreter -I "${CMAKE_CURRENT_SOURCE_DIR}/linux/test_build_detail.py")
@@ -459,6 +460,11 @@ target_include_directories(commando_startup_movies_tests PRIVATE "${code_dir}/Co
 w3d_add_test(commando_capture_star_tests
     SOURCES Commando/CaptureStarTests.cpp)
 target_include_directories(commando_capture_star_tests PRIVATE "${code_dir}/Commando")
+
+# The paced scene of the capture harness for an outside recorder, header-only, portable.
+w3d_add_test(commando_capture_record_tests
+    SOURCES Commando/CaptureRecordTests.cpp)
+target_include_directories(commando_capture_record_tests PRIVATE "${code_dir}/Commando")
 
 # What an enhancement checkbox of the options shows when they open and what closing them writes, header-only, portable.
 w3d_add_test(commando_enhancement_check_tests

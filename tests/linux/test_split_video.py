@@ -1,0 +1,70 @@
+#!/usr/bin/env python3
+"""Unit tests for tools/linux/split_video.py (markers, scenes, filter graph; no game start, no OBS).
+
+Run: python -I tests/linux/test_split_video.py
+"""
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools/linux"))
+import sbs_video  # noqa: E402
+import split_video as sv  # noqa: E402
+
+
+class Markers(unittest.TestCase):
+    def test_scene_between_markers(self):
+        frames = [10] * 50 + [250] * 120 + [30] * 300 + [250] * 60 + [0] * 20
+        self.assertEqual(sv.scene_range(frames, 60), (170, 470))
+
+    def test_short_white_flash_is_scene(self):
+        frames = [250] * 20 + [10] * 5 + [250] * 120 + [30] * 100 + [255] * 10 + [30] * 100 + [250] * 60
+        self.assertEqual(sv.scene_range(frames, 60), (145, 355))
+
+    def test_end_marker_cut_off_by_recording_end(self):
+        self.assertEqual(sv.scene_range([240] * 120 + [5] * 60 + [240] * 40, 60), (120, 180))
+
+    def test_missing_markers(self):
+        with self.assertRaisesRegex(sv.SplitError, "start marker"):
+            sv.scene_range([10] * 500, 60)
+        with self.assertRaisesRegex(sv.SplitError, "end marker"):
+            sv.scene_range([250] * 120 + [10] * 500, 60)
+
+    def test_darkest_pixels(self):
+        size = sv.PROBE_W * sv.PROBE_H
+        self.assertEqual(sv.darkest_pixels(bytes([255] * size + [255] * (size - 1) + [7])), [255, 7])
+
+
+class Scenes(unittest.TestCase):
+    def test_views_exist(self):
+        for name, (_, _, view, start, seconds, _) in sv.SCENES.items():
+            self.assertGreater(seconds, 0, name)
+            if view is not None:
+                lines = (sbs_video.VISUAL_SET / view[0]).read_text().splitlines()
+                self.assertTrue(any(l.split()[:1] == [view[1]] for l in lines), name)
+
+    def test_env(self):
+        self.assertEqual(sv.scene_env("intro", 60)["OPENW3D_CAPTURE_RECORD"], "0 73 60")
+
+    def test_graph_cuts_both_at_their_marker(self):
+        graph = sv.split_graph("A: b", 100, 160, 300, 60)
+        self.assertIn("trim=start_frame=100:end_frame=400", graph)
+        self.assertIn("trim=start_frame=160:end_frame=460", graph)
+        self.assertIn("atrim=start=2.666667:end=7.666667", graph)
+        self.assertIn(r"A\: b", graph)
+
+
+class Paths(unittest.TestCase):
+    def test_record_dir(self):
+        self.assertEqual(sv.record_dir_of('Record Directory: "/home/x/My Videos"\n'), Path("/home/x/My Videos"))
+        with self.assertRaises(sv.SplitError):
+            sv.record_dir_of("nothing")
+
+    def test_outside_repo(self):
+        self.assertFalse(sv.outside_repo(ROOT / "build/x.mp4", ROOT))
+        self.assertTrue(sv.outside_repo(Path("/tmp/x.mp4"), ROOT))
+
+
+if __name__ == "__main__":
+    unittest.main()

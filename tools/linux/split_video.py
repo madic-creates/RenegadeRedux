@@ -1,0 +1,303 @@
+#!/usr/bin/env python3
+"""Split-screen video with sound: one picture, left half every enhancement off, right half every enhancement on.
+
+Usage: python -I tools/linux/split_video.py <out.mp4> [--only NAME ...] [--skip-record] [--width W --height H]
+Example: python -I tools/linux/split_video.py ~/renegade-captures/td-e25f2f/split.mp4 --only intro
+
+Both sides are real recordings: OBS (started, its scene showing the game window and game audio) is driven through
+obs-cmd, one recording per scene and side. The game runs with OPENW3D_CAPTURE_RECORD (Code/Commando/capturerecord.h):
+fixed time steps, so both runs simulate the same frames, paced to the wall clock, so picture and sound run at normal
+speed. A white screen before and after each scene marks where to cut. The sound comes from the "on" run.
+
+OBS websocket: obs-cmd reads the address and password from OBS_WEBSOCKET_URL (obsws://localhost:4455/<password>); the
+tool never prints it. It changes no OBS setting, profile or scene. Recordings are moved to <out>_parts/ and kept for
+--skip-record; --clean deletes them after the merge. <out> must lie outside the repo (game picture and sound).
+Needs ffmpeg with drawtext. Pure standard library otherwise.
+"""
+from __future__ import annotations
+
+import argparse
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+TREE = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(TREE / "tools/linux"))
+import rrtest  # noqa: E402
+import sbs_video  # noqa: E402  (off/on flag sets, visual set folder)
+
+INI_NAME = "rrtest_ini_split_video.ini"
+MIN_FREE_GB = 10
+WHITE = 225						# darkest pixel of a marker frame (video levels, encoder noise)
+START_MARKER_SECONDS = 1.5		# the game shows it 2 s ...
+END_MARKER_SECONDS = 0.5		# ... and this one 1 s; shorter white runs are the scene's own
+PROBE_W, PROBE_H = 32, 18
+
+FIELD, ISLANDS = "C&C_Field.mix", "C&C_Islands.mix"
+VEHICLE_ROW = {"OPENW3D_CAPTURE_MODELS": "v_gdi_medtnk,v_gdi_mammth,v_gdi_humvee,v_nod_buggy,v_gdi_apc",
+			   "OPENW3D_CAPTURE_MODELS_AT": "-3 -115 180", "OPENW3D_CAPTURE_MODELS_SPACING": "9"}
+BLASTS = ("60 20 Explosion_Tank_01,Explosion_Shell_Heavy,Explosion_Rocket_Light,Explosion_Grenade_01,"
+		  "Explosion_Barrel_Fuel,Ground Explosion 01,Explosion_Shell_Artillery,Explosion_Rocket_SAM")
+
+# name: (title, map, views file and view or None, start s, length s, extra environment). Frame numbers in the hooks
+# count 1/30 s of game time from the level's start; OPENW3D_PLAY_INPUT counts seconds from the scene's start.
+SCENES = {
+	"intro": ("Mission 1: intro", "M01.mix", None, 0, 73, {"OPENW3D_CAPTURE_CAMPAIGN": "1"}),
+	"fight": ("Field: explosions, fire, smoke", FIELD, ("effects.views", "effects_fight"), 1.5, 8,
+			  {"OPENW3D_CAPTURE_SEQUENCE_VIEW": "1", "OPENW3D_CAPTURE_BLASTS": BLASTS, "OPENW3D_CAPTURE_EFFECTS_AT": "45 -27"}),
+	"firing": ("Islands: chaingun", ISLANDS, ("firing.views", "firing_wall"), 2, 6,
+			   {"OPENW3D_CAPTURE_FIRE": "75 195 Weapon_Chaingun_Player 3"}),
+	"walk": ("Islands: at the hangar", ISLANDS, None, 2, 8,
+			 {"OPENW3D_CAPTURE_PLAYER_AT": "-106 35 135",
+			  "OPENW3D_PLAY_INPUT": "1 left 1; 4 left 0; 4 fire 1; 5.5 fire 0; 5.5 right 1; 7.5 right 0"}),
+	"rain": ("Islands in rain: shore", ISLANDS, ("rain.views", "rain_shore_water"), 3, 6,
+			 {"OPENW3D_CAPTURE_SEQUENCE_VIEW": "1", "OPENW3D_CAPTURE_RAIN": "2"}),
+	"vehicles": ("Hourglass: vehicles", "C&C_Hourglass.mix", ("geo_vehicles_day.views", "geo_vday_row"), 3, 5,
+				 {"OPENW3D_CAPTURE_SEQUENCE_VIEW": "1", **VEHICLE_ROW}),
+}
+
+
+class SplitError(Exception):
+	pass
+
+
+# ---- markers ----
+
+def white_runs(darkest: list[int]) -> list[tuple[int, int]]:
+	"""[first, end) of every run of white frames, from the darkest pixel of each frame."""
+	runs, first = [], None
+	for i, value in enumerate(list(darkest) + [0]):
+		if value >= WHITE and first is None:
+			first = i
+		elif value < WHITE and first is not None:
+			runs.append((first, i))
+			first = None
+	return runs
+
+
+def scene_range(darkest: list[int], fps: int) -> tuple[int, int]:
+	"""[first, end) frame of the scene between the long white marker before it and the shorter one after it."""
+	runs = white_runs(darkest)
+	start = next((r for r in runs if r[1] - r[0] >= START_MARKER_SECONDS * fps), None)
+	if start is None:
+		raise SplitError("no start marker: the recording shows no full white game picture of "
+						 f"{START_MARKER_SECONDS} s (is the game window in the OBS scene and filling the picture?)")
+	end = next((r for r in runs if r[0] >= start[1] and r[1] - r[0] >= END_MARKER_SECONDS * fps), None)
+	if end is None:
+		raise SplitError("no end marker after the scene")
+	return start[1], end[0]
+
+
+def darkest_pixels(raw: bytes) -> list[int]:
+	size = PROBE_W * PROBE_H
+	return [min(raw[i:i + size]) for i in range(0, len(raw) - size + 1, size)]
+
+
+def probe(video: Path, fps: int) -> list[int]:
+	# The middle of the picture only: chat lines, frames and OBS overlays at the edges do not matter.
+	done = subprocess.run(["ffmpeg", "-v", "error", "-i", str(video), "-an", "-vf",
+						   f"fps={fps},crop=iw/2:ih/2,scale={PROBE_W}:{PROBE_H}:flags=area,format=gray",
+						   "-f", "rawvideo", "-"], check=True, stdout=subprocess.PIPE)
+	return darkest_pixels(done.stdout)
+
+
+# ---- OBS ----
+
+def obs(*args: str) -> str:
+	done = subprocess.run(["obs-cmd", *args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60)
+	if done.returncode != 0:
+		reason = "authentication failed: set OBS_WEBSOCKET_URL" if "uthentication failed" in done.stdout else \
+			"is OBS running with the websocket server enabled?"
+		raise SplitError(f"obs-cmd {' '.join(args)} failed ({done.returncode}): {reason}")
+	return done.stdout
+
+
+def record_dir_of(text: str) -> Path:
+	"""The folder in the output of `obs-cmd record-directory get`."""
+	found = re.search(r'(/[^"\n]*)', text)
+	if found is None:
+		raise SplitError("obs-cmd record-directory get printed no folder; pass --record-dir")
+	return Path(found.group(1).strip())
+
+
+def recordings(folder: Path) -> set[Path]:
+	return {p for p in folder.iterdir() if p.suffix.lower() in (".mkv", ".mp4", ".mov", ".flv", ".ts")}
+
+
+def wait_until_written(path: Path, timeout: float = 60.0) -> None:
+	deadline, last = time.monotonic() + timeout, -1
+	while time.monotonic() < deadline:
+		size = path.stat().st_size
+		if size == last and size > 0:
+			return
+		last = size
+		time.sleep(1.0)
+	raise SplitError(f"{path} is still growing after the recording was stopped")
+
+
+# ---- game ----
+
+def scene_env(name: str, fps: int) -> dict:
+	_, _, _, start, seconds, extra = SCENES[name]
+	return {**extra, "OPENW3D_CAPTURE_RECORD": f"{start} {seconds} {fps}", "OPENW3D_CONFIG_INI": INI_NAME}
+
+
+def record(cfg, name: str, on: bool, args, record_dir: Path | None, parts: Path) -> None:
+	"""One game run into parts/<name>_<side>/; with OBS, the recording beside it as <name>_<side><suffix>."""
+	side = "on" if on else "off"
+	_, map_name, view, _, seconds, _ = SCENES[name]
+	run = f"{args.prefix}_{name}_{side}"
+	out = parts / run
+	game_args = ["--capture-map", map_name, "--capture-out", "{out}"]
+	staged = None
+	if shutil.disk_usage(parts).free < MIN_FREE_GB * 1e9:
+		raise SplitError(f"less than {MIN_FREE_GB} GB free at {parts}")
+	with cfg.lock(f"split_video {run}"):
+		try:
+			if view is not None:
+				lines = (sbs_video.VISUAL_SET / view[0]).read_text().splitlines()
+				views = parts / f"{run}.views"
+				views.write_text(next(l for l in lines if l.split()[:1] == [view[1]]) + "\n")
+				staged = rrtest.stage_views_file(cfg, views, run)
+				game_args += ["--capture-views", staged]
+			game_args += sbs_video.game_args(on) + ["--lit-decals", side] + (args.on_args.split() if on else [])
+			before = recordings(record_dir) if record_dir else set()
+			if record_dir:
+				obs("recording", "start")
+			try:
+				code = rrtest.run_game(cfg, args.exe or cfg.exe_name, game_args, scene_env(name, args.fps), out,
+									   timeout=300.0 + seconds)
+			finally:
+				if record_dir:
+					obs("recording", "stop")
+		finally:
+			rrtest._unstage(cfg, staged)
+	manifest = (out / "capture.txt").read_text(errors="replace") if (out / "capture.txt").exists() else ""
+	paced = next((l for l in manifest.splitlines() if l.startswith("record ")), None)
+	if code != 0 or "result OK" not in manifest or paced is None:
+		raise SplitError(f"{run}: the game run failed (exit code {code}), see {out}")
+	print(f"split_video: {run}: {paced}", flush=True)
+	if record_dir:
+		new = recordings(record_dir) - before
+		if len(new) != 1:
+			raise SplitError(f"{run}: {len(new)} new recordings in {record_dir}, expected 1")
+		video = new.pop()
+		wait_until_written(video)
+		shutil.move(str(video), str(parts / f"{name}_{side}{video.suffix}"))
+
+
+# ---- merge ----
+
+def text_box(text: str, x: str, y: str, size: str) -> str:
+	text = text.replace(":", r"\:").replace("'", "")
+	return (f"drawtext=text='{text}':x={x}:y={y}:fontsize={size}:fontcolor=white:"
+			"box=1:boxcolor=black@0.5:boxborderw=10")
+
+
+def split_graph(title: str, off_start: int, on_start: int, frames: int, fps: int) -> str:
+	"""Filter graph: left half of input 0, right half of input 1, both cut at their markers, sound of input 1."""
+	cut = lambda start: (f"fps={fps},trim=start_frame={start}:end_frame={start + frames},setpts=PTS-STARTPTS,setsar=1")
+	a = on_start / fps
+	size = "h/30"
+	return (f"[0:v]{cut(off_start)},crop=floor(iw/4)*2:ih:0:0[l];"
+			f"[1:v]{cut(on_start)},crop=iw-floor(iw/4)*2:ih:floor(iw/4)*2:0[r];"
+			f"[l][r]hstack,drawbox=x=iw/2-1:y=0:w=2:h=ih:color=white@0.8:t=fill,"
+			f"{text_box('Original', 'w/4-text_w/2', 'h/30', size)},{text_box('Redux', '3*w/4-text_w/2', 'h/30', size)},"
+			f"{text_box(title, '(w-text_w)/2', 'h-text_h-h/30', 'h/40')},format=yuv420p[v];"
+			f"[1:a]atrim=start={a:.6f}:end={a + frames / fps:.6f},asetpts=PTS-STARTPTS,aresample=48000,"
+			"aformat=channel_layouts=stereo[a]")
+
+
+def recording_of(parts: Path, name: str, side: str) -> Path:
+	found = [p for p in recordings(parts) if p.stem == f"{name}_{side}"]
+	if len(found) != 1:
+		raise SplitError(f"no recording {name}_{side} in {parts}")
+	return found[0]
+
+
+def merge(name: str, args, parts: Path) -> Path:
+	videos = {side: recording_of(parts, name, side) for side in ("off", "on")}
+	expected = round(SCENES[name][4] * args.fps)
+	ranges = {}
+	for side, video in videos.items():
+		try:
+			ranges[side] = scene_range(probe(video, args.fps), args.fps)
+		except SplitError as e:
+			raise SplitError(f"{video}: {e}") from None
+		length = ranges[side][1] - ranges[side][0]
+		print(f"split_video: {name} {side}: scene at frame {ranges[side][0]}, {length} frames (expected {expected})")
+	frames = min(expected, *(r[1] - r[0] for r in ranges.values()))
+	out = parts / f"split_{name}.mp4"
+	graph = split_graph(SCENES[name][0], ranges["off"][0], ranges["on"][0], frames, args.fps)
+	subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(videos["off"]), "-i", str(videos["on"]),
+					"-filter_complex", graph, "-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-preset", "slow",
+					"-crf", "18", "-c:a", "aac", "-b:a", "192k", str(out)], check=True)
+	return out
+
+
+def outside_repo(path: Path, tree: Path) -> bool:
+	return tree.resolve() not in path.resolve().parents
+
+
+def main() -> int:
+	ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+	ap.add_argument("out", help="output .mp4, outside the repo")
+	ap.add_argument("--only", nargs="+", metavar="SCENE", choices=list(SCENES), help="only these scenes: " + ", ".join(SCENES))
+	ap.add_argument("--prefix", default="split", help="run name prefix (default split)")
+	ap.add_argument("--fps", type=int, default=60, help="frame rate of game and video (default 60, as OBS records)")
+	ap.add_argument("--width", type=int, help="run the game in a window of this size (default: the player's own video mode)")
+	ap.add_argument("--height", type=int)
+	ap.add_argument("--exe", help="deployed exe to start (default: this tree's)")
+	ap.add_argument("--on-args", default="", metavar="ARGS", help="more game arguments for the on side, e.g. '--render-scale 0.67'")
+	ap.add_argument("--record-dir", type=Path, help="where OBS writes recordings (default: asked from OBS)")
+	ap.add_argument("--skip-record", action="store_true", help="only merge the recordings in <out>_parts")
+	ap.add_argument("--dry-run", action="store_true", help="run the game scenes without OBS and without a merge (pace check)")
+	ap.add_argument("--clean", action="store_true", help="delete the merged scenes' recordings afterwards")
+	args = ap.parse_args()
+	if (args.width is None) != (args.height is None):
+		ap.error("--width and --height go together")
+	out = Path(args.out).expanduser().resolve()
+	if not outside_repo(out, TREE):
+		ap.error("the video contains game picture and sound: write it outside the repo")
+	names = args.only or list(SCENES)
+	parts = out.parent / f"{out.stem}_parts"
+	parts.mkdir(parents=True, exist_ok=True)
+	try:
+		if not args.skip_record:
+			record_dir = None
+			if not args.dry_run:
+				obs("info")
+				record_dir = (args.record_dir or record_dir_of(obs("record-directory", "get"))).expanduser()
+			cfg = rrtest.Config()
+			cfg.require_game()
+			ini = cfg.game_dir / "openw3d.ini"
+			text = ini.read_text(errors="replace") if ini.is_file() else ""
+			(cfg.game_dir / INI_NAME).write_text(rrtest.windowed_ini(text, args.width, args.height) if args.width else text)
+			try:
+				for name in names:
+					for on in (False, True):
+						record(cfg, name, on, args, record_dir, parts)
+			finally:
+				(cfg.game_dir / INI_NAME).unlink(missing_ok=True)
+		if args.dry_run:
+			return 0
+		merged = [merge(name, args, parts) for name in names]
+		listing = parts / "parts.txt"
+		listing.write_text("".join(f"file '{p}'\n" for p in merged))
+		subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(listing), "-c", "copy",
+						"-movflags", "+faststart", str(out)], check=True)
+		if args.clean:
+			for name in names:
+				for side in ("off", "on"):
+					recording_of(parts, name, side).unlink()
+	except (SplitError, rrtest.ToolError) as e:
+		sys.exit(f"split_video: {e}")
+	print(f"split_video: {out}")
+	return 0
+
+
+if __name__ == "__main__":
+	sys.exit(main())

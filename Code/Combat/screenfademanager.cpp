@@ -152,6 +152,7 @@ static FloatInterpolatorClass		_OverlayGreen(0.0f);
 static FloatInterpolatorClass		_OverlayBlue(0.0f);
 
 static Render2DClass *				_Renderer = nullptr;
+static bool								_WhiteMarker = false;
 
 
 /*
@@ -210,6 +211,10 @@ void ScreenFadeManager::Think()
 		_Renderer->Add_Quad(RectClass(0.0f,1.0f - lsize,1.0f,1.0f),RGB_TO_INT32(0,0,0));
 	}
 
+	if (_WhiteMarker) {
+		_Renderer->Add_Quad(RectClass(0.0f,0.0f,1.0f,1.0f),RGB_TO_INT32(255,255,255));
+	}
+
 }
 
 void ScreenFadeManager::Render()
@@ -240,6 +245,11 @@ void ScreenFadeManager::Set_Screen_Overlay_Color(float r,float g, float b,float 
 void ScreenFadeManager::Set_Screen_Overlay_Opacity(float opacity,float time)
 {
 	_OverlayOpacity.Set_Target_Value(opacity,time);
+}
+
+void ScreenFadeManager::Set_White_Marker(bool onoff)
+{
+	_WhiteMarker = onoff;
 }
 
 

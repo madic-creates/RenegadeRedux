@@ -78,6 +78,10 @@ public:
 	static	void	Set_Screen_Overlay_Color(float r,float g, float b,float time = 0.0f);
 	static	void	Set_Screen_Overlay_Opacity(float opacity,float time = 0.0f);
 
+	// A full white screen over everything else, independent of the overlay above (which scripts use): the sync
+	// marker of recorded capture scenes. Off by default, never saved.
+	static	void	Set_White_Marker(bool onoff);
+
 };
 
 

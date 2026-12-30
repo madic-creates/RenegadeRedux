@@ -84,7 +84,11 @@
 #include "wwdebug.h"
 #include "win.h"
 
+#include "capturerecord.h"
+#include "screenfademanager.h"
+
 #include <chrono>
+#include <thread>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -1499,6 +1503,94 @@ void Fail(const char *reason)
 } // namespace
 
 
+/*
+** OPENW3D_CAPTURE_RECORD="start seconds [fps]": plays a scene at normal speed for an outside recorder, see capturerecord.h.
+** One call per frame of the settling level; the hooks of OPENW3D_CAPTURE_SEQUENCE work, counted in 1/30 s of game time
+** from the level's start, and OPENW3D_PLAY_INPUT in seconds from the marker. Returns false when not set.
+*/
+static bool Record_Step(void)
+{
+	using clock = std::chrono::steady_clock;
+	enum { LEAD_IN, MARKER, SCENE, END };
+	static CaptureRecord record;
+	static const bool wanted = Parse_Capture_Record(getenv("OPENW3D_CAPTURE_RECORD"), record);
+	static int phase = LEAD_IN;
+	static int game_frames = 0;					// frames that game time ran, over all phases
+	static int hook_frame = -1;
+	static int paced = 0;							// frames since the pace was last set
+	static clock::time_point pace_start = clock::now();
+	static int late_frames = 0;
+	static double worst_late = 0.0;
+	if (!wanted) {
+		return false;
+	}
+	const auto seconds_since = [](clock::time_point from) { return std::chrono::duration<double>(clock::now() - from).count(); };
+	const auto enter = [&](int next) {
+		phase = next;
+		paced = 0;
+		pace_start = clock::now();
+		ScreenFadeManager::Set_White_Marker(next == MARKER || next == END);
+	};
+	const int start_frames = Capture_Record_Frames(record.Start, record.Fps);
+	const int scene_frames = Capture_Record_Frames(record.Seconds, record.Fps);
+
+	if (phase == LEAD_IN && game_frames >= start_frames) {
+		enter(MARKER);
+	} else if (phase == MARKER && seconds_since(pace_start) >= CAPTURE_RECORD_MARKER_SECONDS) {
+		enter(SCENE);
+	} else if (phase == SCENE && game_frames >= start_frames + scene_frames) {
+		char line[160];
+		snprintf(line, sizeof(line), "record %d frames at %d fps in %.3f s, late %d, worst %.1f ms", scene_frames, record.Fps,
+			seconds_since(pace_start), late_frames, worst_late * 1000.0);
+		Manifest.push_back(line);
+		enter(END);
+	} else if (phase == END && seconds_since(pace_start) >= CAPTURE_RECORD_END_SECONDS) {
+		ScreenFadeManager::Set_White_Marker(false);
+		Finish();
+		return true;
+	}
+
+	if (phase == LEAD_IN || phase == SCENE) {
+		for (const int step = Capture_Record_Hook_Frame(game_frames, record.Fps); hook_frame < step;) {
+			++hook_frame;
+			if (hook_frame == 20 || hook_frame == 40) {
+				Spawn_Test_Models();
+			}
+			Update_Test_Vehicle();
+			Update_Test_Blasts(hook_frame);
+			Update_Test_Fire(hook_frame);
+			Update_Test_Option(hook_frame);
+		}
+		Update_Test_Soldiers(TimeManager::Get_Frame_Seconds());
+		if (phase == SCENE) {
+			NetTest::Play_Step(double(game_frames - start_frames) / record.Fps, OutDir.c_str());
+		}
+		TimeManager::Set_Fixed_Frame_Ticks(Capture_Record_Ticks(game_frames, record.Fps));
+		++game_frames;
+	} else {
+		TimeManager::Set_Fixed_Frame_Ticks(0);
+	}
+
+	// The frame waits for its place on the wall clock. After a late one the next do not wait, so the scene catches up.
+	const auto due = pace_start + std::chrono::duration_cast<clock::duration>(std::chrono::duration<double>(double(paced++) / record.Fps));
+	const double late = seconds_since(due);
+	if (late > 0.0) {
+		if (phase == SCENE && late > 1.0 / record.Fps) {
+			++late_frames;
+			worst_late = std::max(worst_late, late);
+		}
+		return true;
+	}
+	if (late < -0.002) {
+		std::this_thread::sleep_for(std::chrono::duration<double>(-late - 0.0015));
+	}
+	while (clock::now() < due) {
+		std::this_thread::yield();
+	}
+	return true;
+}
+
+
 int RenderCaptureClass::Parse_Argument(int argc, char *argv[], int i)
 {
 	const char *cmd = argv[i];
@@ -1704,7 +1796,8 @@ void RenderCaptureClass::Think(void)
 				TimeManager::Set_Fixed_Frame_Ticks(NetTest::Wanted() ? -1 : STEP_TICKS);
 				if (RhiDevice *device = DX8Wrapper::_Get_D3D_Device8()) {
 					device->RestartFrameSequence();	// noise and jitter of frame N the same in every run
-					device->SetSpreadWorkAtOnce(PlaySeconds == 0);	// still views complete (a timed play keeps the spread)
+					// Still views complete; a timed play and a recorded scene keep the spread.
+					device->SetSpreadWorkAtOnce(PlaySeconds == 0 && getenv("OPENW3D_CAPTURE_RECORD") == nullptr);
 				}
 				PointGroupClass::Restart_Fire_Seeds();	// fireball patterns the same in every run
 				Manifest.push_back("settle sync_time " + std::to_string(WW3D::Get_Sync_Time()) +
@@ -1743,6 +1836,9 @@ void RenderCaptureClass::Think(void)
 				if (MenuTour::Think(OutDir)) {
 					Finish();
 				}
+				break;
+			}
+			if (Record_Step()) {
 				break;
 			}
 			if (const char *sequence = getenv("OPENW3D_CAPTURE_SEQUENCE")) {
