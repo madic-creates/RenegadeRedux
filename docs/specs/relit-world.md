@@ -1,6 +1,6 @@
 # Relit world
 
-Status: settled by the planner on 2026-12-29 from the decisions in the plan issue (td-423d21); ready for implementation. Plan: `docs/plans/2026-12-29-relit-world.md`.
+Status: implemented (2026-12-30), off by default. The default rule below was applied on 2026-12-30: PrelitMode 0 passes with and without RT, PrelitMode 2 (the menu's default) without RT only. With RT two rooms and one readability view fail there, so the default stays off (`docs/RHI_DESIGN.md`, "Relit world: the default"). Plan: `docs/plans/2026-12-29-relit-world.md`.
 
 ## Goal
 
@@ -63,7 +63,19 @@ World surfaces are lit by the renderer's own sun, sky, bounce and local lights i
 - Needs: RT relighting (`RayTracedRelight`) on an RT GPU; on non-RT, a finished probe bake for the level. Otherwise it reports "Could not turn on" like other dependent rows, and the world keeps the bake.
 - Diagnostics: `OPENW3D_RELIT_LOG=1` logs per draw (once per mesh) the prelit mode, the bake source and whether it is relit; `OPENW3D_RELIT_DEBUG=1..3` shows albedo, new light, and the bake for relit pixels (both paths).
 
+## Final constants
+
+In `vk_relit_world.h` unless named otherwise; each has its measurement in a comment and in `docs/RHI_DESIGN.md`.
+
+- Albedo recovery: `RELIT_RATIO_MAX` 8, `RELIT_BAKE_FLOOR` 0.04, `RELIT_CHROMA_MAX` 2; roll-off from `RELIT_KNEE` 0.8.
+- RT: `RELIT_EMISSIVE_GAIN` 4, `RELIT_EMISSIVE_CAP` 0.25, `RELIT_GLOW_BAKE` 0.3 (at least `RELIT_GLOW_BAKE_MIN` 0.25), `RELIT_LEVEL_BAKE` 0.5, `RELIT_CAST_SHADE` 0.8, `RELIT_BOUNCE_RANGE` 300 m, `RELIT_NIGHT_AVERTED` 0.2.
+- Levels: gain 1 everywhere, blend 1 everywhere but `M13.mix` (0.5).
+- Without a path that can light the world the bake stays: no RT relighting and no sun shadow maps, or the probe bake not finished yet.
+
 ## Checks (how "pass" is decided)
+
+Both `PrelitMode` 0 and 2 have to pass.
+
 
 - Whole visual set (`tests/render/visual_set/visual_set.json`), RT and non-RT, before/after side-by-sides in `~/renegade-captures/<issue-id>/`.
 - Region numbers per view (`tests/render/relit_regions.json` plus a small script): the `int_ref_mct` and `int_hon_mct` band regions against the wall beside them (gone = within 15 % of the neighbouring wall, unless the band's source is the texture); interior wall and floor contrast around light sources; outdoor shade / sun ratios on Islands (`islands_nod_ref`, `islands_wf_exterior`, `islands_gdi_ref`).

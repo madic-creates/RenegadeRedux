@@ -179,6 +179,6 @@ Make rooms take their light from their visible sources at a usable brightness.
 - Modify: `Code/ww3d2/rhi/rhi_enhancements.h` (default per the spec's rule), `vk_relit_world.h`, `docs/specs/relit-world.md` (status: implemented, with the final constants), `docs/BENCHMARK.md`, `docs/RHI_DESIGN.md`
 - Test: `tests/ww3d2/EnhancementTableTests.cpp`
 
-- [ ] **Step 1:** Apply the default rule from the spec: on for RT if Task 6 passed every check; on for non-RT only if Task 10 passed with probes. If on for RT but not non-RT, the row's default is on and non-RT falls back to the bake while probes are missing or fail (state which in the spec). Update the table test.
-- [ ] **Step 2:** Final whole-set captures, RT and non-RT, default settings (no `--relit-world` flag), against Task 1's baseline: side-by-sides in `~/renegade-captures/<id>/final/` for the user to judge.
-- [ ] **Step 3:** Full gate, docs, commit.
+- [x] (2026-12-30: stays off, RT fails in PrelitMode 2; RHI_DESIGN "Relit world: the default") **Step 1:** Apply the default rule from the spec: on for RT if Task 6 passed every check; on for non-RT only if Task 10 passed with probes. If on for RT but not non-RT, the row's default is on and non-RT falls back to the bake while probes are missing or fail (state which in the spec). Update the table test.
+- [x] (with the option on: all still views in PrelitMode 0, the entries the checks need in PrelitMode 2; no motion sequences) **Step 2:** Final whole-set captures, RT and non-RT, default settings (no `--relit-world` flag), against Task 1's baseline: side-by-sides in `~/renegade-captures/<id>/final/` for the user to judge.
+- [x] **Step 3:** Full gate, docs, commit.

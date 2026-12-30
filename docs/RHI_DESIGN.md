@@ -3375,6 +3375,31 @@ Task 6 of `docs/plans/2026-12-29-relit-world.md`: the whole visual set with RT, 
 - **Cost** (Regression batch 2, `docs/BENCHMARK.md`, 30 s benches): Relit world on RT +0.37 ms on Field (`lights` 0.07 -> 0.37 ms), +0.57 ms in the Hourglass GDI power plant (`lights` +0.62: ceiling lamps and glowing panels), 0 on Islands `beach_n`. Current numbers, with the level glow list and its trim: `docs/BENCHMARK.md`, "Relit world" (Field about +0.47 ms, power plant about +1.16).
 - **Default (Task 11):** the spec's rule (interiors and readability pass) is not met yet on RT: `rd_night_soldier_shade` fails, and Field at night is a visible regression. Task 11 depends on td-1e1122, td-adb613, td-68a1c3.
 
+## Relit world: the default (2026-12-30)
+
+Task 11 of `docs/plans/2026-12-29-relit-world.md`: the default rule of `docs/specs/relit-world.md` applied to main `459202cb` with the option on. Relit world off vs on, same exe, reference flags with `--fov 110`, `OPENW3D_HD_TEXTURES=1`, non-RT = `OPENW3D_RT=0`, in `PrelitMode` 0 and 2 (the menu's default). Captures, side-by-sides, scripts and numbers: `~/renegade-captures/td-40b89e/` (`README.md`).
+
+| Check (off -> on) | mode 0 RT | mode 0 non-RT | mode 2 RT | mode 2 non-RT |
+|---|---:|---:|---:|---:|
+| Interior frame means, `int_*` and `sd_*_int*`, on over off (at least 0.80) | 0.83..1.09 | 0.96..1.10 | **0.60**..1.19 | 0.96..1.15 |
+| `int_npwr_door` | 0.96 | 1.03 | **0.60** | 1.10 |
+| `int_npwr_mct` | 1.09 | 1.10 | **0.78** | 1.15 |
+| `int_hon_mct` | 0.88 | 1.00 | 0.80 | 1.00 |
+| `islands_nod_ref` shade / sun | 0.62 -> 0.60 | 0.47 -> 0.49 | 0.48 -> 0.53 | 0.47 -> 0.50 |
+| `rd_day_soldier_shade` unit contrast | 0.35 -> 0.41 | 0.46 -> 0.46 | **0.62 -> 0.26** | 0.62 -> 0.64 |
+| `rd_day_tank_shade` | 0.70 -> 0.73 | 0.64 -> 0.72 | 0.73 -> 0.68 | 0.68 -> 0.74 |
+| `rd_night_soldier_shade` | 0.32 -> 0.31 | 0.24 -> 0.32 | 0.20 -> 0.26 | 0.20 -> 0.19 |
+| `rd_night_tank_shade` | 0.29 -> 0.31 | 0.29 -> 0.33 | 0.25 -> 0.41 | 0.18 -> 0.19 |
+| `rd_nfar_soldier_near` | 0.64 -> 0.65 | 0.74 -> 0.74 | 0.54 -> 0.66 | 0.71 -> 0.71 |
+| `rd_nfar_tank_near` | 0.45 -> 0.57 | 0.50 -> 0.51 | 0.52 -> 0.54 | 0.53 -> 0.54 |
+
+- **Default: off.** Three of the four cases pass (differences of 0.01 in the unit contrast count as run noise). RT in `PrelitMode` 2 does not, and the row has one default for every GPU and mode. Measured again on main `c80085e4`, after "RT passes and lightmapped walls": the same (0.60, 0.78, contrast 0.62 -> 0.27).
+- **Why the rooms get dark:** the Nod power plant's lightmap has pools of light that no lamp in the level makes, and the glowing-surface light is held at `RELIT_GLOW_BAKE` x the bake, which is darker there than mode 0's vertex colours. Without that bound (`OPENW3D_RELIT_GLOW_BAKE=0`) `int_npwr_door` is at 1.15, `int_npwr_mct` 1.30, the GDI plant 1.06 and 1.11; mode 0's refinery needs the bound, though ("glowing-surface bake bound").
+- **Why the soldier fades:** with Relit world off, mode 2's lightmapped walls get no RT relight at all, so the shaded wall behind him keeps its bright bake (46). Relit it is as dark as in mode 0 (23.5; mode 0 25 off, 28 on). No constant brings that back: sun-averted contrast 0 and cast shade 1 together give 34 and a contrast of 0.46.
+- **By eye:** the refinery loses the green wash on both paths and in both modes, sunlit ground and shade on Islands follow the real sun. The Hand of Nod's alcove walls get a yellow-green patch with straight edges (`int_hon_mct`), strongest with RT.
+- **What the switch needs besides the row's default:** 54 `FFP_RELIT_PROBES` pipelines in the shipped manifest. Without ray queries every world draw uses them once Relit world is on, and no `default-manifest` run makes them, because the run with all RT options off still has the relight pass for the surface detail; it takes `OPENW3D_RT=0`.
+- **Found on the way:** on an RT GPU with RT relighting off and Bump maps on neither path runs. That same detail-only relight pass counts as lighting the world (`Rt_Relight_On`), so the probes are not used and the world keeps the bake.
+
 ## Relit world: averted contrast at night (2026-12-29)
 
 Follow-up of the RT verification above: `rd_night_soldier_shade` unit contrast fell from 0.30 to 0.22 with Relit world on, the soldier unchanged and the wall behind him darker (33.0 -> 28.8). Captures, debug images, side-by-sides, rendiff and the run script: `~/renegade-captures/td-1e1122/`.

@@ -93,7 +93,8 @@ enum class RhiEnhancement {
 	// (OPENW3D_RELIT_WORLD_BLEND overrides it). RT: a specialization of the relight pipelines (needs RayTracedRelight), made
 	// again when it flips. Non-RT: irradiance probes baked on the player's PC (Combat/lightprobebake.cpp) shade the prelit
 	// draws in ffp.frag with the sun through the shadow maps (vk_light_probes.cpp); not a ray-query-only row, the device
-	// reports "could not turn on" while neither path can run (no RT relight and no shadow maps). Off by default until the plan's checks pass (docs/plans/2026-12-29-relit-world.md Task 11).
+	// reports "could not turn on" while neither path can run (no RT relight and no shadow maps). Off by default: the
+	// checks pass everywhere but with RT in PrelitMode 2 (docs/RHI_DESIGN.md "Relit world: the default").
 	RELIT_WORLD,
 	// Generated normal maps (docs/specs/surface-detail.md, hdnormal_line.h): the per-texture height and normal maps the setup
 	// made (Data\HD\normals, setup/hd/hd_height.py) in place of the run-time luminance estimate, for the raster bump
