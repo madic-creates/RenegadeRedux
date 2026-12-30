@@ -129,10 +129,13 @@ int main()
 
 	// Frozen game time (render captures after their settle, which still move the camera from view to view): a camera that moved
 	// takes its target at once, so each view shows its own converged exposure whatever view came before it.
-	Check(Eye_Take_Target(false, 0.0f, true), "frozen time, camera moved: at once");
-	Check(!Eye_Take_Target(false, 0.0f, false), "frozen time, still camera (pause): keep");
-	Check(!Eye_Take_Target(false, 0.016f, true), "running time: ease");
-	Check(Eye_Take_Target(true, 0.016f, false), "cut: at once");
+	Check(Eye_Take_Target(false, 0.0f, true, false), "frozen time, camera moved: at once");
+	Check(!Eye_Take_Target(false, 0.0f, false, false), "frozen time, still camera (pause): keep");
+	Check(!Eye_Take_Target(false, 0.016f, true, false), "running time: ease");
+	Check(Eye_Take_Target(true, 0.016f, false, false), "cut: at once");
+	// Capture stills: the first frame after the jump may be brighter than the settled view, so every frozen frame counts.
+	Check(Eye_Take_Target(false, 0.0f, false, true), "capture still, frozen time, still camera: at once");
+	Check(!Eye_Take_Target(false, 0.016f, false, true), "capture sequence, running time: ease");
 	{
 		const float eye[3] = { 1.0f, 2.0f, 3.0f }, forward[3] = { 1.0f, 0.0f, 0.0f };
 		const float step[3] = { 1.0f, 2.5f, 3.0f }, turned[3] = { 0.9998f, 0.02f, 0.0f };

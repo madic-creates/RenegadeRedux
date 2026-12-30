@@ -1250,7 +1250,7 @@ private:
 	double GrassPlantSpent = 0.0;	// in GrassPlantFrame
 	uint64_t GrassPlantFrame = ~0ull;
 	bool GrassPlantBudgetFromEnv = false;	// OPENW3D_GRASS_PLANT_MS set
-	bool GrassPlantAtOnce = false;			// SetSpreadWorkAtOnce: render capture stills
+	bool GrassPlantAtOnce = false;			// SetSpreadWorkAtOnce: render capture stills (also eye adaptation, vk_hdr.cpp)
 
 	// Tiberium fields (vk_grass.cpp): every piece of ground seen so far, and what is made from all of them.
 	struct TibTriangle { float P[9]; float Color[9]; float Weight[3]; float N[3]; };

@@ -450,7 +450,7 @@ bool Device::Eye_Pass(VkCommandBuffer cmd, GpuImage &scene, float exposure)
 	if (Invert(WorldView, camera)) {
 		const float eye[3] = { camera._41, camera._42, camera._43 }, forward[3] = { camera._31, camera._32, camera._33 };
 		if (!EyeCameraValid || Eye_Take_Target(Camera_Cut(eye, forward, EyeCameraEye, EyeCameraForward), dt,
-				Eye_Camera_Moved(eye, forward, EyeCameraEye, EyeCameraForward))) {
+				Eye_Camera_Moved(eye, forward, EyeCameraEye, EyeCameraForward), GrassPlantAtOnce)) {
 			cut = true;
 		}
 		std::copy(eye, eye + 3, EyeCameraEye);
@@ -496,9 +496,10 @@ bool Device::Eye_Pass(VkCommandBuffer cmd, GpuImage &scene, float exposure)
 		EyeState.WrittenByGpu = true;
 		Barrier_All(cmd);
 	}
-	// OPENW3D_EYE_ADAPTATION_LOG=1: the state of a frame or two ago (the copy below lands when this frame is done).
+	// OPENW3D_EYE_ADAPTATION_LOG=1: the state of a frame or two ago (the copy below lands when this frame is done). Every 30
+	// frames; in render captures every frame, as a view is only a few frames long.
 	if (EyeLogMapped != nullptr) {
-		if ((EyeLogFrame++ % 30) == 0) {
+		if ((EyeLogFrame++ % (GrassPlantAtOnce ? 1 : 30)) == 0) {
 			vmaInvalidateAllocation(Allocator, EyeLogAllocation, 0, VK_WHOLE_SIZE);
 			float state[4];
 			memcpy(state, EyeLogMapped, sizeof(state));

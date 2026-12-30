@@ -141,10 +141,12 @@ inline bool Eye_Camera_Moved(const float eye[3], const float forward[3], const f
 
 // Take the target at once instead of easing: after a camera cut, and when game time stands still while the camera moves (the
 // render capture harness freezes time after its settle and then jumps from view to view; without this a view that is no cut
-// from the one before would keep that view's exposure). A still camera in a pause keeps its exposure.
-constexpr bool Eye_Take_Target(bool cut, float dt, bool camera_moved)
+// from the one before would keep that view's exposure). A still camera in a pause keeps its exposure, except in capture stills
+// (SetSpreadWorkAtOnce): the first frame after a jump can be brighter than the settled view, and with time frozen nothing
+// would ease that away, so every frame up to the still takes its own target.
+constexpr bool Eye_Take_Target(bool cut, float dt, bool camera_moved, bool capture_stills)
 {
-	return cut || (dt <= 0.0f && camera_moved);
+	return cut || (dt <= 0.0f && (camera_moved || capture_stills));
 }
 
 // Time step between two frames' game times; going back or skipping more than EYE_CUT_STEP is a cut (level change, load).
