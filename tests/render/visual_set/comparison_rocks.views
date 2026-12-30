@@ -1,0 +1,6 @@
+# M01: a walk through the gorge north-west of the first buildings (eye height of the player; the walk is scene "rocks" of tools/linux/split_video.py)
+cmp_rocks_entrance 53.5 62.2 1.1 47.07 69.86 1.1
+cmp_rocks_green 49 72.6 1.2 50.74 82.45 1.2
+cmp_rocks_bend 59.5 82.6 2.9 69.49 82.95 2.9
+cmp_rocks_sun 67.2 80.5 3.6 75.86 75.5 3.6
+cmp_rocks_path 80 75.2 5.25 89.99 75.72 5.25

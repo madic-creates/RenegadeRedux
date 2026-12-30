@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """docs/COMPARISON.md and docs/comparison.html from one shot list (SHOTS and HIGHLIGHTS below).
 
-Usage: python -I tools/linux/comparison_pages.py images <run_prefix> [--results DIR]
+Usage: python -I tools/linux/comparison_pages.py images <run_prefix> [--results DIR] [--only NAME ...]
        python -I tools/linux/comparison_pages.py pages
        python -I tools/linux/comparison_pages.py readme
        python -I tools/linux/comparison_pages.py check
 Example: python -I tools/linux/comparison_pages.py images td-dde4ee_cmp    # runs of tools/linux/comparison_capture.py
 
 images: the pairs of docs/images/comparison, 860 px wide, from the captures (needs Pillow), then jpegoptim over all of them
-        ($JPEGOPTIM, default jpegoptim); removes pictures no shot names.
+        ($JPEGOPTIM, default jpegoptim); removes pictures no shot names. --only: just these pictures, the others stay.
 pages:  writes the shot parts of both pages. The rest of comparison.html (style, slider) stays as it is.
 readme: docs/images/readme_comparison.jpg, the side-by-side picture of README.md, from one pair of docs/images/comparison.
 check:  both pages are as `pages` writes them, every picture exists, none is left over (also in the test gate).
@@ -152,6 +152,13 @@ SHOTS = [
 		("Vehicle headlights from the front (C&C_Field)", "cmp_headlights/cmp_headlights_front", "cmp_headlights_front"),
 		("Vehicle headlights on the refinery (C&C_Field)", "cmp_headlights/cmp_headlights_beam", "cmp_headlights_beam"),
 	]),
+	("Rocks (M01)", [
+		("Entrance of the gorge", "cmp_rocks/cmp_rocks_entrance", "cmp_rocks_entrance"),
+		("Tiberium light in the gorge", "cmp_rocks/cmp_rocks_green", "cmp_rocks_green"),
+		("Bend from the shade into the sun", "cmp_rocks/cmp_rocks_bend", "cmp_rocks_bend"),
+		("Path between the rock walls", "cmp_rocks/cmp_rocks_sun", "cmp_rocks_sun"),
+		("Sunlit wall on the right, shaded wall on the left", "cmp_rocks/cmp_rocks_path", "cmp_rocks_path"),
+	]),
 	("Grass and plants", [
 		("Foot of a gorge wall (M01)", "cmp_grass_m01/cmp_grass_gorge_close", "cmp_grass_gorge_close"),
 		("Path through the gorge (M01)", "cmp_grass_m01/cmp_grass_gorge_bend", "cmp_grass_gorge_bend"),
@@ -205,6 +212,12 @@ HIGHLIGHTS = [
 		("A transport helicopter's landing lamp lights the shadowed cliff in front of it, its red position lamp tints the ground. "
 		 "Before, the lamps were only bright dots.", "cmp_lamps_under"),
 		("Headlights light the ground in front of the vehicles and the refinery wall. Before, they lit nothing.", "cmp_headlights"),
+	]),
+	("Rocks (M01)", [
+		("The rock walls have finer cracks and relief, the far wall stands in the sun and grass lines the path.", "cmp_rocks_sun"),
+		("The sunlit wall is bright and the wall across the path lies in shade. Before, both had nearly the same light.", "cmp_rocks_path"),
+		("The green light of the Tiberium falls on one part of the wall and the path and leaves the rest dark, instead of "
+		 "tinting everything.", "cmp_rocks_green"),
 	]),
 	("Grass and plants", [
 		("Grass blades grow up to the rock and a little way up the green foot of the wall, thinning out with the slope.",
@@ -330,7 +343,7 @@ def capture_file(results: Path, prefix: str, side: str, view: str) -> Path:
 	raise SystemExit(f"comparison_pages: no capture {view} ({side}) of {prefix} in {results}")
 
 
-def write_images(prefix: str, results: Path) -> None:
+def write_images(prefix: str, results: Path, only: list[str] | None = None) -> None:
 	from PIL import Image
 	out = DOCS / IMAGES
 	out.mkdir(parents=True, exist_ok=True)
@@ -340,7 +353,7 @@ def write_images(prefix: str, results: Path) -> None:
 		img.save(job[1], quality=82, optimize=True, progressive=True)
 
 	jobs = [(capture_file(results, prefix, side, view), out / f"{name}_{side}.jpg")
-			for _, shots in SHOTS for _, view, name in shots for side in ("before", "after")]
+			for _, shots in SHOTS for _, view, name in shots if not only or name in only for side in ("before", "after")]
 	with ThreadPoolExecutor(max_workers=8) as pool:
 		list(pool.map(convert, jobs))
 	for path in out.iterdir():
@@ -348,7 +361,7 @@ def write_images(prefix: str, results: Path) -> None:
 			path.unlink()
 	size = sum(p.stat().st_size for p in out.iterdir())
 	optim = shlex.split(os.environ.get("JPEGOPTIM", "jpegoptim"))
-	subprocess.run([*optim, "--strip-all", "--quiet", *sorted(p.name for p in out.iterdir())], cwd=out, check=True)
+	subprocess.run([*optim, "--strip-all", "--quiet", *sorted(target.name for _, target in jobs)], cwd=out, check=True)
 	after = sum(p.stat().st_size for p in out.iterdir())
 	print(f"{len(pictures())} pictures, {size / 1e6:.2f} MB, {after / 1e6:.2f} MB after jpegoptim")
 
@@ -376,6 +389,7 @@ def main() -> int:
 	p = sub.add_parser("images")
 	p.add_argument("prefix", help="run prefix given to comparison_capture.py")
 	p.add_argument("--results", type=Path, help="folder of the runs (default: rrtest.py's results folder)")
+	p.add_argument("--only", nargs="+", metavar="NAME", choices=names(), help="only these pictures")
 	sub.add_parser("pages")
 	sub.add_parser("readme")
 	sub.add_parser("check")
@@ -386,7 +400,7 @@ def main() -> int:
 			sys.path.insert(0, str(TREE / "tools/linux"))
 			import rrtest
 			results = Path(rrtest.Config().results_dir)
-		write_images(args.prefix, results)
+		write_images(args.prefix, results, args.only)
 	elif args.command == "pages":
 		write_pages()
 	elif args.command == "readme":

@@ -103,6 +103,38 @@ After:
 
 ![Vehicle headlights from above (C&C_Field), after](images/comparison/cmp_headlights_after.jpg)
 
+## Rocks (M01)
+
+The rock walls have finer cracks and relief, the far wall stands in the sun and grass lines the path.
+
+Before:
+
+![Path between the rock walls, before](images/comparison/cmp_rocks_sun_before.jpg)
+
+After:
+
+![Path between the rock walls, after](images/comparison/cmp_rocks_sun_after.jpg)
+
+The sunlit wall is bright and the wall across the path lies in shade. Before, both had nearly the same light.
+
+Before:
+
+![Sunlit wall on the right, shaded wall on the left, before](images/comparison/cmp_rocks_path_before.jpg)
+
+After:
+
+![Sunlit wall on the right, shaded wall on the left, after](images/comparison/cmp_rocks_path_after.jpg)
+
+The green light of the Tiberium falls on one part of the wall and the path and leaves the rest dark, instead of tinting everything.
+
+Before:
+
+![Tiberium light in the gorge, before](images/comparison/cmp_rocks_green_before.jpg)
+
+After:
+
+![Tiberium light in the gorge, after](images/comparison/cmp_rocks_green_after.jpg)
+
 ## Grass and plants
 
 Grass blades grow up to the rock and a little way up the green foot of the wall, thinning out with the slope.
@@ -816,6 +848,38 @@ Vehicle headlights on the refinery (C&C_Field): before / after
 ![Vehicle headlights on the refinery (C&C_Field), before](images/comparison/cmp_headlights_beam_before.jpg)
 
 ![Vehicle headlights on the refinery (C&C_Field), after](images/comparison/cmp_headlights_beam_after.jpg)
+
+### Rocks (M01)
+
+Entrance of the gorge: before / after
+
+![Entrance of the gorge, before](images/comparison/cmp_rocks_entrance_before.jpg)
+
+![Entrance of the gorge, after](images/comparison/cmp_rocks_entrance_after.jpg)
+
+Tiberium light in the gorge: before / after
+
+![Tiberium light in the gorge, before](images/comparison/cmp_rocks_green_before.jpg)
+
+![Tiberium light in the gorge, after](images/comparison/cmp_rocks_green_after.jpg)
+
+Bend from the shade into the sun: before / after
+
+![Bend from the shade into the sun, before](images/comparison/cmp_rocks_bend_before.jpg)
+
+![Bend from the shade into the sun, after](images/comparison/cmp_rocks_bend_after.jpg)
+
+Path between the rock walls: before / after
+
+![Path between the rock walls, before](images/comparison/cmp_rocks_sun_before.jpg)
+
+![Path between the rock walls, after](images/comparison/cmp_rocks_sun_after.jpg)
+
+Sunlit wall on the right, shaded wall on the left: before / after
+
+![Sunlit wall on the right, shaded wall on the left, before](images/comparison/cmp_rocks_path_before.jpg)
+
+![Sunlit wall on the right, shaded wall on the left, after](images/comparison/cmp_rocks_path_after.jpg)
 
 ### Grass and plants
 
