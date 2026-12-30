@@ -569,6 +569,11 @@ w3d_add_test(ww3d2_sorting_run_tests
     SOURCES ww3d2/SortingRunTests.cpp)
 target_include_directories(ww3d2_sorting_run_tests PRIVATE "${code_dir}/ww3d2")
 
+# Global ambient saved with each sorted draw (sortingambient.h, portable).
+w3d_add_test(ww3d2_sorting_ambient_tests
+    SOURCES ww3d2/SortingAmbientTests.cpp)
+target_include_directories(ww3d2_sorting_ambient_tests PRIVATE "${code_dir}/ww3d2")
+
 # Smooth vehicle meshes: meshes.json index and lookup (hdmesh_index.h, portable).
 w3d_add_test(ww3d2_hd_mesh_tests
     SOURCES ww3d2/HDMeshTests.cpp)

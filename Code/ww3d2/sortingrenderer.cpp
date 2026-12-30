@@ -18,6 +18,7 @@
 
 #include "sortingrenderer.h"
 #include "sortingrun.h"
+#include "sortingambient.h"
 #include "dx8vertexbuffer.h"
 #include "dx8indexbuffer.h"
 #include "dx8wrapper.h"
@@ -204,7 +205,22 @@ struct SortingNodeStruct : DLNodeClass<SortingNodeStruct>
 	unsigned int min_vertex_index;		// First index used in the vb
 	unsigned int vertex_count;			// Number of vertices used in vb
 	RhiDrawLighting draw_lighting;		// what it is: a mesh (BAKED, DYNAMIC) or a particle (UNKNOWN)
+	unsigned ambient;							// D3DRS_AMBIENT, which sorting_state does not hold (sortingambient.h)
 };
+
+struct SortingAmbientDevice
+{
+	static unsigned Get_Ambient() { return DX8Wrapper::Get_DX8_Render_State(D3DRS_AMBIENT); }
+	static void Set_Ambient(unsigned value) { DX8Wrapper::Set_DX8_Render_State(D3DRS_AMBIENT,value); }
+};
+
+// The ambient a draw is inserted with. OPENW3D_SORT_AMBIENT=0 leaves the draws the ambient of the last light environment
+// before the flush (the behaviour before 2026-12-30, for comparisons).
+static unsigned Get_Insert_Ambient()
+{
+	static const bool save=getenv("OPENW3D_SORT_AMBIENT")==nullptr || atoi(getenv("OPENW3D_SORT_AMBIENT"))!=0;
+	return save ? SortingAmbientDevice::Get_Ambient() : SORTING_AMBIENT_UNKNOWN;
+}
 
 static RhiDrawLighting insert_lighting = RhiDrawLighting::UNKNOWN;
 
@@ -333,6 +349,7 @@ void SortingRendererClass::Insert_Triangles(
 	state->min_vertex_index=min_vertex_index;
 	state->vertex_count=vertex_count;
 	state->draw_lighting=insert_lighting;
+	state->ambient=Get_Insert_Ambient();
 
 	[[maybe_unused]] SortingVertexBufferClass* vertex_buffer=static_cast<SortingVertexBufferClass*>(state->sorting_state.vertex_buffer);
 	WWASSERT(vertex_buffer);
@@ -643,9 +660,11 @@ void SortingRendererClass::Flush_Sorting_Pool()
 	bool enable_triangle_draw=DX8Wrapper::_Is_Triangle_Draw_Enabled();
 	DX8Wrapper::_Enable_Triangle_Draw(_Is_Triangle_Draw_Enabled());
 
+	SortingAmbientScope<SortingAmbientDevice> ambient_scope;
 	for (const SortingRun& run : run_builder.Runs) {
 		SortingNodeStruct* state=overlapping_nodes[run.Node];
 		Apply_Render_State(state->sorting_state);
+		ambient_scope.Apply(state->ambient);
 		DX8Wrapper::Set_Draw_Lighting(state->draw_lighting);
 
 		DX8Wrapper::Draw_Triangles(
@@ -689,6 +708,8 @@ void SortingRendererClass::Flush()
 			Insert_To_Sorting_Pool(state);
 		}
 		else {
+			SortingAmbientScope<SortingAmbientDevice> ambient_scope;
+			ambient_scope.Apply(state->ambient);
 			DX8Wrapper::Set_Render_State(state->sorting_state);
 			DX8Wrapper::Draw_Triangles(state->start_index,state->polygon_count,state->min_vertex_index,state->vertex_count);
 			DX8Wrapper::Release_Render_State();
