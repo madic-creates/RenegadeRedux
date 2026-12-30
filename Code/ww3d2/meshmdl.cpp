@@ -45,6 +45,7 @@
 #include "camera.h"
 #include "dx8renderer.h"
 #include "hashtemplate.h"
+#include "ww3d.h"
 
 
 /*
@@ -491,7 +492,9 @@ bool MeshModelClass::Needs_Vertex_Normals(void)
 MeshVertexNormalUse MeshModelClass::Get_Vertex_Normal_Use(void)
 {
 	const bool prelit = Get_Flag(MeshModelClass::PRELIT_MASK) != 0;
-	return Mesh_Vertex_Normal_Use(prelit, prelit && CurMatDesc->Do_Mappers_Need_Normals(), Prelit_Vertex_Normals_On());
+	// (the same test as DX8FVFCategoryContainer::Define_FVF for the sorting renderer's fixed FVF)
+	const bool sorted_fvf = Get_Flag(MeshGeometryClass::SORT) != 0 && WW3D::Is_Sorting_Enabled();
+	return Mesh_Vertex_Normal_Use(prelit, prelit && CurMatDesc->Do_Mappers_Need_Normals(), Prelit_Vertex_Normals_On(), sorted_fvf);
 }
 
 struct TriangleSide

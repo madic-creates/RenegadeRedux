@@ -1057,7 +1057,8 @@ static void Note_Detail_Normal_Vertices(MeshModelClass* mmc, int vertices)
 	static unsigned long long all = 0, detail = 0, detail_meshes = 0;
 	all += unsigned(vertices);
 	// (counted whatever the switch: with it off, the vertices that would carry one)
-	if (mmc->Get_Flag(MeshModelClass::PRELIT_MASK) != 0 && !mmc->Needs_Vertex_Normals()) {
+	if (mmc->Get_Flag(MeshModelClass::PRELIT_MASK) != 0 && !mmc->Needs_Vertex_Normals() &&
+		!(mmc->Get_Flag(MeshGeometryClass::SORT) != 0 && WW3D::Is_Sorting_Enabled())) {	// (sorted: LIGHTING, meshvertexnormals.h)
 		detail += unsigned(vertices);
 		++detail_meshes;
 	}

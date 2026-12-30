@@ -36,10 +36,14 @@ enum class MeshVertexNormalUse
 };
 
 // prelit: the mesh has PRELIT_MASK set; mappers_need_normals: one of its texture mappers reads normals
-// (MeshMatDescClass::Do_Mappers_Need_Normals); prelit_normals_on: Prelit_Vertex_Normals_On().
-inline MeshVertexNormalUse Mesh_Vertex_Normal_Use(bool prelit, bool mappers_need_normals, bool prelit_normals_on)
+// (MeshMatDescClass::Do_Mappers_Need_Normals); prelit_normals_on: Prelit_Vertex_Normals_On(); sorted_fvf: the mesh is
+// drawn with the sorting renderer's fixed FVF (dynamic_fvf_type, DX8FVFCategoryContainer::Define_FVF: SORT flag with
+// sorting on). That FVF always carried the normal and its draws always lit with it, so such meshes stay LIGHTING whatever
+// the rest: as DETAIL they got container lists of their own, which changed the draw order and with it the render states
+// (D3DRS_AMBIENT of the last light environment) the sorted draws inherit at the flush (C&C_Field's waterfall went darker).
+inline MeshVertexNormalUse Mesh_Vertex_Normal_Use(bool prelit, bool mappers_need_normals, bool prelit_normals_on, bool sorted_fvf)
 {
-	if (!prelit || mappers_need_normals) {
+	if (!prelit || mappers_need_normals || sorted_fvf) {
 		return MeshVertexNormalUse::LIGHTING;
 	}
 	return prelit_normals_on ? MeshVertexNormalUse::DETAIL : MeshVertexNormalUse::NONE;
