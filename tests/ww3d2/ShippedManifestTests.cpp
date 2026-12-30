@@ -33,7 +33,7 @@ int main()
 	vkrhi::PipelineManifest shipped;
 	Expect(shipped.Parse(text.str()), "shipped manifest parses with this version");
 
-	unsigned rock = 0, displaced = 0, displaced_tagged = 0, terrain_tagged = 0;
+	unsigned rock = 0, displaced = 0, displaced_tagged = 0, terrain_tagged = 0, parallax_tagged = 0;
 	for (const vkrhi::PipelineManifestEntry &entry : shipped.Entries()) {
 		vkrhi::FfpPipelineDesc desc = {};
 		if (!vkrhi::Ffp_From_Manifest_Entry(entry, desc)) continue;
@@ -42,6 +42,7 @@ int main()
 			// Terrain mapping (vk_terrain.cpp) draws ground with the rock shader's pipelines, never displaced.
 			if (!(desc.Flags & vkrhi::FFP_DISPLACE) && !entry.Maps.empty()) ++terrain_tagged;
 		}
+		if ((desc.Flags & vkrhi::FFP_PARALLAX) && !entry.Maps.empty()) ++parallax_tagged;
 		if (desc.Flags & vkrhi::FFP_DISPLACE) {
 			++displaced;
 			Expect((desc.Flags & vkrhi::FFP_ROCK) != 0, "displaced entries are rock entries");
@@ -55,10 +56,13 @@ int main()
 	// TerrainMapping is on by default: its ground draws use FFP_ROCK pipelines without FFP_DISPLACE.
 	Expect(terrain_tagged > 0, "terrain mapping pipelines (FFP_ROCK without FFP_DISPLACE) carry map tags");
 
+	// ParallaxMapping is on by default (with Bump maps and Generated normal maps): its draws use FFP_PARALLAX pipelines.
+	Expect(parallax_tagged > 0, "parallax pipelines (FFP_PARALLAX) carry map tags (default-settings runs built them)");
+
 	if (Failures == 0) {
 		std::cout << "shipped manifest: " << shipped.Entries().size() << " entries, " << rock << " rock, " << displaced
 			<< " displaced, " << terrain_tagged
-			<< " terrain tagged\n";
+			<< " terrain tagged, " << parallax_tagged << " parallax tagged\n";
 	}
 	return Failures == 0 ? 0 : 1;
 }
