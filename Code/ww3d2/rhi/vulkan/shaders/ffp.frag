@@ -1180,7 +1180,7 @@ void main()
 	// multiplies (wear_info.x) in the stages.
 	bool wear_on = WEAR && wear.x > 0.0;
 	int wear_stage = int(wear_info.x + 0.5);
-	float wear_grime = 0.0;
+	float wear_grime = 0.0, wear_signed = 0.0;		// the cavities alone (roughness), with the lift (albedo)
 	if (wear_on) {
 		vec2 wear_flat = wear_stage == 0 ? stage0_uv : Projected(in_tex1, tex_gen[1].z);
 		vec2 wuv = parallax_on && parallax_stage == wear_stage ? parallax_uv : wear_flat;
@@ -1196,6 +1196,10 @@ void main()
 			ao_mean = textureGrad(material_map, wuv, mdx, mdy).b;
 		}
 		wear_grime = Wear_Grime(depth_below, ao, ao_mean);
+		// On a dark bake (the vertex colours, times the lightmap of a lightmapped draw) the raised parts brighten as the cavities
+		// darken: the wall keeps its mean, and a dark unit before it its contrast.
+		vec3 wear_bake = in_diffuse.rgb * (wear_stage == 0 ? vec3(1.0) : texture(tex0, stage0_uv).rgb);
+		wear_signed = Wear_Signed(depth_below, ao, ao_mean, Wear_Lift(Luma(wear_bake)));
 	}
 	vec3 bumped_normal = vec3(0.0);
 	float bump = bumped ? Bump_Factor(stage0_uv, parallax0 ? parallax_uv : stage0_uv, parallax0, bumped_normal) : 1.0;
@@ -1271,7 +1275,7 @@ void main()
 			g_texture = stage == 0 ? (moved ? textureGrad(tex0, uv, g_parallax_dx, g_parallax_dy) : texture(tex0, uv)) :
 				(moved ? textureGrad(tex1, uv, g_parallax_dx, g_parallax_dy) : texture(tex1, uv));
 			if (wear_on && stage == wear_stage) {
-				g_texture.rgb = Wear_Albedo(g_texture.rgb, wear_grime, wear.x);
+				g_texture.rgb = Wear_Albedo(g_texture.rgb, wear_signed, wear.x);
 				if (wear.w > 0.5) {		// OPENW3D_WEAR_DEBUG: the grime green
 					g_texture.rgb = mix(g_texture.rgb * 0.5, vec3(0.0, 1.0, 0.0), wear_grime);
 				}

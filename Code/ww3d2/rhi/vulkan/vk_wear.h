@@ -27,6 +27,14 @@ constexpr float WEAR_GRIME_MEAN_SCALE = 8.0f;
 constexpr float WEAR_GRIME_DARKEN = 0.45f;
 constexpr float WEAR_GRIME_ROUGHEN = 0.4f;
 
+// Shaded walls (Wear_Lift, Wear_Signed): on a dark bake the raised parts brighten by the same measure as the cavities darken,
+// so the grime reads against its surroundings and the wall keeps its mean; grime alone took 5 to 10 % of the light from
+// shaded walls and a third of the contrast from dark units before them. By the luma of the baked light: the whole lift at
+// WEAR_LIGHT_DARK and below, none from WEAR_LIGHT_LIT. The shaded walls behind the units of the readability views have
+// bakes of 0.1 to 0.6, sunlit walls more than 0.75.
+constexpr float WEAR_LIGHT_DARK = 0.65f;
+constexpr float WEAR_LIGHT_LIT = 0.9f;
+
 // SurfaceWearStrength (INI, percent; OPENW3D_SURFACE_WEAR_STRENGTH): 0..200, default 100.
 constexpr int WEAR_STRENGTH_MIN = 0;
 constexpr int WEAR_STRENGTH_MAX = 200;
@@ -54,10 +62,26 @@ inline float Wear_Grime(float depth_below_mean, float ao, float ao_mean)
 	return 1.0f - (1.0f - cavity) * (1.0f - occluded);
 }
 
-// The picture's colour with grime, strength the setting's factor (0..2).
+// The share of the lift: light the luma of the baked light (vertex colour, times the lightmap).
+inline float Wear_Lift(float light)
+{
+	if (std::isnan(light)) {
+		return 0.0f;
+	}
+	const float t = std::min(std::max((light - WEAR_LIGHT_DARK) / (WEAR_LIGHT_LIT - WEAR_LIGHT_DARK), 0.0f), 1.0f);
+	return 1.0f - t * t * (3.0f - 2.0f * t);
+}
+
+// Wear_Grime less the lift of what lies above its local mean by the same measure: -1..1, below 0 brightens (Wear_Albedo).
+inline float Wear_Signed(float depth_below_mean, float ao, float ao_mean, float lift)
+{
+	return Wear_Grime(depth_below_mean, ao, ao_mean) - lift * Wear_Grime(-depth_below_mean, ao_mean, ao);
+}
+
+// The picture's colour with grime (Wear_Signed), strength the setting's factor (0..2).
 inline void Wear_Albedo(const float rgb[3], float grime, float strength, float out[3])
 {
-	const float darken = std::min(std::max(WEAR_GRIME_DARKEN * grime * strength, 0.0f), 1.0f);
+	const float darken = std::min(std::max(WEAR_GRIME_DARKEN * grime * strength, -1.0f), 1.0f);
 	for (int i = 0; i < 3; ++i) {
 		out[i] = std::min(std::max(rgb[i] * (1.0f - darken), 0.0f), 1.0f);
 	}

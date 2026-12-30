@@ -66,8 +66,34 @@ int main()
 		Check(Near(out[0], 0.4f) && Near(out[1], 0.3f) && Near(out[2], 0.2f), "albedo: no grime is the picture");
 		Wear_Albedo(rgb, 1.0f, 1.0f, out);
 		Check(out[0] < 0.4f * 0.7f && out[1] < 0.3f * 0.7f, "albedo: grime darkens clearly");
+		Wear_Albedo(rgb, -0.5f, 1.0f, out);
+		Check(out[0] > 0.4f && out[1] > 0.3f && out[2] > 0.2f, "albedo: a lifted part brightens");
 		Wear_Albedo(rgb, 1.0f, 2.0f, out);
 		Check(out[0] >= 0.0f && out[0] <= 1.0f && out[1] >= 0.0f && out[2] <= 1.0f, "albedo: within 0..1 at 200 %");
+	}
+
+	// The lift on shaded walls: none on a bright bake, whole on a dark one; there the raised parts brighten as the cavities
+	// darken, so the wall keeps its mean and a dark unit before it its contrast (readability views).
+	{
+		Check(Near(Wear_Lift(WEAR_LIGHT_LIT), 0.0f) && Near(Wear_Lift(1.0f), 0.0f), "lift: none on a lit wall");
+		Check(Near(Wear_Lift(WEAR_LIGHT_DARK), 1.0f) && Near(Wear_Lift(0.0f), 1.0f), "lift: whole on a shaded wall");
+		Check(WEAR_LIGHT_DARK >= 0.6f, "lift: whole on the readability views' shaded walls (bakes up to 0.6)");
+		bool falls = true;
+		for (int i = 0; i < 100; ++i) {
+			falls = falls && Wear_Lift(float(i + 1) * 0.01f) <= Wear_Lift(float(i) * 0.01f) + 1e-6f;
+		}
+		Check(falls, "lift: falls with the light");
+		Check(Wear_Lift(std::nanf("")) == 0.0f, "lift: NaN is none");
+
+		Check(Near(Wear_Signed(0.05f, 0.6f, 0.7f, 0.0f), Wear_Grime(0.05f, 0.6f, 0.7f)), "signed: the grime alone without lift");
+		Check(Near(Wear_Signed(-0.05f, 1.0f, 1.0f, 0.0f), 0.0f), "signed: a raised part stays as it is without lift");
+		Check(Wear_Signed(-0.05f, 1.0f, 1.0f, 1.0f) < 0.0f, "signed: a raised part is lifted in the shade");
+		Check(Near(Wear_Signed(0.05f, 1.0f, 1.0f, 1.0f), Wear_Grime(0.05f, 1.0f, 1.0f)), "signed: a cavity keeps its whole grime in the shade");
+		float sum = 0.0f;
+		for (int i = -50; i <= 50; ++i) {
+			sum += Wear_Signed(float(i) * 0.002f, 0.6f + float(i) * 0.001f, 0.6f, 1.0f);
+		}
+		Check(std::fabs(sum) < 1e-3f, "signed: an even relief keeps its mean in the shade");
 	}
 
 	// Strength setting (SurfaceWearStrength, percent 0..200, default 100).

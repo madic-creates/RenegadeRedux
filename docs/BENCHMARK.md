@@ -604,7 +604,7 @@ Frame average ms (p99 ms in brackets); several numbers are several runs.
 | int_gpwr_mct | light/floor | 0.90 | 0.89 | 0.98 | 0.90 | 0.51 | 0.51 | 2.54 | 2.53 |
 | int_npwr_mct | light/floor | 0.72 | 0.71 | 0.60 | 0.87 | 0.34 | 0.33 | 0.97 | 0.95 |
 
-- **SurfaceWear and readability** (td-4585cb's deferred check; same exe, wear off vs on): the units are unchanged, the grime darkens the shaded walls behind them by 5..10 %, so a dark soldier against a dark wall loses contrast: RT `rd_day_soldier_shade` 0.25 -> 0.16, non-RT `rd_night_soldier_shade` 0.20 -> 0.15, the rest 0.01..0.03 lower. That is the whole RT drop in the table above. Filed as td-883e3c.
+- **SurfaceWear and readability** (td-4585cb's deferred check; same exe, wear off vs on): the units are unchanged, the grime darkens the shaded walls behind them by 5..10 %, so a dark soldier against a dark wall loses contrast: RT `rd_day_soldier_shade` 0.25 -> 0.16, non-RT `rd_night_soldier_shade` 0.20 -> 0.15, the rest 0.01..0.03 lower. That is the whole RT drop in the table above. Filed as td-883e3c, fixed 2026-12-30 (the shaded walls keep their mean: RHI_DESIGN "Surface wear").
 - Non-RT Relit world at night: the soldier is back (0.01 -> 0.21, td-24bfe5). `int_ref_mct` Relit RT 0.31 -> 0.73 and `int_npwr_mct` 0.60 -> 0.87: the level's lamps now light the painted band and the floor under the light (td-978789).
 
 ## Volumetric smoke against particle count (2026-12-25)
