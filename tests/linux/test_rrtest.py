@@ -3,12 +3,14 @@
 
 Run: python -I tests/linux/test_rrtest.py
 """
+import fcntl
 import importlib.util
 import json
 import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -377,15 +379,257 @@ class DefaultManifestTests(unittest.TestCase):
 
 
 class LockTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = Path(self.tmp.name) / "x.lock"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def capture(self, owner="capture"):
+        return rr.GameLock(self.path, owner, slots=2)
+
+    def bench(self, owner="bench"):
+        return rr.GameLock(self.path, owner)
+
     def test_lock_is_exclusive_and_reports_holder(self):
-        with tempfile.TemporaryDirectory() as d:
-            path = Path(d) / "x.lock"
-            with rr.GameLock(path, "first"):
-                self.assertFalse(rr.GameLock(path, "second").try_acquire())
-                self.assertIn("first", path.read_text())
-            second = rr.GameLock(path, "second")
-            self.assertTrue(second.try_acquire())
-            second.release()
+        with self.bench("first"):
+            self.assertFalse(self.bench("second").try_acquire())
+            self.assertIn("first", self.path.read_text())
+            self.assertIn("first", self.bench("second").holder())
+        second = self.bench("second")
+        self.assertTrue(second.try_acquire())
+        second.release()
+
+    def test_two_captures_share_and_a_third_waits(self):
+        with self.capture("a") as a, self.capture("b") as b:
+            self.assertEqual((a.slot, b.slot), (0, 1))
+            third = self.capture("c")
+            self.assertFalse(third.try_acquire())
+            self.assertIn("a", third.holder())
+            self.assertIn("b", third.holder())
+            a.release()
+            self.assertTrue(third.try_acquire())
+            self.assertEqual(third.slot, 0)
+            third.release()
+
+    def test_exclusive_waits_for_captures_and_keeps_them_out(self):
+        with self.capture():
+            self.assertFalse(self.bench().try_acquire())
+        with self.bench():
+            self.assertFalse(self.capture().try_acquire())
+        # The failed tries left nothing locked.
+        with self.capture() as a, self.capture() as b:
+            self.assertEqual({a.slot, b.slot}, {0, 1})
+
+    def test_plain_flock_on_the_file_is_exclusive(self):
+        with open(self.path, "w") as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            self.assertFalse(self.capture().try_acquire())
+            fcntl.flock(f, fcntl.LOCK_UN)
+            with self.capture():
+                with self.assertRaises(BlockingIOError):
+                    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def spawn(self, body):
+        code = (f"import sys, time, fcntl; from pathlib import Path; sys.path.insert(0, {str(ROOT / 'tools/linux')!r})\n"
+                f"import rrtest as rr\npath = Path({str(self.path)!r}); log = open({str(self.path) + '.log'!r}, 'a')\n"
+                "def say(x):\n    log.write(x + '\\n'); log.flush()\n" + body)
+        return subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.DEVNULL)
+
+    def events(self):
+        p = Path(str(self.path) + ".log")
+        return p.read_text().split("\n")[:-1] if p.exists() else []
+
+    def wait_for(self, check, seconds=15):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            if check():
+                return
+            time.sleep(0.02)
+        self.fail(f"timed out, events: {self.events()}")
+
+    RUN = "with rr.GameLock(path, {name!r}, slots={slots}):\n    say('start {name}'); time.sleep({hold}); say('end {name}')\n"
+
+    def test_fake_runs_bench_alone_captures_together(self):
+        """Fake game runs in processes: two captures overlap; the bench that waits behind them starts after both ended,
+        and the capture that comes after the bench starts after it."""
+        procs = [self.spawn(self.RUN.format(name=n, slots=2, hold=1.5)) for n in ("c1", "c2")]
+        self.wait_for(lambda: len(self.events()) == 2)
+        self.assertEqual({e.split()[0] for e in self.events()}, {"start"})
+        procs.append(self.spawn(self.RUN.format(name="bench", slots=None, hold=0.5)))
+        self.wait_for(lambda: rr.flock_has_waiter(self.path))
+        procs.append(self.spawn(self.RUN.format(name="c3", slots=2, hold=0.1)))
+        for p in procs:
+            self.assertEqual(p.wait(timeout=30), 0)
+        ev = self.events()
+        self.assertEqual(set(ev[2:4]), {"end c1", "end c2"})
+        self.assertEqual(ev[4:], ["start bench", "end bench", "start c3", "end c3"])
+
+    def test_plain_flock_waiter_is_not_starved(self):
+        """A free slot is not taken while another capture runs and a plain `flock` command waits for the file."""
+        with self.capture() as first:
+            waiter = self.spawn("f = open(path, 'a'); fcntl.flock(f, fcntl.LOCK_EX); say('flock')\n")
+            try:
+                self.wait_for(lambda: rr.flock_has_waiter(self.path))
+                self.assertFalse(self.capture().try_acquire())
+                first.release()
+                self.assertEqual(waiter.wait(timeout=15), 0)
+            finally:
+                waiter.kill()
+                waiter.wait()
+        self.assertEqual(self.events(), ["flock"])
+
+    def test_killed_holder_frees_its_slot(self):
+        for slots in (2, None):
+            p = self.spawn(f"with rr.GameLock(path, 'dead', slots={slots}):\n    say('up'); time.sleep(60)\n")
+            self.wait_for(lambda: "up" in self.events())
+            p.kill()
+            p.wait()
+            Path(str(self.path) + ".log").unlink()
+            with self.capture() as a, self.capture() as b:
+                self.assertEqual((a.slot, b.slot), (0, 1))
+            with self.bench():
+                pass
+
+    def test_error_in_the_run_frees_the_slot(self):
+        with self.assertRaises(ValueError):
+            with self.capture():
+                raise ValueError
+        with self.bench():
+            pass
+
+    def test_what_runs_alone(self):
+        self.assertFalse(rr.measures_time({"OPENW3D_RT": "0"}, ["--capture-preroll", "90"]))
+        self.assertFalse(rr.measures_time({"OPENW3D_PERF_LOG": "0", "OPENW3D_RT_PROFILE": ""}, []))
+        self.assertTrue(rr.measures_time({"OPENW3D_PERF_LOG": "1"}, []))
+        self.assertTrue(rr.measures_time({"OPENW3D_RT_PROFILE": "2"}, []))
+        self.assertTrue(rr.measures_time({"OPENW3D_CAPTURE_RECORD": "0 10 60"}, []))
+        self.assertTrue(rr.measures_time({}, ["--capture-play", "15"]))
+
+
+class SlotFolderTests(unittest.TestCase):
+    """The second slot's prefix and game folder, made from a small stand-in of the installed one."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.compat = root / "compatdata/1"
+        self.game = self.compat / "pfx/drive_c/Programs/Game"
+        files = {"renegade_a.exe": "a", "renegade_b.exe": "b", "lib.dll": "dll", "openw3d.ini": "[Options]\nA=1\n",
+                 "own.ini": "x", "_vulkan.log": "other run", "sysinfo.txt": "s", "rrtest_views_z.txt": "z",
+                 "rrtest_ini_z.ini": "staged ini", "rrtest_other/a.tga": "t", "fonts/f.ttf": "f",
+                 "Data/always.dat": "dat", "Data/M01.mix": "mix", "Data/svrcfg.ini": "cfg", "Data/HD/t.dds": "dds",
+                 "Data/Cache/relit/m.probes": "p", "Data/config/CONFIG.DAT": "c", "Data/save/savegame01.sav": "sav", "GameRes.dat": "written by the game"}
+        for name, text in files.items():
+            p = self.game / name
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(text)
+            os.utime(p, (1e9, 1e9))
+        (self.compat / "version").write_text("v")
+        (self.compat / "pfx/system.reg").write_text("reg")
+        nrm = self.compat / "pfx/drive_c/Local/OpenW3D/nrm"
+        nrm.mkdir(parents=True)
+        (nrm / "1.bin").write_text("n")
+        (self.compat / "pfx/dosdevices").mkdir()
+        (self.compat / "pfx/dosdevices/c:").symlink_to("../drive_c")
+        self.cfg = rr.argparse.Namespace(compat_data=self.compat, game_dir=self.game, slot_dir=root / "slots", tree=ROOT)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def slot(self, n=1, exe="renegade_a.exe"):
+        return rr.slot_config(self.cfg, n, exe)
+
+    def test_slot_0_is_the_installed_game(self):
+        self.assertIs(self.slot(0), self.cfg)
+        self.assertFalse(self.cfg.slot_dir.exists())
+
+    def test_slot_1_is_its_own_prefix_and_folder(self):
+        s = self.slot()
+        self.assertNotEqual(s.compat_data, self.compat)
+        self.assertEqual(s.game_dir.relative_to(s.compat_data), self.game.relative_to(self.compat))
+        self.assertEqual(os.readlink(s.compat_data / "pfx/dosdevices/c:"), "../drive_c")
+        self.assertEqual((s.compat_data / "pfx/system.reg").read_text(), "reg")
+        names = sorted(p.name for p in s.game_dir.iterdir())
+        self.assertEqual(names, ["Data", "GameRes.dat", "fonts", "lib.dll", "openw3d.ini", "own.ini", "renegade_a.exe",
+                                 "rrtest_ini_z.ini", "sysinfo.txt"])
+        self.assertEqual((s.game_dir / "Data/HD/t.dds").read_text(), "dds")
+        self.assertEqual((s.game_dir / "Data/save/savegame01.sav").read_text(), "sav")
+        self.assertTrue(os.path.samefile(s.game_dir / "Data/always.dat", self.game / "Data/always.dat"))
+
+    def test_nothing_the_game_writes_is_shared(self):
+        s = self.slot()
+        before = {p: p.read_text() for p in self.compat.rglob("*") if p.is_file()}
+        for rel in ("openw3d.ini", "own.ini", "GameRes.dat", "sysinfo.txt", "Data/svrcfg.ini", "Data/config/CONFIG.DAT",
+                    "Data/save/savegame01.sav", "Data/Cache/relit/m.probes", "_vulkan.log", "Data/save/new.sav",
+                    "Data/Cache/relit/new.probes"):
+            (s.game_dir / rel).write_text("slot 1 wrote this")
+        (s.compat_data / "pfx/system.reg").write_text("slot 1 wrote this")
+        self.assertEqual(before, {p: p.read_text() for p in self.compat.rglob("*") if p.is_file()})
+
+    def test_next_run_starts_from_the_installed_state(self):
+        s = self.slot()
+        (s.game_dir / "openw3d.ini").write_text("changed by a run")
+        (s.game_dir / "_vulkan.log").write_text("left")
+        (s.game_dir / "Data/left.w3d").write_text("left")
+        (s.game_dir / "Data/save/left.sav").write_text("left")
+        (s.game_dir / "Data/Cache/relit/own.probes").write_text("baked here")
+        (s.game_dir / "rrtest_crashed").mkdir()
+        (s.game_dir / "rrtest_crashed/a.tga").write_text("left")
+        (self.game / "new.exe.tmp").write_text("exe v2")
+        os.replace(self.game / "new.exe.tmp", self.game / "renegade_b.exe")   # as deploy does
+        (self.game / "own.ini").unlink()
+        s = self.slot(exe="renegade_b.exe")
+        self.assertEqual((s.game_dir / "openw3d.ini").read_text(), "[Options]\nA=1\n")
+        self.assertEqual((s.game_dir / "renegade_b.exe").read_text(), "exe v2")
+        for gone in ("_vulkan.log", "Data/left.w3d", "Data/save/left.sav", "rrtest_crashed", "own.ini", "renegade_a.exe"):
+            self.assertFalse((s.game_dir / gone).exists(), gone)
+        self.assertTrue((s.game_dir / "Data/Cache/relit/own.probes").exists())   # its own cache stays warm
+        self.assertEqual((self.game / "Data/HD/t.dds").read_text(), "dds")   # links are removed, never followed
+
+    def test_files_another_run_staged_are_left_out(self):
+        src = Path(self.tmp.name) / "stage"
+        src.mkdir()
+        (src / "rock.w3d").write_text("staged")
+        staged = rr.stage_data_files(self.cfg, src)
+        s = self.slot()
+        self.assertFalse((s.game_dir / "Data/rock.w3d").exists())
+        rr.unstage_data_files(staged)
+        self.assertEqual([p.name for p in self.game.rglob("*") if "rock" in p.name or "staged" in p.name], [])
+
+    def test_a_folder_the_tool_did_not_make_is_refused(self):
+        folder = self.cfg.slot_dir / "1-1"
+        folder.mkdir(parents=True)
+        (folder / "mine.txt").write_text("mine")
+        with self.assertRaises(rr.ToolError):
+            self.slot()
+        self.assertEqual([p.name for p in folder.iterdir()], ["mine.txt"])
+
+    def test_copy_waits_for_a_file_that_is_being_written(self):
+        src, dst = Path(self.tmp.name) / "live.ini", Path(self.tmp.name) / "copy.ini"
+        src.write_text("")    # truncated by the other instance, content follows
+
+        def finish():
+            time.sleep(0.3)
+            src.write_text("complete\n")
+        t = threading.Thread(target=finish)
+        t.start()
+        rr.copy_settled(src, dst)
+        t.join()
+        self.assertEqual(dst.read_text(), "complete\n")
+
+    def test_logs_and_new_files_of_a_run_are_stored(self):
+        (self.game / "_old.log").write_text("old")
+        os.utime(self.game / "_old.log", (1e9, 1e9))
+        before = {p.name for p in self.game.iterdir()}
+        start = time.time()
+        (self.game / "_relit_probes.log").write_text("new")
+        (self.game / "dump.pgm").write_text("d")
+        (self.game / "openw3d.ini").write_text("rewritten")
+        out = Path(self.tmp.name) / "out"
+        rr.store_game_files(self.game, before, start, out)
+        self.assertEqual(sorted(p.name for p in (out / "game_files").iterdir()), ["_relit_probes.log", "dump.pgm"])
 
 
 def _gone(pid, wait_s=5.0):
@@ -774,13 +1018,15 @@ class FakeCfg:
         self.lock_file = Path(root) / "x.lock"
         self.exe_name = "renegade_test.exe"
         self.locks = []
+        self.shared = []
 
     def require_game(self):
         pass
 
-    def lock(self, what):
+    def lock(self, what, shared=False):
         self.locks.append(what)
-        return rr.GameLock(self.lock_file, what)
+        self.shared.append(shared)
+        return rr.GameLock(self.lock_file, what, slots=2 if shared else None)
 
 
 def capture_args(name, **kw):
@@ -1036,7 +1282,15 @@ class VisualSetTests(unittest.TestCase):
         self.assertTrue(data["entries"]["snow"]["ok"])
         self.assertEqual(data["entries"]["snow"]["views"], 6)
         self.assertEqual(len(list((cfg.results_dir / "s1" / "snow").glob("*.tga"))), 6)
+        self.assertEqual(cfg.shared, [True] * 3)      # beside a second capture
         self.assertEqual(len(cfg.locks), 3)   # the lock is held per entry, not for the whole set
+
+    def test_which_captures_run_alone(self):
+        cfg = FakeCfg(self.root)
+        rr.run_game = self.fake_run_game()
+        for i, kw in enumerate(({}, {"env": ["OPENW3D_PERF_LOG=1"]}, {"game_args": ["--capture-play", "5"]}, {"exclusive": True})):
+            rr.cmd_capture(cfg, capture_args(f"x{i}", **kw))
+        self.assertEqual(cfg.shared, [True, False, False, False])
 
     def test_capture_set_continues_after_tool_error(self):
         cfg = FakeCfg(self.root)

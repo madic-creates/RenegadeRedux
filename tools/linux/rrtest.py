@@ -20,7 +20,9 @@ Subcommands (run with `python -I tools/linux/rrtest.py <command> --help` for det
   compare <a> <b>             side-by-side table of two bench summaries
 
 <tree> is the checkout this script lives in (main tree or a git worktree). Every game start holds a global
-lock (flock on /tmp/renegade-test.lock by default), so parallel agents never run two instances. The installed
+lock (flock on /tmp/renegade-test.lock by default). Two captures (capture, capture-set, default-manifest) may
+run at once, the second from its own Proton prefix and game folder; bench, live-check, lan-check, deploy,
+undeploy and captures that measure time or play in real time run alone (RRTEST_SLOTS=1: all do). The installed
 renegade.exe, scripts.dll, bandtest.dll and openw3d.ini are never written.
 
 Machine settings come from RRTEST_* environment variables, then from the INI file $RRTEST_CONFIG or
@@ -32,6 +34,7 @@ from __future__ import annotations
 
 import argparse
 import configparser
+import copy
 import datetime
 import fcntl
 import hashlib
@@ -110,6 +113,9 @@ SETTINGS = {
     "media_sdk": ("RRTEST_MEDIA_SDK", "FFmpeg/OpenAL import libs + headers for build --media (default <main tree>/build/xwin/media_sdk)"),
     "results_dir": ("RRTEST_RESULTS", "where runs are stored (default <main tree>/build/rrtest)"),
     "lock_file": ("RRTEST_LOCK", f"global game lock (default {DEFAULT_LOCK})"),
+    "slots": ("RRTEST_SLOTS", "captures that may run at once (default 2; 1: every game run is alone)"),
+    "slot_dir": ("RRTEST_SLOT_DIR", "Proton prefixes and game folders of the slots after the first "
+                                    "(default ~/.cache/renegade-redux/rrtest-slots)"),
     "streamline_dir": ("RRTEST_STREAMLINE_DIR",
                        f"Streamline SDK root, enables DLSS/Reflex if include/sl.h exists "
                        f"(default ~/.cache/renegade-redux/streamline-{STREAMLINE_VERSION}, filled by fetch-sdk)"),
@@ -591,55 +597,142 @@ def cached_media_mode(cache_text) -> bool | None:
 # Lock and file operations
 # ---------------------------------------------------------------------------------------------
 
-class GameLock:
-    """Exclusive flock on a shared file; compatible with `flock <file> <command>`."""
+SLOT_POLL_S = 0.5
 
-    def __init__(self, path: Path, owner: str):
+
+def flock_has_waiter(path: Path) -> bool:
+    """Whether a process is blocked in flock on path (the '->' lines of /proc/locks). False if that cannot be told."""
+    try:
+        st = os.stat(path)
+        locks = Path("/proc/locks").read_text()
+    except OSError:
+        return False
+    ident = f"{os.major(st.st_dev):02x}:{os.minor(st.st_dev):02x}:{st.st_ino}"
+    return any(parts[1:3] == ["->", "FLOCK"] and ident in parts for parts in map(str.split, locks.splitlines()))
+
+
+class GameLock:
+    """Who may run the game. Two modes on the same files, all flock, so a crash or kill frees them:
+
+    - exclusive (slots None: bench, deploy, everything that measures time): <path> locked exclusively. This is also what
+      `flock <path> <command>` and rrtest.py versions without slots do, so those exclude every other run too.
+    - shared (slots N: captures): <path> locked shared plus one of <path>.0 ... <path>.<N-1> exclusively; `slot` is its
+      number.
+
+    Whoever waits holds <path>.queue, so runs start in the order they came: captures that come later cannot keep a
+    waiting bench out. Plain `flock` waiters are not in that queue; a capture leaves a free slot alone while another
+    capture runs and such a waiter is blocked, else overlapping captures could starve it."""
+
+    def __init__(self, path: Path, owner: str, slots: int | None = None):
         self.path = Path(path)
         self.owner = owner
-        self.fd = None
+        self.slots = slots
+        self.slot = 0
+        self.fds = []
 
-    def _open(self):
-        if self.fd is None:
-            self.fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o666)
+    def _file(self, suffix="") -> Path:
+        return self.path.with_name(self.path.name + str(suffix))
 
-    def _write_owner(self):
-        os.ftruncate(self.fd, 0)
-        os.pwrite(self.fd, f"{self.owner}\n".encode(), 0)
-
-    def holder(self) -> str:
+    def _flock(self, path: Path, mode: int) -> bool:
+        """Lock path and keep it until release; False if LOCK_NB is given and it is taken."""
+        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o666)
         try:
-            return self.path.read_text().strip() or "unknown"
-        except OSError:
-            return "unknown"
-
-    def try_acquire(self) -> bool:
-        self._open()
-        try:
-            fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(fd, mode)
         except BlockingIOError:
+            os.close(fd)
             return False
-        self._write_owner()
+        except BaseException:
+            os.close(fd)
+            raise
+        self.fds.append(fd)
         return True
 
-    def acquire(self):
-        if self.try_acquire():
-            return
-        start = time.monotonic()
-        print(f"rrtest: waiting for the game lock {self.path}, held by: {self.holder()}", flush=True)
-        fcntl.flock(self.fd, fcntl.LOCK_EX)
-        self._write_owner()
-        print(f"rrtest: got the game lock after {time.monotonic() - start:.0f} s", flush=True)
+    def _write_owner(self, fd: int):
+        os.ftruncate(fd, 0)
+        os.pwrite(fd, f"{self.owner}\n".encode(), 0)
 
-    def release(self):
-        if self.fd is not None:
+    def _held_slots(self) -> list[Path]:
+        """Slot files some process holds now (their text alone may be a crashed run's)."""
+        held = []
+        for path in sorted(self.path.parent.glob(self.path.name + ".[0-9]*")):
             try:
-                os.ftruncate(self.fd, 0)
+                with open(path) as f:
+                    fcntl.flock(f, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                held.append(path)
             except OSError:
                 pass
-            fcntl.flock(self.fd, fcntl.LOCK_UN)
-            os.close(self.fd)
-            self.fd = None
+        return held
+
+    def holder(self) -> str:
+        texts = []
+        for path in self._held_slots() or [self.path]:
+            try:
+                texts.append(path.read_text().strip())
+            except OSError:
+                pass
+        return "; ".join(t for t in texts if t) or "unknown"
+
+    def _take_slot(self) -> bool:
+        busy = bool(self._held_slots())
+        if busy and flock_has_waiter(self.path):
+            return False
+        for n in range(self.slots):
+            if self._flock(self._file(f".{n}"), fcntl.LOCK_EX | fcntl.LOCK_NB):
+                self.slot = n
+                self._write_owner(self.fds[-1])
+                return True
+        return False
+
+    def try_acquire(self) -> bool:
+        if self.slots is None:
+            ok = self._flock(self.path, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if ok:
+                self._write_owner(self.fds[-1])
+            return ok
+        if self._take_slot() and self._flock(self.path, fcntl.LOCK_SH | fcntl.LOCK_NB):
+            return True
+        self.release()
+        return False
+
+    def acquire(self):
+        start = time.monotonic()
+        waited = False
+
+        def note():
+            nonlocal waited
+            if not waited:
+                waited = True
+                print(f"rrtest: waiting for the game lock {self.path}, held by: {self.holder()}", flush=True)
+
+        queue = GameLock(self._file(".queue"), self.owner)
+        try:
+            if not queue.try_acquire():
+                note()
+                queue._flock(queue.path, fcntl.LOCK_EX)
+            if not self.try_acquire():
+                note()
+                if self.slots is None:
+                    self._flock(self.path, fcntl.LOCK_EX)
+                    self._write_owner(self.fds[-1])
+                else:
+                    while not self._take_slot():
+                        time.sleep(SLOT_POLL_S)
+                    self._flock(self.path, fcntl.LOCK_SH)   # only an exclusive run can hold this up
+        except BaseException:
+            self.release()
+            raise
+        finally:
+            queue.release()
+        if waited:
+            print(f"rrtest: got the game lock after {time.monotonic() - start:.0f} s", flush=True)
+        if self.slots is not None:
+            print(f"rrtest: game slot {self.slot} of {self.slots}", flush=True)
+
+    def release(self):
+        for fd in reversed(self.fds):
+            os.close(fd)
+        self.fds = []
 
     def __enter__(self):
         self.acquire()
@@ -647,6 +740,198 @@ class GameLock:
 
     def __exit__(self, *exc):
         self.release()
+
+
+# Environment switches (when not 0 or empty) and game arguments of runs whose frame or pass times are read afterwards:
+# such a run has the machine to itself. --capture-play also needs the keyboard focus.
+TIMING_ENV = ("OPENW3D_PERF_LOG", "OPENW3D_RT_PROFILE", "OPENW3D_RT_LOG", "OPENW3D_PIPELINE_STATS", "OPENW3D_CAPTURE_RECORD")
+TIMING_ARGS = ("--capture-play",)
+
+
+def measures_time(env: dict, game_args) -> bool:
+    return any(env.get(k, "").strip() not in ("", "0") for k in TIMING_ENV) or any(a in TIMING_ARGS for a in game_args)
+
+
+# ---------------------------------------------------------------------------------------------
+# Game slots: slot 0 is the installed game, every further slot a Proton prefix and game folder of its own
+# ---------------------------------------------------------------------------------------------
+
+SLOT_MARKER = "rrtest_slot"          # in a slot's root; names the prefix it was made from
+STAGED_LIST = "rrtest_staged.txt"    # in the game folder: files of a --stage-dir run, not part of the installed game
+# Files the game only reads, in its folder and in Data: slots get hard links. Every other file, and all in the folders
+# below Data that the game writes to, is copied, so a slot never writes a shared one.
+SLOT_LINK_PROGRAM = {".exe", ".dll"}
+SLOT_LINK_DATA = {".mix", ".dat", ".thu", ".dbs", ".tdb", ".w3d", ".tga", ".dds"}
+SLOT_OWN_DIRS = {"cache", "relit", "config", "save"}   # folders the game writes to; other folders are linked
+
+
+def copy_settled(src: Path, dst: Path, timeout: float = 5.0) -> None:
+    """Copy a file another game instance may be writing right now (openw3d.ini at start): wait until it has content and
+    did not change during the last quarter second and the copy. After the timeout it is copied as it is."""
+    end = time.monotonic() + timeout
+    while True:
+        st = src.stat()
+        shutil.copy2(src, dst)
+        now = src.stat()
+        fresh = 0 <= time.time() - now.st_mtime < (0.25 if now.st_size else timeout)
+        same = (st.st_mtime_ns, st.st_size) == (now.st_mtime_ns, now.st_size) == (dst.stat().st_mtime_ns, dst.stat().st_size)
+        if (same and not fresh) or time.monotonic() >= end:
+            return
+        time.sleep(0.05)
+
+
+def _remove(path: Path) -> None:
+    """Delete a file, link (never what it points to) or folder."""
+    if path.is_dir() and not path.is_symlink():
+        shutil.rmtree(path)
+    else:
+        path.unlink()
+
+
+def _skip_in_slot(p: Path, exe_name: str) -> bool:
+    """Logs, other builds and what runs in slot 0 have there for the moment (rrtest_*, but INIs may be for this run)."""
+    low = p.name.lower()
+    if low.startswith("_") or low.endswith((".log", ".tmp", ".rrtest-tmp")) or low == SLOT_MARKER:
+        return True
+    if low.startswith("rrtest_") and not low.endswith(".ini"):
+        return True
+    return low.endswith(".exe") and p.name != exe_name
+
+
+def _link_or_copy(src: Path, dst: Path) -> None:
+    try:
+        os.link(src, dst)
+    except FileNotFoundError:
+        raise
+    except OSError:     # another file system
+        shutil.copy2(src, dst)
+
+
+def _sync_slot_dir(src: Path, dst: Path, skip, link=frozenset(), prune: bool = True) -> None:
+    """Make dst the slot's version of src: SLOT_OWN_DIRS as folders of its own, files with a suffix in link as hard links,
+    other files as copies, other folders as links. prune: remove what src lacks (never Data, synced on its own)."""
+    dst.mkdir(parents=True, exist_ok=True)
+    entries = {p.name: p for p in src.iterdir() if not skip(p)}
+    if prune:
+        for old in list(dst.iterdir()):
+            if old.name not in entries and old.name.lower() != "data":
+                _remove(old)
+    for name, p in entries.items():
+        out = dst / name
+        try:
+            if p.is_dir():
+                if name.lower() in SLOT_OWN_DIRS:
+                    if out.is_symlink():
+                        out.unlink()
+                    # What a slot baked itself stays valid (the file names are hashes of the input): keep it warm.
+                    _sync_slot_dir(p, out, lambda f: f.name.endswith(".tmp"),
+                                   prune=prune and name.lower() != "cache")
+                elif not (out.is_symlink() and out.exists() and os.path.samefile(out, p)):
+                    if out.is_symlink() or out.exists():
+                        _remove(out)
+                    out.symlink_to(p)
+                continue
+            if out.is_symlink() or out.is_dir():
+                _remove(out)
+            st = p.stat()
+            old = out.stat() if out.exists() else None
+            unchanged = old is not None and (old.st_mtime_ns, old.st_size) == (st.st_mtime_ns, st.st_size)
+            if p.suffix.lower() in link:
+                if old is not None and (os.path.samefile(p, out) or (unchanged and old.st_dev != st.st_dev)):
+                    continue
+                if old is not None:
+                    out.unlink()
+                _link_or_copy(p, out)
+            elif not unchanged:
+                copy_settled(p, out)
+        except FileNotFoundError:   # a file of the run in the other slot, gone meanwhile
+            pass
+
+
+def _clone_prefix(src: Path, dst: Path, leave_out: Path) -> None:
+    """Copy a Proton prefix without the folder leave_out and what lies beside it as an rrtest folder. Links stay links;
+    the generated normal maps (gigabytes, only ever replaced as whole files) become hard links."""
+    for folder, dirs, files in os.walk(src):
+        here = Path(folder)
+        out = dst / here.relative_to(src)
+        out.mkdir(parents=True, exist_ok=True)
+        keep = []
+        for name in dirs + files:
+            p = here / name
+            try:
+                if p.is_symlink():
+                    os.symlink(os.readlink(p), out / name)
+                elif p.is_dir():
+                    if p != leave_out and not (p / LAN_MARKER).exists():
+                        keep.append(name)
+                elif p.is_file():
+                    if here.name == "nrm":
+                        _link_or_copy(p, out / name)
+                    else:
+                        shutil.copy2(p, out / name)
+            except FileNotFoundError:   # temporary file of a running game
+                pass
+        dirs[:] = keep
+
+
+def slot_config(cfg, slot: int, exe_name: str):
+    """The Config to run exe_name with in a game slot (the caller holds that slot's lock). Slot 0 is cfg itself. A
+    further slot has a prefix of its own in <slot_dir>/<prefix name>-<slot>, made on first use: its own Wine server (so
+    ending one game leaves the other), single-instance mutex and %LOCALAPPDATA% caches. Its game folder is brought to the
+    state of the installed one before every run."""
+    if slot == 0:
+        return cfg
+    root = Path(cfg.slot_dir) / f"{Path(cfg.compat_data).name}-{slot}"
+    marker = root / SLOT_MARKER
+    source = f"{cfg.compat_data}\n"
+    if root.exists():
+        if not marker.is_file() or marker.read_text() != source:
+            raise ToolError(f"{root} was not made by rrtest from {cfg.compat_data}: move it away or set RRTEST_SLOT_DIR")
+    else:
+        print(f"rrtest: making the Proton prefix of game slot {slot} in {root} (once)", flush=True)
+        root.parent.mkdir(parents=True, exist_ok=True)
+        tmp = Path(tempfile.mkdtemp(prefix=root.name + ".tmp-", dir=root.parent))
+        try:
+            _clone_prefix(Path(cfg.compat_data), tmp, Path(cfg.game_dir))
+            (tmp / SLOT_MARKER).write_text(source)
+            tmp.rename(root)
+        except BaseException:
+            shutil.rmtree(tmp, ignore_errors=True)
+            raise
+    try:
+        rel = Path(cfg.game_dir).relative_to(cfg.compat_data)
+    except ValueError:      # the game is installed outside the prefix
+        rel = Path("game")
+    run_cfg = copy.copy(cfg)
+    run_cfg.compat_data = root
+    run_cfg.game_dir = root / rel
+    # The installed files are listed before the staged ones are read: a staged file in the listing is always in the list
+    # (stage_data_files writes that first), or already gone.
+    data = Path(cfg.game_dir) / "Data"
+    present = {p.name for p in data.iterdir()} if data.is_dir() else set()
+    try:
+        staged = set((Path(cfg.game_dir) / STAGED_LIST).read_text().splitlines())
+    except FileNotFoundError:
+        staged = set()
+    _sync_slot_dir(Path(cfg.game_dir), run_cfg.game_dir,
+                   lambda p: _skip_in_slot(p, exe_name) or p.name.lower() == "data", SLOT_LINK_PROGRAM)
+    if data.is_dir():
+        _sync_slot_dir(data, run_cfg.game_dir / "Data", lambda p: p.name not in present or p.name in staged,
+                       SLOT_LINK_DATA)
+    return run_cfg
+
+
+def store_game_files(game_dir: Path, before: set, start: float, out_dir: Path) -> None:
+    """Copy the logs (_*) a run wrote and the files it added to the game folder's top level into <out_dir>/game_files/.
+    A slot's folder is reset by its next run, and the debug switches write there."""
+    for p in sorted(Path(game_dir).iterdir()):
+        if not p.is_file() or p.suffix.lower() in (".exe", ".dll") or p.name.lower().startswith("rrtest_"):
+            continue
+        if p.name in before and not (p.name.startswith("_") and p.stat().st_mtime >= start - 0.1):
+            continue
+        dest = out_dir / "game_files"
+        dest.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(p, dest / p.name)
 
 
 def _copy_atomic(src: Path, dst: Path):
@@ -858,6 +1143,12 @@ class Config:
         self.media_sdk = Path(v("media_sdk", lambda: str(self.main_root / "build/xwin/media_sdk")))
         self.results_dir = Path(v("results_dir", lambda: str(self.main_root / "build/rrtest")))
         self.lock_file = Path(v("lock_file", lambda: DEFAULT_LOCK))
+        slots = v("slots", lambda: "2")
+        if not slots.isdigit() or not 1 <= int(slots) <= 9:
+            raise ToolError(f"RRTEST_SLOTS / slots: expected 1 to 9, got {slots!r}")
+        self.slots = int(slots)
+        self.slot_dir = Path(v("slot_dir", lambda: str(
+            Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "renegade-redux" / "rrtest-slots")))
         self.streamline_dir = Path(v("streamline_dir", lambda: str(
             Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "renegade-redux"
             / f"streamline-{STREAMLINE_VERSION}")))
@@ -892,9 +1183,10 @@ class Config:
         if not self.proton or not Path(self.proton).exists():
             raise ToolError(f"proton not found ({self.proton or 'not discovered'}); set RRTEST_PROTON or proton in {self.config_file}")
 
-    def lock(self, what: str) -> GameLock:
+    def lock(self, what: str, shared: bool = False) -> GameLock:
+        """The lock of one game run or change to the game folder; shared: a capture may run beside this one."""
         owner = f"pid {os.getpid()} {what} from {self.tree} at {datetime.datetime.now().isoformat(timespec='seconds')}"
-        return GameLock(self.lock_file, owner)
+        return GameLock(self.lock_file, owner, self.slots if shared and self.slots > 1 else None)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -1141,6 +1433,8 @@ def run_game(cfg: Config, exe_name: str, game_args, extra_env: dict, out_dir: Pa
     if vlog.exists():
         # Not ours (a manual run that was not renamed): keep the latest one instead of losing it.
         os.replace(vlog, cfg.game_dir / (VULKAN_LOG + ".before-rrtest"))
+    before = {p.name for p in cfg.game_dir.iterdir()}
+    start = time.time()
     env = dict(os.environ)
     env.update({
         "STEAM_COMPAT_DATA_PATH": str(cfg.compat_data),
@@ -1161,6 +1455,7 @@ def run_game(cfg: Config, exe_name: str, game_args, extra_env: dict, out_dir: Pa
         game_out.rmdir()
     if vlog.exists():
         shutil.move(str(vlog), str(out_dir / "vulkan.log"))
+    store_game_files(cfg.game_dir, before, start, out_dir)
     return code
 
 
@@ -1324,7 +1619,10 @@ def stage_data_files(cfg: Config, stage_dir) -> list[Path]:
     if clash:
         raise ToolError(f"--stage-dir: {', '.join(clash)} already in {data}; refusing to overwrite the game's files")
     data.mkdir(exist_ok=True)
-    staged = []
+    # Named first, then copied, so a run that prepares its slot from this folder can leave them out (slot_config).
+    note = cfg.game_dir / STAGED_LIST
+    note.write_text("".join(p.name + "\n" for p in files))
+    staged = [note]
     try:
         for p in files:
             dst = data / p.name
@@ -1337,7 +1635,7 @@ def stage_data_files(cfg: Config, stage_dir) -> list[Path]:
 
 
 def unstage_data_files(staged):
-    for p in staged or ():
+    for p in reversed(staged or ()):    # the list of names last
         try:
             p.unlink()
         except FileNotFoundError:
@@ -1384,28 +1682,36 @@ def cmd_bench(cfg: Config, args) -> int:
 
 
 def run_capture(cfg: Config, args, out: Path, label: str, map_name: str, env: dict, views: Path | None,
-                stage_name: str) -> tuple[bool, int, int]:
+                stage_name: str, exclusive: bool = False, collect: dict | None = None) -> tuple[bool, int, int]:
     """One render capture into out (the only place a capture is started): views file staged for the run and
-    removed afterwards, the game lock held for this one run. Returns (ok, number of images, exit code)."""
+    removed afterwards, the game lock held for this one run. It shares the machine with a second capture unless
+    exclusive, --exclusive or something that measures time asks for it alone. collect: file the game writes into its
+    folder -> name in out to move it to. Returns (ok, number of images, exit code)."""
     exe_name = args.exe or cfg.exe_name
     game_args = ["--capture-map", map_name, "--capture-out", "{out}"]
     staged = None
     data_files = []
-    with cfg.lock(f"capture {label}"):
+    alone = exclusive or getattr(args, "exclusive", False) or measures_time({**os.environ, **env}, args.game_args)
+    with cfg.lock(f"capture {label}", shared=not alone) as lock:
+        run_cfg = slot_config(cfg, lock.slot, exe_name)
         try:
             if getattr(args, "stage_dir", None):
-                data_files = stage_data_files(cfg, args.stage_dir)
+                data_files = stage_data_files(run_cfg, args.stage_dir)
             if views is not None:
-                staged = stage_views_file(cfg, views, stage_name)
+                staged = stage_views_file(run_cfg, views, stage_name)
                 game_args += ["--capture-views", staged]
             game_args += args.game_args
             # OPENW3D_CAPTURE_TIMEOUT raises the harness's own 300 s limit for long sequences; keep 300 s above it.
             limit = max(600.0, float(env.get("OPENW3D_CAPTURE_TIMEOUT", 0) or 0) + 300.0)
-            code = run_game(cfg, exe_name, game_args, env, out, timeout=limit, wrapper=args.wrapper)
+            code = run_game(run_cfg, exe_name, game_args, env, out, timeout=limit, wrapper=args.wrapper)
+            for name, to in (collect or {}).items():
+                if (run_cfg.game_dir / name).is_file():
+                    shutil.move(str(run_cfg.game_dir / name), str(out / to))
         finally:
-            _unstage(cfg, staged)
+            _unstage(run_cfg, staged)
             unstage_data_files(data_files)
-    meta = {**_game_meta(cfg, args, exe_name, env, game_args), "name": label, "map": map_name, "exit_code": code}
+        meta = {**_game_meta(run_cfg, args, exe_name, env, game_args), "name": label, "map": map_name, "exit_code": code,
+                "slot": lock.slot}
     if views is not None:
         meta["views_file"] = str(views)
     if getattr(args, "stage_dir", None):
@@ -1669,7 +1975,8 @@ def cmd_live_check(cfg: Config, args) -> int:
         ini = stage_live_ini(cfg, f"{tag}_{name}")
         env["OPENW3D_CONFIG_INI"] = ini
         try:
-            ok, images, code = run_capture(cfg, args, out / name, f"{tag}/{name}", args.map, env, view_file, f"{tag}_{name}")
+            ok, images, code = run_capture(cfg, args, out / name, f"{tag}/{name}", args.map, env, view_file, f"{tag}_{name}",
+                                           exclusive=True)      # apply_ms is a time
         finally:
             _unstage(cfg, ini)
         runs[name] = {"ok": ok and images >= 2, "images": images, "exit_code": code}
@@ -2127,13 +2434,9 @@ def cmd_default_manifest(cfg: Config, args) -> int:
         run_args = argparse.Namespace(**{**vars(args), "game_args": manifest_game_args(run) + args.game_args})
         try:
             run_capture(cfg, run_args, out / run["key"], f"{args.name}/{run['key']}", run["map"], env, None,
-                        f"{tag}_{run['key']}")
-            src = cfg.game_dir / manifest
-            if src.is_file():
-                shutil.move(str(src), str(out / run["key"] / "manifest.txt"))
+                        f"{tag}_{run['key']}", collect={manifest: "manifest.txt"})
         finally:
             _unstage(cfg, ini)
-            _unstage(cfg, manifest)
         got = out / run["key"] / "manifest.txt"
         if got.is_file():
             (out / run["key"] / "tag.txt").write_text((run["tag"] or "") + "\n")
@@ -2299,6 +2602,11 @@ def build_parser() -> argparse.ArgumentParser:
                             "(shell-split, e.g. a bgmod path); stored in summary.json")
         stage_opt(p)
 
+    def exclusive_opt(p):
+        p.add_argument("--exclusive", action="store_true",
+                       help="run alone, not beside a second capture (automatic with --capture-play, "
+                            + ", ".join(TIMING_ENV) + ")")
+
     p = sub.add_parser("bench", help="timed capture-play run with JSON summary; game args after --",
                        description="Runs --max-fps 0 --reflex off --capture-play <seconds> with "
                                    + " ".join(f"{k}={v}" for k, v in BENCH_ENV.items())
@@ -2317,6 +2625,7 @@ def build_parser() -> argparse.ArgumentParser:
     game_opts(p)
     p.add_argument("--views", metavar="FILE", help="views file (name eye_x eye_y eye_z target_x target_y target_z) "
                                                    "instead of the generated views; staged into the game folder")
+    exclusive_opt(p)
     p.set_defaults(func=cmd_capture)
 
     p = sub.add_parser("capture-set", help="capture every entry of the visual test set; game args after --",
@@ -2332,6 +2641,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--force", action="store_true", help="overwrite an existing run of that name")
     p.add_argument("--wrapper", metavar="CMD", help="command put before `proton run ...` (see capture)")
     stage_opt(p)
+    exclusive_opt(p)
     p.set_defaults(func=cmd_capture_set, map=None)
 
     p = sub.add_parser("diff", help="image diff of two captures (rendiff.py plus max pixel diff)",
