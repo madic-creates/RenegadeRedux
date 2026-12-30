@@ -57,6 +57,7 @@
 #include "WWAudio.h"
 #include "messagewindow.h"
 #include "CNCModeSettings.h"
+#include <cstdlib>
 
 ////////////////////////////////////////////////////////////////
 //	Namespaces
@@ -1141,6 +1142,12 @@ BaseControllerClass::Get_Harvester_Vehicle (void)
 void BaseControllerClass::Play_Announcement(int text_id)
 {
 	if (text_id == 0) {
+		return;
+	}
+
+	// A recorded scene (capturerecord.h) stays free of EVA: the harvester's "unit ready" would open every one.
+	static const bool recording = getenv("OPENW3D_CAPTURE_RECORD") != nullptr;
+	if (recording) {
 		return;
 	}
 
