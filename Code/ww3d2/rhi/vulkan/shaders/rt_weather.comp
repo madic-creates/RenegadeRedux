@@ -214,7 +214,7 @@ vec3 mirrored(vec3 origin, vec3 direction, float distance, out float travelled)
 	float lod = log2(max((distance + t) * 100.0 / pc.render.y, 1.0)) + 1.0;
 	vec3 albedo = rt_albedo(m, tri, w, lod);
 	if (rt_has_bake(m.flags)) {
-		return albedo * rt_bake(m, tri, w);
+		return albedo * rt_bake(m, rayQueryGetIntersectionPrimitiveIndexEXT(ray, true), tri, w);
 	}
 	return albedo * (weather.air.w + 0.35 * luma(rt_sun_color.rgb));
 }

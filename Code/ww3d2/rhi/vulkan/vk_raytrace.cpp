@@ -277,7 +277,8 @@ struct RtMaterial
 	float bake_scale[3];	// RT_MATERIAL_LIGHTMAP: the lit material's colour the lightmap is multiplied with (Relit_Lit_Bake_Scale)
 	int32_t normal_texture;	// slot in rt_textures[] of the setup's normal map of the relit picture (Generated normal maps; -1 none)
 	float parallax_depth;	// its relief depth (m; 0 none)
-	uint32_t pad[2];		// (std430: the struct's stride is a multiple of its vec4 alignment)
+	uint32_t lightmaps[2];	// RT_MATERIAL_LIGHTMAP_PASS: device address of a slot in rt_textures[] per triangle, where several lightmap
+							// passes share the draw (0: 'albedo' is the one of all)
 	float dirt[24];			// vehicle dirt (rhi_vehicle_dirt.h, Device::DrawRtDirt): dirt, dirt_ground, dirt_up, world -> noise (3 rows)
 };
 static_assert(sizeof(RtMaterial) == 288, "std430 layout of rt_common.glsl");
@@ -846,6 +847,8 @@ void Device::Destroy_Rt_Resources(void)
 	RtFrameBaseKeys.clear();
 	RtEnvMarks.clear();
 	RtLightmapPasses.clear();
+	RtRelitTriangles.clear();
+	RtLightmapSplits.clear();
 	Destroy_Volumetric_Pipeline();
 	Destroy_Smoke_Pipeline();
 	Destroy_Fire();
@@ -941,6 +944,84 @@ RelitPassStates Device::Rt_Pass_States(void)
 	return pass;
 }
 
+// What the passes of one mesh have in common besides their vertices: the buffer and the transform (PrelitMode 1).
+uint64_t Device::Relit_Pass_Key(void)
+{
+	uint64_t key = Mix(Mix(0x9A55, Stream->Storage.Id), Stream->Storage.Version);
+	key = Mix(key, StreamStride);
+	for (int i = 0; i < 16; ++i) {
+		uint32_t bits;
+		memcpy(&bits, &(&Transforms[D3DTS_WORLD]._11)[i], 4);
+		key = Mix(key, bits);
+	}
+	return key;
+}
+
+// The current draw's triangles by their vertices' places in the buffer (first_vertex: the place of index value min_index), kept
+// for Rt_Find_Lightmaps. The index range is inside the buffer (Rt_Record_Draw).
+uint64_t Device::Rt_Note_Relit_Triangles(uint32_t first_vertex, UINT min_index, UINT start_index, UINT index_count)
+{
+	uint64_t key = Mix(Mix(0x7219, Stream->Storage.Id), Stream->Storage.Version);
+	key = Mix(Mix(key, Indices->Storage.Id), Indices->Storage.Version);
+	key = Mix(Mix(key, (uint64_t(first_vertex) << 32) | min_index), (uint64_t(start_index) << 32) | index_count);
+	key = Mix(key, StreamStride);
+	std::vector<RelitTriangle> &triangles = RtRelitTriangles[key];
+	if (triangles.empty()) {
+		triangles.reserve(index_count / 3);
+		const uint8_t *data = Indices->Storage.Data.data();
+		const bool wide = Indices->Desc.Format == D3DFMT_INDEX32;
+		const auto place = [&](UINT i) {
+			const uint32_t value = wide ? reinterpret_cast<const uint32_t *>(data)[i] : reinterpret_cast<const uint16_t *>(data)[i];
+			return first_vertex + value - min_index;
+		};
+		for (UINT i = start_index; i + 2 < start_index + index_count; i += 3) {
+			triangles.push_back(Relit_Triangle(place(i), place(i + 1), place(i + 2)));
+		}
+	}
+	return key;
+}
+
+// This frame's lightmap passes over a multi-pass base (PrelitMode 1) and which one each of its triangles takes; null unless
+// every triangle has exactly one, all with the same scale.
+const Device::RtLightmapSplit *Device::Rt_Find_Lightmaps(const RtInstanceRecord &record, std::vector<const RtLightmapPassInfo *> &passes)
+{
+	passes.clear();
+	const auto found = RtLightmapPasses.find(record.PassKey);
+	const auto base = RtRelitTriangles.find(record.PassGeometry);
+	if (found == RtLightmapPasses.end() || base == RtRelitTriangles.end()) {
+		return nullptr;
+	}
+	uint64_t key = 0;
+	for (const RtLightmapPassInfo &info : found->second) {
+		if (info.Uv == record.PassUv && Relit_Ranges_Meet(info.First, info.Count, record.PassFirst, record.PassCount)) {
+			passes.push_back(&info);
+			key = Mix(key, info.Geometry);
+		}
+	}
+	if (passes.empty()) {
+		return nullptr;
+	}
+	RtLightmapSplit &split = RtLightmapSplits[record.PassGeometry];
+	if (split.Passes != key) {
+		split.Passes = key;
+		std::vector<const std::vector<RelitTriangle> *> triangles;
+		for (const RtLightmapPassInfo *info : passes) {
+			triangles.push_back(&RtRelitTriangles[info->Geometry]);
+		}
+		split.Ok = Relit_Split_Lightmaps(base->second, triangles, split.PassOf);
+		split.Single = split.Ok && std::all_of(split.PassOf.begin(), split.PassOf.end(), [&](uint16_t p) { return p == split.PassOf[0]; });
+	}
+	if (!split.Ok) {
+		return nullptr;
+	}
+	for (uint16_t p : split.PassOf) {
+		if (memcmp(passes[p]->Scale, passes[split.PassOf[0]]->Scale, sizeof(passes[p]->Scale)) != 0) {
+			return nullptr;
+		}
+	}
+	return &split;
+}
+
 // vk_relit_world.h Relit_Lit_Bake_Scale of the current material, global ambient and enabled lights.
 RelitRgb Device::Rt_Lit_Bake_Scale(void)
 {
@@ -988,18 +1069,10 @@ bool Device::Rt_Record_Draw(D3DPRIMITIVETYPE type, INT base_vertex, UINT min_ind
 	base_key = Mix(base_key, (uint64_t(start_index) << 32) | index_count);
 	base_key = Mix(base_key, (uint64_t(StreamStride) << 32) | min_index);
 	uint64_t reflect_key = base_key;
-	// The same, but without where its indices start: a multi-pass material's lightmap pass (PrelitMode 1) draws the base
-	// pass's vertices and triangle count from its own copy of the indices.
-	uint64_t pass_key = Mix(0x9A55, uint64_t(uintptr_t(&Stream->Storage)));
-	pass_key = Mix(pass_key, Stream->Storage.Version);
-	pass_key = Mix(pass_key, (uint64_t(first_vertex) << 32) | num_vertices);
-	pass_key = Mix(pass_key, (uint64_t(index_count) << 32) | StreamStride);
-	pass_key = Mix(pass_key, min_index);
 	for (int i = 0; i < 16; ++i) {
 		uint32_t bits;
 		memcpy(&bits, &(&w._11)[i], 4);
 		reflect_key = Mix(reflect_key, bits);
-		pass_key = Mix(pass_key, bits);
 	}
 
 	// Environment-mapped passes (camera-space normal / reflection vector texture coordinates), blended
@@ -1032,14 +1105,20 @@ bool Device::Rt_Record_Draw(D3DPRIMITIVETYPE type, INT base_vertex, UINT min_ind
 	}
 
 	// Relit world: a multiplicative lightmap pass over a base pass drawn this frame (PrelitMode 1). Not in the RT scene (no
-	// depth write); its lightmap becomes the base instance's bake where the materials are made.
+	// depth write); its lightmap becomes the bake of the base instances below it where the materials are made.
 	if (RelitWorldOn && !other_camera && RenderStates[D3DRS_ALPHABLENDENABLE] != 0 && (FVF & D3DFVF_POSITION_MASK) != D3DFVF_XYZRHW &&
-		DrawLighting == RhiDrawLighting::BAKED) {
+		DrawLighting == RhiDrawLighting::BAKED && (Stream->Desc.Usage & D3DUSAGE_DYNAMIC) == 0) {
 		const RelitLightmapPass pass = Relit_Lightmap_Pass(Rt_Pass_States());
 		Texture *lightmap = pass.ok ? static_cast<Texture *>(Textures[0]) : nullptr;
 		GpuImage *lightmap_image = lightmap != nullptr ? lightmap->Get_Gpu_Image() : nullptr;
 		if (lightmap_image != nullptr && lightmap_image->View != VK_NULL_HANDLE) {
-			RtLightmapPassInfo &info = RtLightmapPasses[pass_key];
+			const uint64_t geometry = Rt_Note_Relit_Triangles(uint32_t(first_vertex), min_index, start_index, index_count);
+			std::vector<RtLightmapPassInfo> &over = RtLightmapPasses[Relit_Pass_Key()];
+			auto known = std::find_if(over.begin(), over.end(), [&](const RtLightmapPassInfo &i) { return i.Geometry == geometry; });
+			RtLightmapPassInfo &info = known != over.end() ? *known : over.emplace_back();		// (drawn twice: once)
+			info.Geometry = geometry;
+			info.First = uint32_t(first_vertex);
+			info.Count = num_vertices;
 			info.Lightmap = lightmap_image->View;
 			info.Uv = pass.uv;
 			const RelitRgb lit = pass.lit_modulate ? Rt_Lit_Bake_Scale() : RelitRgb{ 1.0f, 1.0f, 1.0f };
@@ -1367,7 +1446,10 @@ bool Device::Rt_Record_Draw(D3DPRIMITIVETYPE type, INT base_vertex, UINT min_ind
 	if (has_uv1) {
 		if (multi_pass.ok) {
 			record.Bake = RelitBake::LIGHTMAP_PASS;
-			record.PassKey = pass_key;
+			record.PassKey = Relit_Pass_Key();
+			record.PassGeometry = Rt_Note_Relit_Triangles(uint32_t(first_vertex), min_index, start_index, index_count);
+			record.PassFirst = uint32_t(first_vertex);
+			record.PassCount = num_vertices;
 			record.PassUv = multi_pass.lightmap_uv;
 		} else {
 			record.Bake = RelitBake::LIGHTMAP;
@@ -2192,9 +2274,9 @@ void Device::Rt_End_World(VkCommandBuffer cmd)
 		} else {
 			++logged;
 		}
-		Log("RT: frame %u instances %u (%u prelit kept, %u sunlit draws, %u alpha-tested, %u textures) triangles %u, built %u BLAS (%u tris, %u dynamic, %u refits, %.2f MB scratch, %u deferred, budget %.2f MB), %zu cached, skipped alpha-test %u other-camera %u bad-transform %u, bad vertices %u; reflective %u (water draws %u, env passes %u marked %u skipped %u), indirect-lit %u, lightmap receivers %u, local lights %u, emissive lights %u (of %zu candidates)%c",
+		Log("RT: frame %u instances %u (%u prelit kept, %u sunlit draws, %u alpha-tested, %u textures) triangles %u, built %u BLAS (%u tris, %u dynamic, %u refits, %.2f MB scratch, %u deferred, budget %.2f MB), %zu cached, skipped alpha-test %u other-camera %u bad-transform %u, bad vertices %u; reflective %u (water draws %u, env passes %u marked %u skipped %u), indirect-lit %u, lightmap receivers %u (%u with several lightmaps), local lights %u, emissive lights %u (of %zu candidates)%c",
 			RtFrameCounter, RtStats.Instances, RtStats.Persistent, RtStats.Sunlit, RtStats.AlphaInstances, RtStats.Textures, RtStats.Triangles, RtStats.BuiltBlases, RtStats.BuiltTriangles, RtStats.Dynamic, RtStats.Refits, RtStats.BuiltScratch / 1048576.0, RtStats.DeferredBlases, RtScratchBudget / 1048576.0, RtBlases.size(),
-			RtStats.AlphaTested, RtStats.OtherCamera, RtStats.BadTransforms, RtStats.BadVertices, RtStats.Reflective, RtStats.Water, RtStats.EnvDraws, RtStats.EnvMarked, RtStats.EnvSkipped, RtStats.GiInstances, RtStats.LightmapReceivers, RtStats.Lights, RtStats.Emissive, RtEmissive.size(), 10);
+			RtStats.AlphaTested, RtStats.OtherCamera, RtStats.BadTransforms, RtStats.BadVertices, RtStats.Reflective, RtStats.Water, RtStats.EnvDraws, RtStats.EnvMarked, RtStats.EnvSkipped, RtStats.GiInstances, RtStats.LightmapReceivers, RtStats.LightmapSplits, RtStats.Lights, RtStats.Emissive, RtEmissive.size(), 10);
 	}
 
 	// 5. Passes that trace rays.
@@ -2620,11 +2702,12 @@ void Device::Rt_Log_Relit_Draw(size_t vertex_begin, UINT num_vertices, uint64_t 
 	} else if (lightmap_stage) {
 		relit = "yes, but stage 1 multiplies a lightmap the relight keeps";
 	}
-	Log("Relit log: relit %s | pass %d lighting %d d3d-lighting %d | tex0 %s op0 %u arg %u/%u tci0 %u | tex1 %s op1 %u arg %u/%u tci1 %u | blend %d src %u dst %u zwrite %d "
+	Log("Relit log: relit %s | pass %d lighting %d d3d-lighting %d | tex0 %s op0 %u arg %u/%u tci0 %u of %u | tex1 %s op1 %u arg %u/%u tci1 %u | blend %d src %u dst %u zwrite %d "
 		"| vcol %d mean %.2f %.2f %.2f luma %.2f..%.2f | centre %.1f %.1f %.1f size %.1f dist %.1f verts %u | mat emissive %.2f %.2f %.2f ambient %.2f %.2f %.2f "
 		"global ambient %08x lights %d | colorvertex %d src diffuse %u ambient %u emissive %u%c",
 		relit, pass, int(DrawLighting), int(lit), t0 != nullptr ? t0->Name.c_str() : "-", unsigned(op0), unsigned(StageStates[0][D3DTSS_COLORARG1]),
-		unsigned(StageStates[0][D3DTSS_COLORARG2]), unsigned(StageStates[0][D3DTSS_TEXCOORDINDEX]), t1 != nullptr ? t1->Name.c_str() : "-", unsigned(op1), unsigned(StageStates[1][D3DTSS_COLORARG1]),
+		unsigned(StageStates[0][D3DTSS_COLORARG2]), unsigned(StageStates[0][D3DTSS_TEXCOORDINDEX]),
+		unsigned((FVF & D3DFVF_TEXCOUNT_MASK) >> D3DFVF_TEXCOUNT_SHIFT), t1 != nullptr ? t1->Name.c_str() : "-", unsigned(op1), unsigned(StageStates[1][D3DTSS_COLORARG1]),
 		unsigned(StageStates[1][D3DTSS_COLORARG2]), unsigned(StageStates[1][D3DTSS_TEXCOORDINDEX]), int(blend), unsigned(RenderStates[D3DRS_SRCBLEND]),
 		unsigned(RenderStates[D3DRS_DESTBLEND]), int(zwrite), int(has_color), num_vertices > 0 ? sum[0] / num_vertices : 0.0,
 		num_vertices > 0 ? sum[1] / num_vertices : 0.0, num_vertices > 0 ? sum[2] / num_vertices : 0.0, has_color ? cmin : 0.0f, has_color ? cmax : 0.0f,
@@ -2825,6 +2908,9 @@ void Device::Rt_Write_Materials(std::vector<RtInstanceRecord> &records, std::vec
 	// OPENW3D_RT_LIGHTMAP_PICTURE=0 (comparison): without Relit world the RT passes read a lightmapped draw's lightmap as its picture.
 	static const bool lightmap_pictures = getenv("OPENW3D_RT_LIGHTMAP_PICTURE") == nullptr || atoi(getenv("OPENW3D_RT_LIGHTMAP_PICTURE")) != 0;
 	std::unordered_set<const void *> lit_objects;	// meshes with a self-lit panel
+	std::vector<uint32_t> lightmap_slots;			// after the materials: RtMaterial.lightmaps (its index here + 1 until the address is known)
+	std::vector<const RtLightmapPassInfo *> lightmap_passes;
+	std::vector<uint32_t> pass_slots;
 	for (const RtInstanceRecord &record : records) {
 		if (record.SelfLit && record.Object != nullptr) {
 			lit_objects.insert(record.Object);
@@ -2934,26 +3020,37 @@ void Device::Rt_Write_Materials(std::vector<RtInstanceRecord> &records, std::vec
 		// hold the lightmap, rt_common.glsl rt_lightmap_texture). The relight's apply divides the final colour, base pass x
 		// lightmap pass, by that bake once.
 		if (RelitWorldOn && record.Bake == RelitBake::LIGHTMAP_PASS && b.HasUv && b.HasUv1 && slot_index != 0 && !console) {
-			auto pass = RtLightmapPasses.find(record.PassKey);
-			if (pass != RtLightmapPasses.end() && pass->second.Uv == record.PassUv) {
-				uint32_t lightmap_slot = 0;
-				auto slot = texture_slot.find(pass->second.Lightmap);
+			const RtLightmapSplit *cover = Rt_Find_Lightmaps(record, lightmap_passes);
+			pass_slots.assign(lightmap_passes.size(), 0);
+			bool all = cover != nullptr;
+			for (size_t p = 0; p < pass_slots.size() && all; ++p) {
+				const VkImageView lightmap = lightmap_passes[p]->Lightmap;
+				auto slot = texture_slot.find(lightmap);
 				if (slot != texture_slot.end()) {
-					lightmap_slot = slot->second;
+					pass_slots[p] = slot->second;
 				} else if (textures.size() < RT_TEXTURES) {
-					lightmap_slot = uint32_t(textures.size());
-					texture_slot.emplace(pass->second.Lightmap, lightmap_slot);
-					textures.push_back(pass->second.Lightmap);
+					pass_slots[p] = uint32_t(textures.size());
+					texture_slot.emplace(lightmap, pass_slots[p]);
+					textures.push_back(lightmap);
 				}
-				if (lightmap_slot != 0) {
-					material.albedo = lightmap_slot;
-					split(base + b.Uv1Offset, material.albedo_uvs);
-					for (int k = 0; k < 3; ++k) {
-						material.bake_scale[k] = record.BakeScale[k] * pass->second.Scale[k];
+				all = pass_slots[p] != 0;
+			}
+			if (all) {
+				const uint16_t first = cover->PassOf[0];
+				material.albedo = pass_slots[first];
+				if (!cover->Single) {
+					material.lightmaps[0] = uint32_t(lightmap_slots.size()) + 1;
+					for (uint16_t p : cover->PassOf) {
+						lightmap_slots.push_back(pass_slots[p]);
 					}
-					material.flags |= RT_MATERIAL_LIGHTMAP | RT_MATERIAL_LIGHTMAP_PASS | RT_MATERIAL_RELIGHT;
-					++RtStats.LightmapReceivers;
+					++RtStats.LightmapSplits;
 				}
+				split(base + b.Uv1Offset, material.albedo_uvs);
+				for (int k = 0; k < 3; ++k) {
+					material.bake_scale[k] = record.BakeScale[k] * lightmap_passes[first]->Scale[k];
+				}
+				material.flags |= RT_MATERIAL_LIGHTMAP | RT_MATERIAL_LIGHTMAP_PASS | RT_MATERIAL_RELIGHT;
+				++RtStats.LightmapReceivers;
 			}
 		}
 		material.sun_ratio = record.SunRatio;
@@ -2997,12 +3094,21 @@ void Device::Rt_Write_Materials(std::vector<RtInstanceRecord> &records, std::vec
 	}
 	RtStats.Textures = uint32_t(textures.size() - 1);
 
-	const VkDeviceSize bytes = std::max<VkDeviceSize>(materials.size(), 1) * sizeof(RtMaterial);
+	const VkDeviceSize material_bytes = std::max<VkDeviceSize>(materials.size(), 1) * sizeof(RtMaterial);
+	const VkDeviceSize bytes = material_bytes + lightmap_slots.size() * sizeof(uint32_t);
 	if (frame.Materials.Size < bytes) {
 		Rt_Destroy_Buffer(frame.Materials, true);
 		Rt_Create_Buffer(bytes * 2, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true, 16, frame.Materials);
 	}
 	if (frame.Materials.Mapped != nullptr && !materials.empty()) {
+		for (RtMaterial &material : materials) {
+			if (material.lightmaps[0] != 0) {
+				split(frame.Materials.Address + material_bytes + VkDeviceSize(material.lightmaps[0] - 1) * sizeof(uint32_t), material.lightmaps);
+			}
+		}
+		if (!lightmap_slots.empty()) {
+			memcpy(static_cast<uint8_t *>(frame.Materials.Mapped) + material_bytes, lightmap_slots.data(), lightmap_slots.size() * sizeof(uint32_t));
+		}
 		memcpy(frame.Materials.Mapped, materials.data(), materials.size() * sizeof(RtMaterial));
 		vmaFlushAllocation(Allocator, frame.Materials.Allocation, 0, VK_WHOLE_SIZE);
 	}

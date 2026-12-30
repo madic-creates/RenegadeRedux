@@ -210,7 +210,7 @@ void main()
 			uvec3 tri = rt_triangle(m, here.primitive);
 			vec3 w = rt_weights(here.barycentrics);
 			if (relit && pc.sun.w > 0.0) {
-				bake_luma = luma(rt_bake(m, tri, w));
+				bake_luma = luma(rt_bake(m, here.primitive, tri, w));
 			}
 			float lod = log2(max(distance * 100.0 / pc.render.y, 1.0));
 			albedo = rt_albedo(m, tri, w, lod);	// (not a lightmapped draw's lightmap: that made the light x the bake)

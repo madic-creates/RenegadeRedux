@@ -152,7 +152,7 @@ vec3 shade_hit(rayQueryEXT ray, vec3 direction, float lod)
 		vec3 w = rt_weights(rayQueryGetIntersectionBarycentricsEXT(ray, true));
 		albedo = rt_albedo(m, tri, w, lod);
 		if (rt_has_bake(m.flags)) {
-			albedo *= rt_bake(m, tri, w);
+			albedo *= rt_bake(m, rayQueryGetIntersectionPrimitiveIndexEXT(ray, true), tri, w);
 			light = 1.0;
 		} else {
 			mat4x3 to_world = rayQueryGetIntersectionObjectToWorldEXT(ray, true);

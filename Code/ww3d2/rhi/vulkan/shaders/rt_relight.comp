@@ -385,7 +385,7 @@ void main()
 		}
 	}
 	// (surface detail only: just rock reads the bake)
-	vec3 baked = DETAIL_ONLY == 0 || is_rock ? rt_bake(m, tri, w) : vec3(0.0);
+	vec3 baked = DETAIL_ONLY == 0 || is_rock ? rt_bake(m, here.primitive, tri, w) : vec3(0.0);
 	vec3 hit_point = pc.eye.xyz + view_dir * t_primary;
 	vec3 origin = hit_point + geometric * (0.02 + distance * 0.001);
 	vec3 sky = unpackUnorm4x8(floatBitsToUint(pc.params.z)).zyx;
@@ -495,12 +495,13 @@ void main()
 			continue;
 		}
 		RtMaterial h = rt_materials[hit_index];
-		uvec3 htri = rt_triangle(h, rayQueryGetIntersectionPrimitiveIndexEXT(q, true));
+		int hprimitive = rayQueryGetIntersectionPrimitiveIndexEXT(q, true);
+		uvec3 htri = rt_triangle(h, hprimitive);
 		vec3 hw = rt_weights(rayQueryGetIntersectionBarycentricsEXT(q, true));
 		float lod = log2(max(t * 100.0 / pc.render.y, 1.0)) + 1.0;
 		vec3 albedo = rt_albedo(h, htri, hw, lod);
 		if ((h.flags & RT_MATERIAL_DYNAMIC) == 0u) {
-			radiance += albedo * (rt_has_bake(h.flags) ? rt_bake(h, htri, hw) : vec3(1.0));		// as the raster draws it
+			radiance += albedo * (rt_has_bake(h.flags) ? rt_bake(h, hprimitive, htri, hw) : vec3(1.0));		// as the raster draws it
 		} else {
 			vec3 hn = world_normal(rayQueryGetIntersectionObjectToWorldEXT(q, true), rt_object_normal(h, htri));
 			if (dot(hn, direction) > 0.0) {

@@ -85,6 +85,35 @@ VkDescriptorBufferInfo Device::Relit_Probe_Descriptor(void)
 	return { RelitProbeDummy.Buffer, 0, VK_WHOLE_SIZE };
 }
 
+// PrelitMode 1 on the probe path: notes a base pass of the multi-pass lightmaps, and says whether the current draw is the lightmap
+// pass over one noted this frame. Only over such a base: a multiplied stain on an unlit mesh is no lightmap.
+bool Device::Relit_Note_Pass(uint32_t first_vertex, uint32_t num_vertices)
+{
+	if (!RelitProbePath || !ShadowMapsActive || RelitProbeCount == 0 || !World_Redirect() || DrawLighting != RhiDrawLighting::BAKED ||
+		Stream == nullptr || (Stream->Desc.Usage & D3DUSAGE_DYNAMIC) != 0 || (FVF & D3DFVF_POSITION_MASK) == D3DFVF_XYZRHW) {
+		return false;
+	}
+	if (RenderStates[D3DRS_ALPHABLENDENABLE] == 0) {
+		if (RenderStates[D3DRS_ZWRITEENABLE] != 0 && RenderStates[D3DRS_LIGHTING] != 0 && StageStates[0][D3DTSS_TEXTURETRANSFORMFLAGS] == 0) {
+			const RelitMultiPassBase base = Relit_Multi_Pass_Base(Rt_Draw_Stages((FVF & D3DFVF_DIFFUSE) != 0),
+				(FVF & D3DFVF_TEXCOUNT_MASK) >> D3DFVF_TEXCOUNT_SHIFT);
+			if (base.ok) {
+				RelitPassBases[Relit_Pass_Key()].push_back({ first_vertex, num_vertices, base.lightmap_uv });
+			}
+		}
+		return false;
+	}
+	const RelitLightmapPass pass = Relit_Lightmap_Pass(Rt_Pass_States());
+	// (Not the 2x modulate: the factor's own headroom uses that blend. The game's lightmap passes are all ZERO / SRCCOLOR.)
+	if (!pass.ok || pass.scale != 1.0f) {
+		return false;
+	}
+	const auto bases = RelitPassBases.find(Relit_Pass_Key());
+	return bases != RelitPassBases.end() && std::any_of(bases->second.begin(), bases->second.end(), [&](const RelitPassBase &b) {
+		return b.Uv == pass.uv && Relit_Ranges_Meet(b.First, b.Count, first_vertex, num_vertices);
+	});
+}
+
 // Once per frame: whether prelit draws are shaded from the probes (the pipelines' RELIT_PROBES), and the level's gain, blend
 // and night tint.
 void Device::Update_Relit_Probe_Frame(void)
@@ -93,6 +122,7 @@ void Device::Update_Relit_Probe_Frame(void)
 		return;
 	}
 	RelitProbeFrame = FrameNumber;
+	RelitPassBases.clear();
 	const bool wanted = Enhancement_Wanted(RhiEnhancement::RELIT_WORLD);
 	const bool rt_relight = RtLayout != VK_NULL_HANDLE && Rt_Relight_On();
 	RelitProbePath = wanted && !rt_relight && ShadowMapsActive;

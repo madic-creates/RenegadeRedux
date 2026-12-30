@@ -4,6 +4,7 @@
 #include "vk_relit_world.h"
 
 #include <cmath>
+#include <vector>
 #include <iostream>
 
 namespace {
@@ -409,7 +410,34 @@ int main()
 		mp = Relit_Multi_Pass_Base(base_set1, 2);
 		Check(mp.ok && mp.lightmap_uv == 0, "albedo on set 1: lightmap on set 0");
 		Check(!Relit_Multi_Pass_Base(base, 1).ok, "one UV set: no room for a lightmap's own coordinates");
-		Check(!Relit_Multi_Pass_Base(base, 3).ok, "three UV sets: which one the lightmap takes is unknown");
+		// Terrain with a blended layer (mp_field+\\21.tga): base on set 0, the layer on set 1, the lightmap on the last set.
+		mp = Relit_Multi_Pass_Base(base, 3);
+		Check(mp.ok && mp.lightmap_uv == 2, "three UV sets, albedo on set 0: lightmap on set 2");
+		mp = Relit_Multi_Pass_Base(base_set1, 3);
+		Check(mp.ok && mp.lightmap_uv == 2, "three UV sets, albedo on set 1: lightmap on set 2");
+		RelitDrawStages base_set2 = base;
+		base_set2.texcoord[0] = 2;
+		Check(!Relit_Multi_Pass_Base(base_set2, 3).ok, "three UV sets, albedo on the last one: which one the lightmap takes is unknown");
+		Check(!Relit_Multi_Pass_Base(base_set2, 2).ok, "albedo on a set the vertices do not have: none");
+		Check(!Relit_Multi_Pass_Base(base, 4).ok, "four UV sets: none");
+
+		// Which lightmap pass covers which triangle of a base pass (a mesh's textures split its polygons differently in each pass).
+		{
+			using Tris = std::vector<RelitTriangle>;
+			const auto tri = Relit_Triangle;
+			Check(tri(3, 1, 2) == tri(1, 2, 3) && tri(2, 1, 3) == tri(1, 2, 3) && !(tri(1, 2, 4) == tri(1, 2, 3)), "a triangle by its vertices, in any order");
+			const Tris base_tris = { tri(0, 1, 2), tri(2, 1, 3), tri(4, 5, 6) };
+			const Tris all = { tri(4, 5, 6), tri(1, 3, 2), tri(0, 1, 2), tri(7, 8, 9) };
+			const Tris first = { tri(0, 1, 2), tri(7, 8, 9) }, rest = { tri(5, 6, 4), tri(1, 2, 3) };
+			std::vector<uint16_t> split;
+			Check(Relit_Split_Lightmaps(base_tris, { &all }, split) && split == std::vector<uint16_t>({ 0, 0, 0 }), "one pass over more than the base: all its triangles take it");
+			Check(Relit_Split_Lightmaps(base_tris, { &first, &rest }, split) && split == std::vector<uint16_t>({ 0, 1, 1 }), "two passes share the base's triangles");
+			Check(!Relit_Split_Lightmaps(base_tris, { &first }, split), "a triangle no pass covers: no (its bake is unknown)");
+			Check(!Relit_Split_Lightmaps(base_tris, { &all, &first }, split), "a triangle two passes multiply: no");
+			Check(!Relit_Split_Lightmaps(base_tris, {}, split) && !Relit_Split_Lightmaps({}, { &all }, split), "no pass or no triangle: no");
+			const Tris with_strip = { tri(0, 1, 2), tri(1, 1, 3) };
+			Check(Relit_Split_Lightmaps(with_strip, { &all }, split) && split == std::vector<uint16_t>({ 0, 0 }), "a degenerate triangle shows nothing: it needs no pass");
+		}
 		RelitDrawStages base_unlit = base;
 		base_unlit.lighting = false;
 		base_unlit.vertex_color = true;
@@ -507,6 +535,40 @@ int main()
 		RelitPassStates pass_self_lit = pass;
 		pass_self_lit.self_lit = true;
 		Check(!Relit_Lightmap_Pass(pass_self_lit).ok, "self-lit texture: none");
+
+		// The probe path's lightmap pass (no RT): what it multiplies the base pass with instead of the lightmap.
+		{
+			RelitProbePixel p = {};
+			p.scene = { 0.9f, 0.1f, 0.5f };		// (not read: the pass does not know the base pass's colour)
+			p.bake = { 0.4f, 0.5f, 0.3f };
+			p.texture_saturation = 0.0f;
+			p.sun = { 0.0f, 0.0f, 0.0f };
+			p.sun_visible = 1.0f;
+			p.probe = { 0.3f, 0.3f, 0.3f };
+			p.tint = { 1.0f, 1.0f, 1.0f };
+			p.gain = 1.0f;
+			p.blend = 1.0f;
+			p.prelit_shadow = 1.0f;
+			RelitRgb f = Relit_Probe_Pass_Factor(p);
+			Check(Near(f.r, 0.3f) && Near(f.g, 0.3f) && Near(f.b, 0.3f), "pass factor: the new light, not the lightmap");
+			// Times an albedo it is what the one-draw path (PrelitMode 2) makes of the same wall.
+			RelitProbePixel q = p;
+			q.scene = { 0.6f * p.bake.r, 0.5f * p.bake.g, 0.4f * p.bake.b };
+			q.texture_saturation = 1.0f;
+			const RelitRgb one = Relit_Probe_Shade(q);
+			Check(Near(one.r, 0.6f * f.r) && Near(one.g, 0.5f * f.g) && Near(one.b, 0.4f * f.b), "pass factor x albedo = the lightmapped draw's colour");
+			p.blend = 0.0f;
+			p.prelit_shadow = 0.5f;
+			f = Relit_Probe_Pass_Factor(p);
+			Check(Near(f.r, 0.2f) && Near(f.g, 0.25f) && Near(f.b, 0.15f), "blend 0: the lightmap with today's sun shadow");
+			p.blend = 1.0f;
+			p.probe = { 1.2f, 1.2f, 1.2f };
+			f = Relit_Probe_Pass_Factor(p);
+			Check(Near(f.r, 1.2f), "light above 1 brightens a mid-tone wall (knee at 0.8 / RELIT_PASS_ALBEDO)");
+			p.probe = { 3.0f, 3.0f, 3.0f };
+			f = Relit_Probe_Pass_Factor(p);
+			Check(f.r < 3.0f && f.r > 1.6f, "strong light is rolled off as on a wall of albedo RELIT_PASS_ALBEDO");
+		}
 
 		// The lit material's colour the lightmap is multiplied with (no per-light diffuse): emissive + ambient terms, clamped.
 		RelitRgb scale = Relit_Lit_Bake_Scale({ 1.0f, 1.0f, 1.0f }, { 0.0f, 0.0f, 0.0f }, { 1.0f, 1.0f, 1.0f }, { 0.0f, 0.0f, 0.0f });

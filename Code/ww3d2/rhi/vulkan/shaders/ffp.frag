@@ -1056,9 +1056,10 @@ vec3 Relit_Chroma_Clamp(vec3 albedo, float texture_saturation)
 vec3 Relit_Probe_Pixel(vec3 scene, float prelit_shadow, vec3 stage0_texture, out bool shaded)
 {
 	shaded = false;
+	bool pass_factor = relit.x > 2.5;		// Relit_Probe_Pass_Factor: 'scene' is the lightmap alone, a white picture
 	bool lightmap = relit.x > 1.5;
 	vec3 bake = lightmap ? g_stage0_result : in_diffuse.rgb;
-	float saturation = lightmap ? Relit_Saturation(g_stage1_texture) : (stage_misc[0].y != 0 ? Relit_Saturation(stage0_texture) : 1.0);
+	float saturation = pass_factor ? 1.0 : lightmap ? Relit_Saturation(g_stage1_texture) : (stage_misc[0].y != 0 ? Relit_Saturation(stage0_texture) : 1.0);
 	vec3 n = dot(in_view_normal, in_view_normal) > 1e-8 ? normalize(in_view_normal) : g_shadow_face;
 	if (dot(n, -in_view_position) < 0.0) {
 		n = -n;
@@ -1110,7 +1111,8 @@ vec3 Relit_Probe_Pixel(vec3 scene, float prelit_shadow, vec3 stage0_texture, out
 	float blend = clamp(relit.y, 0.0, 1.0);
 	vec3 lit = mix(today, relit_rgb, blend);
 	// Relit_Knee_Rolloff (rt_relight_finish.glsl): roll brightened pixels off above max(today's brightness, 0.5 .. RELIT_KNEE 0.8).
-	float before = dot(today, LUMA), after = dot(lit, LUMA), knee = max(before, mix(0.5, 0.8, blend));
+	float assumed = pass_factor ? 0.5 : 1.0;		// (RELIT_PASS_ALBEDO: the framebuffer's albedo is not known here)
+	float before = dot(today, LUMA) * assumed, after = dot(lit, LUMA) * assumed, knee = max(before, mix(0.5, 0.8, blend));
 	if (after > knee) {
 		lit *= (knee + 0.35 * (1.0 - exp(-(after - knee) / 0.35))) / after;
 	}
@@ -1537,6 +1539,9 @@ void main()
 	}
 	if (ps_flags.x != 0 && !Alpha_Test(color.a)) {
 		discard;
+	}
+	if (RELIT_PROBES && relit.x > 2.5) {
+		color *= 0.5;		// (vk_draw.cpp RelitPassDraw: blended 2 x source x framebuffer)
 	}
 	// Soft particles: fade where the particle comes close to the geometry behind it.
 	if (soft > 0.0) {

@@ -289,7 +289,7 @@ void main()
 					albedo = mix(albedo, dirt_rgb, share);
 				}
 				if (rt_has_bake(m.flags)) {
-					albedo *= rt_bake(m, tri, w);	// prelit: its baked lighting
+					albedo *= rt_bake(m, rayQueryGetIntersectionPrimitiveIndexEXT(ray, true), tri, w);	// prelit: its baked lighting
 					light = vec3(1.0);
 				} else {
 					mat4x3 to_world = rayQueryGetIntersectionObjectToWorldEXT(ray, true);

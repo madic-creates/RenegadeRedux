@@ -795,7 +795,7 @@ private:
 	VkPipeline Shadow_Pipeline(uint32_t stride, uint32_t uv_offset);
 	void Shadow_Record_Caster(VkDeviceSize vertex_offset, uint32_t first_index, uint32_t index_count, int32_t vertex_base, VkIndexType index_type,
 		size_t vertex_begin, UINT num_vertices, UINT min_index, UINT start_index);
-	int Shadow_Receiver_Flags(bool other_camera, bool special);
+	int Shadow_Receiver_Flags(bool other_camera, bool special, bool relit_pass);
 	void Shadow_Descriptors(VkDeviceSize constants_offset, VkDescriptorImageInfo &map, VkDescriptorBufferInfo &state);
 	void Shadow_Prepare_State(void);
 	// After Shadow_End_World: the map and a ShadowState for this frame's casters and camera (the contact shadows sample it
@@ -927,7 +927,9 @@ private:
 		bool PictureOnly = false;			// Bake LIGHTMAP of a self-lit draw: its picture is kept, but it is no receiver (Relit_Lightmap_Picture)
 		VkImageView Albedo = VK_NULL_HANDLE;	// LIGHTMAP: stage 1's picture (Texture is stage 0's, the lightmap)
 		float BakeScale[3] = { 1.0f, 1.0f, 1.0f };	// LIGHTMAP(_PASS): the lit material's colour the lightmap is multiplied with
-		uint64_t PassKey = 0;		// LIGHTMAP_PASS: geometry + transform without the index range: matches its lightmap pass
+		uint64_t PassKey = 0;		// LIGHTMAP_PASS: vertex buffer + transform (Relit_Pass_Key): finds the passes over it
+		uint64_t PassGeometry = 0;	// LIGHTMAP_PASS: its triangles (RtRelitTriangles)
+		uint32_t PassFirst = 0, PassCount = 0;	// LIGHTMAP_PASS: its vertex range in the buffer
 		uint32_t PassUv = 0;		// LIGHTMAP_PASS: the UV set the BLAS keeps as its second set (the lightmap pass must use it)
 		bool Gi = false;			// dynamically lit with the FFP ambient term ray traced indirect lighting replaces
 		uint32_t GiFlags = 0;		// RT_MATERIAL_*_VERTEX: material colours taken from the vertex colour
@@ -958,7 +960,7 @@ private:
 	};
 	struct RtFrameStats
 	{
-		uint32_t Instances = 0, Triangles = 0, BuiltBlases = 0, Refits = 0, BuiltTriangles = 0, DeferredBlases = 0, AlphaTested = 0, Dynamic = 0, BadTransforms = 0, BadVertices = 0, OtherCamera = 0, Transient = 0, Persistent = 0, Sunlit = 0, AlphaInstances = 0, AlphaTextures = 0, EnvDraws = 0, EnvMarked = 0, EnvSkipped = 0, Water = 0, Reflective = 0, Textures = 0, GiInstances = 0, LightmapReceivers = 0, Lights = 0, Emissive = 0;
+		uint32_t Instances = 0, Triangles = 0, BuiltBlases = 0, Refits = 0, BuiltTriangles = 0, DeferredBlases = 0, AlphaTested = 0, Dynamic = 0, BadTransforms = 0, BadVertices = 0, OtherCamera = 0, Transient = 0, Persistent = 0, Sunlit = 0, AlphaInstances = 0, AlphaTextures = 0, EnvDraws = 0, EnvMarked = 0, EnvSkipped = 0, Water = 0, Reflective = 0, Textures = 0, GiInstances = 0, LightmapReceivers = 0, LightmapSplits = 0, Lights = 0, Emissive = 0;
 		uint64_t BuiltScratch = 0;		// scratch bytes of this frame's BLAS batch
 	};
 	bool RtEnabled = false;
@@ -1048,6 +1050,12 @@ private:
 	RtBuffer RelitProbeDummy;
 	bool RelitProbeUploadFailed = false;
 	bool RelitProbePath = false;
+	// PrelitMode 1 on that path: this frame's base passes (Relit_Multi_Pass_Base) as vertex ranges by Relit_Pass_Key. A lightmap
+	// pass over one is drawn as the new light instead (Relit_Probe_Pass_Factor; RelitPassDraw while its pipeline is picked).
+	struct RelitPassBase { uint32_t First = 0, Count = 0, Uv = 0; };
+	std::unordered_map<uint64_t, std::vector<RelitPassBase>> RelitPassBases;
+	bool RelitPassDraw = false;
+	bool Relit_Note_Pass(uint32_t first_vertex, uint32_t num_vertices);	// true: the current draw is such a lightmap pass
 	uint64_t RelitProbeFrame = ~0ull;
 	std::string RelitProbeLevel;
 	bool RelitProbeLevelSet = false;
@@ -1609,14 +1617,31 @@ private:
 	std::unordered_set<uint64_t> RtFrameBaseKeys;	// ReflectKeys of this frame's opaque draws
 	std::unordered_set<uint64_t> RtEnvMarks;		// ReflectKeys of this frame's environment-map passes
 	// Relit world, PrelitMode 1: this frame's multiplicative lightmap passes (vk_relit_world.h Relit_Lightmap_Pass) by
-	// RtInstanceRecord.PassKey. Read where the materials are made: the base instance takes the lightmap as its bake.
+	// RtInstanceRecord.PassKey. Read where the materials are made: the base instance takes the lightmaps of the passes over
+	// its triangles as its bake (Rt_Find_Lightmaps).
 	struct RtLightmapPassInfo
 	{
+		uint64_t Geometry = 0;		// its triangles (RtRelitTriangles)
+		uint32_t First = 0, Count = 0;	// its vertex range in the buffer
 		VkImageView Lightmap = VK_NULL_HANDLE;
 		uint32_t Uv = 0;			// its UV set
 		float Scale[3] = { 1.0f, 1.0f, 1.0f };	// 2x modulate, x its own lit colour for texture x diffuse
 	};
-	std::unordered_map<uint64_t, RtLightmapPassInfo> RtLightmapPasses;
+	std::unordered_map<uint64_t, std::vector<RtLightmapPassInfo>> RtLightmapPasses;
+	// The triangles of the static draws above by buffers, versions and index range, and which pass covers each triangle of a
+	// base draw (Relit_Split_Lightmaps) for the passes last seen over it. Both kept over frames, dropped with the level.
+	std::unordered_map<uint64_t, std::vector<RelitTriangle>> RtRelitTriangles;
+	struct RtLightmapSplit
+	{
+		uint64_t Passes = 0;		// the passes it was made for
+		bool Ok = false;			// every triangle has exactly one pass
+		bool Single = false;		// the same one
+		std::vector<uint16_t> PassOf;	// per triangle: index in the passes found over the draw
+	};
+	std::unordered_map<uint64_t, RtLightmapSplit> RtLightmapSplits;
+	uint64_t Rt_Note_Relit_Triangles(uint32_t first_vertex, UINT min_index, UINT start_index, UINT index_count);
+	const RtLightmapSplit *Rt_Find_Lightmaps(const RtInstanceRecord &record, std::vector<const RtLightmapPassInfo *> &passes);
+	uint64_t Relit_Pass_Key(void);
 	std::unordered_set<VkImageView> RtPersistentViews;	// textures kept prelit instances refer to
 	std::vector<VkImageView> RtDeadViews;			// views of images being destroyed (DeferredMutex)
 	bool RtReflectionsInFrame = false;

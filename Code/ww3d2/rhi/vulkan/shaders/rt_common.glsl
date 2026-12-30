@@ -82,7 +82,8 @@ struct RtMaterial	// vk_raytrace.cpp RtMaterial
 	float bake_r, bake_g, bake_b;	// RT_MATERIAL_LIGHTMAP: the lit material's colour the lightmap is multiplied with
 	int normal_texture;	// slot in rt_textures[] of the setup's normal map of the relit picture (Generated normal maps; -1 none)
 	float parallax_depth;	// its relief depth (m; 0 none)
-	uint pad0, pad1;
+	uvec2 lightmaps;	// RT_MATERIAL_LIGHTMAP_PASS: device address of a slot in rt_textures[] per triangle, where several
+						// lightmap passes share the draw (0: 'albedo' is the one of all)
 	// Vehicle dirt (ffp_common.glsl's dirt, dirt_ground, dirt_up; vk_draw.cpp DrawRtDirt): dirt.x 0 = none; world -> the
 	// noise's space by rows
 	vec4 dirt;
@@ -304,10 +305,14 @@ vec3 rt_albedo(RtMaterial m, uvec3 tri, vec3 w, float lod)
 		textureLod(rt_textures[nonuniformEXT(picture)], vec2(0.5), 16.0)).rgb;
 }
 
-// A lightmapped receiver's lightmap and its UVs (RT_MATERIAL_LIGHTMAP): stage 0's, or the later pass's (_PASS).
-uint rt_lightmap_texture(RtMaterial m)
+// A lightmapped receiver's lightmap and its UVs (RT_MATERIAL_LIGHTMAP): stage 0's, or the later pass's (_PASS), which may differ
+// by triangle.
+uint rt_lightmap_texture(RtMaterial m, int primitive)
 {
-	return rt_albedo_second(m.flags) ? m.texture : m.albedo;
+	if (rt_albedo_second(m.flags)) {
+		return m.texture;
+	}
+	return (m.lightmaps.x | m.lightmaps.y) != 0u ? RtIndexRef(m.lightmaps).v[primitive] : m.albedo;
 }
 
 uvec2 rt_lightmap_uvs(RtMaterial m)
@@ -317,12 +322,12 @@ uvec2 rt_lightmap_uvs(RtMaterial m)
 
 // The baked light a prelit receiver's colour was multiplied with: the lightmap texel (its own UVs, finest mip: lightmaps
 // are small and smooth) x the lit material's colour, or the interpolated vertex colour.
-vec3 rt_bake(RtMaterial m, uvec3 tri, vec3 w)
+vec3 rt_bake(RtMaterial m, int primitive, uvec3 tri, vec3 w)
 {
 	if ((m.flags & RT_MATERIAL_LIGHTMAP) != 0u) {
 		RtUvRef luvs = RtUvRef(rt_lightmap_uvs(m));
 		vec2 uv = luvs.v[tri.x] * w.x + luvs.v[tri.y] * w.y + luvs.v[tri.z] * w.z;
-		return textureLod(rt_textures[nonuniformEXT(rt_lightmap_texture(m))], uv, 0.0).rgb * vec3(m.bake_r, m.bake_g, m.bake_b);
+		return textureLod(rt_textures[nonuniformEXT(rt_lightmap_texture(m, primitive))], uv, 0.0).rgb * vec3(m.bake_r, m.bake_g, m.bake_b);
 	}
 	return rt_color(m, tri, w).rgb;
 }

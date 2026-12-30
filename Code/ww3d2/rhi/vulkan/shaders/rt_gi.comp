@@ -181,7 +181,7 @@ void main()
 		float lod = log2(max(t * 100.0 / pc.render.y, 1.0)) + 1.0;
 		vec3 albedo = rt_albedo(h, htri, hw, lod);
 		if ((h.flags & RT_MATERIAL_DYNAMIC) == 0u) {
-			radiance += albedo * (rt_has_bake(h.flags) ? rt_bake(h, htri, hw) : vec3(1.0));		// prelit: its baked lighting
+			radiance += albedo * (rt_has_bake(h.flags) ? rt_bake(h, rayQueryGetIntersectionPrimitiveIndexEXT(ray, true), htri, hw) : vec3(1.0));		// prelit: its baked lighting
 		} else {
 			vec3 hn = world_normal(rayQueryGetIntersectionObjectToWorldEXT(ray, true), rt_object_normal(h, htri));
 			if (dot(hn, direction) > 0.0) {

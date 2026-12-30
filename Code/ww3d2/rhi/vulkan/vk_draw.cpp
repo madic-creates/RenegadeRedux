@@ -1155,6 +1155,11 @@ VkPipeline Device::Get_Pipeline(D3DPRIMITIVETYPE type)
 		desc.DestBlend = RenderStates[D3DRS_DESTBLEND];
 		desc.BlendOp = RenderStates[D3DRS_BLENDOP];
 	}
+	if (RelitPassDraw) {
+		// The new light instead of the lightmap may exceed 1: 2 x source x framebuffer, the shader halves its colour.
+		desc.SrcBlend = D3DBLEND_DESTCOLOR;
+		desc.DestBlend = D3DBLEND_SRCCOLOR;
+	}
 	desc.ColorWrite = RenderStates[D3DRS_COLORWRITEENABLE];
 	desc.FillMode = RenderStates[D3DRS_FILLMODE];
 	desc.ColorFormat = uint32_t(color->Format);
@@ -2390,9 +2395,11 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 			}
 		}
 	}
+	// PrelitMode 1 (multi-pass lightmaps) without RT: the lightmap pass is relit, its base pass and layers are not.
+	const bool relit_pass = type == D3DPT_TRIANGLELIST && Relit_Note_Pass(uint32_t(vertex_begin / StreamStride), num_vertices);
 	if (!Debug_Draw()) {
 		const bool other_camera = HaveWorldCamera && memcmp(&view, &WorldView, sizeof(D3DMATRIX)) != 0;
-		c.ps_flags.w |= Shadow_Receiver_Flags(other_camera, particle_kind != 0 || sky_draw != 0 || fall != nullptr);
+		c.ps_flags.w |= Shadow_Receiver_Flags(other_camera, particle_kind != 0 || sky_draw != 0 || fall != nullptr, relit_pass);
 	}
 	// Relit world without RT (vk_light_probes.cpp, ffp.frag Relit_Probe_Pixel): prelit level draws that receive the sun shadow
 	// maps as prelit receivers, with a bake the texture stages multiply (vertex colour or lightmap), while the level has probes.
@@ -2402,8 +2409,8 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 		fall == nullptr && sky_draw == 0 && c.fall[0].x <= 0.0f && (c.ps_flags.w & SHADOW_RECEIVE_PRELIT) != 0) {
 		// (Dynamically lit draws come out NONE, but for the lit level meshes whose colour is the vertex colour alone.)
 		const RelitBakeSource bake = Rt_Bake_Source((FVF & D3DFVF_DIFFUSE) != 0);
-		if (bake.kind != RelitBake::NONE) {
-			c.relit = { bake.kind == RelitBake::LIGHTMAP ? 2.0f : 1.0f, RelitProbeBlend, RelitProbeGain, float(RelitDebug) };
+		if (bake.kind != RelitBake::NONE || relit_pass) {
+			c.relit = { relit_pass ? 3.0f : bake.kind == RelitBake::LIGHTMAP ? 2.0f : 1.0f, RelitProbeBlend, RelitProbeGain, float(RelitDebug) };
 			c.relit_sun = { SunDirection[0], SunDirection[1], SunDirection[2], SunValid ? 1.0f + RelitProbeFloor : 0.0f };
 			c.relit_sun_color = { SunColor[0] * RelitProbeMoon, SunColor[1] * RelitProbeMoon, SunColor[2] * RelitProbeMoon, RelitProbeKeep };
 			c.relit_tint = { RelitProbeTint[0], RelitProbeTint[1], RelitProbeTint[2], RelitProbeBound };
@@ -2677,6 +2684,7 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 	DisplaceDraw = displaced;
 	ParallaxDraw = DrawParallaxActive;
 	WearDraw = DrawWearActive;
+	RelitPassDraw = c.relit.x > 2.5f;
 	LeanDraw = c.fall[0].x == 0.0f && c.particle_params.x <= 0.0f && c.particle_params.z <= 0.0f && c.dirt.x <= 0.0f;		// none of ffp.frag's special paths (LEAN)
 	VkPipeline pipeline = Get_Pipeline(type);
 	LeanDraw = false;
@@ -2687,6 +2695,7 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 	DisplaceDraw = false;
 	ParallaxDraw = false;
 	WearDraw = false;
+	RelitPassDraw = false;
 	if (pipeline == VK_NULL_HANDLE) {
 		++DrawSkips[2];
 		return D3D_OK;

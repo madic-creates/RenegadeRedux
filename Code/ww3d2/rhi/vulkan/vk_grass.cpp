@@ -460,6 +460,8 @@ void Device::LevelChanged(void)
 	// The old level's walls would stay in the ray traced scene for RT_PERSIST_FRAMES more frames.
 	RtPersistent.clear();
 	RtPersistentViews.clear();
+	RtRelitTriangles.clear();		// (Relit world, PrelitMode 1)
+	RtLightmapSplits.clear();
 	Shadow_Clear_Static(true);		// the old level's casters (vk_shadowmap.cpp)
 	RtLevelGlows.clear();			// the old level's glowing surfaces (SetLevelGlows; the game hands the next level's over)
 	RtLevelEmissive.clear();

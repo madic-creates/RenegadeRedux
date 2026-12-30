@@ -528,7 +528,7 @@ void Device::Shadow_Record_Caster(VkDeviceSize vertex_offset, uint32_t first_ind
 }
 
 // ps_flags.w bits of a world draw that receives sun shadows (vk_shadowmap.h); 0 when it does not.
-int Device::Shadow_Receiver_Flags(bool other_camera, bool special)
+int Device::Shadow_Receiver_Flags(bool other_camera, bool special, bool relit_pass)
 {
 	if (!ShadowMapsActive || !ShadowMapValid || ShadowStateFrame != FrameNumber || other_camera || special || !World_Redirect() ||
 		(FVF & D3DFVF_POSITION_MASK) == D3DFVF_XYZRHW || memcmp(&Transforms[D3DTS_VIEW], &ShadowStateView, sizeof(D3DMATRIX)) != 0) {
@@ -536,6 +536,10 @@ int Device::Shadow_Receiver_Flags(bool other_camera, bool special)
 	}
 	// Opaque surfaces, and blended layers over them (terrain blends, decals on the level) that cover rather than multiply.
 	const bool opaque = RenderStates[D3DRS_ALPHABLENDENABLE] == 0 && RenderStates[D3DRS_ZWRITEENABLE] != 0;
+	// (and the lightmap pass of PrelitMode 1 that the probe path turns into the new light: it brings the sun and its shadows)
+	if (relit_pass) {
+		return SHADOW_RECEIVE_PRELIT;
+	}
 	const bool layer = SurfaceLayerDraw && RenderStates[D3DRS_SRCBLEND] == D3DBLEND_SRCALPHA && RenderStates[D3DRS_DESTBLEND] == D3DBLEND_INVSRCALPHA;
 	if (!opaque && !layer) {
 		return 0;

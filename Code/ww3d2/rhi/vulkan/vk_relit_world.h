@@ -12,6 +12,9 @@
 #include <cstdint>
 #include <cmath>
 #include <cstdlib>
+#include <map>
+#include <utility>
+#include <vector>
 
 namespace vkrhi {
 
@@ -748,9 +751,10 @@ constexpr RelitBakeSource Relit_Bake_Source(const RelitDrawStages &s)
 }
 
 // Is a draw with lighting on (D3DRS_LIGHTING) a prelit receiver of the sun shadow maps (vk_shadowmap.cpp Shadow_Receiver_Flags),
-// which the probe path without RT relights? A lit vertex bake (RelitDrawStages lit_vertex_bake), and a lightmapped draw
+// which the probe path without RT relights in the draw itself? A lit vertex bake (RelitDrawStages lit_vertex_bake), and a lightmapped draw
 // (PrelitMode 2) while the probe path runs: its light is the lightmap, not the FFP's lights. Off the probe path lightmapped
-// draws stay as they are without Relit world. The multi-pass mode (PrelitMode 1) is not covered.
+// draws stay as they are without Relit world. The multi-pass mode's (PrelitMode 1) base pass is none: its lightmap pass is
+// relit instead (Relit_Probe_Pass_Factor).
 constexpr bool Relit_Lit_Draw_Is_Prelit_Receiver(bool lit_vertex_bake, RelitBake bake, bool probe_path)
 {
 	return lit_vertex_bake || (bake == RelitBake::LIGHTMAP && probe_path);
@@ -816,24 +820,25 @@ inline bool Relit_Lit_Vertex_Is_Bake(const RelitLitVertexState &s)
 
 // The base pass of PrelitMode 1 (multi-pass lightmaps) as the game draws it: lighting on (prelit, not dynamic, no material
 // colour from the vertex colours), stage 0 = albedo texture x lit diffuse on plain coordinates, stage 1 off, the vertices with
-// exactly two UV sets (texcoord_count): the albedo takes one, the lightmap pass the other (lightmap_uv). With one set there
-// is nothing for the lightmap; with three the device cannot know which it takes. Not relit unless a lightmap pass matches.
+// two UV sets (texcoord_count), of which the albedo takes one and the lightmap pass the other (lightmap_uv), or three: terrain
+// with a second picture blended over the first (its own set), the lightmap on the last. With one set there is nothing for the
+// lightmap. Not relit unless lightmap passes on that set cover the draw (Relit_Split_Lightmaps).
 struct RelitMultiPassBase
 {
 	bool ok;
-	uint32_t lightmap_uv;	// the UV set the lightmap pass is expected on (the one the albedo does not use)
+	uint32_t lightmap_uv;	// the UV set the lightmap pass is expected on
 };
 
 constexpr RelitMultiPassBase Relit_Multi_Pass_Base(const RelitDrawStages &s, uint32_t texcoord_count)
 {
 	using namespace relit_detail;
 	const uint32_t set = s.texcoord[0] & 0xFFFF;
-	if (s.dynamic || s.self_lit || !s.lighting || s.material_from_vertex || !s.texture[0] || texcoord_count != 2 ||
+	if (s.dynamic || s.self_lit || !s.lighting || s.material_from_vertex || !s.texture[0] || texcoord_count < 2 || texcoord_count > 3 ||
 		(s.texcoord[0] >> 16) != 0 || set > 1 || (s.texture[1] && s.op[1] != D3D_TOP_DISABLE) ||
 		!Modulates(s.op[0], s.arg1[0], s.arg2[0], D3D_TA_TEXTURE, D3D_TA_DIFFUSE)) {
 		return { false, 0 };
 	}
-	return { true, 1 - set };
+	return { true, texcoord_count == 3 ? 2 : 1 - set };
 }
 
 // A later pass of a multi-pass material as the device sees it (D3D8 values).
@@ -884,6 +889,69 @@ constexpr RelitLightmapPass Relit_Lightmap_Pass(const RelitPassStates &p)
 		return { false, 0, 1.0f, false };
 	}
 	return { true, p.texcoord & 0xFFFF, scale, lit_modulate };
+}
+
+// A triangle by its vertices' places in the vertex buffer, sorted: the passes of a mesh draw the same polygons from their own
+// index ranges.
+struct RelitTriangle
+{
+	uint32_t v[3];
+	constexpr bool operator==(const RelitTriangle &o) const { return v[0] == o.v[0] && v[1] == o.v[1] && v[2] == o.v[2]; }
+	constexpr bool operator<(const RelitTriangle &o) const
+	{
+		return v[0] != o.v[0] ? v[0] < o.v[0] : v[1] != o.v[1] ? v[1] < o.v[1] : v[2] < o.v[2];
+	}
+	constexpr bool Degenerate() const { return v[0] == v[1] || v[1] == v[2]; }
+};
+
+constexpr RelitTriangle Relit_Triangle(uint32_t a, uint32_t b, uint32_t c)
+{
+	const uint32_t low = std::min(std::min(a, b), c), high = std::max(std::max(a, b), c);
+	return { { low, std::max(std::min(a, b), std::min(std::max(a, b), c)), high } };
+}
+
+// Whether two draws' vertex ranges in the same buffer share a vertex. Every mesh has its own range there, so with the same
+// transform they are passes of one mesh.
+constexpr bool Relit_Ranges_Meet(uint32_t first_a, uint32_t count_a, uint32_t first_b, uint32_t count_b)
+{
+	return first_a < uint64_t(first_b) + count_b && first_b < uint64_t(first_a) + count_a;
+}
+
+// Which of a mesh's lightmap passes multiplies each triangle of a base pass. The renderer sorts a mesh's polygons by texture in
+// every pass, so a ground texture's draw takes several lightmaps (C&C_Field's terrain: l03_wetdrt.tga under mp_field+\14, 15 and
+// 16) and a lightmap lies over several pictures. False (pass_of then holds nothing useful) unless exactly one pass covers every
+// triangle: elsewhere the bake is unknown. Degenerate triangles show nothing and take pass 0.
+inline bool Relit_Split_Lightmaps(const std::vector<RelitTriangle> &base, const std::vector<const std::vector<RelitTriangle> *> &passes,
+	std::vector<uint16_t> &pass_of)
+{
+	constexpr uint16_t NONE = 0xFFFF;
+	pass_of.assign(base.size(), NONE);
+	if (base.empty() || passes.empty() || passes.size() >= NONE) {
+		return false;
+	}
+	std::map<RelitTriangle, uint16_t> cover;		// the base's triangles and the pass over each
+	for (const RelitTriangle &t : base) {
+		cover.emplace(t, NONE);
+	}
+	for (size_t p = 0; p < passes.size(); ++p) {
+		for (const RelitTriangle &t : *passes[p]) {
+			auto found = t.Degenerate() ? cover.end() : cover.find(t);
+			if (found == cover.end()) {
+				continue;
+			}
+			if (found->second != NONE && found->second != uint16_t(p)) {
+				return false;
+			}
+			found->second = uint16_t(p);
+		}
+	}
+	for (size_t i = 0; i < base.size(); ++i) {
+		pass_of[i] = base[i].Degenerate() ? uint16_t(0) : cover.find(base[i])->second;
+		if (pass_of[i] == NONE) {
+			return false;
+		}
+	}
+	return true;
 }
 
 // The colour the FFP gives a lit draw without vertex colours apart from its lights' diffuse: emissive + material ambient x
@@ -1035,6 +1103,22 @@ inline RelitRgb Relit_Probe_Shade(const RelitProbePixel &p)
 	};
 	const RelitRgb mixed = { mix(p.scene.r, relit.r), mix(p.scene.g, relit.g), mix(p.scene.b, relit.b) };
 	return Relit_Knee_Rolloff({ today(p.scene.r), today(p.scene.g), today(p.scene.b) }, mixed, 0.5f + (RELIT_KNEE - 0.5f) * blend);
+}
+
+// PrelitMode 1 on the probe path: the base pass (and a layer blended over it) is in the framebuffer without light, and a later
+// pass multiplies the lightmap in. That pass is where the bake is known, so it is the one relit: it multiplies by the new light
+// instead of the lightmap. Its colour is Relit_Probe_Shade's for a white picture, whose saturation needs no limit (nothing is
+// divided: the framebuffer is the albedo). The roll-off above the knee needs the pixel's brightness, which the pass cannot read: it
+// takes a wall of this albedo.
+constexpr float RELIT_PASS_ALBEDO = 0.5f;
+
+inline RelitRgb Relit_Probe_Pass_Factor(RelitProbePixel p)
+{
+	const RelitRgb bake = p.bake;
+	p.scene = { bake.r * RELIT_PASS_ALBEDO, bake.g * RELIT_PASS_ALBEDO, bake.b * RELIT_PASS_ALBEDO };
+	p.texture_saturation = 1.0f;
+	const RelitRgb shaded = Relit_Probe_Shade(p);
+	return { shaded.r / RELIT_PASS_ALBEDO, shaded.g / RELIT_PASS_ALBEDO, shaded.b / RELIT_PASS_ALBEDO };
 }
 
 } // namespace vkrhi
