@@ -142,7 +142,8 @@ def wait_until_written(path: Path, timeout: float = 60.0) -> None:
 
 def scene_env(name: str, fps: int) -> dict:
 	_, _, _, start, seconds, extra = SCENES[name]
-	return {**extra, "OPENW3D_CAPTURE_RECORD": f"{start} {seconds} {fps}", "OPENW3D_CONFIG_INI": INI_NAME}
+	# No vsync: waiting for a 60 Hz display, the game could never catch up after a late frame.
+	return {**extra, "OPENW3D_CAPTURE_RECORD": f"{start} {seconds} {fps}", "OPENW3D_CONFIG_INI": INI_NAME, "OPENW3D_VSYNC": "0"}
 
 
 def record(cfg, name: str, on: bool, args, record_dir: Path | None, parts: Path) -> None:
