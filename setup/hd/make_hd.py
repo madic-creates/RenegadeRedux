@@ -354,17 +354,19 @@ def missing_models(models_dir):
             if not os.path.exists(os.path.join(models_dir, n + e))]
 
 
-def esrgan_cmd(inp, dst_dir, net, extra):
+def esrgan_cmd(inp, dst_dir, net, extra, fmt='png'):
     models = os.path.join(os.path.dirname(ESRGAN or ''), 'models')
-    return [ESRGAN, '-i', inp, '-o', dst_dir, '-n', net, '-s', '4', '-m', models, '-f', 'png'] + extra
+    return [ESRGAN, '-i', inp, '-o', dst_dir, '-n', net, '-s', '4', '-m', models, '-f', fmt] + extra
 
 
-def esrgan(src_dir, dst_dir, args, log, tick=None, retries=3, checker=None, net=X4PLUS):
+def esrgan(src_dir, dst_dir, args, log, tick=None, retries=3, checker=None, net=X4PLUS, fmt='png'):
     """Upscales every PNG of src_dir into dst_dir with the network net. Black or missing outputs are retried one image per
-    run with safe settings (one bad image can make the Vulkan device fail for the rest of its run)."""
+    run with safe settings (one bad image can make the Vulkan device fail for the rest of its run). fmt: format of the
+    outputs, png or jpg. checker: thread or process pool that looks for the black ones."""
     os.makedirs(dst_dir, exist_ok=True)
     names = sorted(f for f in os.listdir(src_dir) if f.endswith('.png'))
-    done = lambda: sum(os.path.exists(os.path.join(dst_dir, f)) for f in names)
+    out = lambda f: os.path.join(dst_dir, f'{f[:-4]}.{fmt}')
+    done = lambda: sum(os.path.exists(out(f)) for f in names)
 
     def once(files, extra):
         if len(files) == len(names):
@@ -375,7 +377,7 @@ def esrgan(src_dir, dst_dir, args, log, tick=None, retries=3, checker=None, net=
             os.makedirs(inp)
             for f in files:
                 shutil.copy2(os.path.join(src_dir, f), os.path.join(inp, f))
-        cmd = esrgan_cmd(inp, dst_dir, net, extra)
+        cmd = esrgan_cmd(inp, dst_dir, net, extra, fmt)
         with open(log, 'ab') as lf:
             p = subprocess.Popen(cmd, cwd=os.path.dirname(ESRGAN), stdin=subprocess.DEVNULL, stdout=lf,
                                  stderr=lf, creationflags=NO_WINDOW if os.name == 'nt' else 0)
@@ -388,25 +390,25 @@ def esrgan(src_dir, dst_dir, args, log, tick=None, retries=3, checker=None, net=
                 seen = n
         if inp != src_dir:
             shutil.rmtree(inp, ignore_errors=True)
-        outs = [f for f in files if os.path.exists(os.path.join(dst_dir, f))]
-        check = lambda f: is_bad_output(os.path.join(src_dir, f), os.path.join(dst_dir, f))
+        outs = [f for f in files if os.path.exists(out(f))]
+        check = lambda f: is_bad_output(os.path.join(src_dir, f), out(f))
         bad = [f for f, b in zip(outs, (checker.map(check, outs) if checker else map(check, outs))) if b]
         for f in bad:
-            os.remove(os.path.join(dst_dir, f))
+            os.remove(out(f))
         if tick and bad:
             tick(-len(bad))
 
-    todo = [f for f in names if not os.path.exists(os.path.join(dst_dir, f))]
+    todo = [f for f in names if not os.path.exists(out(f))]
     if todo:
         once(todo, args)
     for attempt in range(retries):
-        todo = [f for f in names if not os.path.exists(os.path.join(dst_dir, f))]
+        todo = [f for f in names if not os.path.exists(out(f))]
         if not todo:
             break
         print(f'upscale: {len(todo)} missing or black outputs, retrying one by one with safe settings', flush=True)
         for f in todo:
             once([f], SAFE_ARGS)
-    return [f[:-4] for f in names if not os.path.exists(os.path.join(dst_dir, f))]
+    return [f[:-4] for f in names if not os.path.exists(out(f))]
 
 
 def gpu_check(work):

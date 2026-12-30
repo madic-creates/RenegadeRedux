@@ -94,7 +94,7 @@ Name: "fsr"; Description: "{code:TaskText|TaskFsr}"; Flags: unchecked; Check: Of
 Name: "meshes"; Description: "{cm:TaskMeshes}"; Flags: unchecked
 Name: "meshes\level1"; Description: "{code:TaskText|TaskMeshesL1}"; Flags: exclusive
 Name: "meshes\level2"; Description: "{code:TaskText|TaskMeshesL2}"; Flags: exclusive unchecked
-; HD cutscene movies: upscaled from the player's own Bink files (make_movies.py, a Vulkan graphics card, 1 to 1.5 hours).
+; HD cutscene movies: upscaled from the player's own Bink files (make_movies.py, a Vulkan graphics card, from about 20 minutes).
 ; Unticked, an update keeps the movies made before; the game plays them as long as the option HD movies is on.
 Name: "movies"; Description: "{code:TaskText|TaskMovies}"; Flags: unchecked
 Name: "desktopicon"; Description: "{cm:TaskIcon}"

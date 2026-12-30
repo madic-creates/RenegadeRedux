@@ -6,6 +6,7 @@ Python script stands in for the upscaler (it enlarges 4x with Pillow). The end-t
 (MOVIEHD=<path> or the first argument) and ffmpeg/ffprobe on the PATH; it is skipped without them.
 Run: python -I tests/linux/test_make_movies.py [<moviehd>]
 """
+import concurrent.futures
 import importlib.util
 import json
 import os
@@ -15,6 +16,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 HD = ROOT / "setup" / "hd"
@@ -29,17 +31,25 @@ except ImportError:         # the HD generator's own dependencies (embedded in t
     numpy = None
 
 FAKE_ESRGAN = """#!{python} -I
-# Stand-in for realesrgan-ncnn-vulkan: -i <dir or file> -o <dir or file> -s 4, other options ignored; enlarges with Pillow.
+# Stand-in for realesrgan-ncnn-vulkan: -i <dir or file> -o <dir or file> -s 4, -f <format>, other options ignored; enlarges with Pillow.
+# FAKE_ESRGAN_BLACK=<n>: the picture <n> comes out black in folder runs of more than one picture.
+# FAKE_ESRGAN_BREAK=<text>: fails for paths with that text.
+# FAKE_ESRGAN_QUALITY=<q>: quality of the JPEGs (100).
 import os, sys
 from PIL import Image
 a = sys.argv[1:]
 i, o, s = a[a.index('-i') + 1], a[a.index('-o') + 1], int(a[a.index('-s') + 1])
-if os.environ.get('FAKE_ESRGAN_FAIL'):
+if os.environ.get('FAKE_ESRGAN_FAIL') or os.environ.get('FAKE_ESRGAN_BREAK', '\\0') in i:
     sys.exit(3)
 pairs = [(os.path.join(i, f), os.path.join(o, f)) for f in sorted(os.listdir(i))] if os.path.isdir(i) else [(i, o)]
 for src, dst in pairs:
+    if os.path.isdir(o):
+        dst = os.path.splitext(dst)[0] + '.' + a[a.index('-f') + 1]
     with Image.open(src) as im:
-        im.convert('RGB').resize((im.width * s, im.height * s), Image.BICUBIC).save(dst)
+        up = im.convert('RGB').resize((im.width * s, im.height * s), Image.BICUBIC)
+        if len(pairs) > 1 and os.path.basename(src) == os.environ.get('FAKE_ESRGAN_BLACK', '') + '.png':
+            up = Image.new('RGB', up.size)
+        up.save(dst, quality=int(os.environ.get('FAKE_ESRGAN_QUALITY', '100')))
 """
 
 
@@ -69,7 +79,17 @@ class Helpers(unittest.TestCase):
         cls.m = load()
 
     def test_version_file(self):
-        self.assertEqual(self.m.VERSION, 1)
+        self.assertEqual(self.m.VERSION, 2)
+
+    def test_in_order_keeps_the_order_and_a_bounded_window(self):
+        started, taken = [], 0
+        with concurrent.futures.ThreadPoolExecutor(4) as pool:
+            for got in self.m.in_order(pool, lambda i: started.append(i) or i * 2, range(50), 5):
+                self.assertEqual(got, taken * 2)
+                taken += 1
+                self.assertLessEqual(len(started), taken + 5)
+        self.assertEqual(taken, 50)
+        self.assertEqual(sorted(started), list(range(50)))
 
     def test_finds_only_the_game_movies_in_order(self):
         with tempfile.TemporaryDirectory() as d:
@@ -141,7 +161,7 @@ class EndToEnd(unittest.TestCase):
             self.assertLessEqual(duration, 30 / 15 + 0.002)
             self.assertGreater(duration, 30 / 15 - 0.07)
             self.assertEqual(json.loads((out / "movies.json").read_text()), ["R_L01.mkv"])
-            self.assertEqual((out / "version.txt").read_text().split()[0], "1")
+            self.assertEqual((out / "version.txt").read_text().split()[0], "2")
             self.assertFalse((game / "_movies_work").exists())
             self.assertEqual(list(out.glob("*.part")), [])
 
@@ -150,6 +170,60 @@ class EndToEnd(unittest.TestCase):
             r = self.run_tool(game, esr, {"FAKE_ESRGAN_FAIL": "1"})
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertEqual(mkv.stat().st_mtime_ns, stamp)
+
+    def test_jpeg_only_with_full_quality(self):
+        with tempfile.TemporaryDirectory() as d:
+            game, esr = self.make_game(d)
+            for env, fmt in (({}, "jpg"), ({"FAKE_ESRGAN_QUALITY": "75"}, "png")):
+                shutil.rmtree(game / "Data" / "HD", ignore_errors=True)
+                r = self.run_tool(game, esr, env)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertIn(f"upscaled pictures as {fmt}\n", r.stdout)
+                self.assertTrue((game / "Data" / "HD" / "movies" / "R_L01.mkv").is_file())
+                self.assertFalse((game / "_movies_work").exists())
+
+    def upscale(self, d, name, chunk, env=None):
+        """One movie through upscale_movie in this process, with chunk pictures per upscaler run; returns its pictures."""
+        game, esr = self.make_game(os.path.join(d, name))
+        work = os.path.join(d, name, "work")
+        os.makedirs(work)
+        out, ticks = os.path.join(d, name + ".mkv"), []
+        with mock.patch.object(self.m, "CHUNK", {"jpg": chunk}), mock.patch.object(self.m.make_hd, "ESRGAN", str(esr)), \
+                mock.patch.dict(os.environ, env or {}):
+            self.m.upscale_movie("R_L01", str(game / "Data" / "Movies" / "R_L01.BIK"), out, work, MOVIEHD, 2, 2,
+                                 lambda name, step: ticks.append(step), os.path.join(work, "movies.log"))
+        self.assertEqual(sum(ticks), 30)
+        self.assertEqual(os.listdir(work), ["movies.log"])      # no pictures left behind
+        return subprocess.run(["ffmpeg", "-v", "error", "-i", out, "-an", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+                              capture_output=True, check=True).stdout
+
+    def test_chunk_size_and_a_black_picture_do_not_change_the_movie(self):
+        with tempfile.TemporaryDirectory() as d:
+            whole = self.upscale(d, "whole", 100)
+            self.assertEqual(len(whole), 30 * 128 * 96 * 3)
+            self.assertEqual(self.upscale(d, "chunks", 8), whole)
+            self.assertEqual(self.upscale(d, "black", 8, {"FAKE_ESRGAN_BLACK": "0003"}), whole)
+
+    def test_goes_on_after_an_interrupted_run(self):
+        with tempfile.TemporaryDirectory() as d:
+            game, esr = self.make_game(d)
+            mv = game / "Data" / "Movies"
+            subprocess.run(["ffmpeg", "-v", "error", "-i", str(mv / "R_L01.BIK"), "-t", "0.2", "-c:v", "mpeg4", "-c:a", "flac",
+                            "-f", "matroska", str(mv / "R_L02.BIK")], check=True)
+            r = self.run_tool(game, esr, {"FAKE_ESRGAN_BREAK": "R_L02"})
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            out = game / "Data" / "HD" / "movies"
+            self.assertFalse((out / "R_L02.mkv").exists())
+            self.assertFalse((out / "version.txt").exists())
+            self.assertNotEqual(list((game / "_movies_work").glob("R_L02_*")), [])     # left behind, as by a cancel
+            stamp = (out / "R_L01.mkv").stat().st_mtime_ns
+
+            r = self.run_tool(game, esr, {"FAKE_ESRGAN_BREAK": "R_L01"})
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual((out / "R_L01.mkv").stat().st_mtime_ns, stamp)
+            self.assertEqual(json.loads((out / "movies.json").read_text()), ["R_L01.mkv", "R_L02.mkv"])
+            self.assertFalse((game / "_movies_work").exists())
+            self.assertEqual(list(out.glob("*.part")), [])
 
     def test_no_gpu_writes_nothing(self):
         with tempfile.TemporaryDirectory() as d:

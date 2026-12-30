@@ -13,15 +13,15 @@ Work files go to <game>/_movies_work (deleted at the end; a rerun after an inter
 Each picture is upscaled 4x with 4xLSDIRCompactC3 (the model of the HD textures' natural surfaces: it removes the Bink
 blocks without inventing detail) and scaled down to twice the size with Lanczos. moviehd (Code/MovieHD, next to the game's
 FFmpeg DLLs) decodes the Bink files and encodes the result; nothing else is needed and nothing from the game is shipped.
-On an RTX 5060 Ti the upscaler alone takes 0.11 s a picture, about 40 minutes for the 14 movies (21,780 pictures, 24 minutes
-of film); with the graphics card shared with a running game it was 0.22 s (80 minutes). A whole
-run with decoding and encoding takes 1 to 1.5 hours. The movies take about 1.7 GB; about 2.5 GB must be free while it runs
-(measured, setup/sizes.json).
+Decoding, upscaling and scaling down with encoding run at the same time, and the graphics card sets the pace: on an RTX 5060 Ti
+a whole run takes 21 minutes (14 movies, 21,780 pictures, 24 minutes of film; 0.06 s a picture). The movies take about 1.7 GB;
+about 2 GB must be free while it runs (measured, setup/sizes.json), 2.6 GB where the upscaler saves no good JPEGs (Wine), which
+also takes about twice as long.
 
 Prints "PROGRESS <done> <total> <stage>" lines (also written to --progress <file>, last line only).
 Exit code 0: done. 2: no usable Vulkan GPU for the upscaler (nothing written). 1: error.
 """
-import argparse, concurrent.futures, json, os, queue, shutil, subprocess, sys, threading
+import argparse, collections, concurrent.futures, json, os, queue, shutil, subprocess, sys, threading
 
 import numpy as np
 from PIL import Image
@@ -36,9 +36,13 @@ with open(os.path.join(HERE, 'movies_version.txt')) as _f:
 # The movies of the game (Data/Movies); others in the folder are left alone.
 MOVIES = ['EA_WW', 'R_Intro', 'R_L01', 'R_L02', 'R_L03', 'R_L04', 'R_L05', 'R_L06', 'R_L07', 'R_L08', 'R_L09', 'R_L10',
           'R_L11', 'R_Finale']
-CHUNK = 60                      # pictures per upscaler run (60 upscaled PNGs of 3200 x 2400 are about 600 MB)
-ESRGAN_ARGS = ['-j', '2:2:8']   # saving the large PNGs is the slow part: 8 threads for it (0.11 s a picture instead of 0.37)
-NEED_MB = 2500
+ESRGAN_ARGS = ['-j', '2:2:8']   # 8 threads save the large pictures, so the graphics card does not wait for them
+# Formats of the upscaled pictures (upscaled_format picks one) and the pictures per upscaler run. Saving a PNG of 3200 x 2400
+# takes 0.7 s of processor time, a JPEG of quality 100 under 0.2 s; scaled down to twice the size the two differ by at most
+# 3 of 255 levels (54 dB). 120 JPEGs are about 340 MB, 60 PNGs about 470 MB.
+CHUNK = {'jpg': 120, 'png': 60}
+NEED_MB = 2000                  # free disk space for the movies and the work files (setup/sizes.json)
+NEED_PNG_MB = 2600              # the same with PNGs
 
 
 def moviehd_info(moviehd, path):
@@ -77,7 +81,39 @@ def write_json(path, data):
     os.replace(path + '.tmp', path)
 
 
-def upscale_movie(name, bik, out_path, work, moviehd, scale, quality, prog, log):
+def upscaled_format(work):
+    """jpg if this upscaler saves JPEGs of quality 100, else png. The Windows upscaler leaves the saving to Windows' own
+    encoder; Wine's ignores the quality it asks for and saves with 75."""
+    d_in, d_out = os.path.join(work, 'format_in'), os.path.join(work, 'format_out')
+    for d in (d_in, d_out):
+        shutil.rmtree(d, ignore_errors=True)
+    os.makedirs(d_in)
+    y, x = np.mgrid[0:32, 0:32]
+    Image.fromarray(np.dstack([x * 8, y * 8, x * 4 + y * 4]).astype(np.uint8), 'RGB').save(os.path.join(d_in, 'probe.png'))
+    try:
+        if make_hd.esrgan(d_in, d_out, ['-j', '1:1:1'], os.path.join(work, 'esrgan.log'), retries=0, net=make_hd.LSDIR, fmt='jpg'):
+            return 'png'
+        with Image.open(os.path.join(d_out, 'probe.jpg')) as im:
+            return 'jpg' if max(max(t) for t in im.quantization.values()) <= 2 else 'png'
+    except (OSError, ValueError, AttributeError):
+        return 'png'
+    finally:
+        for d in (d_in, d_out):
+            shutil.rmtree(d, ignore_errors=True)
+
+
+def in_order(pool, fn, items, ahead):
+    """fn of every item, computed in the pool, in order, at most ahead results waiting (pool.map would hold them all)."""
+    waiting = collections.deque()
+    for item in items:
+        waiting.append(pool.submit(fn, item))
+        if len(waiting) >= ahead:
+            yield waiting.popleft().result()
+    while waiting:
+        yield waiting.popleft().result()
+
+
+def upscale_movie(name, bik, out_path, work, moviehd, scale, quality, prog, log, fmt='jpg'):
     """Decodes, upscales and encodes one movie into out_path (written as .part, renamed at the end)."""
     w, h, _, _, _ = moviehd_info(moviehd, bik)
     W, H = w * scale, h * scale
@@ -89,7 +125,8 @@ def upscale_movie(name, bik, out_path, work, moviehd, scale, quality, prog, log)
                                creationflags=flags)
         enc = subprocess.Popen([moviehd, 'encode', bik, part, str(W), str(H), str(quality)], stdin=subprocess.PIPE,
                                stdout=lf, stderr=lf, creationflags=flags)
-    pool = concurrent.futures.ThreadPoolExecutor(max_workers=max(2, min(8, os.cpu_count() or 2)))
+    workers = max(2, min(8, os.cpu_count() or 2))
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=workers)
     chunks = queue.Queue(maxsize=1)     # decoded chunks waiting for the upscaler
     done_q = queue.Queue(maxsize=1)     # upscaled chunks waiting for the encoder
     errors = []
@@ -102,7 +139,7 @@ def upscale_movie(name, bik, out_path, work, moviehd, scale, quality, prog, log)
             k = 0
             while True:
                 frames = []
-                while len(frames) < CHUNK:
+                while len(frames) < CHUNK[fmt]:
                     data = dec.stdout.read(frame_bytes)
                     if len(data) < frame_bytes:
                         break
@@ -122,7 +159,9 @@ def upscale_movie(name, bik, out_path, work, moviehd, scale, quality, prog, log)
 
     def load(path):
         with Image.open(path) as im:
-            return np.asarray(im.convert('RGB').resize((W, H), Image.LANCZOS), dtype=np.uint8).tobytes()
+            data = np.asarray(im.convert('RGB').resize((W, H), Image.LANCZOS), dtype=np.uint8).tobytes()
+        os.remove(path)         # makes room for the next pictures
+        return data
 
     def consumer():
         try:
@@ -130,10 +169,9 @@ def upscale_movie(name, bik, out_path, work, moviehd, scale, quality, prog, log)
                 item = done_q.get()
                 if item is None:
                     break
-                d_in, d_out, n = item
-                for data in pool.map(load, [os.path.join(d_out, f'{i:04d}.png') for i in range(n)]):
+                d_out, n = item
+                for data in in_order(pool, load, [os.path.join(d_out, f'{i:04d}.{fmt}') for i in range(n)], 2 * workers):
                     enc.stdin.write(data)
-                shutil.rmtree(d_in, ignore_errors=True)
                 shutil.rmtree(d_out, ignore_errors=True)
         except Exception as e:      # noqa: BLE001
             errors.append(e)
@@ -152,10 +190,12 @@ def upscale_movie(name, bik, out_path, work, moviehd, scale, quality, prog, log)
             k, d_in, n = item
             d_out = d_in[:-3] + '_out'
             shutil.rmtree(d_out, ignore_errors=True)
-            missing = make_hd.esrgan(d_in, d_out, ESRGAN_ARGS, log, tick=lambda s: prog(name, s), net=make_hd.LSDIR)
+            missing = make_hd.esrgan(d_in, d_out, ESRGAN_ARGS, log, tick=lambda s: prog(name, s), checker=pool,
+                                     net=make_hd.LSDIR, fmt=fmt)
             if missing:
                 raise RuntimeError(f'{name}: the upscaler made no picture for {len(missing)} frames')
-            done_q.put((d_in, d_out, n))
+            shutil.rmtree(d_in, ignore_errors=True)
+            done_q.put((d_out, n))
     finally:
         done_q.put(None)
         tc.join()
@@ -225,6 +265,11 @@ def main():
             print('HD movies skipped: the upscaler (Real-ESRGAN ncnn-vulkan) found no usable Vulkan GPU.', flush=True)
             shutil.rmtree(work, ignore_errors=True)
             return 2
+        fmt = upscaled_format(work)
+        print(f'upscaled pictures as {fmt}', flush=True)
+        if fmt == 'png' and free_mb < NEED_PNG_MB:
+            print(f'not enough free disk space: {NEED_PNG_MB} MB needed, {free_mb} MB free', flush=True)
+            return 1
 
     prog = make_hd.Progress(a.progress)
     counts = {m: moviehd_info(moviehd, p)[4] for m, p in todo}
@@ -233,7 +278,7 @@ def main():
     for m, p in todo:
         before = prog.done
         upscale_movie(m, p, os.path.join(out_dir, m + '.mkv'), work, moviehd, a.scale, a.quality,
-                      lambda stage, s: prog(stage, s), log)
+                      lambda stage, s: prog(stage, s), log, fmt)
         prog.set(before + counts[m], m)
         done.add(m)
         write_json(state_path, {'version': VERSION, 'done': sorted(done)})

@@ -97,6 +97,12 @@ class ModelChoice(unittest.TestCase):
         self.assertEqual([len(c[3]) for c in chunks], [self.m.CHUNK, 5])
         self.assertEqual(chunks[0][3][0], "s100")
 
+    def test_esrgan_command_names_the_output_format(self):
+        cmd = self.m.esrgan_cmd("in", "out", "4xLSDIRCompactC3", [])
+        self.assertEqual(cmd[cmd.index("-f") + 1], "png")
+        cmd = self.m.esrgan_cmd("in", "out", "4xLSDIRCompactC3", [], "jpg")
+        self.assertEqual(cmd[cmd.index("-f") + 1], "jpg")
+
     def test_esrgan_command_names_the_network(self):
         cmd = self.m.esrgan_cmd("in", "out", "4xLSDIRCompactC3", ["-j", "1:1:1"])
         self.assertEqual(cmd[cmd.index("-n") + 1], "4xLSDIRCompactC3")
