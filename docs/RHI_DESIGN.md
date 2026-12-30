@@ -3373,7 +3373,18 @@ In PrelitMode 2 on RT, Relit world left the Nod power plant at 0.60 (`int_npwr_d
 - **Trade-off:** where the relight is darker than the lightmap, rooms in the lightmap modes stay close to the painted light; Relit world shows where its light is brighter.
 - **Result**, PrelitMode 2, RT, reference flags with HD textures and fov 110, on over off:
 
-RESULT_TABLE
+| Check | before | after |
+|---|---|---|
+| `int_npwr_door` frame | 0.60 | 1.15 |
+| `int_npwr_mct` frame | 0.78 | 1.26 |
+| `int_hon_mct` frame | 0.80 | 1.08 |
+| `int_gpwr_mct` frame | 0.91 | 1.00 |
+| other rooms (Field), frame | 0.93..1.17 | 0.99..1.27 |
+| `rd_day_soldier_shade` unit contrast (off 0.62) | 0.27 | 0.63 |
+| `rd_day_tank_shade` (off 0.73) | 0.68 | 0.79 |
+| `rd_night_soldier_shade` (off 0.20) | 0.26 | 0.27 |
+| `rd_night_tank_shade` (off 0.25) | 0.41 | 0.31 |
+| `rd_nfar_soldier_near`, `rd_nfar_tank_near` (off 0.54, 0.52) | 0.66, 0.54 | 0.61, 0.57 |
 
 - **Unchanged:** Relit world off (12 views) and PrelitMode 0 with Relit world on (8 views) are bit-identical to the builds before.
 - **Captures:** `~/renegade-captures/td-638911/`.
