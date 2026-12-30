@@ -641,6 +641,25 @@ constexpr bool Modulates(uint32_t op, uint32_t arg1, uint32_t arg2, uint32_t a, 
 
 } // namespace relit_detail
 
+// The light pass after the relight (rt_dynlight.comp: glowing surfaces, flashes) adds albedo x light to every pixel. Over a
+// debug view of the relight that paints a lamp-lit room back in as in the normal picture: the Hourglass power plants, whose
+// only light is a glowing lamp, looked not relit at all (docs/RHI_DESIGN.md "Relit world: the debug views and the
+// glowing-surface light"). On relit pixels the pass does this instead; the values are its push constant sun.z.
+enum class RelitDebugGlow { NORMAL = 0, NONE = 1, LIGHT = 2 };	// as always; nothing; its light alone (half scale, no albedo)
+
+// relit_debug: OPENW3D_RELIT_DEBUG (counts while Relit world lights the world, relit_world); relight_debug:
+// OPENW3D_RT_RELIGHT_DEBUG. The first wins, as in rt_relight_apply.comp. The new-light views show the pass's light too.
+constexpr RelitDebugGlow Relit_Debug_Glow(bool relit_world, int relit_debug, int relight_debug)
+{
+	if (relit_world && relit_debug > 0) {
+		return relit_debug == 2 ? RelitDebugGlow::LIGHT : RelitDebugGlow::NONE;
+	}
+	if (relight_debug > 0) {
+		return relight_debug == 1 ? RelitDebugGlow::LIGHT : RelitDebugGlow::NONE;
+	}
+	return RelitDebugGlow::NORMAL;
+}
+
 // Stage 0 of a prelit draw that the level relight rescales in vertex mode: texture x vertex colour, or the vertex colour
 // alone (vk_raytrace.cpp record.Relight; also what OPENW3D_RELIT_LOG reports).
 constexpr bool Relit_Stage0_Is_Bake(uint32_t op, uint32_t arg1, uint32_t arg2)

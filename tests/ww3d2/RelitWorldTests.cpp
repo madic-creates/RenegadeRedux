@@ -750,6 +750,21 @@ int main()
 		Check(std::isfinite(dark.r) && dark.r >= 0.0f && dark.r <= 1e-6f, "probe shade: black bake and scene stay black, no NaN");
 	}
 
+	// The later light pass (glowing surfaces, flashes) under the relight's debug views: Relit_Debug_Glow.
+	{
+		Check(Relit_Debug_Glow(true, 0, 0) == RelitDebugGlow::NORMAL, "debug glow: no debug view, as always");
+		Check(Relit_Debug_Glow(true, 2, 0) == RelitDebugGlow::LIGHT, "debug glow: the new light shows the glowing surfaces' light");
+		Check(Relit_Debug_Glow(true, 1, 0) == RelitDebugGlow::NONE && Relit_Debug_Glow(true, 3, 0) == RelitDebugGlow::NONE,
+			"debug glow: nothing over the albedo and the bake");
+		Check(Relit_Debug_Glow(false, 2, 0) == RelitDebugGlow::NORMAL, "debug glow: OPENW3D_RELIT_DEBUG without Relit world is no view");
+		Check(Relit_Debug_Glow(false, 0, 1) == RelitDebugGlow::LIGHT, "debug glow: OPENW3D_RT_RELIGHT_DEBUG=1 is the new light");
+		for (int view = 2; view <= 4; ++view) {
+			Check(Relit_Debug_Glow(false, 0, view) == RelitDebugGlow::NONE && Relit_Debug_Glow(true, 0, view) == RelitDebugGlow::NONE,
+				"debug glow: nothing over the ratio, the bake and the detail");
+		}
+		Check(Relit_Debug_Glow(true, 3, 1) == RelitDebugGlow::NONE, "debug glow: the Relit world view wins, as in rt_relight_apply.comp");
+	}
+
 	if (Failures == 0) {
 		std::cout << "RelitWorldTests: all passed\n";
 	}
