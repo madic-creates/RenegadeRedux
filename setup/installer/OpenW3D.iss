@@ -36,7 +36,7 @@
   #error Compile with build.py
 #endif
 #ifndef SourceURL
-  #define SourceURL "https://github.com/Falkenbach636/RenegadeRedux"
+  #define SourceURL "https://github.com/madic-creates/RenegadeRedux"
 #endif
 ; Vendor files, downloaded only when the player picks the option (never part of the setup). SHA-256 pinned.
 #define DlssUrl "https://raw.githubusercontent.com/NVIDIA/DLSS/v310.9.16/lib/Windows_x86_64/rel/nvngx_dlss.dll"

@@ -5,7 +5,7 @@
 #                    --vcpkg-share <vcpkg installed/x64-windows/share> --dl <downloads> --renegade <Renegade install>
 # <downloads> holds is6/ (Inno Setup 6), py/ (Python 3.15.3 embeddable zip, x64) and wheels/ (NumPy 2.5.5, Pillow
 # 13.0.0, cp315 win_amd64). setup/hd needs realesrgan/ and texconv/, see setup/README.md.
-import argparse, ast, hashlib, json, os, shutil, subprocess, sys, zipfile
+import argparse, ast, hashlib, json, ntpath, os, shutil, subprocess, sys, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SETUP = os.path.dirname(HERE)
@@ -28,7 +28,7 @@ OURS = ["renegade.exe", "renegadeserver.exe", "scripts.dll", "bandtest.dll", "la
 # Fill in before publishing: the public repository with the OpenW3D source code (GPL v3).
 with open(os.path.join(SETUP, "VERSION")) as _f:     # the one place for the version number
     VERSION = _f.read().strip()
-SOURCE_URL = "https://github.com/Falkenbach636/RenegadeRedux"
+SOURCE_URL = "https://github.com/madic-creates/RenegadeRedux"
 # Streamline (MIT-style). sl.dlss.dll is only installed with the DLSS option (useless without nvngx_dlss.dll).
 SDKFILES = [(SL, "bin/x64/" + f) for f in ["sl.common.dll", "sl.interposer.dll", "sl.pcl.dll", "sl.reflex.dll"]]
 # NOT in the setup: nvngx_dlss.dll (NVIDIA) and amd_fidelityfx_*.dll (AMD); the setup downloads them from the vendors
@@ -187,7 +187,7 @@ def main():
     with open(os.path.join(STAGE, "origfiles.iss"), "w", encoding="utf-8") as f:
         for r in orig:
             r = r.replace("/", "\\")
-            d = os.path.dirname(r)
+            d = ntpath.dirname(r)     # a Windows path, also when this script runs on Linux
             dest = "{app}\\" + d if d else "{app}"
             f.write(f'Source: "{{code:SrcDir}}\\{r}"; DestDir: "{dest}"; '
                     f'Flags: external skipifsourcedoesntexist onlyifdoesntexist ignoreversion uninsneveruninstall; Check: CopyOrig\n')
