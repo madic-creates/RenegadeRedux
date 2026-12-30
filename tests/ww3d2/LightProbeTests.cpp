@@ -133,7 +133,7 @@ int main()
 	Check(LIGHT_PROBE_BRICK == 4, "4x4x4 bricks");
 	Check(LIGHT_PROBE_MAX == 262144, "cap 262144 probes");
 	Check(LIGHT_PROBE_INVALID_BACKFACE_SHARE == 0.3f, "invalid above 30 % back faces");
-	Check(sizeof(RhiLightProbe) == 28, "probe packs to 28 bytes (12 SH halves, validity, pad)");
+	Check(sizeof(RhiLightProbe) == 32, "probe packs to 32 bytes (12 SH halves, validity, lift, open share, pad)");
 
 	// Half packing round trip.
 	{
@@ -665,6 +665,61 @@ int main()
 		Check(!Light_Probe_Bake_Range(baked, grid, 0, grid.Probes.size(), &cancel), "cancelled bake reports it");
 	}
 
+	// How open the sky above a probe is (Relit world by day ties a room's probe light to the bake, vk_relit_world.h
+	// Relit_Room_Share), and probes under the level.
+	{
+		const float lo[3] = { 0, 0, 0 }, hi[3] = { 12, 12, 4 }, up[3] = { 0, 0, 1 };
+		RhiProbeBakeScene room;
+		room.Colors = { 0.5f, 0.5f, 0.5f };
+		room.Sky[0] = room.Sky[1] = room.Sky[2] = 1.0f;
+		Add_Box(room, lo, hi, true, 0);
+		Light_Probe_Bake_Build(room);
+		RhiProbeSh sh;
+		float open = -1.0f;
+		const float inside[3] = { 6, 6, 2 };
+		Check(Light_Probe_Bake_Probe(room, inside, sh, &open) == 1.0f && open == 0.0f, "open share: none in a closed room");
+
+		RhiProbeBakeScene ground;
+		ground.Colors = { 0.5f, 0.5f, 0.5f };
+		const float g0[3] = { -900, -900, 0 }, g1[3] = { 900, -900, 0 }, g2[3] = { 900, 900, 0 }, g3[3] = { -900, 900, 0 };
+		Add_Quad(ground, g0, g1, g2, g3, 0);
+		Light_Probe_Bake_Build(ground);
+		const float above[3] = { 0, 0, 1 };
+		Check(Light_Probe_Bake_Probe(ground, above, sh, &open) == 1.0f && Near(open, 0.5f, 1e-4f), "open share: half the sphere over open ground");
+
+		// Under a building's foundation (its underside fronts down) with nothing below: the level's outside, not a lit place.
+		RhiProbeBakeScene block;
+		block.Colors = { 0.5f, 0.5f, 0.5f };
+		block.Sky[0] = block.Sky[1] = block.Sky[2] = 1.0f;
+		const float blo[3] = { -200, -200, 0 }, bhi[3] = { 200, 200, 1 };
+		Add_Box(block, blo, bhi, false, 0);
+		Light_Probe_Bake_Build(block);
+		const float below[3] = { 0, 0, -1 }, on_top[3] = { 0, 0, 2 };
+		Check(Light_Probe_Bake_Probe(block, below, sh, &open) == 0.0f, "a probe under the level, void below it, is invalid");
+		Check(Light_Probe_Bake_Probe(block, on_top, sh, &open) == 1.0f, "a probe on top of the same block is valid");
+
+		// Pack, both lookups and the default (open: outdoors).
+		RhiLightProbes grid = Two_Brick_Grid();
+		Light_Probes_Add_Brick(grid, 0, 0, 0);
+		RhiLightProbe closed = Uniform_Probe(1.0f, 1.0f);
+		Check(Light_Probe_Open(closed) == 1.0f, "open share: 1 unless given");
+		closed = Light_Probe_Pack(Light_Probe_Unpack(closed), 1.0f, 0.0f, 0.0f);
+		*Light_Probes_At(grid, 0, 0, 0) = closed;
+		*Light_Probes_At(grid, 1, 0, 0) = Light_Probe_Pack(Light_Probe_Unpack(closed), 1.0f, 0.0f, 0.4f);
+		const float quarter[3] = { 0.5f, 0.0f, 0.0f };
+		float rgb[3], share = -1.0f, gpu_share = -2.0f;
+		Check(Light_Probes_Irradiance(grid, quarter, up, rgb, &share) && Near(share, 0.1f, 1e-3f), "open share interpolates like the light");
+		const std::vector<uint32_t> gpu = Light_Probes_Gpu_Pack(grid);
+		Check(Light_Probes_Gpu_Irradiance(gpu.data(), gpu.size(), quarter, up, rgb, &gpu_share) && Near(share, gpu_share, 1e-5f), "gpu: the same open share");
+		const std::vector<uint8_t> data = Light_Probes_Serialize(grid, LIGHT_PROBE_BAKE_VERSION, 3u);
+		RhiLightProbes back;
+		Check(Light_Probes_Deserialize(data.data(), data.size(), LIGHT_PROBE_BAKE_VERSION, 3u, back) && back.Probes[1].Open == grid.Probes[1].Open &&
+			back.Probes[1].Open != 0, "open share survives the cache");
+		RhiLightProbes baked;
+		Check(Light_Probe_Bake_Place(room, baked) && Light_Probe_Bake_Range(room, baked, 0, baked.Probes.size()) &&
+			Light_Probes_Irradiance(baked, inside, up, rgb, &share) && share == 0.0f, "a baked room reads closed");
+	}
+
 	// Glowing surfaces and ceiling fixtures as bake lights (the mirror of the RT path's glowing-surface lights, vk_raytrace.cpp
 	// Rt_Add_Emissive and vk_ceiling_fixture.h): which textures glow, the light a surface gives, the ceiling-panel variant.
 	{
@@ -936,7 +991,7 @@ int main()
 			}
 		}
 		const std::vector<uint32_t> gpu = Light_Probes_Gpu_Pack(probes);
-		Check(gpu.size() == size_t(LIGHT_PROBE_GPU_HEADER) + 2 + 2 * 64 * 7, "gpu: header + bricks + 7 words per probe");
+		Check(gpu.size() == size_t(LIGHT_PROBE_GPU_HEADER) + 2 + 2 * 64 * LIGHT_PROBE_GPU_WORDS, "gpu: header + bricks + 8 words per probe");
 		float origin_x;
 		std::memcpy(&origin_x, &gpu[0], 4);
 		Check(origin_x == -3.0f && gpu[4] == 2u && gpu[5] == 1u && gpu[6] == 1u, "gpu: header origin and dims");

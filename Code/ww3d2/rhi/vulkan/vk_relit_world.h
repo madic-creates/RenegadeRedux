@@ -811,6 +811,43 @@ inline RelitRgb Relit_Lit_Bake_Scale(RelitRgb emissive, RelitRgb global_ambient,
 	return scale;
 }
 
+// Rooms by day on the probe path (non-RT; docs/RHI_DESIGN.md "Relit world: rooms by day"). The night rule above kept the rooms of
+// the night maps at today's brightness; by day nothing did, and the same buildings came out 1.5..2.2x on C&C_Mesa, Canyon,
+// Volcano, Walls_Flying and Complex: W3D level lights plus ceiling lamps bring 0.35..0.95 there, and how much of a lamp a wall gets
+// depends on where the probe grid falls (the same power plant wall: 0.34 on Volcano, 0.52 on Walls_Flying), so no gain fits.
+// By day the probe light of a pixel in a room is therefore at most RELIT_ROOM_PROBE_BAKE x and at least
+// RELIT_ROOM_PROBE_FLOOR x its bake (luminance; the gap in the bake's colour), the rule of Relit_Night_Probe_Bake and Floor.
+// A room is where the probes see no sky (RhiLightProbe::Open, share of all rays): measured 0..0.05 in rooms, about 0.1 at the
+// airstrip's windows, 0.2..0.5 outdoors. Outdoors by day stays unbounded: sun shade there is the sky's.
+// OPENW3D_RELIT_ROOM_BAKE (0 = no rule by day) and OPENW3D_RELIT_ROOM_FLOOR (0..1) override them, read once.
+constexpr float RELIT_ROOM_PROBE_BAKE = 1.15f;
+constexpr float RELIT_ROOM_PROBE_FLOOR = 0.85f;
+constexpr float RELIT_ROOM_OPEN_LOW = 0.08f;
+constexpr float RELIT_ROOM_OPEN_HIGH = 0.2f;
+
+inline float Relit_Room_Probe_Bake(const char *env)
+{
+	float value = RELIT_ROOM_PROBE_BAKE;
+	return relit_detail::Env_Number(env, value) ? std::min(std::max(value, 0.0f), RELIT_NIGHT_SKY_BAKE_MAX) : RELIT_ROOM_PROBE_BAKE;
+}
+
+inline float Relit_Room_Probe_Floor(const char *env)
+{
+	float value = RELIT_ROOM_PROBE_FLOOR;
+	return relit_detail::Env_Number(env, value) ? std::min(std::max(value, 0.0f), 1.0f) : RELIT_ROOM_PROBE_FLOOR;
+}
+
+// How much of a room a place with this open share is: 1 up to RELIT_ROOM_OPEN_LOW, 0 from RELIT_ROOM_OPEN_HIGH, smooth between;
+// not finite counts as outdoors.
+inline float Relit_Room_Share(float open)
+{
+	if (!std::isfinite(open)) {
+		return 0.0f;
+	}
+	const float t = std::min(std::max((open - RELIT_ROOM_OPEN_LOW) / (RELIT_ROOM_OPEN_HIGH - RELIT_ROOM_OPEN_LOW), 0.0f), 1.0f);
+	return 1.0f - t * t * (3.0f - 2.0f * t);
+}
+
 // Non-RT Relit world (plan Task 9, docs/RHI_DESIGN.md "Relit world: non-RT shading from probes"): a prelit pixel lit by the
 // sun through the shadow maps and by the level's irradiance probes (rhi_light_probes.h). ffp.frag (Relit_Probe_Shade there)
 // mirrors this line by line; a change here goes there too.
@@ -830,13 +867,16 @@ struct RelitProbePixel
 	float moon = 1.0f;			// the direct sun term's strength (Relit_Night_Moon at night, 1 by day)
 	float probe_bound = 0.0f;	// the probe light at most this x the bake (Relit_Night_Probe_Bake at night, 0 = no bound)
 	float probe_floor = 0.0f;	// the probe light at least this x the bake, the gap in the bake's colour (Relit_Night_Probe_Floor at night)
+	bool rooms_only = false;	// by day: bound and floor count by Relit_Room_Share(open) (Relit_Room_Probe_Bake / Floor), else everywhere
+	float open = 1.0f;			// the probes' open share at the pixel (Light_Probes_Irradiance)
 };
 
 // The new light of a probe-shaded pixel: (sun x N.L x visibility x moon x tint + probe x bound factor + bake x fill) x gain,
 // the bound factor Relit_Night_Sky_Factor(bake, probe, probe_bound) in luminance (1 with no bound), the fill what lifts the
 // bounded probe light to probe_floor x the bake (luminance, 0 with no floor). Only the moon takes the night tint: the probes'
 // sky was tinted in the bake (Relit_Probe_Bake_Sky), their level lights and glowing surfaces keep their colour; the fill is
-// the bake's lamp light the probes missed, so it keeps the bake's colour too (lamps stay warm, as on RT). Non-finite inputs count as 0 (gain, moon and
+// the bake's lamp light the probes missed, so it keeps the bake's colour too (lamps stay warm, as on RT). By day (rooms_only)
+// bound and floor fade out by Relit_Room_Share where the probes see the sky. Non-finite inputs count as 0 (gain, moon and
 // visibility as 1).
 inline RelitRgb Relit_Probe_Light(const RelitProbePixel &p)
 {
@@ -848,8 +888,9 @@ inline RelitRgb Relit_Probe_Light(const RelitProbePixel &p)
 		std::max(Finite_Or(p.probe.b, 0.0f), 0.0f) };
 	const RelitRgb bake = { Finite_Or(p.bake.r, 0.0f), Finite_Or(p.bake.g, 0.0f), Finite_Or(p.bake.b, 0.0f) };
 	const float bake_luma = std::max(Relit_Luma(bake), 0.0f);
-	const float bound = Relit_Night_Sky_Factor(bake_luma, Relit_Luma(probe), Finite_Or(p.probe_bound, 0.0f));
-	const float gap = std::max(std::min(std::max(Finite_Or(p.probe_floor, 0.0f), 0.0f), 1.0f) * bake_luma - Relit_Luma(probe) * bound, 0.0f);
+	const float share = p.rooms_only ? Relit_Room_Share(p.open) : 1.0f;
+	const float bound = 1.0f + (Relit_Night_Sky_Factor(bake_luma, Relit_Luma(probe), Finite_Or(p.probe_bound, 0.0f)) - 1.0f) * share;
+	const float gap = std::max(std::min(std::max(Finite_Or(p.probe_floor, 0.0f), 0.0f), 1.0f) * share * bake_luma - Relit_Luma(probe) * bound, 0.0f);
 	const float fill = bake_luma > 1e-6f ? gap / bake_luma : 0.0f;
 	const auto channel = [&](float sun, float probe_c, float bake_c, float tint) {
 		return (std::max(Finite_Or(sun, 0.0f), 0.0f) * direct * std::max(Finite_Or(tint, 1.0f), 0.0f) + probe_c * bound + std::max(bake_c, 0.0f) * fill) * gain;

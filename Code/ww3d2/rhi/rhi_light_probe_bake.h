@@ -300,22 +300,30 @@ inline float Light_Probe_Bake_Lamp_Scale(float level, float gain, float cap)
 	return (1.0f + (gain - 1.0f) * std::exp(-level / cap)) / gain;
 }
 
-// Bakes one probe at pos; returns its validity (0 inside geometry, else 1). The glowing surfaces' lights are summed apart
+// A probe under the level (below a building's foundation, whose underside fronts down) sees no sky above and nothing but void
+// below, and the void counted as sky: on C&C_Mesa such probes lit the rooms' floors and walls above them with half a sky.
+// Invalid when at least this share of its downward rays leaves the level and hardly any upward ray does.
+constexpr float LIGHT_PROBE_UNDER_VOID_SHARE = 0.5f;
+constexpr float LIGHT_PROBE_UNDER_SKY_SHARE = 0.07f;
+
+// Bakes one probe at pos; returns its validity (0 inside geometry or under the level, else 1). open: the share of all its rays that
+// go up and reach the sky (RhiLightProbe::Open). The glowing surfaces' lights are summed apart
 // and that sum rolled off (Light_Probe_Bake_Glow_Roll_Off on the luminance they bring at normal incidence, all channels
 // alike, so the hue stays), as the RT path rolls off a pixel's glowing-surface light.
-inline float Light_Probe_Bake_Probe(const RhiProbeBakeScene &scene, const float pos[3], RhiProbeSh &sh)
+inline float Light_Probe_Bake_Probe(const RhiProbeBakeScene &scene, const float pos[3], RhiProbeSh &sh, float *open = nullptr)
 {
 	constexpr float PI = 3.14159265358979f;
 	sh = RhiProbeSh();
 	const float solid = 4.0f * PI / float(LIGHT_PROBE_BAKE_RAYS);
 	const float sky[3] = { scene.Sky[0] / PI, scene.Sky[1] / PI, scene.Sky[2] / PI };
-	int back = 0;
+	int back = 0, up_sky = 0, down_void = 0;
 	for (int r = 0; r < LIGHT_PROBE_BAKE_RAYS; ++r) {
 		float dir[3];
 		Light_Probe_Bake_Ray(r, dir);
 		RhiProbeBakeHit hit;
 		if (!Light_Probe_Bake_Trace(scene, pos, dir, LIGHT_PROBE_BAKE_RAY_LENGTH, hit)) {
 			Sh_Add_Radiance(sh, dir, sky, solid);
+			++(dir[2] > 0.0f ? up_sky : down_void);
 		} else if (!hit.Front) {
 			++back;
 		} else {
@@ -326,7 +334,10 @@ inline float Light_Probe_Bake_Probe(const RhiProbeBakeScene &scene, const float 
 			}
 		}
 	}
-	if (float(back) > LIGHT_PROBE_INVALID_BACKFACE_SHARE * float(LIGHT_PROBE_BAKE_RAYS)) {
+	if (open) *open = float(up_sky) / float(LIGHT_PROBE_BAKE_RAYS);
+	const float half_rays = 0.5f * float(LIGHT_PROBE_BAKE_RAYS);
+	const bool under_level = float(down_void) >= LIGHT_PROBE_UNDER_VOID_SHARE * half_rays && float(up_sky) <= LIGHT_PROBE_UNDER_SKY_SHARE * half_rays;
+	if (under_level || float(back) > LIGHT_PROBE_INVALID_BACKFACE_SHARE * float(LIGHT_PROBE_BAKE_RAYS)) {
 		sh = RhiProbeSh();
 		return 0.0f;
 	}
@@ -571,17 +582,18 @@ inline bool Light_Probe_Bake_Range(const RhiProbeBakeScene &scene, RhiLightProbe
 		float pos[3];
 		Light_Probe_Position(probes, i, j, k, pos);
 		RhiProbeSh sh;
-		float validity = Light_Probe_Bake_Probe(scene, pos, sh);
+		float open = 0.0f;
+		float validity = Light_Probe_Bake_Probe(scene, pos, sh, &open);
 		float lift = 0.0f;
 		if (validity <= 0.0f && scene.Lift) {
 			lift = Light_Probe_Bake_Lift(scene, pos, probes.SpacingZ);
 			if (lift > 0.0f) {
 				const float lifted[3] = { pos[0], pos[1], pos[2] + lift };
-				validity = Light_Probe_Bake_Probe(scene, lifted, sh);
+				validity = Light_Probe_Bake_Probe(scene, lifted, sh, &open);
 				if (validity <= 0.0f) lift = 0.0f;
 			}
 		}
-		probes.Probes[p] = Light_Probe_Pack(sh, validity, lift);
+		probes.Probes[p] = Light_Probe_Pack(sh, validity, lift, open);
 	}
 	return true;
 }

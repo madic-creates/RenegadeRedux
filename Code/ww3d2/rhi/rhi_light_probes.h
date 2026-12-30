@@ -30,9 +30,9 @@ constexpr float LIGHT_PROBE_NEAR_GEOMETRY = 4.0f;			// metres: bricks only where
 constexpr float LIGHT_PROBE_INVALID_BACKFACE_SHARE = 0.3f;	// a probe whose rays hit more back faces than this is inside geometry
 constexpr float LIGHT_PROBE_NORMAL_WEIGHT_FLOOR = 0.05f;	// weight left to a probe straight behind the surface
 constexpr int LIGHT_PROBE_MAX_DIM = 4096;					// bricks per grid axis (8 km at 2 m spacing): sanity bound for caches
-constexpr uint32_t LIGHT_PROBE_BAKE_VERSION = 11;			// bump when the bake changes: old caches are then rebaked (2: mesh colours wait for their textures, 3: glowing surfaces are lights, 4: 2 m between layers when x and y get coarser, 5: level lights as the RT relight takes them, 6: glowing-surface light rolled off per probe, 7: the sky takes the night tint at night, 8: probes inside a floor lifted above it, 9 to 11: ceiling lamps not rolled off, held only where level lights are)
+constexpr uint32_t LIGHT_PROBE_BAKE_VERSION = 12;			// bump when the bake changes: old caches are then rebaked (2: mesh colours wait for their textures, 3: glowing surfaces are lights, 4: 2 m between layers when x and y get coarser, 5: level lights as the RT relight takes them, 6: glowing-surface light rolled off per probe, 7: the sky takes the night tint at night, 8: probes inside a floor lifted above it, 9 to 11: ceiling lamps not rolled off, held only where level lights are, 12: open share, probes under the level invalid)
 constexpr uint32_t LIGHT_PROBE_MAGIC = 0x42505252u;			// "RRPB" little endian
-constexpr uint32_t LIGHT_PROBE_FORMAT = 2;					// layout of the file itself (2: vertical spacing in the header)
+constexpr uint32_t LIGHT_PROBE_FORMAT = 3;					// layout of the file itself (2: vertical spacing in the header, 3: 32-byte probes with the open share)
 
 // L1 SH accumulator of one probe (float, while baking).
 struct RhiProbeSh
@@ -40,16 +40,21 @@ struct RhiProbeSh
 	float C[12] = {};	// R(1, x, y, z), G(...), B(...)
 };
 
-// One stored probe: the 12 SH coefficients, the validity and the lift as halves (what the cache holds and the device uploads).
+// One stored probe: the 12 SH coefficients, the validity, the lift and the open share as halves (what the cache holds and the
+// device uploads).
 // Lift: metres above its grid point where the probe was baked (Light_Probe_Bake_Lift: a probe just inside a floor is baked
-// just above it); the lookup weighs it by that place. 0 for nearly all probes (was padding before bake version 8).
+// just above it); the lookup weighs it by that place. 0 for nearly all probes.
+// Open: the share of the probe's rays that go up and reach the sky: 0 in a closed room, 0.5 over open ground (vk_relit_world.h
+// Relit_Room_Share).
 struct RhiLightProbe
 {
 	uint16_t Sh[12];
 	uint16_t Validity;
 	uint16_t Lift;
+	uint16_t Open;
+	uint16_t Pad;
 };
-static_assert(sizeof(RhiLightProbe) == 28, "RhiLightProbe layout");
+static_assert(sizeof(RhiLightProbe) == 32, "RhiLightProbe layout");
 
 // The probes of a level. Probe (i, j, k) sits at Origin + (i x Spacing, j x Spacing, k x SpacingZ), in brick (i, j, k) / 4;
 // Bricks maps a brick (x fastest, then y, then z) to its index in the brick list (-1: no probes there), Probes holds 64 probes
@@ -141,7 +146,7 @@ inline void Sh_Irradiance(const RhiProbeSh &sh, const float n[3], float rgb[3])
 	}
 }
 
-inline RhiLightProbe Light_Probe_Pack(const RhiProbeSh &sh, float validity, float lift = 0.0f)
+inline RhiLightProbe Light_Probe_Pack(const RhiProbeSh &sh, float validity, float lift = 0.0f, float open = 1.0f)
 {
 	RhiLightProbe probe = {};
 	for (int i = 0; i < 12; ++i) {
@@ -149,12 +154,18 @@ inline RhiLightProbe Light_Probe_Pack(const RhiProbeSh &sh, float validity, floa
 	}
 	probe.Validity = Light_Probe_Float_To_Half(std::max(0.0f, std::min(1.0f, validity)));
 	probe.Lift = Light_Probe_Float_To_Half(std::max(0.0f, lift));
+	probe.Open = Light_Probe_Float_To_Half(std::max(0.0f, std::min(1.0f, open)));
 	return probe;
 }
 
 inline float Light_Probe_Lift(const RhiLightProbe &probe)
 {
 	return Light_Probe_Half_To_Float(probe.Lift);
+}
+
+inline float Light_Probe_Open(const RhiLightProbe &probe)
+{
+	return Light_Probe_Half_To_Float(probe.Open);
 }
 
 inline RhiProbeSh Light_Probe_Unpack(const RhiLightProbe &probe)
@@ -232,10 +243,11 @@ inline void Light_Probe_Position(const RhiLightProbes &probes, int i, int j, int
 // Irradiance at world position pos on a surface with unit normal n: trilinear over the 8 surrounding probes, each weighted by
 // its validity and by where it lies relative to the surface (where it was baked: grid point + lift; (1 + cos) / 2 squared, at least LIGHT_PROBE_NORMAL_WEIGHT_FLOOR:
 // probes behind the surface count little, which keeps light from leaking through walls). The SH are blended, then
-// reconstructed. False (rgb 0) where no valid probe is near.
-inline bool Light_Probes_Irradiance(const RhiLightProbes &probes, const float pos[3], const float n[3], float rgb[3])
+// reconstructed. False (rgb 0) where no valid probe is near. open_out: the probes' open share, weighted alike (1 where none is).
+inline bool Light_Probes_Irradiance(const RhiLightProbes &probes, const float pos[3], const float n[3], float rgb[3], float *open_out = nullptr)
 {
 	rgb[0] = rgb[1] = rgb[2] = 0.0f;
+	if (open_out) *open_out = 1.0f;
 	if (probes.Probes.empty() || !(probes.Spacing > 0.0f) || !(probes.SpacingZ > 0.0f)) return false;
 	int base[3];
 	float frac[3];
@@ -247,7 +259,7 @@ inline bool Light_Probes_Irradiance(const RhiLightProbes &probes, const float po
 		frac[a] = g - f;
 	}
 	RhiProbeSh sum;
-	float weight = 0.0f;
+	float weight = 0.0f, open = 0.0f;
 	for (int corner = 0; corner < 8; ++corner) {
 		const int o[3] = { corner & 1, (corner >> 1) & 1, (corner >> 2) & 1 };
 		float w = 1.0f;
@@ -270,10 +282,12 @@ inline bool Light_Probes_Irradiance(const RhiLightProbes &probes, const float po
 		w *= validity * facing;
 		const RhiProbeSh sh = Light_Probe_Unpack(*probe);
 		for (int i = 0; i < 12; ++i) sum.C[i] += w * sh.C[i];
+		open += w * Light_Probe_Open(*probe);
 		weight += w;
 	}
 	if (weight <= 0.0f) return false;
 	for (int i = 0; i < 12; ++i) sum.C[i] /= weight;
+	if (open_out) *open_out = open / weight;
 	Sh_Irradiance(sum, n, rgb);
 	return true;
 }
@@ -283,11 +297,12 @@ inline bool Light_Probes_Irradiance(const RhiLightProbes &probes, const float po
 // One storage buffer of 32-bit words: LIGHT_PROBE_GPU_HEADER words of header (0..2 origin as float bits, 3 spacing, 4..6
 // bricks per axis, 7 brick count, 8 word offset of the brick map, 9 word offset of the probes, 10 vertical spacing as float
 // bits, rest 0), the brick map (one
-// int32 per brick slot, -1 empty), then the probes, 7 words each: RhiLightProbe as it is (the halves in pairs, low half
-// first: unpackHalf2x16), so words 0..5 are the 12 SH coefficients, word 6's low half the validity and its high half the lift.
+// int32 per brick slot, -1 empty), then the probes, 8 words each: RhiLightProbe as it is (the halves in pairs, low half
+// first: unpackHalf2x16), so words 0..5 are the 12 SH coefficients, word 6's low half the validity and its high half the lift, word 7's low
+// half the open share.
 constexpr int LIGHT_PROBE_GPU_HEADER = 16;
-constexpr int LIGHT_PROBE_GPU_WORDS = 7;
-static_assert(sizeof(RhiLightProbe) == LIGHT_PROBE_GPU_WORDS * 4, "RhiLightProbe is 7 words");
+constexpr int LIGHT_PROBE_GPU_WORDS = 8;
+static_assert(sizeof(RhiLightProbe) == LIGHT_PROBE_GPU_WORDS * 4, "RhiLightProbe is 8 words");
 
 inline std::vector<uint32_t> Light_Probes_Gpu_Pack(const RhiLightProbes &probes)
 {
@@ -312,9 +327,10 @@ inline std::vector<uint32_t> Light_Probes_Gpu_Pack(const RhiLightProbes &probes)
 
 // Light_Probes_Irradiance on the packed buffer, as light_probes.glsl does it (the tests hold the two together). False (rgb 0)
 // where no valid probe is near, the buffer holds no probes or is too short.
-inline bool Light_Probes_Gpu_Irradiance(const uint32_t *buffer, size_t size, const float pos[3], const float n[3], float rgb[3])
+inline bool Light_Probes_Gpu_Irradiance(const uint32_t *buffer, size_t size, const float pos[3], const float n[3], float rgb[3], float *open_out = nullptr)
 {
 	rgb[0] = rgb[1] = rgb[2] = 0.0f;
+	if (open_out) *open_out = 1.0f;
 	if (!buffer || size < size_t(LIGHT_PROBE_GPU_HEADER) || buffer[7] == 0) return false;
 	float origin[3], spacing, spacing_z;
 	int dims[3];
@@ -338,7 +354,7 @@ inline bool Light_Probes_Gpu_Irradiance(const uint32_t *buffer, size_t size, con
 		frac[a] = g - f;
 	}
 	RhiProbeSh sum;
-	float weight = 0.0f;
+	float weight = 0.0f, open = 0.0f;
 	for (int corner = 0; corner < 8; ++corner) {
 		const int idx[3] = { base[0] + (corner & 1), base[1] + ((corner >> 1) & 1), base[2] + ((corner >> 2) & 1) };
 		float w = 1.0f;
@@ -364,10 +380,12 @@ inline bool Light_Probes_Gpu_Irradiance(const uint32_t *buffer, size_t size, con
 		}
 		w *= validity * facing;
 		for (int i = 0; i < 12; ++i) sum.C[i] += w * half(probe[i / 2], i & 1);
+		open += w * half(probe[7], 0);
 		weight += w;
 	}
 	if (weight <= 0.0f) return false;
 	for (int i = 0; i < 12; ++i) sum.C[i] /= weight;
+	if (open_out) *open_out = open / weight;
 	Sh_Irradiance(sum, n, rgb);
 	return true;
 }
@@ -399,7 +417,7 @@ inline std::string Light_Probe_Cache_Name(const char *level, uint64_t hash)
 	return name + "_" + digits + ".probes";
 }
 
-// File layout (little endian): header, Bricks (int32 each), Probes (28 bytes each), then FNV-1a 64 of everything before it.
+// File layout (little endian): header, Bricks (int32 each), Probes (32 bytes each), then FNV-1a 64 of everything before it.
 struct RhiLightProbeCacheHeader
 {
 	uint32_t Magic;

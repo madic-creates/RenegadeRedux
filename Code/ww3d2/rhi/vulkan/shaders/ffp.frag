@@ -1066,7 +1066,8 @@ vec3 Relit_Probe_Pixel(vec3 scene, float prelit_shadow, vec3 stage0_texture, out
 	vec3 world_n = normalize((inverse_view * vec4(n, 0.0)).xyz);
 	vec3 world_p = (inverse_view * vec4(in_view_position, 1.0)).xyz;
 	vec3 probe;
-	if (!Light_Probes_Irradiance(world_p, world_n, probe) || any(isnan(probe)) || any(isinf(probe))) {
+	float open_share;
+	if (!Light_Probes_Irradiance(world_p, world_n, probe, open_share) || any(isnan(probe)) || any(isinf(probe))) {
 		return scene;
 	}
 	float n_dot_l = relit_sun.w > 0.5 ? dot(world_n, relit_sun.xyz) : 0.0;
@@ -1077,8 +1078,11 @@ vec3 Relit_Probe_Pixel(vec3 scene, float prelit_shadow, vec3 stage0_texture, out
 	const vec3 LUMA = vec3(0.299, 0.587, 0.114);
 	// It is at least floor x the bake, the gap in the bake's colour, untinted (Relit_Night_Probe_Floor; relit_sun.w = 1 + floor).
 	float bake_luma = max(dot(bake, LUMA), 0.0);
-	float bound = relit_tint.w > 0.0 ? min(relit_tint.w * bake_luma / max(dot(probe, LUMA), 1e-4), 1.0) : 1.0;
-	float probe_floor = clamp(relit_sun.w - 1.0, 0.0, 1.0);
+	// By day (relit_tint.w negative) both count only in rooms: Relit_Room_Share, RELIT_ROOM_OPEN_LOW 0.08, HIGH 0.2.
+	float room = relit_tint.w < 0.0 ? 1.0 - smoothstep(0.08, 0.2, open_share) : 1.0;
+	float bound_bake = abs(relit_tint.w);
+	float bound = bound_bake > 0.0 ? mix(1.0, min(bound_bake * bake_luma / max(dot(probe, LUMA), 1e-4), 1.0), room) : 1.0;
+	float probe_floor = clamp(relit_sun.w - 1.0, 0.0, 1.0) * room;
 	float fill = bake_luma > 1e-6 ? max(probe_floor * bake_luma - dot(probe, LUMA) * bound, 0.0) / bake_luma : 0.0;
 	// The night tint on the moon only: the probes' sky was tinted in the bake (Relit_Probe_Bake_Sky), their lamps keep their colour.
 	vec3 light = (max(relit_sun_color.rgb, vec3(0.0)) * direct * max(relit_tint.rgb, vec3(0.0)) + probe * bound + max(bake, vec3(0.0)) * fill) * gain;

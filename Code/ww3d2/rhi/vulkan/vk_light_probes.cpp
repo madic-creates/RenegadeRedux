@@ -118,9 +118,12 @@ void Device::Update_Relit_Probe_Frame(void)
 	static const float moon = Relit_Night_Moon(getenv("OPENW3D_RELIT_NIGHT_MOON"));
 	static const float bound = Relit_Night_Probe_Bake(getenv("OPENW3D_RELIT_NIGHT_PROBE_BAKE"));
 	RelitProbeMoon = night ? moon : 1.0f;
-	RelitProbeBound = night ? bound : 0.0f;
+	// By day the same rule in rooms only (Relit_Room_Probe_Bake), handed to the shader as a negative bound.
+	static const float room_bound = Relit_Room_Probe_Bake(getenv("OPENW3D_RELIT_ROOM_BAKE"));
+	static const float room_floor = Relit_Room_Probe_Floor(getenv("OPENW3D_RELIT_ROOM_FLOOR"));
+	RelitProbeBound = night ? bound : -room_bound;
 	static const float floor_value = Relit_Night_Probe_Floor(getenv("OPENW3D_RELIT_NIGHT_PROBE_FLOOR"));
-	RelitProbeFloor = night ? floor_value : 0.0f;
+	RelitProbeFloor = night ? floor_value : (room_bound > 0.0f ? room_floor : 0.0f);
 }
 
 } // namespace vkrhi

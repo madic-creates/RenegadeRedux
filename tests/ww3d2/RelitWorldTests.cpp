@@ -732,6 +732,30 @@ int main()
 			Near(Relit_Night_Probe_Bake("1.5"), 1.5f) && Near(Relit_Night_Probe_Bake("-2"), 0.0f) &&
 			Near(Relit_Night_Probe_Bake("99"), RELIT_NIGHT_SKY_BAKE_MAX) && Near(Relit_Night_Probe_Bake("abc"), RELIT_NIGHT_PROBE_BAKE),
 			"night probe bound: env override, 0 = off, clamps, garbage ignored");
+		// Rooms by day: bound and floor count only where the probes see no sky.
+		Check(Relit_Room_Share(0.0f) == 1.0f && Relit_Room_Share(RELIT_ROOM_OPEN_LOW) == 1.0f && Relit_Room_Share(RELIT_ROOM_OPEN_HIGH) == 0.0f &&
+			Relit_Room_Share(0.5f) == 0.0f && Relit_Room_Share(std::nanf("")) == 0.0f, "room share: 1 in a closed room, 0 outdoors, NaN is outdoors");
+		Check(Near(Relit_Room_Share(0.5f * (RELIT_ROOM_OPEN_LOW + RELIT_ROOM_OPEN_HIGH)), 0.5f), "room share: smooth between");
+		RelitProbePixel room = shaded;	// bake 0.5, in the shadow
+		room.probe = { 0.9f, 0.9f, 0.9f };
+		room.probe_bound = 1.0f;
+		room.probe_floor = 0.8f;
+		room.rooms_only = true;
+		room.open = 0.0f;
+		Check(std::fabs(Relit_Probe_Shade(room).g - 0.25f) < 1e-5f, "room by day: probe light bounded by the bake");
+		room.open = 0.4f;
+		Check(std::fabs(Relit_Probe_Shade(room).g - 0.45f) < 1e-5f, "outdoors by day: no bound");
+		room.probe = { 0.1f, 0.1f, 0.1f };
+		Check(std::fabs(Relit_Probe_Shade(room).g - 0.05f) < 1e-5f, "outdoors by day: no floor");
+		room.open = 0.0f;
+		Check(std::fabs(Relit_Probe_Shade(room).g - 0.2f) < 1e-5f, "room by day: the floor fills what the probes miss");
+		room.rooms_only = false;
+		room.open = 0.4f;
+		Check(std::fabs(Relit_Probe_Shade(room).g - 0.2f) < 1e-5f, "night: bound and floor everywhere, open or not");
+		Check(RELIT_ROOM_PROBE_FLOOR >= 0.8f && RELIT_ROOM_PROBE_FLOOR <= RELIT_ROOM_PROBE_BAKE, "room floor: the spec's 80 %, not above the bound");
+		Check(Near(Relit_Room_Probe_Bake(nullptr), RELIT_ROOM_PROBE_BAKE) && Relit_Room_Probe_Bake("0") == 0.0f && Near(Relit_Room_Probe_Bake("1.5"), 1.5f) &&
+			Near(Relit_Room_Probe_Bake("x"), RELIT_ROOM_PROBE_BAKE) && Near(Relit_Room_Probe_Floor(nullptr), RELIT_ROOM_PROBE_FLOOR) &&
+			Near(Relit_Room_Probe_Floor("0.5"), 0.5f) && Near(Relit_Room_Probe_Floor("7"), 1.0f), "room bound and floor: env overrides, clamps, garbage ignored");
 		RelitProbePixel green_bake = p;
 		green_bake.scene = { 0.1f, 0.25f, 0.1f };		// grey 0.5 under a green bake (0.2, 0.5, 0.2)
 		green_bake.bake = { 0.2f, 0.5f, 0.2f };

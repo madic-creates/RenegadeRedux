@@ -10,7 +10,7 @@ layout(set = 0, binding = 9, std430) readonly buffer LightProbes
 	uint probe_words[];
 };
 
-const int LIGHT_PROBE_GPU_WORDS = 7;
+const int LIGHT_PROBE_GPU_WORDS = 8;
 const float LIGHT_PROBE_NORMAL_WEIGHT_FLOOR = 0.05;
 
 float Probe_Sh_Channel(vec4 c, vec3 n)
@@ -30,10 +30,12 @@ float Probe_Sh_Channel(vec4 c, vec3 n)
 	return 0.25 * l0 * (a + (1.0 - a) * (p + 1.0) * pow(max(0.0, q), p));
 }
 
-// Irradiance at world position pos on a surface with unit world normal n; false (rgb 0) where no valid probe is near.
-bool Light_Probes_Irradiance(vec3 pos, vec3 n, out vec3 rgb)
+// Irradiance at world position pos on a surface with unit world normal n; false (rgb 0, open 1) where no valid probe is near.
+// open_share: how much sky the probes see (RhiLightProbe::Open).
+bool Light_Probes_Irradiance(vec3 pos, vec3 n, out vec3 rgb, out float open_share)
 {
 	rgb = vec3(0.0);
+	open_share = 1.0;
 	if (probe_words.length() < 16 || probe_words[7] == 0u) {
 		return false;
 	}
@@ -50,7 +52,7 @@ bool Light_Probes_Irradiance(vec3 pos, vec3 n, out vec3 rgb)
 	ivec3 base = ivec3(f);
 	vec3 frac = g - f;
 	vec4 sum[3] = vec4[3](vec4(0.0), vec4(0.0), vec4(0.0));
-	float weight = 0.0;
+	float weight = 0.0, open_sum = 0.0;
 	for (int corner = 0; corner < 8; ++corner) {
 		ivec3 o = ivec3(corner & 1, (corner >> 1) & 1, (corner >> 2) & 1);
 		ivec3 idx = base + o;
@@ -88,11 +90,13 @@ bool Light_Probes_Irradiance(vec3 pos, vec3 n, out vec3 rgb)
 		sum[0] += w * vec4(h0, h1);
 		sum[1] += w * vec4(h2, h3);
 		sum[2] += w * vec4(h4, h5);
+		open_sum += w * unpackHalf2x16(probe_words[at + 7u]).x;
 		weight += w;
 	}
 	if (weight <= 0.0) {
 		return false;
 	}
+	open_share = open_sum / weight;
 	rgb = vec3(Probe_Sh_Channel(sum[0] / weight, n), Probe_Sh_Channel(sum[1] / weight, n), Probe_Sh_Channel(sum[2] / weight, n));
 	return true;
 }
