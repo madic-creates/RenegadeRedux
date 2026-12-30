@@ -64,6 +64,10 @@ inline const TreeType TREE_TYPES[] = {
 	{ "bush4",       0,    36.0f, 0.0f,  0.0f,  0.96f, 0.96f, 0,    0.00f, 0.60f, 0.3f,  0.050f, 0.000f, 0.008f, 1.0f, 0.8f, 0 },
 	// The desert's tufts (M01): blades fanning out from the foot, so the light falls off around that. No added cards.
 	{ "desergrass1.", 0,   0.0f,  8.0f,  0.0f,  1.00f, 1.00f, 0,    0.00f, 0.65f, 0.6f,  0.030f, 0.010f, 0.006f, 1.0f, 0.0f, 0 },
+	// The dry bush of C&C_Canyon: bare twigs fanning out from the foot. No added cards, one looks through it as before.
+	{ "bush2.",      0,    0.0f,  4.0f,  0.0f,  1.00f, 1.00f, 0,    0.00f, 0.65f, 0.4f,  0.030f, 0.010f, 0.004f, 1.0f, 0.0f, 0 },
+	// The plumes on C&C_Canyon's tufts. Their stalks are solid triangles of the same mesh that stay put, so these do too.
+	{ "desergrass2.", 0,   0.0f,  4.0f,  0.0f,  1.00f, 1.00f, 0,    0.00f, 1.00f, 0.6f,  0.000f, 0.000f, 0.000f, 1.0f, 0.0f, 0 },
 };
 // Trunks, and the bare twigs inside the large bush: they only sway, and only with leaves at the same place.
 inline const char *const TREE_TRUNKS[] = { "bark_", "08palmbrk", "bush_dead." };

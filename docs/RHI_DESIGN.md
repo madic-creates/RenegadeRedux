@@ -3729,8 +3729,20 @@ The tufts of dry grass in M01 (`desergrass1`, first seen in the intro cutscene a
 
 - **Cause:** each tuft is two to four crossed, alpha-tested cards lit at run time, and the picture was not in `TREE_TYPES`, so the lighting passes took the cards for solid walls that block each other's light. Mean brightness of the two front tufts: 71 of 255 with the raster light alone, 68 with only the RT shadows added, 53 with only the RT indirect light, 34 with only the RT AO, 20 with everything. Without ray tracing 19: SSAO does the same. Relighting and HD textures have no part in it.
 - **Fix:** a `TREE_TYPES` row for `desergrass1.` without added cards. The tufts are drawn by `vk_trees.cpp`, their pixels count as leaves (`rt_leaf`, `foliage_at`), which AO and indirect light leave alone and whose sun is taken away only where something blocks it. They also sway a little. Same two tufts now: 98 with ray tracing, 101 without.
-- **Limits:** like all trees it needs the `Grass` option (and `OPENW3D_TREES` not 0); with it off the cards are drawn as before. Pictures of other crossed cards that are not in the table still have the problem.
+- **Limits:** like all trees it needs the `Grass` option (and `OPENW3D_TREES` not 0); with it off the cards are drawn as before. Other plants: see the next section.
 - **Table:** `TREE_TYPES` and the lookup by name moved to `vk_tree_types.h` (tests/ww3d2/TreeTypesTests.cpp).
+
+## Canyon's dry bushes and plumes are foliage (2026-12-30)
+
+The other plants made of crossed cards, checked for the same darkening as the desert tufts. An offline scan of every `.mix` lists the meshes with each picture; what a level places was compared with all enhancements off and on (C&C_Canyon with ray tracing and without, M03 with).
+
+- **`bush2`** (C&C_Canyon) was nearly black: mean brightness of the bush's pixels 36 to 53 of 255 with ray tracing, 44 to 53 without. Now a `TREE_TYPES` row without added cards: 120 to 162 and 144 to 167. Without ray tracing the dark SSAO patch on the ground around it is gone too.
+- **`desergrass2`** (C&C_Canyon), the plumes on the flower stalks of the tufts, were dark grey to black: 73 with ray tracing, 87 without, now 178 and 170. The stalks are solid triangles of the same mesh and are drawn as before, so the plumes' row has no movement at all; they stay on their stalks. The stalks themselves still get AO.
+- **`cactus`, `cactusd`** (C&C_Canyon, M13): solid bodies with a few alpha-tested spines, shaded like any other solid thing. No row.
+- **`dsp_deadbush`** (M03, M01, M11): alpha-blended cards, which AO and indirect light do not darken; it looks alike with everything on and off. No row, and `Tree_Draw` takes no blended draws anyway.
+- **`dsp_bush9`, `dsp_bush13`, `sawgrs`**: no level places a model that uses them (`sawgrs` only has a preset in M05 and M07).
+- **Limits:** as for the tufts, this needs the `Grass` option. Without ray tracing, bushes in the shadow of a cliff look sunlit.
+- Captures, scan and scripts: `~/renegade-captures/td-a743cb/`.
 
 ## Eye adaptation checkbox on the Enhancements tab (2026-12-30)
 

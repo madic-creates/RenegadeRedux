@@ -62,5 +62,22 @@ int main()
 		Expect(type.Copies == 0 && type.Twigs == 0, "the tufts get no added cards");
 		Expect(type.Conifer == 0, "the tufts have no needles");
 	}
+	// Canyon's dry bush: as many cards as before, looking through it stays as easy.
+	const int bush = Tree_Kind_For_Name("bush2.tga");
+	Expect(bush > 0, "bush2 is foliage");
+	if (bush > 0) {
+		Expect(TREE_TYPES[bush - 1].Copies == 0 && TREE_TYPES[bush - 1].Twigs == 0, "bush2 gets no added cards");
+	}
+	// The plumes on Canyon's tufts. Their solid stalks do not move, so they must not either.
+	const int plume = Tree_Kind_For_Name("desergrass2.tga");
+	Expect(plume > 0 && plume != tuft, "desergrass2 is foliage of its own kind");
+	if (plume > 0) {
+		const TreeType &type = TREE_TYPES[plume - 1];
+		Expect(type.Copies == 0 && type.Twigs == 0, "the plumes get no added cards");
+		Expect(type.Sway == 0.0f && type.Branch == 0.0f && type.Flutter == 0.0f && type.Bend == 0.0f, "the plumes stay on their stalks");
+	}
+	// Solid bodies with a few spines, which are lit well as they are; and blended cards, which AO and bounce light do not touch.
+	Expect(Tree_Kind_For_Name("cactus.tga") == 0 && Tree_Kind_For_Name("cactusd.tga") == 0, "a cactus is no tree");
+	Expect(Tree_Kind_For_Name("dsp_deadbush.tga") == 0, "the blended dead bush is no tree");
 	return Failures == 0 ? 0 : 1;
 }
