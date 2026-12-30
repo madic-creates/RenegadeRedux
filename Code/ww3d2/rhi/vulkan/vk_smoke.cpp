@@ -34,6 +34,7 @@
 #include "vk_smoke_flash.h"
 #include "vk_smoke_half.h"
 #include "vk_smoke_tiles.h"
+#include "vk_smoke_sun.h"
 #include "vk_smoke_time.h"
 
 #include <algorithm>
@@ -91,8 +92,9 @@ bool Device::Create_Smoke_Pipeline(void)
 	SmokeContrast = Env_Float("OPENW3D_SMOKE_CONTRAST", SmokeContrast, 0.0f, 1.0f);
 	SmokeFlashShadow = Smoke_Flash_Shadow(getenv("OPENW3D_SMOKE_FLASH_SHADOW"));
 	SmokeFlashShadowDay = Smoke_Flash_Shadow_Day(getenv("OPENW3D_SMOKE_FLASH_SHADOW_DAY"));
-	Log("RT: volumetric smoke pipeline (%d steps, density %.2f, albedo %.2f, flash shadow %.2f, by day %.2f)%c", steps, SmokeDensity,
-		SmokeAlbedo, SmokeFlashShadow, SmokeFlashShadowDay, 10);
+	SmokeSunDepth = Smoke_Sun_Depth(getenv("OPENW3D_SMOKE_SUN_DEPTH"));
+	Log("RT: volumetric smoke pipeline (%d steps, density %.2f, albedo %.2f, flash shadow %.2f, by day %.2f, sun depth %.2f)%c", steps, SmokeDensity,
+		SmokeAlbedo, SmokeFlashShadow, SmokeFlashShadowDay, SmokeSunDepth, 10);
 	return true;
 }
 
@@ -206,7 +208,7 @@ void Device::Rt_Smoke_Pass(VkCommandBuffer cmd)
 	memcpy(header + 14, noise, sizeof(noise));
 	header[16] = SmokeFlashShadowDay;	// rt_smoke.comp flash.x: share of the blast light's occlusion by day
 	header[17] = SMOKE_FLASH_DAY_RIM;	// rt_smoke.comp flash.y: the share a cloud's rim keeps by day (0.3 at night)
-	header[18] = 0.0f;
+	header[18] = SmokeSunDepth;		// rt_smoke.comp flash.z: falloff of the sun into a deep cloud
 	header[19] = 0.0f;
 	float *out = reinterpret_cast<float *>(frame.Smoke.Mapped + SMOKE_HEADER);
 	for (const RhiVolumeParticle &p : RtSmokeParticles) {

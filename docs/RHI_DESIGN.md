@@ -1123,7 +1123,8 @@ default on, applies after a restart), `--volumetric-smoke on|off`, `OPENW3D_SMOK
     Since 2026-12-29 (late) the 3 sun rays start from the upper part of the particle (offset kept upward, +0.25 r):
     from the centre, blast dust on the ground started its rays under the terrain and got a third of its sun or none.
     Regression batch 3 (`docs/BENCHMARK.md`): by day the dust is sunlit as meant, but the cloud became an even
-    veil that hides the fireball, and at night the moon reaches it too (td-7b62cb). Cost: none (same ray count).
+    veil that hides the fireball, and at night the moon reaches it too. Fixed 2026-12-30: "Volumetric smoke: the sun falls
+    off into a deep cloud". Cost: none (same ray count).
   - March, per pixel: the view ray is tested against all particles (64-particle chunks in shared
     memory), the nearest 16 are kept, their union (cut at the scene depth) is marched in 32 jittered
     steps. Coverage = sum of opacity x (1-r^2)^2; extinction = sum of the particles' peak extinction
@@ -1134,7 +1135,7 @@ default on, applies after a restart), `--volumetric-smoke on|off`, `OPENW3D_SMOK
     self-shadowed detail (softened for light-coloured smoke, a cheap multiple-scattering term),
     forward scattering (`_SUN_G` 0.35). Dark smoke colours are lifted a little
     (colour^0.6 x `_ALBEDO` 0.85) so the shading shows. Composite: scene x transmittance + in-scatter.
-  - `OPENW3D_SMOKE_STEPS` (32), `OPENW3D_SMOKE_DEBUG` = 1 sun light, 2 sky + lamps, 3 noise, `OPENW3D_SMOKE_TILE_CULL=0` no culling per workgroup (see "Volumetric smoke: particles culled per workgroup"), `OPENW3D_SMOKE_HALF_COVERAGE` (0.35; 0 = only fire halves the march, see "Volumetric smoke: half-resolution march when smoke covers the view").
+  - `OPENW3D_SMOKE_STEPS` (32), `OPENW3D_SMOKE_DEBUG` = 1 sun light, 2 sky + lamps, 3 noise, `OPENW3D_SMOKE_TILE_CULL=0` no culling per workgroup (see "Volumetric smoke: particles culled per workgroup"), `OPENW3D_SMOKE_SUN_DEPTH` (1; 0 = the sun keeps 45 % in the deepest cloud, see "Volumetric smoke: the sun falls off into a deep cloud"), `OPENW3D_SMOKE_HALF_COVERAGE` (0.35; 0 = only fire halves the march, see "Volumetric smoke: half-resolution march when smoke covers the view").
     `OPENW3D_RT_LOG` logs the particle count, mean opacity, radius and colour every 30 frames.
   - Cost at 1280x720 with a wreck plume in view: about 0.1 ms GPU.
 - **Test hook.** `OPENW3D_CAPTURE_EMITTER=<emitter>` (with `OPENW3D_CAPTURE_EFFECTS`) also places that
@@ -2834,6 +2835,23 @@ Follow-up of "Volumetric smoke: blast light through the plume by day", which cou
 - **Sprite path (volumetric smoke off, or no ray queries):** a CPU self-shadow ramp on explosion smoke sprites (each puff darker by its distance from the group's opacity-weighted centre) changed at most 0.004 % (RT) to 0.11 % (non-RT) of the `effects_day` pixels: without volumetric smoke a blast is its additive fire sprites plus a little dark smoke, and the even cream wall exists only in the volumetric path. Not kept.
 
 Captures, side by sides, rendiff and the diagnostic patch: `~/renegade-captures/td-800048/` (README there).
+
+## Volumetric smoke: the sun falls off into a deep cloud (2026-12-30)
+
+Since the prepass sun rays start above the ground (2026-12-29), blast dust gets its sun by day, but the cloud was an even beige veil from rim to core that hid the dark smoke and the fireball. Two causes, both in the prepass' optical depth towards the sun (`column`), found by rebuilding it from a readback of every particle (`~/renegade-captures/td-2176d7/diag/`):
+
+- **The curve was flat:** `mix(0.45, 1, exp(-0.25 tau))` is at its floor from tau ~15 on, and nearly every particle of a blast cloud is deeper, so all of them got 45 % of the sun.
+- **Dust counted as dense smoke:** the blown dust (fire kind 4) went into the column with the smoke's extinction (`OPENW3D_SMOKE_DENSITY` 3.5, opacity through a logarithm), some 10 to 20 times what the march draws (`dust()` in `fire.glsl`, opacity / radius). Tau was 60 to 200 on the sun side as well, which hid the side that faces the sun.
+
+Now the sun's column counts dust as thin as it is drawn (`DUST_CHORD` 0.13 x opacity / radius), which leaves ~15 on the sun side and 50 to 90 in the core, and the sun that gets through is the lower of the old curve and `1 / (1 + 0.05 tau)` (light diffusing through a deep cloud). The second one takes over from tau ~24, so thin smoke and wreck plumes without dust or fire near them keep their light. The sky's and the blast light's columns are unchanged.
+
+- **Option:** `OPENW3D_SMOKE_SUN_DEPTH` (`vk_smoke_sun.h`, `ww3d2_smoke_sun_tests`): scales the 0.05; default 1, 0 = the old look, up to 8. Smoke header `flash.z`. RT volumetric smoke only.
+- **Strength:** 0.5 still veils the fireball in `effects_day` `seq_004`, 2 takes the warm sun from the sunlit side too. The new curve alone, with dust still dense, was no better than going back to the look before 2026-12-29 (0.02), or darker (0.04 and up).
+- **Smoke's glow floor:** smoke drawn with the screen blend never goes below its own unlit colour (`max(radiance, surface * glow)`), so a shaded part turns from sunlit beige to grey and stops there.
+
+Region means RGB, `OPENW3D_SMOKE_SUN_DEPTH=0` / default, same exe: `effects_day` `seq_004` left veil (`200x200+1000+250`) 188/173/121 / 165/154/123, low dust (`250x150+900+650`) 172/159/128 / 150/140/130, fireball (`200x200+1750+600`) 142/108/87 / 132/99/86; `effects_sun` `seq_004` top (`300x200+1000+150`) 186/173/130 / 165/155/133, sun side (`300x200+700+350`) 170/159/127 / 146/139/129. Field night `effects` `seq_004` left 109/113/110 / 98/103/108: the moonlit haze is back near its look before 2026-12-29 (100/104/109). Cost: no extra rays or loops; not benchmarked.
+
+Captures: `~/renegade-captures/td-7b62cb/`.
 
 ## Water edge without a dark seam, swashing shore foam (2026-12-29)
 

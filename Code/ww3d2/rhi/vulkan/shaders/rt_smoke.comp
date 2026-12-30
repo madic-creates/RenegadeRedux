@@ -75,7 +75,7 @@ layout(buffer_reference, std430, buffer_reference_align = 16) buffer SmokeRef
 	vec4 ambient;		// rgb global ambient (sky)
 	vec4 shape;			// x = noise frequency (per metre), y = coverage scale, z = erosion, w = billow contrast
 	vec4 fire;			// x = game time (s), y = strength of the heat shimmer, z, w = address of the noise table (uint bits)
-	vec4 flash;			// x = share of the blast light's plume occlusion by day (OPENW3D_SMOKE_FLASH_SHADOW_DAY), y = rim by day, zw unused
+	vec4 flash;			// x = share of the blast light's plume occlusion by day (OPENW3D_SMOKE_FLASH_SHADOW_DAY), y = rim by day, z = falloff of the sun into a deep cloud (OPENW3D_SMOKE_SUN_DEPTH), w unused
 	uint blue[1024];	// 64 x 64 blue noise tile, a byte per texel, four to a uint (vk_blue_noise.h)
 	SmokeParticle particles[];
 };
@@ -205,8 +205,11 @@ bool blocked(vec3 origin, vec3 direction, float range)
 
 // Optical depth of the other particles along a ray from 'origin' up to 'range' (their mean density over a chord is
 // about half the peak). smoke_only: fire particles (fireballs, flames, jets, dust) do not count, as towards a blast's
-// light, which sits inside its own fireball.
-float column(SmokeRef smoke, int count, int self, vec3 origin, vec3 dir, float range, bool smoke_only)
+// light, which sits inside its own fireball. thin_dust: blown dust (kind 4) counts as thin as the march draws it (dust()
+// in fire.glsl, its mean along a chord: vk_smoke_sun.h SMOKE_DUST_CHORD), not as dense smoke, which is some 10 to 20 times
+// that and hid which side of a blast cloud faces the sun.
+const float DUST_CHORD = 0.13;
+float column(SmokeRef smoke, int count, int self, vec3 origin, vec3 dir, float range, bool smoke_only, bool thin_dust)
 {
 	float tau = 0.0;
 	for (int j = 0; j < count; ++j) {
@@ -232,10 +235,22 @@ float column(SmokeRef smoke, int count, int self, vec3 origin, vec3 dir, float r
 			continue;
 		}
 		float a = smoke.particles[j].color.a;
+		if (thin_dust && smoke.particles[j].fire.x > 3.5) {
+			tau += DUST_CHORD * a / s.w * (t1 - t0);
+			continue;
+		}
 		float peak = smoke.info.y * -log(1.0 - min(a, 0.97)) / (1.07 * s.w);
 		tau += 0.5 * peak * (t1 - t0);
 	}
 	return tau;
+}
+
+// The share of the sun behind optical depth tau of the plume (vk_smoke_sun.h Smoke_Sun_Through). The march shadows the
+// puffs itself (a sample towards the sun): this only darkens the far side of a thick plume as a whole, and the core of a
+// blast cloud (tau 50 and more), which else is an even sunlit veil over its fireball.
+float sun_through(float tau, float depth)
+{
+	return min(mix(0.45, 1.0, exp(-0.25 * tau)), 1.0 / (1.0 + depth * tau));
 }
 
 float luma(vec3 c)
@@ -276,10 +291,8 @@ void prepass(SmokeRef smoke, int count)
 			visible += blocked(o, pc.sun.xyz, 10000.0) ? 0.0 : 1.0;
 		}
 		visible /= 3.0;
-		float tau = column(smoke, count, i, c, pc.sun.xyz, 1e30, false);
-		// The march shadows the puffs itself (a sample towards the sun): this only darkens the far side
-		// of a thick plume as a whole.
-		sun_light = rt_sun_color.rgb * visible * mix(0.45, 1.0, exp(-0.25 * tau));
+		float tau = column(smoke, count, i, c, pc.sun.xyz, 1e30, false, smoke.flash.z > 0.0);
+		sun_light = rt_sun_color.rgb * visible * sun_through(tau, smoke.flash.z);
 	}
 
 	// Fire lights the smoke around it.
@@ -298,7 +311,7 @@ void prepass(SmokeRef smoke, int count)
 	}
 
 	// Sky from above, dimmed by the particles over this one.
-	vec3 light = sky * mix(0.5, 1.0, exp(-0.25 * column(smoke, count, i, c, vec3(0.0, 0.0, 1.0), 1e30, false)));
+	vec3 light = sky * mix(0.5, 1.0, exp(-0.25 * column(smoke, count, i, c, vec3(0.0, 0.0, 1.0), 1e30, false, false)));
 	uint first, last;
 	rt_light_cell(c, first, last);
 	for (uint e = first; e < last; ++e) {
@@ -338,7 +351,7 @@ void prepass(SmokeRef smoke, int count)
 			vec3 add = l.color.rgb * clamp((l.color.w - d) / max(l.color.w - l.position.w, 1e-3), 0.0, 1.0);
 			flash += add;
 			if (flash_shadow > 0.0 && d > 1e-3) {
-				float through = exp(-flash_shadow * column(smoke, count, i, c, to_light / d, d, true));
+				float through = exp(-flash_shadow * column(smoke, count, i, c, to_light / d, d, true, false));
 				flash_open += luma(add);
 				flash_through += luma(add) * through;
 			}
