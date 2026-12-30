@@ -6,6 +6,7 @@
 		{"key": "cmp_grass_m01", "map": "M01.mix", "views": "comparison_grass_m01.views", "note": "grass fringe at the gorge walls"},
 		{"key": "cmp_grass_field", "map": "C&C_Field.mix", "views": "comparison_grass_field.views", "note": "grass fringe under a green cliff at night"},
 		{"key": "cmp_grass_islands", "map": "C&C_Islands.mix", "views": "comparison_grass_islands.views", "note": "grass at rock feet"},
-		{"key": "cmp_desert", "map": "C&C_Canyon.mix", "views": "comparison_desert.views", "note": "desert plants"}
+		{"key": "cmp_desert", "map": "C&C_Canyon.mix", "views": "comparison_desert.views", "note": "desert plants"},
+		{"key": "cmp_bullets", "map": "C&C_Islands.mix", "views": "comparison_bullets.views", "env": {"OPENW3D_CAPTURE_FIRE": "40 90 Weapon_Chaingun_Player 1.5", "OPENW3D_CAPTURE_SEQUENCE": "60 2 20 90"}, "note": "chaingun impacts on concrete up close: two frames of the burst, then one 3 s later with the holes"}
 	]
 }

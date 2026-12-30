@@ -384,6 +384,8 @@ if(Python3_Interpreter_FOUND)
         add_test(NAME rrtest_tests COMMAND Python3::Interpreter -I "${CMAKE_CURRENT_SOURCE_DIR}/linux/test_rrtest.py")
         add_test(NAME split_video_tests COMMAND Python3::Interpreter -I "${CMAKE_CURRENT_SOURCE_DIR}/linux/test_split_video.py")
     endif()
+    # docs/COMPARISON.md and docs/comparison.html against their shot list and pictures.
+    add_test(NAME comparison_pages_tests COMMAND Python3::Interpreter -I "${CMAKE_CURRENT_SOURCE_DIR}/linux/test_comparison_pages.py")
     # setup/hd/build_detail.py (numpy, as the HD generator; skipped where numpy is missing).
     add_test(NAME build_detail_tests COMMAND Python3::Interpreter -I "${CMAKE_CURRENT_SOURCE_DIR}/linux/test_build_detail.py")
     # setup/hd/hd_meshes.py (smooth vehicle meshes; numpy, skipped where numpy is missing).

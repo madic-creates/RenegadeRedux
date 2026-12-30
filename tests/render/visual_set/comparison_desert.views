@@ -1,5 +1,4 @@
 # C&C_Canyon: desert tufts, dry bushes and cacti made of crossed cards
 cmp_desert_tuft -42.80 82.00 1.65 -45.6 82 0.95
-cmp_desert_bush 20.48 30.68 1.50 18.5 28.7 0.6
 cmp_desert_cactus 13.30 39.70 2.80 8.3 39.7 2.8
 cmp_desert_wide 26 36 3 8 36 1.5

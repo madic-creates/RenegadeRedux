@@ -1,4 +1,3 @@
 # C&C_Field (night): a transport helicopter, an Orca and an Apache hover over the GDI base, their lamps on the ground
-cmp_lamps_transport 36 -52 3 52 -36 5
 cmp_lamps_low 42 -30 1.8 52 -38 4
 cmp_lamps_overview 34 -30 9 56 -36 3
