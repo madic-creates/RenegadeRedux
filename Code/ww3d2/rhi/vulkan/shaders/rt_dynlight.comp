@@ -31,7 +31,8 @@ layout(push_constant) uniform Constants
 						// Relit_Glow_Roll_Off), z = relit pixels show a debug view of the relight (vk_relit_world.h
 						// Relit_Debug_Glow): 0 no, 1 add nothing to it, 2 add the light alone (half scale)
 	vec4 params;		// x = strength, y = shadow rays per glowing surface: 0 four, 1 adaptive, 2 one (surface_visible),
-						// z = 1: no shadow rays (OPENW3D_RT_DYNLIGHT_SHADOWS=0)
+						// z = 1: no shadow rays (OPENW3D_RT_DYNLIGHT_SHADOWS=0),
+						// w = a glowing surface that adds less than this (luma) gets one ray (GLOW_WEAK_LUMA, vk_light_rays.h)
 } pc;
 
 vec3 world_at(vec2 p, float depth)
@@ -89,11 +90,12 @@ bool quarter_visible(vec3 origin, RtLight l, vec3 a, vec3 b, ivec2 p, uint seed,
 //     lit or fully shadowed and the other two rays are skipped. Only penumbra pixels trace all four, which halves the
 //     rays on most of the screen.
 //   - four (0): always all four quarters, for comparison.
-float surface_visible(vec3 origin, RtLight l, ivec2 p, uint seed)
+// weak: the surface adds little here (pc.params.w): one ray in every mode but four, its grain stays below what shows.
+float surface_visible(vec3 origin, RtLight l, ivec2 p, uint seed, bool weak)
 {
 	vec3 a = (floor(l.spot.xyz / 4096.0) - 2048.0) * (15.0 / 2047.0);
 	vec3 b = (mod(l.spot.xyz, 4096.0) - 2048.0) * (15.0 / 2047.0);
-	if (pc.params.y > 1.5) {
+	if (pc.params.y > 1.5 || (weak && pc.params.y > 0.5)) {
 		uint start = mix_bits(uint(p.x) * 73856093u ^ uint(p.y) * 19349663u ^ (seed + 7u) * 83492791u);
 		uint quarter = (uint(pc.eye.w) + start) & 3u;
 		return quarter_visible(origin, l, a, b, p, seed, quarter) ? 1.0 : 0.0;
@@ -147,12 +149,15 @@ void main()
 	vec3 view_dir = (world - pc.eye.xyz) / max(distance, 1e-4);
 
 	// Most of the screen is out of every light's reach (the surface may lie a little beside 'world').
-	bool reached = false;
-	for (int k = 0; k < count && !reached; ++k) {
-		RtLight l = rt_lights[first + k];
-		reached = length(l.position.xyz - world) < l.color.w + distance * 0.02 + 0.05;
+	// One bit per light that reaches it: the shading below looks at these only.
+	uint reaching[3] = uint[3](0u, 0u, 0u);
+	for (int k = 0; k < min(count, 96); ++k) {
+		vec4 at = vec4(rt_lights[first + k].position.xyz, rt_lights[first + k].color.w);
+		if (length(at.xyz - world) < at.w + distance * 0.02 + 0.05) {
+			reaching[k >> 5] |= 1u << uint(k & 31);
+		}
 	}
-	if (!reached) {
+	if ((reaching[0] | reaching[1] | reaching[2]) == 0u) {
 		if (IN_PLACE == 0) {
 			imageStore(result, p, color);
 		}
@@ -231,7 +236,14 @@ void main()
 	}
 	vec3 origin = surface + geometric * (0.02 + distance * 0.001);
 	vec3 light = vec3(0.0), glow = vec3(0.0);
-	for (int k = 0; k < count; ++k) {
+	int word = 0;
+	while (word < 3) {
+		if (reaching[word] == 0u) {
+			++word;
+			continue;
+		}
+		int k = word * 32 + findLSB(reaching[word]);
+		reaching[word] &= reaching[word] - 1u;
 		RtLight l = rt_lights[first + k];
 		vec3 to_light = l.position.xyz - surface;
 		float d = length(to_light);
@@ -259,7 +271,7 @@ void main()
 		}
 		// Short of the light itself: the flash sits inside the gun or the explosion's own mesh.
 		if (l.spot.w < -2.5) {		// a glowing surface
-			glow += c * surface_visible(origin, l, p, uint(k) * 8u);
+			glow += c * surface_visible(origin, l, p, uint(k) * 8u, luma(c) < pc.params.w);
 			continue;
 		}
 		float range = d - 0.35;

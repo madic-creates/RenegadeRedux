@@ -75,5 +75,35 @@ int main()
 		std::cerr << "LightRayMode values no longer match rt_dynlight.comp\n";
 		++Failures;
 	}
+
+	// The fog march's light list (rt_volumetric.comp): a ray that has a point inside a light's sphere meets the light, whatever
+	// the light's place; lights behind the eye, past the surface or beside the ray are left out.
+	{
+		const float eye[3] = { 1.0f, 2.0f, 3.0f }, direction[3] = { 0.6f, 0.0f, 0.8f };
+		const float length = 20.0f, radius = 4.0f;
+		int met = 0, missed = 0;
+		for (int i = 0; i < 24 * 24 * 24; ++i) {
+			const float light[3] = { -16.0f + 2.0f * float(i % 24), -16.0f + 2.0f * float(i / 24 % 24), -16.0f + 2.0f * float(i / 576) };
+			bool reaches = false;
+			for (int s = 0; s <= 400 && !reaches; ++s) {
+				float d2 = 0.0f;
+				for (int k = 0; k < 3; ++k) {
+					const float d = eye[k] + direction[k] * length * float(s) / 400.0f - light[k];
+					d2 += d * d;
+				}
+				reaches = d2 < radius * radius;
+			}
+			const bool listed = vkrhi::Light_Meets_Ray(eye, direction, length, light, radius);
+			met += listed ? 1 : 0;
+			missed += reaches && !listed ? 1 : 0;
+		}
+		const float behind[3] = { 1.0f - 0.6f * 5.0f, 2.0f, 3.0f - 0.8f * 5.0f }, past[3] = { 1.0f + 0.6f * 25.0f, 2.0f, 3.0f + 0.8f * 25.0f };
+		const float beside[3] = { 1.0f + 0.6f * 10.0f, 7.0f, 3.0f + 0.8f * 10.0f }, around[3] = { 1.0f, 3.0f, 3.0f };
+		if (missed != 0 || met == 0 || vkrhi::Light_Meets_Ray(eye, direction, length, behind, radius) || vkrhi::Light_Meets_Ray(eye, direction, length, past, radius) ||
+			vkrhi::Light_Meets_Ray(eye, direction, length, beside, radius) || !vkrhi::Light_Meets_Ray(eye, direction, length, around, radius)) {
+			std::cerr << "Light_Meets_Ray: missed " << missed << " of the lights that reach the ray, or lists one that does not\n";
+			++Failures;
+		}
+	}
 	return Failures == 0 ? 0 : 1;
 }

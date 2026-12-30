@@ -56,4 +56,24 @@ inline LightRayMode Select_Light_Ray_Mode(const char *env, bool temporal, bool r
 	return temporal && !relit_world ? LightRayMode::One : LightRayMode::Adaptive;
 }
 
+// Adaptive rays: a glowing surface that adds less than this to a pixel (luma, after Relit world's gain, before the albedo)
+// gets one ray instead of two to four (rt_dynlight.comp surface_visible): most of a room's 24 lamps are far or at a
+// grazing angle for any one pixel. OPENW3D_RT_GLOW_WEAK=<luma> overrides it, 0 = all of them adaptive.
+constexpr float GLOW_WEAK_LUMA = 0.02f;
+
+// Whether the view ray (eye, unit direction, length) passes through a light's sphere: the fog march looks at these lights
+// only (rt_volumetric.comp, the same test there). Never misses a light that reaches a point of the ray.
+inline bool Light_Meets_Ray(const float eye[3], const float direction[3], float length, const float light[3], float radius)
+{
+	const float to[3] = { light[0] - eye[0], light[1] - eye[1], light[2] - eye[2] };
+	const float dot = to[0] * direction[0] + to[1] * direction[1] + to[2] * direction[2];
+	const float along = dot < 0.0f ? 0.0f : (dot > length ? length : dot);
+	float off2 = 0.0f;
+	for (int k = 0; k < 3; ++k) {
+		const float off = to[k] - direction[k] * along;
+		off2 += off * off;
+	}
+	return off2 <= radius * radius * 1.001f;
+}
+
 } // namespace vkrhi

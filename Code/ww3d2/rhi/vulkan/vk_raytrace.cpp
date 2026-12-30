@@ -291,6 +291,7 @@ const uint32_t RT_GRID_MAX_PER_CELL = 32;	// lights listed per grid cell (the st
 const VkDeviceSize RT_LIGHTS_HEADER = 144;	// rt_common.glsl RtLights header
 const size_t RT_MAX_DYNAMIC_LIGHTS = 48;		// SetDynamicLights (after the level's lights)
 const size_t RT_MAX_EMISSIVE_LIGHTS = 24;		// emissive surfaces (after the dynamic lights)
+static_assert(RT_MAX_DYNAMIC_LIGHTS + RT_MAX_EMISSIVE_LIGHTS <= 96, "one bit each in rt_dynlight.comp and rt_volumetric.comp");
 
 } // namespace
 

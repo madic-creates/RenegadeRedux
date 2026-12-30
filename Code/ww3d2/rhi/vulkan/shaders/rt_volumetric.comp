@@ -315,6 +315,19 @@ void main()
 
 	int dynamic_first = int(rt_lights_header.x);
 	int dynamic_count = int(rt_previous_eye.w);
+	// The dynamic lights the view ray meets (their sphere; Light_Meets_Ray, vk_light_rays.h), one bit each: every sample looks
+	// at these only. In a room with 24 glowing surfaces most rays meet a few. Headlights (spot.w > -1.5) are left out: their
+	// cone in the air is drawn by headlights.comp in every mode (vk_headlights.h); counted here as points they lit a ball of
+	// fog round the vehicle.
+	uint met[3] = uint[3](0u, 0u, 0u);
+	for (int d = 0; d < min(dynamic_count, 96); ++d) {
+		RtLight l = rt_lights[dynamic_first + d];
+		vec3 to_light = l.position.xyz - pc.eye.xyz;
+		vec3 off = to_light - view_dir * clamp(dot(to_light, view_dir), 0.0, distance);
+		if (l.spot.w <= -1.5 && dot(off, off) <= l.color.w * l.color.w * 1.001) {
+			met[d >> 5] |= 1u << uint(d & 31);
+		}
+	}
 	int steps = clamp(STEPS, 1, 64);
 	float inv_n2 = 1.0 / float(steps * steps);
 	float jitter = march_offset(p);
@@ -392,20 +405,18 @@ void main()
 			}
 		}
 
-		// Dynamic lights (muzzle flashes, explosions): unshadowed, their own colour. Headlights (spot.w > -1.5) are left out:
-		// their cone in the air is drawn by headlights.comp in every mode (vk_headlights.h); counted here as points they lit a
-		// ball of fog round the vehicle. Glowing surfaces (spot.w < -2.5) are points here.
+		// Dynamic lights (muzzle flashes, explosions) that the ray meets: unshadowed, their own colour. Glowing surfaces
+		// (spot.w < -2.5) are points here.
 		vec3 flash = vec3(0.0);
-		for (int d = 0; d < dynamic_count; ++d) {
-			RtLight l = rt_lights[dynamic_first + d];
-			if (l.spot.w > -1.5) {
-				continue;
-			}
-			vec3 to_light = l.position.xyz - x;
-			float dist = length(to_light);
-			if (dist < l.color.w) {
-				float atten = clamp((l.color.w - dist) / max(l.color.w - l.position.w, 1e-3), 0.0, 1.0);
-				flash += l.color.rgb * atten * phase_hg(dot(view_dir, to_light / max(dist, 1e-3)), LIGHT_G);
+		for (int w = 0; w < 3; ++w) {
+			for (uint bits = met[w]; bits != 0u; bits &= bits - 1u) {
+				RtLight l = rt_lights[dynamic_first + w * 32 + findLSB(bits)];
+				vec3 to_light = l.position.xyz - x;
+				float dist = length(to_light);
+				if (dist < l.color.w) {
+					float atten = clamp((l.color.w - dist) / max(l.color.w - l.position.w, 1e-3), 0.0, 1.0);
+					flash += l.color.rgb * atten * phase_hg(dot(view_dir, to_light / max(dist, 1e-3)), LIGHT_G);
+				}
 			}
 		}
 		inscatter += share * strength * flash;
