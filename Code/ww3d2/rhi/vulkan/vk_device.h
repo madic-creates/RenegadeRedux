@@ -2010,6 +2010,7 @@ private:
 	bool GeneratedNormalMapsRead = false;	// read once: later reads compare with it
 	// ParallaxMapping (OPENW3D_PARALLAX_MAPPING, vk_parallax.h): effective with GeneratedNormalMapsOn (it reads their height).
 	bool ParallaxOn = true;
+	bool BumpLightmappedOn = false;	// OPENW3D_BUMP_LIGHTMAPPED=1: Bump maps on lightmapped draws as before td-8b05c7 (vk_options.cpp)
 	bool ParallaxLightmappedOn = true;	// OPENW3D_PARALLAX_LIGHTMAPPED: stage 1 of lightmapped draws (vk_parallax.h Parallax_Stage)
 	// Metres of march depth per cm of the setup's relief: PARALLAX_RELIEF_GAIN (OPENW3D_PARALLAX_GAIN) x ParallaxDepth
 	// (OPENW3D_PARALLAX_DEPTH, else the setting); read per draw, applies without a rebuild.

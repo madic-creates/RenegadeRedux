@@ -1,7 +1,7 @@
 #pragma once
 
 // Parallax occlusion mapping (RhiEnhancement::PARALLAX_MAPPING, docs/specs/surface-detail.md, docs/RHI_DESIGN.md
-// "Parallax mapping"): stage 0's picture is looked up where the eye ray meets the relief of the setup's height map
+// "Parallax mapping"): the picture is looked up where the eye ray meets the relief of the setup's height map
 // (the alpha of Data\HD\normals\<stem>_nrm.png, hd_height.py) instead of on the flat triangle. Raster (ffp.frag) and the
 // RT relight (rt_relight.comp) march the same relief with parallax.glsl, which implements these formulas line by line;
 // the tests pin the CPU copies here (tests/ww3d2/ParallaxTests.cpp). Portable, no Vulkan.
@@ -57,14 +57,27 @@ inline float Parallax_Depth_Metres(float setup_depth_cm, float gain, int percent
 }
 
 // Which stage's picture the march moves: stage 0, or stage 1 of a lightmapped draw (stage 0 is the lightmap there; its UV
-// stays). A lightmapped draw whose raster bump map (stage 0's, the lightmap's) holds the normal slot the march would read
-// gets none (-1).
-inline int Parallax_Stage(bool lightmap_bake, bool raster_bump)
+// stays).
+inline int Parallax_Stage(bool lightmap_bake)
 {
-	if (!lightmap_bake) {
-		return 0;
-	}
-	return raster_bump ? -1 : 1;
+	return lightmap_bake ? 1 : 0;
+}
+
+// Whether a draw takes stage 0's raster bump map (Bump maps; ffp.frag Bump_Factor scales the colour by the draw's lights on the
+// bumped over the smooth normal). Not a lightmapped draw, though D3DRS_LIGHTING is on there: its material only glows (emissive
+// 1, diffuse 0, no lights), so there is nothing to bend, and stage 0 is the lightmap. The map would only keep the normal slot
+// from the parallax, which marches and shades the relief of the picture in stage 1. (Most have detail-only normals and never
+// took it: meshvertexnormals.h. This is for those with lighting normals: an environment mapper, or sorted.)
+inline bool Raster_Bumped(bool lighting, bool lightmap_bake)
+{
+	return lighting && !lightmap_bake;
+}
+
+// Whether the RT relight's surface detail (rt_detail: RT and its bump on) shades the relief of the draw's picture, so the
+// raster does not. It takes lightmapped draws as receivers in Relit world only (vk_relit_world.h Relit_Lightmap_Relights).
+inline bool Relight_Shades_Relief(bool rt_detail, bool lightmap_bake, bool relit_world)
+{
+	return rt_detail && (!lightmap_bake || relit_world);
 }
 
 // Whether the march moves the picture of 'stage' (Parallax_Stage). Ground pictures (rock, terrain: Texture::Rock,

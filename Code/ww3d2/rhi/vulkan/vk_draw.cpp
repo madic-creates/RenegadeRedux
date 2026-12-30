@@ -1545,27 +1545,28 @@ VkSampler Device::Get_Sampler(unsigned stage)
 void Device::Prepare_Textures(void)
 {
 	bool need_barrier = false;
-	// Generated normal map for lit, opaque draws with a stage 0 texture (made here: uploads outside rendering).
+	// Lightmapped (PrelitMode 2): stage 0 is the lightmap, the picture sits on stage 1 with its own UV.
+	const bool lightmapped = RenderStates[D3DRS_ALPHABLENDENABLE] == 0 && Textures[1] != nullptr && Textures[1]->GetType() == D3DRTYPE_TEXTURE &&
+		StageStates[1][D3DTSS_COLOROP] != D3DTOP_DISABLE && StageStates[0][D3DTSS_COLOROP] != D3DTOP_DISABLE &&
+		Rt_Bake_Source((FVF & D3DFVF_DIFFUSE) != 0).kind == RelitBake::LIGHTMAP;
+	// Generated normal map for lit, opaque draws with a stage 0 picture (made here: uploads outside rendering), not lightmapped
+	// ones (vk_parallax.h Raster_Bumped).
 	DrawNormalMap = nullptr;
 	if (BumpStrength > 0.0f && !(GrassOn && Textures[0] != nullptr && Textures[0]->GetType() == D3DRTYPE_TEXTURE && static_cast<Texture *>(Textures[0])->Cracked) &&
-		RenderStates[D3DRS_LIGHTING] != 0 && RenderStates[D3DRS_ALPHABLENDENABLE] == 0 && Textures[0] != nullptr &&
+		vkrhi::Raster_Bumped(RenderStates[D3DRS_LIGHTING] != 0, lightmapped && !BumpLightmappedOn) && RenderStates[D3DRS_ALPHABLENDENABLE] == 0 && Textures[0] != nullptr &&
 		StageStates[0][D3DTSS_COLOROP] != D3DTOP_DISABLE && Lit_Normal_In_Fvf() && (StageStates[0][D3DTSS_TEXCOORDINDEX] >> 16) == 0) {
 		DrawNormalMap = static_cast<Texture *>(Textures[0])->Get_Normal_Map(BumpStrength, GeneratedNormalMapsOn);
 	}
 	// Parallax mapping (vk_parallax.h): the setup's map of the picture's stage (its height in alpha) for opaque, not alpha-tested
 	// draws with plain UVs, lit or prelit, whatever Bump maps; DrawIndexedPrimitive narrows it down (world pass, no special
 	// material). The picture is stage 0's, or stage 1's on a lightmapped draw (Rt_Bake_Source; stage 0 is the lightmap, whose UV
-	// stays), not where stage 0's raster bump map holds the normal slot (Parallax_Stage). Textures with a flat relief (depth 0)
-	// have no map.
+	// stays; Parallax_Stage). Textures with a flat relief (depth 0) have no map.
 	DrawParallaxMap = nullptr;
 	DrawParallaxDepth = 0.0f;
 	DrawParallaxStage = 0;
 	if (ParallaxOn && RenderStates[D3DRS_ALPHABLENDENABLE] == 0 && RenderStates[D3DRS_ALPHATESTENABLE] == 0) {
-		const bool two_pictures = Textures[1] != nullptr && Textures[1]->GetType() == D3DRTYPE_TEXTURE &&
-			StageStates[1][D3DTSS_COLOROP] != D3DTOP_DISABLE && StageStates[0][D3DTSS_COLOROP] != D3DTOP_DISABLE;
-		const bool lightmapped = two_pictures && Rt_Bake_Source((FVF & D3DFVF_DIFFUSE) != 0).kind == RelitBake::LIGHTMAP;
-		const int stage = vkrhi::Parallax_Stage(lightmapped, DrawNormalMap != nullptr || (lightmapped && !ParallaxLightmappedOn));
-		if (stage >= 0 && Textures[stage] != nullptr && Textures[stage]->GetType() == D3DRTYPE_TEXTURE &&
+		const int stage = vkrhi::Parallax_Stage(lightmapped);
+		if (!(lightmapped && (DrawNormalMap != nullptr || !ParallaxLightmappedOn)) && Textures[stage] != nullptr && Textures[stage]->GetType() == D3DRTYPE_TEXTURE &&
 			StageStates[stage][D3DTSS_COLOROP] != D3DTOP_DISABLE && (StageStates[stage][D3DTSS_TEXCOORDINDEX] >> 16) == 0 &&
 			StageStates[stage][D3DTSS_TEXTURETRANSFORMFLAGS] == 0) {
 			Texture *picture = static_cast<Texture *>(Textures[stage]);
@@ -1831,9 +1832,8 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 	if (displaced) {
 		rock_data.Params[1][3] = Displace.FarMetres;
 	}
-	// Lightmapped rock and terrain (picture on stage 1, td-c73cb8) are lit draws: Prepare_Textures may have taken stage 0's,
-	// the lightmap's, bump map. Not theirs: rock.glsl has its own relief (and the normal slot), terrain.glsl's bump follows
-	// the picture.
+	// Lightmapped rock and terrain (picture on stage 1, td-c73cb8): never the lightmap's bump map (Raster_Bumped already leaves it
+	// out, but for OPENW3D_BUMP_LIGHTMAPPED=1). rock.glsl has its own relief (and the normal slot).
 	if ((rock && rock_data.PictureStage != 0) || (terrain && terrain_data.PictureStage != 0)) {
 		DrawNormalMap = nullptr;
 		// Lightmapped draws of each kind so far, logged at 1, 2, 4, 8, ...
@@ -2595,7 +2595,7 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 	if (DrawParallaxMap != nullptr && DrawParallaxDepth > 0.0f && World_Redirect() && HaveWorldCamera && !Debug_Draw() && particle_kind == 0 &&
 		!particle_raster_lit && fall == nullptr && sky_draw == 0 && c.fall[0].x == 0.0f && !rock && !terrain && !tib_map && c.dirt.x <= 0.0f) {
 		DrawParallaxActive = true;
-		const bool rt_detail = RtEnabled && RtRelightBump > 0.0f;
+		const bool rt_detail = vkrhi::Relight_Shades_Relief(RtEnabled && RtRelightBump > 0.0f, DrawParallaxStage == 1 && !BumpLightmappedOn, RelitWorldOn);
 		float sun[3] = { 0.0f, 0.0f, 0.0f };
 		if (SunValid) {
 			for (int j = 0; j < 3; ++j) {		// world -> camera (D3D row vectors: rotation part of the view matrix)

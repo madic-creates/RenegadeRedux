@@ -387,6 +387,10 @@ void Device::Read_Surface_Flags(void)
 		ParallaxOn = atoi(env) != 0;
 	}
 	ParallaxOn = ParallaxOn && GeneratedNormalMapsOn;
+	// OPENW3D_BUMP_LIGHTMAPPED=1: Bump maps on lightmapped draws as before, for before/after captures on one exe: the parallax
+	// leaves their relief's light to the RT relight even with Relit world off, where it does not take them (vk_parallax.h
+	// Relight_Shades_Relief), and the few with lighting normals take the lightmap's bump map (Raster_Bumped).
+	BumpLightmappedOn = getenv("OPENW3D_BUMP_LIGHTMAPPED") != nullptr && atoi(getenv("OPENW3D_BUMP_LIGHTMAPPED")) != 0;
 	// OPENW3D_PARALLAX_LIGHTMAPPED=0: lightmapped draws keep their picture in place (raster and RT relight), for before/after
 	// captures on one exe.
 	ParallaxLightmappedOn = getenv("OPENW3D_PARALLAX_LIGHTMAPPED") == nullptr || atoi(getenv("OPENW3D_PARALLAX_LIGHTMAPPED")) != 0;

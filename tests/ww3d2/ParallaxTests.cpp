@@ -132,11 +132,18 @@ int main()
 	Check(Near(Parallax_Depth_Metres(0.0f, 6.0f, 100), 0.0f) && Near(Parallax_Depth_Metres(0.8f, 0.0f, 100), 0.0f), "depth: flat or no gain, none");
 	Check(PARALLAX_RELIEF_GAIN > 1.0f, "gain: the setup's millimetre reliefs are raised");
 
-	// The picture's stage: stage 0 normally; a lightmapped draw's picture is stage 1 (stage 0 the lightmap), unless a raster
-	// bump map (stage 0's) already holds the normal slot the march reads.
-	Check(Parallax_Stage(false, false) == 0 && Parallax_Stage(false, true) == 0, "stage: plain draws march stage 0");
-	Check(Parallax_Stage(true, false) == 1, "stage: lightmapped draws march stage 1");
-	Check(Parallax_Stage(true, true) == -1, "stage: lightmapped with a raster bump map, none");
+	// The picture's stage: stage 0 normally; a lightmapped draw's picture is stage 1 (stage 0 the lightmap), Bump maps on or off.
+	Check(Parallax_Stage(false) == 0, "stage: plain draws march stage 0");
+	Check(Parallax_Stage(true) == 1, "stage: lightmapped draws march stage 1");
+	// The raster bump map (stage 0's) bends the draw's lights. A lightmapped draw has none (emissive 1, the lightmap is its
+	// light) and stage 0 is no picture there: it leaves the normal slot to the parallax, as the unlit prelit draws do.
+	Check(Raster_Bumped(true, false), "bump: lit draws");
+	Check(!Raster_Bumped(false, false), "bump: unlit (prelit) draws, none");
+	Check(!Raster_Bumped(true, true), "bump: lightmapped draws, none");
+	// The RT relight's surface detail shades prelit receivers; lightmapped ones only in Relit world.
+	Check(Relight_Shades_Relief(true, false, false) && Relight_Shades_Relief(true, false, true), "relight detail: plain draws as before");
+	Check(Relight_Shades_Relief(true, true, true) && !Relight_Shades_Relief(true, true, false), "relight detail: lightmapped in Relit world only");
+	Check(!Relight_Shades_Relief(false, true, true) && !Relight_Shades_Relief(false, false, true), "relight detail: off, none");
 	// A lightmapped draw's ground picture (rock, terrain: on stage 0 the rock and terrain shaders have it, never this march)
 	// stays flat; the generic march at its relief smears dirt and rock into streaks at grazing angles (td-8a089c captures).
 	Check(Parallax_Picture_Marched(0, false) && Parallax_Picture_Marched(0, true), "marched: stage 0 as before");
