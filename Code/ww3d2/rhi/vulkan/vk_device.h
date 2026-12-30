@@ -1759,6 +1759,7 @@ private:
 	void Destroy_Rock_Resources(void);
 	VkShaderModule Rock_Shader(void) const;
 	GpuImage *Rock_Map(void);
+	bool Lightmapped_Surface(void);		// a lightmapped level surface (PrelitMode 2) the rock and terrain shaders may take
 	int Surface_Picture_Stage(void);		// the picture's stage for rock.glsl and terrain.glsl (vk_rock_layer.h), -1 none
 	bool Rock_Draw(D3DPRIMITIVETYPE type, RockDrawData &data);
 	const float *Rock_Normals(size_t vertex_begin, UINT num_vertices, UINT min_index, size_t index_begin, unsigned index_size, UINT index_count);

@@ -1756,7 +1756,10 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 
 	SurfaceLayerDraw = false;
 	SurfaceShape = 0;
-	if (World_Redirect() && DrawLighting == RhiDrawLighting::BAKED && RenderStates[D3DRS_LIGHTING] == 0) {
+	// Prelit level surfaces: unlit (vertex bake), or opaque lightmapped ones (lit by their material, stage 0 the lightmap:
+	// Lightmapped_Surface), so the rock and terrain shaders take those too (td-c73cb8).
+	if (World_Redirect() && DrawLighting == RhiDrawLighting::BAKED &&
+		(RenderStates[D3DRS_LIGHTING] == 0 || (RenderStates[D3DRS_ALPHABLENDENABLE] == 0 && Lightmapped_Surface()))) {
 		// Each pass of a mesh has its own indices, but all use the same vertices.
 		uint64_t shape = Hash(Stream->Storage.Id, uint32_t(int64_t(base_vertex) + min_index));
 		shape = Hash(shape, num_vertices);
@@ -1813,6 +1816,13 @@ HRESULT Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT base_vertex, UIN
 	// the picture.
 	if ((rock && rock_data.PictureStage != 0) || (terrain && terrain_data.PictureStage != 0)) {
 		DrawNormalMap = nullptr;
+		// Lightmapped draws of each kind so far, logged at 1, 2, 4, 8, ...
+		static uint64_t counts[2] = { 0, 0 };
+		const uint64_t count = ++counts[rock ? 0 : 1];
+		if ((count & (count - 1)) == 0) {
+			Log("%s: lightmapped draw %llu (%s on stage 1)%c", rock ? "Rock" : "Terrain mapping", (unsigned long long)count,
+				static_cast<Texture *>(Textures[1])->Name.c_str(), 10);
+		}
 	}
 
 	// The engine's sky: clouds, and the sun's disc with HDR (vk_weather.cpp).

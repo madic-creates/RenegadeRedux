@@ -356,15 +356,22 @@ GpuImage *Device::Rock_Map(void)
 }
 
 // Called before rendering begins for the draw; SurfaceShape and SurfaceLayerDraw are set.
+// Is the current draw a lightmapped level surface (Rt_Bake_Source LIGHTMAP: PrelitMode 2, stage 0 the lightmap, lit by its
+// material)? Such draws get a SurfaceShape when opaque and the rock and terrain shaders take their stage 1 picture.
+// OPENW3D_ROCK_LIGHTMAPPED=0: they stay out, as before td-c73cb8 (before/after captures on one exe).
+bool Device::Lightmapped_Surface(void)
+{
+	static const bool lightmapped_on = getenv("OPENW3D_ROCK_LIGHTMAPPED") == nullptr || atoi(getenv("OPENW3D_ROCK_LIGHTMAPPED")) != 0;
+	return lightmapped_on && RenderStates[D3DRS_LIGHTING] != 0 && Rt_Bake_Source((FVF & D3DFVF_DIFFUSE) != 0).kind == RelitBake::LIGHTMAP;
+}
+
 // The stage whose picture the rock and terrain shaders take on the current draw (vk_rock_layer.h Rock_Picture_Stage): 0 on
 // unlit prelit draws, 1 on lightmapped ones (PrelitMode 2: stage 0 the lightmap), -1 neither or no usable picture there.
 int Device::Surface_Picture_Stage(void)
 {
-	// OPENW3D_ROCK_LIGHTMAPPED=0: lightmapped draws stay out, as before td-c73cb8 (before/after captures on one exe).
-	static const bool lightmapped_on = getenv("OPENW3D_ROCK_LIGHTMAPPED") == nullptr || atoi(getenv("OPENW3D_ROCK_LIGHTMAPPED")) != 0;
-	const bool lightmap = Rt_Bake_Source((FVF & D3DFVF_DIFFUSE) != 0).kind == RelitBake::LIGHTMAP;
-	if (lightmap && !lightmapped_on) {
-		return -1;
+	const bool lightmap = Lightmapped_Surface();
+	if (!lightmap && RenderStates[D3DRS_LIGHTING] != 0) {
+		return -1;		// (Rock_Picture_Stage says so too; skips the texture checks)
 	}
 	const int stage = Rock_Picture_Stage(RenderStates[D3DRS_LIGHTING] != 0, lightmap, RenderStates[D3DRS_ALPHABLENDENABLE] != 0);
 	if (stage < 0 || Textures[stage] == nullptr || Textures[stage]->GetType() != D3DRTYPE_TEXTURE ||
