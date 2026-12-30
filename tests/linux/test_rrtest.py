@@ -352,6 +352,26 @@ class DefaultManifestTests(unittest.TestCase):
         self.assertIn("Water=0", out)
         self.assertTrue(out.startswith("[Options]"))
 
+    def test_manifest_ini_sets_keys_of_other_sections(self):
+        # "Section/Key" (the section may hold a slash itself), a bare key is an [Options] one.
+        base = "[Options]\r\nHDR=1\r\n[System]\r\nPrelitMode=0\r\nHDR=5\r\n"
+        self.assertEqual(rr.manifest_ini(base, {"System/PrelitMode": "2", "HDR": "0"}).split(),
+                         ["[Options]", "HDR=0", "[System]", "PrelitMode=2", "HDR=5"])
+        self.assertEqual(rr.manifest_ini("[Options]\r\nHDR=1\r\n", {"System/PrelitMode": "2", "Water": "0", "A/B/C": "1"}).split(),
+                         ["[Options]", "HDR=1", "Water=0", "[System]", "PrelitMode=2", "[A/B]", "C=1"])
+
+    def test_default_combos_draw_lightmapped_surfaces(self):
+        # The setup's INI has no PrelitMode (multi-pass then); the menu and WWConfig set 2, with and without RT.
+        lightmapped = [c for c in map(rr.parse_combo, rr.MANIFEST_COMBOS) if c.get("System/PrelitMode") == "2"]
+        self.assertEqual(sorted(c.get("RayTracedRelight", "1") for c in lightmapped), ["0", "1"])
+
+    def test_extend_manifest_keeps_the_old_list_and_appends_new_entries(self):
+        old = f"{self.H}\ntraces 9\nffp 1 @ A.mix:0\n"
+        new = f"{self.H}\nffp 2\nffp 1 @ A.mix:4 B.mix:1\n"
+        self.assertEqual(rr.extend_manifest(old, new), f"{self.H}\ntraces 9\nffp 1 @ A.mix:0\nffp 2\n")
+        with self.assertRaises(rr.ToolError):
+            rr.extend_manifest(old, "OpenW3D pipeline manifest 2\nffp 1\n")
+
     def test_parse_combo(self):
         self.assertEqual(rr.parse_combo(""), {})
         self.assertEqual(rr.parse_combo("HDR=0,Upscaler=0"), {"HDR": "0", "Upscaler": "0"})

@@ -2281,8 +2281,11 @@ MANIFEST_MAPS = ("C&C_Canyon.mix", "C&C_City.mix", "C&C_City_Flying.mix", "C&C_C
                  "C&C_Volcano.mix", "C&C_Walls.mix", "C&C_Walls_Flying.mix")
 # Settings that change render target formats or pipeline flags, each run on MANIFEST_COMBO_MAPS only: the pipelines a
 # setting adds are mostly the same on every map. "" is the default INI, run on every map.
-MANIFEST_COMBOS = ("", "HDR=0", "Upscaler=0",
-                   "RayTracedShadows=0,RayTracedAO=0,RayTracedReflections=0,RayTracedGI=0,RayTracedRelight=0")
+# The setup's INI has no PrelitMode (multi-pass lightmaps then); the options menu and WWConfig set 2 (multi-texture),
+# whose lightmapped draws have vertex formats and flags of their own.
+MANIFEST_RT_OFF = "RayTracedShadows=0,RayTracedAO=0,RayTracedReflections=0,RayTracedGI=0,RayTracedRelight=0"
+MANIFEST_COMBOS = ("", "HDR=0", "Upscaler=0", MANIFEST_RT_OFF,
+                   "System/PrelitMode=2", "System/PrelitMode=2," + MANIFEST_RT_OFF)
 MANIFEST_COMBO_MAPS = ("C&C_Islands.mix", "C&C_Field.mix", "C&C_Glacier_Flying.mix")
 MANIFEST_PLAY_SECONDS = 15
 
@@ -2357,23 +2360,45 @@ def manifest_run_tag(run_dir: Path, runs) -> str | None:
     return None
 
 
+def extend_manifest(old: str, new: str) -> str:
+    """The manifest 'old' as it is (order and tags), then the entries of 'new' it lacks."""
+    merge_manifests([old, new])     # checks the headers
+    known = {line.partition(" @ ")[0].strip() for line in old.splitlines()}
+    added = [line for line in new.splitlines() if line.partition(" @ ")[0].strip() not in known]
+    return "".join(line + "\n" for line in (old.splitlines() + added)[:MANIFEST_MAX_ENTRIES + 1])
+
+
 def manifest_ini(base: str, options: dict) -> str:
-    """The INI text 'base' with each [Options] key of 'options' set (replaced, or added at the end)."""
+    """The INI text 'base' with each key of 'options' set (replaced, or added at the end of its section): "Key" is an
+    [Options] key, "Section/Key" one of another section (added when missing)."""
+    wanted = {}
+    for name, value in options.items():
+        section, _, key = name.rpartition("/")
+        wanted.setdefault(section or "Options", {})[key] = value
     out = []
-    done = set()
+    section = None
+
+    def close():
+        out.extend(f"{k}={v}" for k, v in wanted.pop(section, {}).items())
+
     for line in base.splitlines():
+        text = line.strip()
         key = line.split("=", 1)[0].strip()
-        if "=" in line and key in options:
-            out.append(f"{key}={options[key]}")
-            done.add(key)
-        else:
-            out.append(line)
-    out += [f"{k}={v}" for k, v in options.items() if k not in done]
+        if text.startswith("[") and text.endswith("]"):
+            close()
+            section = text[1:-1]
+        elif "=" in line and key in wanted.get(section, {}):
+            line = f"{key}={wanted[section].pop(key)}"
+        out.append(line)
+    close()
+    for section in list(wanted):
+        out.append(f"[{section}]")
+        close()
     return "\r\n".join(out) + "\r\n"
 
 
 def parse_combo(text: str) -> dict:
-    """"K=V,K=V" -> dict ("" is the default INI)."""
+    """"K=V,Section/K=V" -> dict ("" is the default INI)."""
     options = {}
     for item in filter(None, (p.strip() for p in text.split(","))):
         key, sep, value = item.partition("=")
@@ -2418,7 +2443,7 @@ def cmd_default_manifest(cfg: Config, args) -> int:
         if not files:
             raise ToolError(f"no */manifest.txt in {out}")
         return _write_default_manifest(out, [f.read_text(errors="replace") for f in files], args.write, [],
-                                       [manifest_run_tag(f.parent, runs) for f in files])
+                                       [manifest_run_tag(f.parent, runs) for f in files], args.extend)
     out = _results_path(cfg, args.name, args.force)
     base_ini = (cfg.tree / DEFAULT_MANIFEST_INI).read_text(errors="replace")
     texts = []
@@ -2446,13 +2471,15 @@ def cmd_default_manifest(cfg: Config, args) -> int:
         else:
             failed.append(run["key"])
             print(f"rrtest: {run['key']}: no manifest written", flush=True)
-    return _write_default_manifest(out, texts, args.write, failed, text_maps)
+    return _write_default_manifest(out, texts, args.write, failed, text_maps, args.extend)
 
 
-def _write_default_manifest(out: Path, texts, write, failed, maps) -> int:
+def _write_default_manifest(out: Path, texts, write, failed, maps, extend=None) -> int:
     if not texts:
         raise ToolError("no run wrote a manifest")
     merged = merge_manifests(texts, maps)
+    if extend:
+        merged = extend_manifest(Path(extend).expanduser().read_text(errors="replace"), merged)
     (out / "vk_pipeline_manifest_default.txt").write_text(merged)
     target = Path(write).expanduser() if write else None
     if target:
@@ -2701,7 +2728,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("name", help="run name")
     p.add_argument("--map", action="append", help="map (repeatable, default: all %d)" % len(MANIFEST_MAPS))
     p.add_argument("--combo", action="append", metavar="K=V[,K=V]",
-                   help="settings combo (repeatable; the first runs on every map, use '' for the default INI). "
+                   help="settings combo, [Options] keys or Section/K=V (repeatable; the first runs on every map, use '' for the default INI). "
                         "Default: %s" % ", ".join(repr(c) for c in MANIFEST_COMBOS))
     p.add_argument("--combo-map", action="append", help="map for the further combos (repeatable, default: %s)"
                    % ", ".join(MANIFEST_COMBO_MAPS))
@@ -2709,6 +2736,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="also a --capture-play run of S seconds per map with the first combo (0: none, default %d)"
                         % MANIFEST_PLAY_SECONDS)
     p.add_argument("--write", metavar="FILE", help=f"also write the merged manifest there (e.g. {DEFAULT_MANIFEST})")
+    p.add_argument("--extend", metavar="FILE", help="keep the manifest FILE as it is and only append the entries it lacks "
+                                                    "(for runs of some maps or combos; read before --write)")
     p.add_argument("--remerge", action="store_true", help="start no game: merge the manifests of an earlier run <name> again")
     p.add_argument("--env", action="append", default=[], metavar="K=V", help="extra environment for every run (repeatable)")
     p.add_argument("--exe", help="deployed exe to start (default: this tree's)")
