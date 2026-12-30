@@ -837,6 +837,64 @@ int main()
 		Sh_Irradiance(sh, n_x, rgb);
 		Check(Near(rgb[0], 0.05f, 0.002f), "one dim glow light under half the cap is kept");
 
+		// A ceiling lamp stays out of the roll-off (the Hourglass Nod power plant's only light, held to half of Relit world off):
+		// alone it keeps its light, and next to the strips only their sum is rolled off.
+		RhiProbeBakeGlow panel = {};
+		panel.Center[0] = 5.0f; panel.Center[1] = 5.0f; panel.Center[2] = 5.0f;
+		panel.Half[0] = 0.5f; panel.Half[1] = 0.5f; panel.Half[2] = 0.01f;
+		panel.Normal[2] = -1.0f;
+		panel.Glow[0] = panel.Glow[1] = panel.Glow[2] = 1.0f;
+		panel.FacesDown = true;
+		panel.Material = LIGHT_PROBE_BAKE_NO_MATERIAL;
+		RhiProbeBakeLight ceiling;
+		Check(Light_Probe_Bake_Glow_Light(panel, ceiling) && ceiling.DownLobe, "ceiling panel is a ceiling lamp");
+		const float n_z[3] = { 0, 0, 1 };
+		const float lamp_light = ceiling.Rgb[0] * Light_Probe_Bake_Falloff(ceiling.Position[2] - probe_pos[2], ceiling.FarStart, ceiling.FarEnd);
+		Check(lamp_light > 2.0f * LIGHT_PROBE_GLOW_CAP, "ceiling lamp is well over the cap");
+		room.Lights.assign(1, ceiling);
+		Light_Probe_Bake_Probe(room, probe_pos, sh);
+		Sh_Irradiance(sh, n_z, rgb);
+		Check(Near(rgb[0], lamp_light, 0.02f), "ceiling lamp is not rolled off");
+		room.Lights.assign(10, strip);
+		RhiProbeSh strips_sh, both_sh;
+		Light_Probe_Bake_Probe(room, probe_pos, strips_sh);
+		room.Lights.push_back(ceiling);
+		Light_Probe_Bake_Probe(room, probe_pos, both_sh);
+		bool adds = true;
+		for (int i = 0; i < 12; ++i) adds = adds && Near(both_sh.C[i], sh.C[i] + strips_sh.C[i], 1e-4f);
+		Check(adds, "ceiling lamp next to glow strips: added to their rolled-off sum");
+
+		// One dim strip next to the lamp: the lamp's light uses up the headroom, the strip keeps only its light without the gain.
+		RhiProbeBakeLight dim = strip;
+		dim.Rgb[0] = dim.Rgb[1] = 0.1f;
+		room.Lights.assign(1, dim);
+		Light_Probe_Bake_Probe(room, probe_pos, strips_sh);
+		room.Lights.push_back(ceiling);
+		Light_Probe_Bake_Probe(room, probe_pos, both_sh);
+		adds = true;
+		for (int i = 0; i < 12; ++i) adds = adds && Near(both_sh.C[i], sh.C[i] + strips_sh.C[i] / LIGHT_PROBE_GLOW_GAIN, 1e-4f);
+		Check(adds, "dim glow strip next to a ceiling lamp: without the gain");
+
+		// Where W3D level lights reach the probe, the fixtures stand for light the room already has (the Islands Hand of Nod: six
+		// lamps and six level lights): the lamp eases back to its light without the gain.
+		Check(Light_Probe_Bake_Lamp_Scale(0.0f, 2.5f, LIGHT_PROBE_GLOW_CAP) == 1.0f, "lamp scale: full gain without level light");
+		Check(Near(Light_Probe_Bake_Lamp_Scale(10.0f, 2.5f, LIGHT_PROBE_GLOW_CAP), 1.0f / 2.5f, 1e-5f), "lamp scale: no gain in level light");
+		Check(Light_Probe_Bake_Lamp_Scale(0.1f, 2.5f, LIGHT_PROBE_GLOW_CAP) > Light_Probe_Bake_Lamp_Scale(0.2f, 2.5f, LIGHT_PROBE_GLOW_CAP),
+			"lamp scale: falls with the level light");
+		Check(Light_Probe_Bake_Lamp_Scale(10.0f, 1.0f, LIGHT_PROBE_GLOW_CAP) == 1.0f && Light_Probe_Bake_Lamp_Scale(10.0f, 0.5f, LIGHT_PROBE_GLOW_CAP) == 1.0f &&
+			Light_Probe_Bake_Lamp_Scale(10.0f, 2.5f, 0.0f) == 1.0f, "lamp scale: nothing to take back at gain 1 or less, off with cap 0");
+		RhiProbeBakeLight level = strip;
+		level.Glow = false;
+		level.Rgb[0] = level.Rgb[1] = level.Rgb[2] = 5.0f;
+		room.Lights.assign(1, level);
+		RhiProbeSh level_sh;
+		Light_Probe_Bake_Probe(room, probe_pos, level_sh);
+		room.Lights.push_back(ceiling);
+		Light_Probe_Bake_Probe(room, probe_pos, both_sh);
+		adds = true;
+		for (int i = 0; i < 12; ++i) adds = adds && Near(both_sh.C[i], level_sh.C[i] + sh.C[i] / LIGHT_PROBE_GLOW_GAIN, 1e-3f);
+		Check(adds, "ceiling lamp in level light: without the gain");
+
 		room.GlowCap = 0.0f;
 		room.Lights.assign(10, strip);
 		Light_Probe_Bake_Probe(room, probe_pos, sh);

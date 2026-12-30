@@ -53,18 +53,20 @@ constexpr uint32_t LIGHT_PROBE_BAKE_NO_MATERIAL = 0xFFFFFFFFu;
 // the same constants but its own gain (the bake only runs with Relit world). LightProbeTests checks the mirror against the
 // vkrhi constants.
 constexpr float LIGHT_PROBE_GLOW_STRENGTH = 0.4f;		// vk_device.h EmissiveStrength default
-// The probes' own gain, not RELIT_EMISSIVE_GAIN (4): measured non-RT on the interior views (Relit world on over off, frame
-// means): 4 lit the Hourglass power plants to 0.75..1.11 but washed the C&C_Field rooms out (up to 3.15, the probe path has no
-// roll-off of brightened pixels like the RT relight's knee, and the L1 probes spread many overhead lamps onto the walls);
-// 2 keeps the power plants at 0.82..1.10 (Nod door 0.51) and the Field rooms at 1.26..2.49; 1 drops the Nod plant to 0.45..0.77.
+// The probes' own gain, not RELIT_EMISSIVE_GAIN (4). The roll-off below holds consoles and screens, so it mostly sets the ceiling
+// lamps of rooms without level lights. Measured non-RT (Relit world on over off, frame means): 2.6 gives the Hourglass Nod power
+// plant's door view 0.82 (spec: at least 0.8) and the GDI plant's MCT wall 1.11 (1.45 with HD textures at the default field of
+// view); at 4 that wall washes out yellow. The C&C_Field rooms do not depend on it.
 // OPENW3D_RELIT_PROBE_GLOW_GAIN overrides it (lightprobebake.cpp, in the cache hash).
-constexpr float LIGHT_PROBE_GLOW_GAIN = 2.0f;
+constexpr float LIGHT_PROBE_GLOW_GAIN = 2.6f;
 // A probe's summed glowing-surface light (luminance, gain applied) eases towards this cap above half of it and never falls
 // below the light without the gain, as the RT path rolls off a pixel's (vk_relit_world.h RELIT_EMISSIVE_CAP,
 // vk_ceiling_fixture.h Relit_Glow_Roll_Off; Light_Probe_Bake_Glow_Roll_Off mirrors it). Without it the C&C_Islands Hand of
 // Nod's two purchase terminals, ten saturated status-strip lights (pterm_segs.tga red, yellow, green; hnd_pct_master.tga
 // green) a few metres from the walls, turned the grey-blue panels greenish cream at 1.36x today's frame mean
 // (sd_isl_hon_interior; docs/RHI_DESIGN.md "Relit world: glowing-surface roll-off in the probe bake").
+// Ceiling lamps stay out of it: they are single lights that carry their whole room, not panels stacked on a console, and the
+// roll-off halved the one lamp of the Hourglass Nod power plant; their light still counts towards the panels' cap. Light_Probe_Bake_Lamp_Scale holds them where level lights are.
 // OPENW3D_RELIT_PROBE_GLOW_CAP overrides it (lightprobebake.cpp, in the cache hash).
 constexpr float LIGHT_PROBE_GLOW_CAP = 0.25f;
 constexpr float LIGHT_PROBE_CEILING_GAIN = 8.0f;		// vk_ceiling_fixture.h RT_CEILING_FIXTURE_GAIN
@@ -83,7 +85,7 @@ struct RhiProbeBakeLight
 	bool Spot;
 	bool DownLobe = false;	// a ceiling lamp: full straight down, half sideways and up (rt_dynlight.comp spot.w -4)
 	uint32_t Ignore = LIGHT_PROBE_BAKE_NO_MATERIAL;	// a glowing surface's own material: its faces do not block its light
-	bool Glow = false;		// a glowing surface's light (Light_Probe_Bake_Glow_Light): summed and rolled off per probe
+	bool Glow = false;		// a console's, screen's or sign's light (Light_Probe_Bake_Glow_Light): summed and rolled off per probe; not a ceiling lamp's
 };
 
 struct RhiProbeBakeNode
@@ -288,6 +290,16 @@ inline float Light_Probe_Bake_Glow_Roll_Off(float glow, float gain, float cap)
 	return std::max(eased, glow / std::max(gain, 1.0f));
 }
 
+// What a probe keeps of its ceiling lamps' light (gain applied) when W3D level lights of summed luminance 'level' reach it: all
+// without level light (the Hourglass power plants have none, their lamps carry the room), easing to 1 / gain with it. A room
+// with level lights has them where its fixtures hang (the C&C_Islands Hand of Nod: six of each), so the gain would light it
+// twice. cap <= 0 (no roll-off) or gain <= 1: all.
+inline float Light_Probe_Bake_Lamp_Scale(float level, float gain, float cap)
+{
+	if (!(cap > 0.0f) || !(gain > 1.0f) || !(level > 0.0f)) return 1.0f;
+	return (1.0f + (gain - 1.0f) * std::exp(-level / cap)) / gain;
+}
+
 // Bakes one probe at pos; returns its validity (0 inside geometry, else 1). The glowing surfaces' lights are summed apart
 // and that sum rolled off (Light_Probe_Bake_Glow_Roll_Off on the luminance they bring at normal incidence, all channels
 // alike, so the hue stays), as the RT path rolls off a pixel's glowing-surface light.
@@ -318,8 +330,8 @@ inline float Light_Probe_Bake_Probe(const RhiProbeBakeScene &scene, const float 
 		sh = RhiProbeSh();
 		return 0.0f;
 	}
-	RhiProbeSh glow_sh;
-	float glow_luma = 0.0f;
+	RhiProbeSh glow_sh, lamp_sh;
+	float glow_luma = 0.0f, lamp_luma = 0.0f, level_luma = 0.0f;
 	for (const RhiProbeBakeLight &light : scene.Lights) {
 		float d[3] = { light.Position[0] - pos[0], light.Position[1] - pos[1], light.Position[2] - pos[2] };
 		const float dist = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
@@ -333,17 +345,26 @@ inline float Light_Probe_Bake_Probe(const RhiProbeBakeScene &scene, const float 
 		// d runs from the probe to the light: a probe below a ceiling lamp has d.z > 0.
 		const float lobe = light.DownLobe ? 0.5f + 0.5f * std::min(std::max(d[2], 0.0f), 1.0f) : 1.0f;
 		const float rgb[3] = { light.Rgb[0] * fall * lobe, light.Rgb[1] * fall * lobe, light.Rgb[2] * fall * lobe };
+		const float luma = 0.299f * rgb[0] + 0.587f * rgb[1] + 0.114f * rgb[2];
 		if (light.Glow) {
 			Sh_Add_Radiance(glow_sh, d, rgb, 1.0f);
-			glow_luma += 0.299f * rgb[0] + 0.587f * rgb[1] + 0.114f * rgb[2];
+			glow_luma += luma;
+		} else if (light.DownLobe) {
+			Sh_Add_Radiance(lamp_sh, d, rgb, 1.0f);
+			lamp_luma += luma;
 		} else {
 			Sh_Add_Radiance(sh, d, rgb, 1.0f);
+			level_luma += luma;
 		}
 	}
 	if (glow_luma > 0.0f) {
-		const float scale = Light_Probe_Bake_Glow_Roll_Off(glow_luma, scene.GlowGain, scene.GlowCap) / glow_luma;
+		// The lamps' light counts towards the panels' cap, but is not rolled off itself.
+		const float sum = glow_luma + lamp_luma;
+		const float scale = Light_Probe_Bake_Glow_Roll_Off(sum, scene.GlowGain, scene.GlowCap) / sum;
 		for (int i = 0; i < 12; ++i) sh.C[i] += glow_sh.C[i] * scale;
 	}
+	const float lamp_scale = Light_Probe_Bake_Lamp_Scale(level_luma, scene.GlowGain, scene.GlowCap);
+	for (int i = 0; i < 12; ++i) sh.C[i] += lamp_sh.C[i] * lamp_scale;
 	return 1.0f;
 }
 
@@ -439,6 +460,7 @@ inline bool Light_Probe_Bake_Glow_Light(const RhiProbeBakeGlow &glow, RhiProbeBa
 		out.FarEnd = std::max(radius, LIGHT_PROBE_CEILING_RANGE);
 		for (float &c : out.Rgb) c *= LIGHT_PROBE_CEILING_GAIN;
 		out.DownLobe = true;
+		out.Glow = false;	// the room's lamp, not a stacked panel: not rolled off
 	}
 	return true;
 }
