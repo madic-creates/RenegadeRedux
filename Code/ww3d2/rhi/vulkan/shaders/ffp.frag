@@ -1097,8 +1097,8 @@ vec3 Relit_Probe_Pixel(vec3 scene, float prelit_shadow, vec3 stage0_texture, out
 	vec3 ratio = clamp(light / floored, vec3(0.0), vec3(8.0));
 	vec3 albedo = Relit_Chroma_Clamp(scene / floored, saturation);
 	vec3 relit_rgb = albedo * floored * ratio;
-	if (relit.w > 0.5) {		// OPENW3D_RELIT_DEBUG: 1 albedo, 2 new light x gain, 3 bake
-		relit_rgb = relit.w < 1.5 ? albedo : relit.w < 2.5 ? light : bake;
+	if (relit.w > 0.5) {		// OPENW3D_RELIT_DEBUG: 1 albedo, 2 new light x gain, 3 bake (both half scale, as rt_relight_apply.comp)
+		relit_rgb = relit.w < 1.5 ? albedo : 0.5 * (relit.w < 2.5 ? light : bake);
 		shaded = true;
 		return relit_rgb;
 	}

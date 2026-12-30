@@ -1035,7 +1035,8 @@ private:
 	std::string RelitWorldLevel;	// the level RelitRelight was evaluated for; cleared to re-evaluate (and log)
 	bool RelitWorldLevelSet = false;
 	bool RelitPacked = false;		// the relight pipelines were made with RELIT_WORLD (baked alpha = detail and saturation packed)
-	int RelitDebug = 0;				// OPENW3D_RELIT_DEBUG: relit pixels' 1 albedo, 2 new light x gain, 3 bake (Relit world on)
+	// relit pixels' 1 albedo, 2 new light x gain, 3 bake (Relit world on, RT and probe path)
+	int RelitDebug = Relit_Debug_View(std::getenv("OPENW3D_RELIT_DEBUG"));
 	float SunColor[3] = { 1.0f, 1.0f, 1.0f };	// SetSunColor
 	// Relit world without ray tracing (vk_light_probes.cpp, plan Task 9): the level's probes packed for the GPU
 	// (Light_Probes_Gpu_Pack; empty: none), their buffer (made on the next draw that binds it) and an empty one for draws

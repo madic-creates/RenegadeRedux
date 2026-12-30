@@ -691,6 +691,15 @@ constexpr bool Modulates(uint32_t op, uint32_t arg1, uint32_t arg2, uint32_t a, 
 
 } // namespace relit_detail
 
+// OPENW3D_RELIT_DEBUG (nullptr = not set): what relit pixels show, 0 the picture, 1 the albedo, 2 the new light x gain and
+// 3 the bake (both half scale). Read apart from the RT setup, which does not run without ray tracing: the probe path
+// (ffp.frag Relit_Probe_Pixel) has the views too.
+inline int Relit_Debug_View(const char *env)
+{
+	float value = 0.0f;
+	return relit_detail::Env_Number(env, value) ? int(std::min(std::max(value, 0.0f), 3.0f)) : 0;
+}
+
 // The light pass after the relight (rt_dynlight.comp: glowing surfaces, flashes) adds albedo x light to every pixel. Over a
 // debug view of the relight that paints a lamp-lit room back in as in the normal picture: the Hourglass power plants, whose
 // only light is a glowing lamp, looked not relit at all (docs/RHI_DESIGN.md "Relit world: the debug views and the

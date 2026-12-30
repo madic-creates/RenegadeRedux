@@ -880,6 +880,11 @@ int main()
 		Check(std::isfinite(dark.r) && dark.r >= 0.0f && dark.r <= 1e-6f, "probe shade: black bake and scene stay black, no NaN");
 	}
 
+	// OPENW3D_RELIT_DEBUG, for the RT relight and the probe path alike: Relit_Debug_View.
+	Check(Relit_Debug_View(nullptr) == 0 && Relit_Debug_View("") == 0 && Relit_Debug_View("on") == 0, "debug view: none without a number");
+	Check(Relit_Debug_View("1") == 1 && Relit_Debug_View("2") == 2 && Relit_Debug_View("3") == 3, "debug view: 1 to 3");
+	Check(Relit_Debug_View("-1") == 0 && Relit_Debug_View("7") == 3, "debug view: clamped");
+
 	// The later light pass (glowing surfaces, flashes) under the relight's debug views: Relit_Debug_Glow.
 	{
 		Check(Relit_Debug_Glow(true, 0, 0) == RelitDebugGlow::NORMAL, "debug glow: no debug view, as always");

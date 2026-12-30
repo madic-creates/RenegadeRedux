@@ -507,7 +507,6 @@ bool Device::Create_Rt_Resources(void)
 	RtGiRange = env_float("OPENW3D_RT_GI_RANGE", RtGiRange, 1.0f, 200.0f);
 	RtGiDebug = env_int("OPENW3D_RT_GI_DEBUG", 0, 0, 2);
 	RtRelightDebug = env_int("OPENW3D_RT_RELIGHT_DEBUG", 0, 0, 4);
-	RelitDebug = env_int("OPENW3D_RELIT_DEBUG", 0, 0, 3);
 	RtRelightDetailOnly = env_int("OPENW3D_RT_RELIGHT_DETAIL_ONLY", 1, 0, 1) != 0;
 	RtDenoisePasses = env_int("OPENW3D_RT_DENOISE", RtDenoisePasses, 0, 5);
 	RtSunAngle = env_float("OPENW3D_RT_SUN_ANGLE", RtSunAngle, 0.0f, 0.2f);
