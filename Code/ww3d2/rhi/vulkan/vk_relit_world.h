@@ -563,6 +563,26 @@ inline float Relit_Cast_Shade_Scale(float facing, float open, float sun_visible,
 	return 1.0f - (1.0f - std::min(std::max(keep, 0.0f), 1.0f)) * toward * sky * shadowed;
 }
 
+// Bounce ray length (RT relight only; docs/RHI_DESIGN.md "Relit world: bounce rays cross the hall"). A bounce ray that hits
+// nothing within its length brings the sky (the level's global ambient, white on C&C_Glacier_Flying). The indirect light's 30 m
+// (RT_GI_RANGE) are shorter than that level's cave (roof 33..40 m up, walls over 100 m apart): 91..99 % of the roof's rays
+// "reached the sky" and the shaded roof looked sunlit; at 200 m at most 1 % do, as many as without a limit (td-c4d18b).
+// OPENW3D_RELIT_BOUNCE_RANGE (1..10000 m) overrides it, read when the relight pipelines are made (specialization constant).
+// Relit world off: the indirect light's range ('gi_range').
+constexpr float RELIT_BOUNCE_RANGE = 300.0f;
+
+inline float Relit_Bounce_Range(bool relit_world, float gi_range, const char *env)
+{
+	if (!relit_world) {
+		return gi_range;
+	}
+	float value = RELIT_BOUNCE_RANGE;
+	if (relit_detail::Env_Number(env, value)) {
+		value = std::min(std::max(value, 1.0f), 10000.0f);
+	}
+	return value;
+}
+
 // Level-light bake bound (RT relight only; docs/RHI_DESIGN.md "Relit world: level-light bake bound"). The W3D level lights are
 // used in absolute units, and in most rooms they send a fraction of what the bake shows (C&C_Field barracks under 0.1x the
 // bake, Hand of Nod 0.24x, refinery 0.46x; the rest is bounce, sky and the glowing surfaces). The weapons factory's bake is

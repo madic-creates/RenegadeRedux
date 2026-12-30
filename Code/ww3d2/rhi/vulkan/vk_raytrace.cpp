@@ -596,8 +596,10 @@ bool Device::Create_Relight_Pipelines(void)
 	const float cast_shade = Relit_Cast_Shade(RelitPacked, false, getenv("OPENW3D_RELIT_CAST_SHADE"));
 	// The level-light bake bound (vk_relit_world.h): 0 with Relit world off.
 	const float level_bake = Relit_Level_Bake(RelitPacked, getenv("OPENW3D_RELIT_LEVEL_BAKE"));
+	// How far a bounce ray looks for a surface before it counts as open sky (vk_relit_world.h).
+	const float bounce_range = Relit_Bounce_Range(RelitPacked, RtGiRange, getenv("OPENW3D_RELIT_BOUNCE_RANGE"));
 	struct { int32_t samples; float range; float sun_angle; float bump; int32_t detail_only; float averted, averted_floor, averted_sky; int32_t relit_world; float night_sky_bake, night_moon, cast_shade, level_bake; } relight_data =
-		{ RtRelightSamples, RtGiRange, RtSunAngle, RtRelightBump, 0, RtRelightAverted, RtRelightAvertedFloor, RtRelightAvertedSky, RelitPacked ? 1 : 0, night_sky_bake, night_moon, cast_shade, level_bake };
+		{ RtRelightSamples, bounce_range, RtSunAngle, RtRelightBump, 0, RtRelightAverted, RtRelightAvertedFloor, RtRelightAvertedSky, RelitPacked ? 1 : 0, night_sky_bake, night_moon, cast_shade, level_bake };
 	const VkSpecializationMapEntry relight_entries[13] = { { 0, 0, 4 }, { 1, 4, 4 }, { 2, 8, 4 }, { 3, 12, 4 }, { 4, 16, 4 }, { 5, 20, 4 }, { 6, 24, 4 }, { 7, 28, 4 }, { 8, 32, 4 }, { 9, 36, 4 }, { 12, 40, 4 }, { 13, 44, 4 }, { 14, 48, 4 } };
 	const VkSpecializationInfo relight_spec = { 13, relight_entries, sizeof(relight_data), &relight_data };
 	RtRelightPipeline = Rt_Compute_Pipeline(Dev, RtLayout, rt_relight_comp_spv, sizeof(rt_relight_comp_spv), &relight_spec);
@@ -606,8 +608,8 @@ bool Device::Create_Relight_Pipelines(void)
 	relight_data.cast_shade = 1.0f;
 	relight_data.level_bake = 0.0f;
 	RtRelightDetailInPlace = Rt_Compute_Pipeline(Dev, RtLayout, rt_relight_comp_spv, sizeof(rt_relight_comp_spv), &relight_spec);
-	Log("RT relight pipelines made: %d samples, Relit world %s, cast shade %.2f, level bake bound %.2f%c", RtRelightSamples, RelitPacked ? "on" : "off", cast_shade,
-		level_bake, 10);
+	Log("RT relight pipelines made: %d samples, Relit world %s, cast shade %.2f, level bake bound %.2f, bounce range %.0f m%c", RtRelightSamples, RelitPacked ? "on" : "off", cast_shade,
+		level_bake, bounce_range, 10);
 	return RtGiPipeline != VK_NULL_HANDLE && RtRelightPipeline != VK_NULL_HANDLE && RtRelightDetailInPlace != VK_NULL_HANDLE;
 }
 

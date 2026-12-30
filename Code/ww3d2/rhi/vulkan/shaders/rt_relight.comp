@@ -34,7 +34,7 @@
 layout(local_size_x = 8, local_size_y = 8) in;
 
 layout(constant_id = 0) const int SAMPLES = 4;
-layout(constant_id = 1) const float RANGE = 30.0;
+layout(constant_id = 1) const float RANGE = 30.0;		// bounce rays; a miss within it is the sky (Relit world: vk_relit_world.h RELIT_BOUNCE_RANGE)
 layout(constant_id = 2) const float SUN_ANGLE = 0.02;
 layout(constant_id = 3) const float BUMP = 8.0;
 layout(constant_id = 4) const int DETAIL_ONLY = 0;

@@ -591,6 +591,20 @@ int main()
 			"NaN: 1");
 	}
 
+	// Bounce ray length: a relight ray that hits nothing within it counts as open sky, so in Relit world it has to cross the largest
+	// hall. C&C_Glacier_Flying's cave: 30 m let 91..99 % of the roof's rays out, 200 m at most 1 %.
+	{
+		Check(RELIT_BOUNCE_RANGE >= 200.0f, "bounce rays cross Glacier's cave");
+		Check(Near(Relit_Bounce_Range(false, 30.0f, nullptr), 30.0f), "Relit world off: the indirect light's range");
+		Check(Near(Relit_Bounce_Range(false, 30.0f, "100"), 30.0f), "bounce range env only in Relit world");
+		Check(Near(Relit_Bounce_Range(true, 30.0f, nullptr), RELIT_BOUNCE_RANGE), "Relit world on: the constant");
+		Check(Near(Relit_Bounce_Range(true, 30.0f, "30"), 30.0f), "bounce range env override");
+		Check(Near(Relit_Bounce_Range(true, 30.0f, "0"), 1.0f) && Near(Relit_Bounce_Range(true, 30.0f, "1e9"), 10000.0f), "bounce range env clamped to 1..10000");
+		for (const char *bad : { "abc", "", "nan", "30x" }) {
+			Check(Near(Relit_Bounce_Range(true, 30.0f, bad), RELIT_BOUNCE_RANGE), "bounce range garbage ignored");
+		}
+	}
+
 	// Level-light bake bound (rt_relight.comp mirrors Relit_Level_Light_Factor): the W3D level lights at a pixel send at most
 	// RELIT_LEVEL_BAKE x its bake (luminance, bake floored at RELIT_BAKE_FLOOR). C&C_Field weapons factory: lamps 0.86x its dark bake.
 	{
