@@ -211,6 +211,8 @@ void ScreenFadeManager::Think()
 		_Renderer->Add_Quad(RectClass(0.0f,1.0f - lsize,1.0f,1.0f),RGB_TO_INT32(0,0,0));
 	}
 
+	// The quads have no texture, which draws black whatever their colour while texturing is on.
+	_Renderer->Enable_Texturing(!_WhiteMarker);
 	if (_WhiteMarker) {
 		_Renderer->Add_Quad(RectClass(0.0f,0.0f,1.0f,1.0f),RGB_TO_INT32(255,255,255));
 	}
