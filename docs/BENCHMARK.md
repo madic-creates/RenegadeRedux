@@ -607,6 +607,35 @@ Frame average ms (p99 ms in brackets); several numbers are several runs.
 - **SurfaceWear and readability** (td-4585cb's deferred check; same exe, wear off vs on): the units are unchanged, the grime darkens the shaded walls behind them by 5..10 %, so a dark soldier against a dark wall loses contrast: RT `rd_day_soldier_shade` 0.25 -> 0.16, non-RT `rd_night_soldier_shade` 0.20 -> 0.15, the rest 0.01..0.03 lower. That is the whole RT drop in the table above. Filed as td-883e3c, fixed 2026-12-30 (the shaded walls keep their mean: RHI_DESIGN "Surface wear").
 - Non-RT Relit world at night: the soldier is back (0.01 -> 0.21, td-24bfe5). `int_ref_mct` Relit RT 0.31 -> 0.73 and `int_npwr_mct` 0.60 -> 0.87: the level's lamps now light the painted band and the floor under the light (td-978789).
 
+## Relit world (2026-12-30)
+
+What the RelitWorld option costs, on minus off (Task 6 step 4 of `docs/plans/2026-12-29-relit-world.md`). Collected from the runs of Regression batch 3 (2026-12-30, main `6a98d5fc`, `renegade_td-ac2fe5.exe`, on and off with the same exe) and of the later trim of the level glow list (2026-12-30, `renegade_td-9db91b_base.exe` = main `d441ca43` before it, then its branch, merged as `c3cecd89`); no new run was made for this section. Reference settings `--upscaler dlss --render-scale 0.67 --visual-defaults --smooth-vehicles on` (DLSS 67 % of 3440x1440, render 2293x960), `OPENW3D_HD_TEXTURES=1`, non-RT = `OPENW3D_RT=0`, benches 30 s instead of the plan's 60. No budget applies (user decision 2026-12-29) and the option is off by default. "Worst interior" is `int_gpwr_mct`, the C&C_Hourglass GDI power plant towards the MCT.
+
+| place | path | off | on, `6a98d5fc` | on minus off | on, after the trim | after the trim minus off (across builds) |
+|---|---|---:|---:|---:|---:|---:|
+| Field spawn | RT | 7.61 | 8.42 | +0.81 | 8.08 | about +0.47 |
+| Field spawn | non-RT | 6.17 | 6.39 | +0.22 | not affected (RT only) | |
+| Islands `beach_n` | RT | 5.12 | 5.17 | +0.05 | not run | |
+| Islands `beach_n` | non-RT | 4.23 | 4.42 | +0.19 | not affected | |
+| Worst interior | RT | 7.70 | 9.18 | +1.48 | 8.86 | about +1.16 |
+| Worst interior | non-RT | 5.79 / 5.86 | 6.12 | +0.26..0.33 | not affected | |
+
+Frame average ms. GPU ms of the RT passes that move by 0.05 ms or more:
+
+| place | pass | off | on, `6a98d5fc` | on, after the trim |
+|---|---|---:|---:|---:|
+| Field spawn | `lights` | 0.07 | 0.58 | 0.50 |
+| Field spawn | `fog march` | 1.00 | 1.31 | 1.08 |
+| Field spawn | RT total | 6.03 | 6.85 | 6.51 |
+| Worst interior | `lights` | 0 (does not run) | 1.42 | 1.24 |
+| Worst interior | `fog march` | 0.84 | 0.99 | 0.86 |
+| Worst interior | RT total | 6.14 | 7.67 | 7.34 |
+
+- **RT:** the cost is the light of glowing surfaces, not the relighting: `relight rays` and `relight filter` are the same on and off within 0.01 ms. It follows the number of lamps in reach, so Islands `beach_n` pays nothing (+0.05 is inside the scatter, no pass is slower) and a room full of ceiling lamps the most.
+- **Non-RT:** +0.2 to +0.3 ms everywhere, the probe shading in `ffp.frag`. The passes are not timed separately on this path.
+- **The columns after the trim** compare two builds: "on" is the trim's branch, "off" is `6a98d5fc`. The "on" runs right before the trim match batch 3 (Field 8.41 vs 8.42 ms, interior 9.15 vs 9.18), so the difference should hold to a few hundredths, but off was not benched again.
+- One-time cost without RT: the probe bake at level load, 0.4 to 1.2 s per map, then read from the cache ("Regression batch 2").
+
 ## Volumetric smoke against particle count (2026-12-25)
 
 How does the smoke pass (`rt_smoke.comp`, on by default) scale with the number of smoke particles, and what does culling the particles per workgroup gain? Cross build, `rrtest.py bench --seconds 40`, Reflex off, C&C_Field spawn, default settings (`--ini td-f5ed7f_def1080.ini` / `td-f5ed7f_def1440.ini`, see "RT scene with default settings": smoke is the only RT feature). Scene: `OPENW3D_CAPTURE_EFFECTS=Explosion_Barrel_Toxic OPENW3D_CAPTURE_EMITTER=e_dsp_smokebig` plus `OPENW3D_CAPTURE_EMITTER_COUNT=n` (n wreck plumes 4 m apart in a row across the view, about 12 particles each when settled; 64 is the knob's maximum). Particle count = median of the `RT: volumetric smoke, N particles` lines (`OPENW3D_RT_LOG=1`). "Old" = main before the change, "new" = with tile culling; `OPENW3D_SMOKE_TILE_CULL=0` on the new build gives the old cost (3.77 / 5.22 ms in two runs of 64 plumes, the first after removing a shared index list that cost occupancy, see RHI_DESIGN.md). Run names `td-8d4a2b_<1440|1080|1440dlss|1440taau>_n<n>` (old) and `td-8d4a2b_v2_*` (new) under `build/rrtest/`.
