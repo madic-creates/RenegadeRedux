@@ -231,6 +231,23 @@ def set_output_size(size: tuple[int, int]) -> None:
 	obs("video-settings", "set", "--output-width", str(size[0]), "--output-height", str(size[1]))
 
 
+def locked_of(text: str) -> bool:
+	"""Whether the screen is locked, from the output of the busctl call in require_unlocked."""
+	return text.split() == ["b", "true"]
+
+
+def require_unlocked() -> None:
+	"""OBS records the lock screen, not the game behind it."""
+	try:
+		text = subprocess.run(["busctl", "--user", "call", "org.freedesktop.ScreenSaver", "/ScreenSaver",
+							   "org.freedesktop.ScreenSaver", "GetActive"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+							  text=True, timeout=10).stdout
+	except (OSError, subprocess.TimeoutExpired):
+		return
+	if locked_of(text):
+		raise SplitError("the screen is locked: unlock it and run the missing scenes again (--only)")
+
+
 def recordings(folder: Path) -> set[Path]:
 	return {p for p in folder.iterdir() if p.suffix.lower() in (".mkv", ".mp4", ".mov", ".flv", ".ts")}
 
@@ -291,6 +308,7 @@ def record(cfg, name: str, on: bool, args, record_dir: Path | None, parts: Path)
 			game_args += sbs_video.game_args(on) + ["--lit-decals", side, "--max-fps", "0"] + (args.on_args.split() if on else [])
 			before = recordings(record_dir) if record_dir else set()
 			if record_dir:
+				require_unlocked()
 				obs("recording", "start")
 			try:
 				env = scene_env(name, args.fps)
@@ -309,6 +327,7 @@ def record(cfg, name: str, on: bool, args, record_dir: Path | None, parts: Path)
 		raise SplitError(f"{run}: the game run failed (exit code {code}), see {out}")
 	print(f"split_video: {run}: {paced}", flush=True)
 	if record_dir:
+		require_unlocked()
 		new = recordings(record_dir) - before
 		if len(new) != 1:
 			raise SplitError(f"{run}: {len(new)} new recordings in {record_dir}, expected 1")

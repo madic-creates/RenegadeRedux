@@ -103,6 +103,11 @@ class Paths(unittest.TestCase):
         with self.assertRaises(sv.SplitError):
             sv.video_settings_of("?")
 
+    def test_screen_locked(self):
+        self.assertTrue(sv.locked_of("b true\n"))
+        self.assertFalse(sv.locked_of("b false\n"))
+        self.assertFalse(sv.locked_of(""))          # no screen saver service: nothing to go by
+
     def test_outside_repo(self):
         self.assertFalse(sv.outside_repo(ROOT / "build/x.mp4", ROOT))
         self.assertTrue(sv.outside_repo(Path("/tmp/x.mp4"), ROOT))
